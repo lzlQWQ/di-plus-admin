@@ -7,7 +7,8 @@ import { all, click, container, content, node, renderer, settle } from '/@/test-
 import QuoteBatch from '../quote-batch.vue';
 import QuoteTransfer from '../quote-transfer.vue';
 import QuotePricing from '../quote-pricing.vue';
-import { invalidDecimal, previewAmount, quoteProblem, transferRows } from '../quote-actions';
+import { invalidDecimal, previewAmount, quoteLineOrder, quoteProblem, transferRows } from '../quote-actions';
+import { mergeColumn } from '/@/components/support/table-operator/table-column-merge';
 
 const api = vi.hoisted(() => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn(), getDownload: vi.fn() }));
 const notices = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn() }));
@@ -252,6 +253,29 @@ describe('款号批量报价', () => {
     await settle();
     expect(table(31623)['data-source'][0].materialId).toBe('80');
     expect(content(root)).toContain('预计报价 1.00000002 元');
+  });
+  it('单张报价默认顺序保留其余字段，个人显隐、顺序及列宽仍按原键覆盖', () => {
+    const source = ['materialId', 'spec', 'quantity', 'lossRate', 'price'];
+    const fields = quoteLineOrder(source);
+    expect(fields).toEqual(['materialId', 'quantity', 'price', 'spec', 'lossRate']);
+    expect(source).toEqual(['materialId', 'spec', 'quantity', 'lossRate', 'price']);
+    expect(quoteLineOrder(['materialId', 'spec', 'quantity'])).toEqual(['materialId', 'quantity', 'spec']);
+    const saved = ['lossRate', 'lineRemark', 'spec'].map((columnKey, i) => ({ columnKey, sort: i + 1, width: 171 + i, showFlag: columnKey !== 'lineRemark' }));
+    const options = [...fields.slice(3), 'lineRemark'].map((dataIndex) => ({ dataIndex, title: dataIndex }));
+    const columns = mergeColumn(options, saved).newColumns;
+    expect(columns.filter((c) => c.showFlag).map((c) => c.dataIndex)).toEqual(['lossRate', 'spec']);
+    expect(columns[2].width).toBe(173);
+  });
+  it('窄面板优先展示款色、尺码、数量及单价，缺单价时仅提示需补的单元格', async () => {
+    const { root, props, table } = await mount(true);
+    await click(root, '批量报价');
+    const keys = (id: number) => table(id).columns.map((column: { dataIndex: string }) => column.dataIndex);
+    expect(keys(31906).slice(0, 3)).toEqual(['code', 'color', 'size']);
+    expect(keys(31623).slice(0, 3)).toEqual(['materialId', 'quantity', 'price']);
+    props('materials').onAppend([{ materialId: '80', quantity: '1.20' }]);
+    await settle();
+    expect(content(root)).toContain('请填写第 1 行单价');
+    expect(content(root)).not.toContain('数量须大于零');
   });
   it('报价金额和选填项按权限裁剪，不创建相应的筛选列', async () => {
     denied.add('sampleQuote.amount');

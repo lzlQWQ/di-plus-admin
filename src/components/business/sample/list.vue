@@ -455,7 +455,7 @@
   import { evidenceKeys, repairSeed, type PlanDates } from '/@/api/business/sample/repair';
 
   import QuoteMaterials from './quote-materials.vue';
-  import { previewAmount } from './quote-actions';
+  import { previewAmount, quoteLineOrder, quoteLineWidths } from './quote-actions';
   import QuoteTransfer from './quote-transfer.vue';
   import QuotePricing from './quote-pricing.vue';
   import SourcePicker from './source-picker.vue';
@@ -728,7 +728,13 @@
   );
   const canReturnHistory = computed(() => loanDetails.value && can('returnHistory') && view('returnDate') && view('returnQuantity'));
   const lineFields = computed(() =>
-    [...details, ...(kind === 'schedule' ? ['taskCode'] : []), ...(money ? ['lineAmount'] : []), ...(loanDetails.value ? ['returnedQuantity', 'remainingQuantity'] : []), 'lineRemark'].filter(view)
+    [
+      ...(kind === 'quote' ? quoteLineOrder(details) : details),
+      ...(kind === 'schedule' ? ['taskCode'] : []),
+      ...(money ? ['lineAmount'] : []),
+      ...(loanDetails.value ? ['returnedQuantity', 'remainingQuantity'] : []),
+      'lineRemark',
+    ].filter(view)
   );
   const lineTable = ref<{ hasQuery: boolean; reset(): void }>();
   const lineColumns = computed(() => [
@@ -738,7 +744,9 @@
       .map((k) => ({
         dataIndex: k,
         title: names[k] + (required(k) ? ' *' : ''),
-        width: ['pieceCode', 'repairLineId', 'workCode'].includes(k) ? 244 : isOption(k) || ['issue', 'suggestion', 'lineRemark'].includes(k) ? 205 : 148,
+        width: kind === 'quote'
+          ? quoteLineWidths[k] ?? 148
+          : ['pieceCode', 'repairLineId', 'workCode'].includes(k) ? 244 : isOption(k) || ['issue', 'suggestion', 'lineRemark'].includes(k) ? 205 : 148,
         headerQuery: true,
         headerCompare: numeric.has(k) ? compareNumber : undefined,
       })),

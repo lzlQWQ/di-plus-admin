@@ -43,11 +43,10 @@ function mount(patch: Record<string, unknown> = {}) {
       setup:
         (_, { slots, attrs }) =>
         () =>
-          h(
-            'table',
-            attrs,
-            (attrs.columns as object[]).flatMap((column) => slots.headerCell?.({ column }) ?? [])
-          ),
+          h('table', attrs, [
+            ...(attrs.columns as object[]).flatMap((column) => slots.headerCell?.({ column }) ?? []),
+            ...(attrs.dataSource as object[]).flatMap((record) => slots.bodyCell?.({ column: { dataIndex: 'state' }, record }) ?? []),
+          ]),
     })
   );
   const root = node('root');
@@ -93,6 +92,9 @@ describe('同款批量报价色码浏览框', () => {
     select().onChange([key, '非本页', rows[2].key]);
     await settle();
     expect(select().getCheckboxProps(rows[1]).disabled).toBe(true);
+    expect(content(root)).toContain('本批已有');
+    expect(content(root)).toContain('已勾选');
+    expect(content(root)).toContain('已达上限');
     await click(root, '确认所选（1）');
     expect(onApply).toHaveBeenCalledExactlyOnceWith([{ color: '蓝', size: 'S' }], false);
   });

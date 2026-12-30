@@ -3,6 +3,20 @@ import type { PriceTransfer } from '/@/api/business/sample/quote-batch-api';
 import type { SkuOption } from '/@/api/business/product/sku-model';
 import { displayDecimal } from '/@/lib/decimal';
 
+// 单张、批量报价共用默认展示。个人列设置仍由 RecordTable 按原字段键合并。
+export const quoteLineWidths: Readonly<Record<string, number>> = {
+  materialId: 218,
+  quantity: 140,
+  price: 140,
+  spec: 122,
+  lossRate: 160,
+  lineRemark: 192,
+};
+export function quoteLineOrder(fields: string[]) {
+  const first = ['materialId', 'quantity', 'price'];
+  return [...first.filter((k) => fields.includes(k)), ...fields.filter((k) => !first.includes(k))];
+}
+
 export function quoteProblem(row: DocumentRow) {
   if (!row.id || row.version == null || row.status !== 'APPROVED' || !row.styleId) return '请选择已审核且可查看款号的报价单';
   if (!/^\d{1,14}(?:\.\d{1,4})?$/.test(displayDecimal(row.amount))) return '报价须为非负数，最多 14 位整数和 4 位小数';

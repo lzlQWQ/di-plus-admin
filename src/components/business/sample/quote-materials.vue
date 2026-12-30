@@ -194,24 +194,24 @@
   type Choice = (typeof choices.value)[number];
   const columns = computed(() => [
     { title: '行', dataIndex: 'seq', width: 46, headerQuery: false },
-    { title: '面辅料', dataIndex: 'materialName', width: 232, configurable: false },
-    ...(props.spec ? [{ title: '规格', dataIndex: 'spec', width: 134 }] : []),
+    { title: '面辅料', dataIndex: 'materialName', width: 250, configurable: false },
+    ...(props.spec ? [{ title: '规格', dataIndex: 'spec', width: 116 }] : []),
     {
       title: props.loss ? '净用量' : '含损耗用量',
       dataIndex: 'quantity',
-      width: 140,
+      width: props.loss ? 115 : 134,
       align: 'right',
       configurable: false,
       ...detailHeader(true, (row: Choice) => row.quantity),
     },
-    { title: '单位', dataIndex: 'unit', width: 98 },
+    { title: '单位', dataIndex: 'unit', width: 90 },
     ...(props.loss
-      ? [{ title: '损耗率（%）', dataIndex: 'lossRate', width: 139, align: 'right', ...detailHeader(true, (row: Choice) => row.lossRate) }]
+      ? [{ title: '损耗率（%）', dataIndex: 'lossRate', width: 132, align: 'right', ...detailHeader(true, (row: Choice) => row.lossRate) }]
       : []),
     ...(prices.value && canPrice.value
       ? [{ title: '同单位采购价', dataIndex: 'price', width: 152, align: 'right', ...detailHeader(true, (row: Choice) => row.price) }]
       : []),
-    ...(props.note ? [{ title: '明细备注', dataIndex: 'lineRemark', width: 202 }] : []),
+    ...(props.note ? [{ title: '明细备注', dataIndex: 'lineRemark', width: 174 }] : []),
   ]);
   function syncVisible(rows: Choice[]) {
     matched.value = new Set(rows.map((row) => row.key));

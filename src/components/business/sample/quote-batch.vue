@@ -86,6 +86,7 @@
               :field="column.dataIndex"
               :row="record.quote"
               :label="entryTitle(record) + ' ' + captions[column.dataIndex]"
+              :placeholder="['color', 'size'].includes(column.dataIndex) ? '请选择' : undefined"
               :parent="record.quote.styleId"
               :readonly="unavailable || (['color', 'size'].includes(column.dataIndex) && !!record.quote.lines.length)"
               @change="(value?: string) => editStyle(record, column.dataIndex, value)"
@@ -96,28 +97,6 @@
       </RecordTable>
       <p v-if="!currentVisible" class="hint">当前款号已被筛选隐藏，请选中其他可见款号或清除筛选。</p>
       <template v-else>
-        <div class="section">
-          <strong>{{ entryTitle(current) }} · {{ current.name }} · 用料 {{ current.quote.lines.length }} 行</strong>
-          <QuoteMaterials
-            :key="'materials-' + current.key"
-            :id="current.quote.styleId"
-            :style-version="current.styleVersion"
-            :loss="write('lossRate')"
-            :color-name="String(current.quote.color || '')"
-            :size-name="String(current.quote.size || '')"
-            :disabled="locked"
-            :lines="current.quote.lines"
-            :spec="write('spec')"
-            :note="write('lineRemark')"
-            v-on="materialEvents"
-          />
-          <a-button danger :disabled="locked || !selected.length" @click="removeSelected"
-            >移除所选{{ selected.length ? '（' + selected.length + '）' : '' }}</a-button
-          >
-          <a-button v-if="lineTable?.hasQuery" @click="lineTable.reset()">清除用料筛选和排序</a-button>
-          <span v-if="current.quote.lines.length && currentCheck?.issue" class="hint" role="status">{{ currentCheck.issue }}</span>
-          <strong v-if="showAmount" class="total">预计报价 {{ currentCheck?.amount ?? '—' }} 元</strong>
-        </div>
         <RecordTable
           ref="lineTable"
           :table-id="TABLE_ID_CONST.EMBEDDED.SAMPLE_QUOTES"
@@ -132,6 +111,30 @@
           :pagination="false"
           :scroll="{ x: 'max-content', y: 'max(225px, calc(100dvh - 530px))' }"
         >
+          <template #action>
+            <div class="section">
+              <strong :title="current.name">{{ entryTitle(current) }} · 用料 {{ current.quote.lines.length }} 行</strong>
+              <QuoteMaterials
+                :key="'materials-' + current.key"
+                :id="current.quote.styleId"
+                :style-version="current.styleVersion"
+                :loss="write('lossRate')"
+                :color-name="String(current.quote.color || '')"
+                :size-name="String(current.quote.size || '')"
+                :disabled="locked"
+                :lines="current.quote.lines"
+                :spec="write('spec')"
+                :note="write('lineRemark')"
+                v-on="materialEvents"
+              />
+              <a-button danger :disabled="locked || !selected.length" @click="removeSelected"
+                >移除所选{{ selected.length ? '（' + selected.length + '）' : '' }}</a-button
+              >
+              <a-button v-if="lineTable?.hasQuery" @click="lineTable.reset()">清除用料筛选和排序</a-button>
+              <span v-if="current.quote.lines.length && currentCheck?.issue" class="hint" role="status">{{ currentCheck.issue }}</span>
+              <strong v-if="showAmount" class="total">预计报价 {{ currentCheck?.amount ?? '—' }} 元</strong>
+            </div>
+          </template>
           <template #bodyCell="{ column, record }">
             <span v-if="column.dataIndex === 'materialId'">{{ record.materialName }}</span>
             <RowCell v-else-if="column.dynamic" :rows="[record]" :item="column.dynamic" group="lines" :editable="!locked" />
@@ -191,7 +194,7 @@
   import QuoteMaterials from './quote-materials.vue';
   import QuoteVariants from './quote-variants.vue';
   import { axisKeys, readVariants, validVariant, variantKey, type Axis, type QuoteVariant, type VariantOptions } from './quote-variants';
-  import { invalidDecimal, previewAmount } from './quote-actions';
+  import { invalidDecimal, previewAmount, quoteLineWidths } from './quote-actions';
 
   const props = defineProps<{ targets: Item[]; disabled: boolean }>();
   type Entry = {
@@ -408,19 +411,25 @@
     {
       dataIndex: 'code',
       title: '款号 / 名称',
-      width: 182,
+      width: 202,
       configurable: false,
       fixed: wide.value ? 'left' : undefined,
       headerValue: (entry: Entry) => [entry.code, entry.name].filter(Boolean).join(' '),
     },
+    ...axes.value.map((axis) => ({
+      dataIndex: axis,
+      title: captions[axis] + (required(axis) ? ' *' : ''),
+      ...detailHeader(false, (entry: Entry) => entry.quote[axis]),
+      width: 118,
+    })),
     {
       dataIndex: 'check',
       title: '填写检查',
-      width: 122,
+      width: 112,
       configurable: false,
       headerValue: (entry: Entry) => checkStyle(entry)?.label || '',
     },
-    { dataIndex: 'count', title: '用料行', width: 102, align: 'right', ...detailHeader(true, (entry: Entry) => entry.quote.lines.length) },
+    { dataIndex: 'count', title: '用料行', width: 98, align: 'right', ...detailHeader(true, (entry: Entry) => entry.quote.lines.length) },
     ...(showAmount.value
       ? [
           {
@@ -432,20 +441,22 @@
           },
         ]
       : []),
-    ...styleKeys.value.map((key) => ({
-      dataIndex: key,
-      title: captions[key] + (required(key) ? ' *' : ''),
-      ...detailHeader(numeric.has(key), (entry: Entry) => entry.quote[key]),
-      width: key === 'remark' ? 208 : 152,
-    })),
+    ...styleKeys.value
+      .filter((k) => !['color', 'size'].includes(k))
+      .map((key) => ({
+        dataIndex: key,
+        title: captions[key] + (required(key) ? ' *' : ''),
+        ...detailHeader(numeric.has(key), (entry: Entry) => entry.quote[key]),
+        width: key === 'remark' ? 208 : 152,
+      })),
   ]);
-  const lineKeys = computed(() => ['materialId', 'spec', 'quantity', 'lossRate', 'price', 'lineRemark'].filter(write));
+  const lineKeys = computed(() => Object.keys(quoteLineWidths).filter(write));
   const columns = computed(() => [
     ...lineKeys.value.map((k) => ({
       dataIndex: k,
       title: captions[k] + (required(k) ? ' *' : ''),
       ...detailHeader(numeric.has(k), (row: Line) => row[labelKey(k)]),
-      width: k === 'materialId' ? 250 : 160,
+      width: quoteLineWidths[k],
       fixed: k === 'materialId' && wide.value ? 'left' : undefined,
     })),
     ...cols.columns('lines'),
@@ -573,8 +584,9 @@
         (invalidDecimal(row.lossRate) || (compareNumber(String(row.lossRate).trim(), '100') ?? 1) > 0)
       )
         return '第 ' + (index + 1) + ' 行损耗率须在 0 到 100 之间';
-      if (invalidDecimal(row.quantity, true) || invalidDecimal(row.price))
-        return '第 ' + (index + 1) + ' 行数量须大于零，单价须为非负数，最多 18 位整数和 8 位小数';
+      if (invalidDecimal(row.quantity, true)) return '第 ' + (index + 1) + ' 行数量须大于零，最多 18 位整数和 8 位小数';
+      if (!String(row.price ?? '').trim()) return '请填写第 ' + (index + 1) + ' 行单价';
+      if (invalidDecimal(row.price)) return '第 ' + (index + 1) + ' 行单价须为非负数，最多 18 位整数和 8 位小数';
     }
     return cols.missing(quote, undefined, () => true)?.message;
   }

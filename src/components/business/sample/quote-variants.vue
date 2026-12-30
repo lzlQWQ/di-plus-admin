@@ -26,7 +26,9 @@
                 <a-button v-if="selected.length" @click="selected = []">取消选择</a-button>
               </template>
               <template #bodyCell="{ column, record }">
-                <template v-if="column.dataIndex === 'state'">{{ existing.has(record.key) ? '本批已有' : '可选' }}</template>
+                <template v-if="column.dataIndex === 'state'">
+                  {{ existing.has(record.key) ? '本批已有' : keys.includes(record.key) ? '已勾选' : blocked(record) ? '已达上限' : '可选' }}
+                </template>
                 <template v-else>
                   <strong>{{ record[column.dataIndex] }}</strong>
                   <span class="hint">{{ record[column.dataIndex + 'Code'] }}</span>
