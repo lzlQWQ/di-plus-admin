@@ -1,4 +1,4 @@
-import { toRaw, watchEffect } from 'vue';
+import { shallowReactive, toRaw, watch } from 'vue';
 import type { SavedColumn, TableColumn } from '/@/components/support/table-operator/table-column-merge';
 
 // 用当前列对象关联权限过滤后的原始列，仅在公司编辑期间使用。不会序列化进个人设置。
@@ -27,8 +27,9 @@ export function permittedColumns<T extends { dataIndex?: unknown }>(
   const current = preference(input);
   const filtered = input.filter(permit);
   let result = filtered.length === input.length ? input : filtered;
-  const hasExtension = current?.saved.some(c => c.showFlag && c.columnKey?.startsWith('ext_'));
-  if (!result.length && !hasExtension && options.fallback) result = options.fallback().filter(permit);
+  // 用户已明确隐藏的固定列不能因引用列一并失去锚点而被默认列重新打开。
+  const chosen = current?.saved.some(c => !c.showFlag || c.columnKey?.startsWith('ext_'));
+  if (!result.length && !chosen && options.fallback) result = options.fallback().filter(permit);
   const first = options.first;
   if (first && permit(first)) {
     const fixed = result.find(c => c.dataIndex === first.dataIndex) ?? { ...first };
@@ -40,24 +41,39 @@ export function permittedColumns<T extends { dataIndex?: unknown }>(
 }
 
 // 个人列设置和公司设计接收同一份固定列。按表实例取得当前可用的扩展列，不把渲染函数写入个人设置。
-const extras = new WeakMap<readonly object[], () => TableColumn[]>();
-export function bindExtraColumns(columns: () => readonly object[], read: () => TableColumn[]) {
-  watchEffect((cleanup) => {
-    const source = toRaw(columns());
-    extras.set(source, read);
+type ExtraReader = () => readonly TableColumn[];
+const extras = shallowReactive(new WeakMap<readonly object[], Map<number, ExtraReader>>());
+let nextReaderId = 0;
+export function bindExtraColumns(columns: () => readonly object[], read: ExtraReader) {
+  // 公司扩展、各来源引用分别登记。同一个表格在切换权限、列设置和卸载时只移除自己的登记。
+  const token = nextReaderId++;
+  watch(() => toRaw(columns()), (source, _, cleanup) => {
+    const readers = new Map(extras.get(source));
+    readers.set(token, read);
+    extras.set(source, readers);
     cleanup(() => {
-      if (extras.get(source) === read) extras.delete(source);
+      const remaining = new Map(extras.get(source));
+      remaining.delete(token);
+      if (remaining.size) extras.set(source, remaining);
+      else extras.delete(source);
     });
-  });
+  }, { immediate: true, flush: 'sync' });
 }
 export function extraColumns(columns: readonly object[]) {
-  return extras.get(toRaw(columns))?.() ?? [];
+  const result = new Map<string, TableColumn>();
+  // 数组切换时各个同步监听的触发顺序可能变化，始终以最初的登记顺序决定列序和同键优先级。
+  const readers = [...(extras.get(toRaw(columns)) ?? [])].sort(([a], [b]) => a - b);
+  for (const [, read] of readers) {
+    for (const column of read()) {
+      if (!result.has(column.dataIndex)) result.set(column.dataIndex, column);
+    }
+  }
+  return [...result.values()];
 }
 
 export function personalColumns<T extends { dataIndex?: string; personalOrder?: boolean }>(
-  base: readonly object[], available: T[], dynamic: ReadonlySet<string>
+  base: readonly object[], available: T[], dynamic: ReadonlySet<string>, saved = preference(base)?.saved
 ) {
-  const saved = preference(base)?.saved;
   if (!saved?.length || !dynamic.size) return available;
   const byKey = new Map(saved.map(c => [c.columnKey, c]));
   const result = available.flatMap(column => {

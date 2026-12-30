@@ -276,6 +276,7 @@ export const TABLE_ID_CONST = {
     AccessoryQuality: 31602,
   },
   EMBEDDED: {
+    ITEM_FACTORIES: 31996, // 款号指定加工厂
     SUPPLY_SCHEDULE_MACRO: 31900, // 生产排产宏观计划
     SUPPLY_SCHEDULE_PLANS: 31901, // 宏观计划排产明细
     SAMPLE_PROGRESS_TRACK: 31902, // 样板生产进度节点跟踪
@@ -329,6 +330,16 @@ export const TABLE_ID_CONST = {
     ORDER_HOLD_LOTS: 31666,
     STOCK_COUNT_COLLECTION: 31952, // 按条件建盘明细
     CUSTOMER_ADDRESSES: 31981, // 客户收货地址明细
+    APS_WORKFLOW_NODES: 32001, // 流程生产节点
+    APS_WORKFLOW_CALCULATIONS: 32002, // 流程推算目标
+    APS_WORKFLOW_TERMS: 32003, // 流程推算周期节点
+    APS_WORKFLOW_CHILDREN: 32004, // 子流程节点
+    PROJECT_BID_CLOSING: 32005, // 中标合同明细
+    PROJECT_DESIGN_ALLOCATION: 32006, // 设计分配明细
+    CRITERION_TREE_COPY: 32007, // 检验参数整树复制
+    SRM_REVIEW_TASKS: 32008, // 评估任务批量核对
+    SRM_REVIEW_RESULTS: 32009, // 评估任务逐行结果
+    STOCK_PACKING_BUNDLE: 32010, // 装箱计划合并与拆分
   },
 
   /** 档案使用记录。各目标同名列含义不同，按目标模块独立保存。 */
@@ -740,5 +751,15 @@ export const TABLE_ID_CONST = {
     SAMPLE_BATCH_VARIANTS: 31983, // 同款批量报价色码选择
     DISPATCH_TICKET_PROCESSES: 31984, // 扫码派工选择本制单工序
     TRADE_INVOICE_ITEMS: 31985, // 出口合票逐行来源与申报金额
+    MATERIAL_DEVELOPMENT_SOURCE: 31986, // 面料开发来源
+    MATERIAL_DEVELOPMENT_SPEC: 31987, // 来源规格明细
+    MATERIAL_DEVELOPMENT_TEMPORARY: 31988, // 临时物料
+    MATERIAL_DEVELOPMENT_LINES: 31989, // 开发用料明细
+    MATERIAL_DEVELOPMENT_DECISION: 31990, // 开发物料决策
+    STOCK_RECEIPT_CARTON_PREVIEW: 31991, // 成品入库按箱试算
+    PERSONNEL_CAPACITY_STANDARDS: 31992, // 班组标准工时预览
+    PERSONNEL_CAPACITY_SCHEDULE: 31993, // 班组人力刷新产能预览
+    MATERIAL_DEVELOPMENT_COLORS: 31994, // 开发临时料颜色
+    MATERIAL_DEVELOPMENT_FABRIC: 31995, // 开发面料选择
   },
 };

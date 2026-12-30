@@ -11,7 +11,8 @@ export function pinLeadingColumns<T extends { dataIndex?: string; key?: string; 
     const column = columns[count];
     if (!fields.includes(column.dataIndex || column.key || '')) break;
     room -= Number(column.width) || 160;
-    if (room < Math.max(128, Math.min(220, Number(columns[count + 1].width) || 160))) break;
+    // 短标识列之后还有动态引用列。按剩余列中最宽的默认宽度预留，手动拉宽的列最多预留 272px。
+    if (columns.some((next, index) => index > count && room < Math.max(128, Math.min(272, Number(next.width) || 160)))) break;
     count++;
   }
   if (!count) return columns;
@@ -31,7 +32,7 @@ export function fittingColumns(width: number, fields: readonly { width: number }
 }
 
 // 从表头到页尾的可用高度随查询区、工具栏、窗口和分页控件换行变化。
-export function observeTableSpace(table: HTMLElement, setBodyHeight: (height: number) => void) {
+export function observeTableSpace(table: HTMLElement, setBodyHeight: (height: number) => void, fitRows = false) {
   const layout = table.closest<HTMLElement>('.record-panel-body, .admin-layout-content, .help-doc-content');
   if (!layout) return;
   let host = table.parentElement;
@@ -82,13 +83,19 @@ export function observeTableSpace(table: HTMLElement, setBodyHeight: (height: nu
         if (parent === layout) break;
         inset += Math.max(0, parseFloat(css.marginBottom) || 0);
       }
-      const available = Math.floor(layout.clientHeight - top - footer.offsetHeight - inset);
+      // 居中短表以窗口允许的最大高度为上限，避免按初次空表的高度反复缩小。
+      const dialog = fitRows ? layout.closest<HTMLElement>('.record-panel.centered[data-fit-table]') : null;
+      const limit = dialog && parseFloat(getComputedStyle(dialog).maxHeight);
+      const extra = dialog && limit && Number.isFinite(limit) ? Math.max(0, limit - dialog.offsetHeight) : 0;
+      const available = Math.floor(layout.clientHeight + extra - top - footer.offsetHeight - inset);
       const headerHeight = head?.offsetHeight || 40;
       // 矮屏的面板正文可以滚动。为换行后的两条记录和横滚条保留空间。
       const space = Math.max(layout.classList?.contains('record-panel-body') ? 156 : 100, available - headerHeight - 3);
-      table.style.minHeight = Math.max(0, available) + 'px';
-      // scroll.y 仅设置最大高度。短页也将横滚条保留在分页上方，空白归入表体。
-      table.style.setProperty('--record-body-height', space + 'px');
+      // 审批等仅展示所选行的短表，让横滚条和计数紧跟最后一行，长表仍使用同一滚动上限。
+      if (!fitRows) {
+        table.style.minHeight = Math.max(0, available) + 'px';
+        table.style.setProperty('--record-body-height', space + 'px');
+      }
       setBodyHeight(space);
     });
   };

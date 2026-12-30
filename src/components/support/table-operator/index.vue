@@ -16,12 +16,17 @@
         <template #icon><redo-outlined /></template>
       </a-button>
     </a-tooltip>
-    <a-tooltip v-if="canConfigureColumns" :title="embedded ? '个人列设置' : '列设置'">
-      <a-button type="text" @click="showModal" size="small" aria-label="个人列设置">
+    <a-tooltip v-if="settingsFailed && canConfigureColumns" title="读取个人列设置失败，点击重试">
+      <a-button type="text" danger @click="buildUserTableColumns" size="small" aria-label="重试读取个人列设置">
+        <template #icon><redo-outlined /></template>
+      </a-button>
+    </a-tooltip>
+    <a-tooltip v-else-if="canConfigureColumns && (!embedded || availableColumns.length)" :title="embedded ? '个人列设置' : '列设置'">
+      <a-button type="text" :loading="reading" @click="showModal" size="small" aria-label="个人列设置">
         <template #icon><setting-outlined /></template>
       </a-button>
     </a-tooltip>
-    <TableColumnModal :key="modalKey" ref="tableColumnModal" @change="updateColumn" />
+    <TableColumnModal :key="modalKey" ref="tableColumnModal" :available-columns="availableColumns" @change="updateColumn" />
   </span>
 </template>
 <script setup lang="ts">
@@ -33,6 +38,7 @@
   import { designColumns, extraColumns, rememberDefaults } from '/@/components/business/design/company-order';
   import { mergeColumn, type TableColumn, type SavedColumn } from './table-column-merge';
   import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
   const { token } = theme.useToken();
   const props = defineProps({
@@ -47,7 +53,7 @@
   const canConfigureColumns = computed(
     () => !!props.tableId && ['query', 'update', 'delete'].some((action) => privilege(`support:tableColumn:${action}`))
   );
-  const emit = defineEmits(['update:modelValue', 'preferences']);
+  const emit = defineEmits(['update:modelValue', 'preferences', 'columnsState']);
   // 始终从当前授权列恢复个人隐藏列。挂载时的副本可能属于上一张单据或已被撤权。
   function currentColumns() {
     const visible = new Map(props.modelValue.map(c => [c.dataIndex, c]));
@@ -56,19 +62,41 @@
     }));
   }
   let sequence = 0;
-  onBeforeUnmount(() => { sequence++; });
+  const reading = ref(false);
+  const settingsFailed = ref(false);
+  const canRead = computed(() => !!props.tableId && privilege('support:tableColumn:query'));
+  const generation = computed(() => captureSession().generation);
+  let applied: SavedColumn[] = [];
+  onBeforeUnmount(() => {
+    sequence++;
+    emit('columnsState', undefined);
+  });
   async function buildUserTableColumns() {
     const ticket = ++sequence;
     const id = props.tableId;
-    if (!id || !privilege('support:tableColumn:query')) return;
+    settingsFailed.value = false;
+    reading.value = false;
+    if (!id || !canRead.value) {
+      if (applied.length) updateColumn([]);
+      else emit('columnsState', []);
+      return;
+    }
+    const session = captureSession();
+    const current = () => ticket === sequence && id === props.tableId && canRead.value && isCurrentSession(session);
+    reading.value = true;
+    emit('columnsState', undefined);
     try {
       const res = await tableColumnApi.queryColumns(id);
-      if (ticket !== sequence || id !== props.tableId || !privilege('support:tableColumn:query')) return;
+      if (!current()) return;
       const saved = res.data ? JSON.parse(res.data) : [];
       if (!Array.isArray(saved) || saved.some(item => typeof item?.columnKey !== 'string')) throw new Error('列设置格式错误');
       updateColumn(saved);
     } catch (e) {
-      if (ticket === sequence) errorReporter.captureError(e);
+      if (!current()) return;
+      settingsFailed.value = true;
+      errorReporter.captureError(e);
+    } finally {
+      if (ticket === sequence) reading.value = false;
     }
   } // ----------------- 全屏 -------------------
   const fullScreenFlag = ref(false);
@@ -146,24 +174,30 @@
       browser.msExitFullscreen();
     }
   } // ----------------- 弹窗 修改表格列 -------------------
-  const tableColumnModal = ref();
-  // 已打开的弹窗不能继续提交另一张表或已撤权的列。
-  const modalKey = computed(() => {
-    const keys = [...designColumns(props.modelValue), ...extraColumns(props.modelValue)]
-      .map(column => Reflect.get(column, 'dataIndex')).sort();
-    return JSON.stringify([props.tableId, keys]);
+  const tableColumnModal = ref<InstanceType<typeof TableColumnModal>>();
+  // 身份、表或权限切换使旧弹窗失效。同表的引用列会按锚列进出，原位调整可选列以保留合法草稿。
+  const modalKey = computed(() => JSON.stringify([props.tableId, generation.value, canRead.value, canConfigureColumns.value]));
+  const availableColumns = computed(() => {
+    const fixed = designColumns(props.modelValue) as readonly TableColumn[];
+    const existing = new Set(fixed.map(c => c.dataIndex));
+    return [...fixed, ...extraColumns(props.modelValue).filter(c => !existing.has(c.dataIndex))];
   });
   function showModal() {
-    if (!canConfigureColumns.value) return;
+    if (!canConfigureColumns.value || reading.value || settingsFailed.value) return;
     const newColumn = currentColumns();
-    const existing = new Set(newColumn.map(c => c.dataIndex));
-    const extras = extraColumns(props.modelValue).filter(c => !existing.has(c.dataIndex));
-    tableColumnModal.value.show([...newColumn, ...extras], props.tableId);
+    const extras = availableColumns.value.slice(newColumn.length);
+    const all = [...newColumn, ...extras];
+    const current = !canRead.value && applied.length ? mergeColumn(_.cloneDeep(all), applied).newColumns : all;
+    tableColumnModal.value?.show(current, props.tableId ?? null, availableColumns.value);
   } // 将弹窗修改的列数据，赋值给原表格 列数组
   function updateColumn(changeColumnArray: SavedColumn[]) {
     sequence++;
+    reading.value = false;
+    settingsFailed.value = false;
+    applied = changeColumnArray;
     if (props.embedded) {
       emit('preferences', changeColumnArray);
+      emit('columnsState', changeColumnArray);
       return;
     }
     const originalColumn = designColumns(props.modelValue) as readonly TableColumn[];
@@ -180,6 +214,7 @@
         Array.isArray(changeColumnArray) ? changeColumnArray : []
       )
     );
+    emit('columnsState', changeColumnArray);
   }
-  watch(() => props.tableId, buildUserTableColumns, { immediate: true });
+  watch([() => props.tableId, canRead, generation], buildUserTableColumns, { immediate: true });
 </script>
