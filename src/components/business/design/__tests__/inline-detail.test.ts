@@ -7,7 +7,7 @@ import { openBusinessDetail, type Visible } from '/@/components/business/design/
 
 const { read, write, warning } = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn(), warning: vi.fn() }));
 vi.mock('/@/lib/axios', () => ({ getRequest: read, putRequest: write }));
-vi.mock('ant-design-vue', () => ({ message: { warning } }));
+vi.mock('ant-design-vue', () => ({ message: { warning, success: vi.fn() } }));
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => session, isCurrentSession: (value: number) => value === session }));
 
@@ -184,6 +184,28 @@ it('版本不一致、缺少原单和业务锁定都不允许带出变更', asyn
   extra.design.values.value.edit = ['测试'];
   expect(() => extra.attach(row)).toThrow('状态已变化');
   expect(read).toHaveBeenCalledTimes(1);
+});
+
+it('发布页面回读完整设计与授权字段时保留设计状态，回读版本不一致则禁止沿用旧稿', async () => {
+  const extra = await setup();
+  await extra.load(row.id, row.version, false, row, true);
+  const design = extra.design;
+  design.designing.value = true;
+  const page = { revision, fields: [], actions: [], appearance: { order: [], hidden: [], buttons: [], formHidden: [] } };
+  read.mockImplementation(async (url: string) => url.endsWith('/extensions')
+    ? { data: { revision, fields: [field('edit')] } }
+    : { data: { page: { ...page, revision: 7 } } });
+  revision = 7;
+  const saved = await design.publish(page);
+  expect(saved?.page.revision).toBe(7);
+  expect(design.schema.value?.revision).toBe(7);
+  expect(design.designing.value).toBe(true);
+  expect(design.values.value.edit).toEqual(['0']);
+  expect(extra.dirty.value).toBe(false);
+  revision = 8;
+  expect(await design.publish(saved!.page)).toBeUndefined();
+  expect(warning).toHaveBeenCalledWith(expect.stringContaining('已发布'));
+  expect(design.designing.value).toBe(true);
 });
 
 it('发布后干净详情保持原值，未提交的草稿阻止覆盖，切换单据后清除旧值', async () => {

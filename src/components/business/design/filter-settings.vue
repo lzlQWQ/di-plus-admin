@@ -1,7 +1,8 @@
 <template>
   <a-button v-if="searchable.length || base" type="link" @click="show"><SettingOutlined />筛选设置</a-button>
   <a-modal v-if="open" v-model:open="open" title="筛选设置" :width="660" :mask-closable="false" :closable="!busy" :keyboard="!busy" @cancel="open=false">
-    <div class="preset-body">
+    <a-alert v-if="blocked" type="warning" show-icon message="已发布，未能读取最新设置。请关闭后重新打开。" />
+    <div class="preset-body" :inert="busy || blocked">
       <div class="preset-bar">
         <a-radio-group v-if="companyAllowed" :value="company" button-style="solid" :disabled="busy" @change="changeScope($event.target.value)">
           <a-radio-button :value="false">个人默认</a-radio-button>
@@ -29,8 +30,8 @@
     <template #footer>
       <a-space wrap>
         <a-button :disabled="busy" @click="open=false">取消</a-button>
-        <a-button type="primary" :loading="busy" @click="save">{{company ? '发布公司默认' : '保存个人默认'}}</a-button>
-        <a-button v-if="personal && !company" :disabled="busy" @click="restore">恢复公司默认</a-button>
+        <a-button type="primary" :loading="busy" :disabled="blocked" @click="save">{{company ? '发布公司默认' : '保存个人默认'}}</a-button>
+        <a-button v-if="personal && !company" :disabled="busy || blocked" @click="restore">恢复公司默认</a-button>
       </a-space>
     </template>
   </a-modal>
@@ -39,6 +40,7 @@
   import { computed, nextTick, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { SettingOutlined } from '@ant-design/icons-vue';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import FieldInput from './field-input.vue';
   import { useDesign, filterValues, activePreset, personField, type FilterPreset } from './page-design';
   import { modules } from './modules';
@@ -47,6 +49,7 @@
   const {resource,schema,searchable,rights,personal,defaults,filters,configure,publish,savePersonal,designing}=useDesign();
   const companyAllowed=computed(()=> rights.value.layout && rights.value.publish && modules[resource].source===resource && !designing.value);
   const keyword=ref(''),open=ref(false),busy=ref(false),company=ref(false);
+  const blocked=ref(false);
   const matches=computed(()=>searchable.value.filter(f=>f.field.name.includes(keyword.value.trim())));
   const draft=ref<FilterPreset>({pins:[],values:{}});
   const names: Record<string,string> = {
@@ -75,6 +78,8 @@
     keyword.value='';
   }
   function show(){
+    if (busy.value) return;
+    blocked.value=false;
     revision=schema.value?.revision;
     changeScope(false);
     capture();
@@ -84,15 +89,28 @@
     draft.value.pins=checked ? [...draft.value.pins,key] : draft.value.pins.filter(k=>k!==key);
   }
   async function apply(){
-    open.value=false;
-    filters.value=structuredClone(defaults.value.values);
+    const session=captureSession();
+    draft.value=activePreset(company.value ? schema.value?.appearance.preset : defaults.value,searchable.value);
+    if (company.value && personal.value) {
+      message.info('当前仍使用个人默认');
+      return;
+    }
+    filters.value=activePreset(defaults.value,searchable.value).values;
     await nextTick();
-    emit('apply',defaults.value.base??{});
+    if (isCurrentSession(session) && open.value) emit('apply',{...defaults.value.base});
   }
-  function restore(){
-    try {savePersonal(); void apply();} catch { message.error('无法访问浏览器存储'); }
+  async function restore(){
+    if (busy.value || blocked.value || !open.value || company.value) return;
+    busy.value=true;
+    try {savePersonal(); await apply(); message.success('已恢复公司默认');} catch { message.error('无法访问浏览器存储'); }
+    finally {busy.value=false;}
   }
-  watch(schema,()=>{ if(!busy.value) open.value=false; });
+  watch(schema,(value,previous)=>{
+    if (!value || (!busy.value && value.revision!==previous?.revision)) {
+      open.value=false;
+      draft.value={pins:[],values:{}};
+    }
+  });
   watch(()=>schema.value?.revision,async (value,prior)=>{
     if(value!==undefined && prior===undefined && (Object.keys(defaults.value.values).length || Object.keys(defaults.value.base??{}).length)){
       await nextTick();
@@ -100,6 +118,8 @@
     }
   },{immediate:true});
   async function save(){
+    if (!open.value || blocked.value || busy.value) return;
+    const session=captureSession();
     const preset={...draft.value,values:filterValues(searchable.value,draft.value.values)};
     if(preset.pins.length>20 || Object.keys(preset.values).length>20 || JSON.stringify(preset.values).length>6000){
       message.warning('固定项和默认条件各限 20 项，请精简筛选内容');
@@ -110,10 +130,13 @@
       if(company.value){
         if(!companyAllowed.value) return;
         const {data}=await configure();
+        if (!isCurrentSession(session) || !open.value || !companyAllowed.value) return;
         if(data.page.revision!==revision){message.warning('页面已更新，请刷新后重新设置');return;}
         data.page.appearance.preset=preset;
-        await publish(data.page);
-        if(personal.value){ message.info('当前仍使用个人默认'); open.value=false; return; }
+        const latest=await publish(data.page);
+        if (!isCurrentSession(session) || !open.value || !companyAllowed.value) return;
+        if (!latest) {blocked.value=true; return;}
+        revision=latest.page.revision;
       } else { savePersonal(preset); message.success('已保存个人默认'); }
       await apply();
     } catch { message.error('未能保存筛选设置，请检查权限或浏览器存储'); }

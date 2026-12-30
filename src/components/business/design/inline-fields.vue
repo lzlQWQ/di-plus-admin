@@ -62,18 +62,17 @@
   import FieldInput from './field-input.vue';
   import DesignTools from './design-tools.vue';
   const props = defineProps<{ disabled?: boolean; unsaved?: boolean; projectionOnly?: boolean }>();
-  const { design, section, recordId, visible, writable, problem, invalid, dirty, ready } = useInlineRecord();
+  const { design, section, recordId, visible, writable, problem, invalid, dirty, ready, retaining } = useInlineRecord();
   const { values, creating, resource } = design;
   const perPage = 8;
   const page = ref(1);
   const displayed = computed(() => visible.value.slice((page.value - 1) * perPage, page.value * perPage));
-  watch(
-    ready,
-    () => {
-      page.value = 1;
-    },
-    { flush: 'sync' }
-  );
+  let previousId: string | undefined;
+  watch([ready, recordId, () => visible.value.length], ([loaded, id, count]) => {
+    if (!loaded) return;
+    page.value = retaining.value || (id && id === previousId) ? Math.min(page.value, Math.max(1, Math.ceil(count / perPage))) : 1;
+    previousId = id;
+  }, { immediate: true });
   watch(invalid, (key) => {
     const idx = visible.value.findIndex((f) => f.field.code === key);
     if (idx >= 0) page.value = Math.floor(idx / perPage) + 1;

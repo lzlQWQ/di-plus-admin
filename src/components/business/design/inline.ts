@@ -25,6 +25,7 @@ export function useInlineFields(resource: Module) {
   const user = useUserStore();
   const base = '/admin/pageFields/' + resource;
   const ready = ref(false);
+  const retaining = ref(false);
   const problem = ref('');
   const invalid = ref('');
   const record = ref<Entry>();
@@ -110,21 +111,23 @@ export function useInlineFields(resource: Module) {
     return true;
   }
   // 独立业务只复用字段定义，详情、状态及操作权由原单提供。
-  function load(id?: unknown, version?: unknown, copy = false, detail?: Detail, editable?: boolean) {
-    return loadWith(readEntry, id, version, copy, detail, editable);
+  // 当前表单保存成功后的原位回读可保留设计状态，不重复登记打开详情事件。
+  function load(id?: unknown, version?: unknown, copy = false, detail?: Detail, editable?: boolean, keepDesigner = false) {
+    return loadWith(readEntry, id, version, copy, detail, editable, keepDesigner);
   }
-  async function loadWith(read: typeof readEntry, id?: unknown, version?: unknown, copy = false, detail?: Detail, editable?: boolean) {
+  async function loadWith(read: typeof readEntry, id?: unknown, version?: unknown, copy = false, detail?: Detail, editable?: boolean, keepDesigner = false) {
     const token = ++seq;
     const session = captureSession();
     const key = id == null ? undefined : typeof id === 'string' ? id : String(id);
     active = { id: key, version: version == null ? undefined : Number(version), copy, detail, editable };
+    retaining.value = keepDesigner;
     canWrite.value = false;
     ready.value = false;
     problem.value = '';
     invalid.value = '';
     record.value = undefined;
     recordId.value = undefined;
-    design.reset({}, copy || !key);
+    design.reset({}, copy || !key, keepDesigner);
     try {
       // 字段定义首次到达时由本次打开继续加载。库存台账等来源的查询权限由设计组件统一判断。
       if (!schema.value && user.permissionsReady) await design.refresh();
@@ -170,16 +173,16 @@ export function useInlineFields(resource: Module) {
           const source = row.extensions;
           const extensions = Object.fromEntries(visible.value.filter((f) => f.create)
             .map(({ field }) => [field.code, source?.[field.code] ?? []]));
-          design.reset({ id: key, extensions }, true);
+          design.reset({ id: key, extensions }, true, keepDesigner);
         } else {
           record.value = row;
-          design.reset(row, false);
+          design.reset(row, false, keepDesigner);
         }
       }
       if (copy) design.markCopy();
       else recordId.value = key;
       ready.value = true;
-      if (key && !copy) design.opened(key);
+      if (key && !copy && !keepDesigner) design.opened(key);
     } catch {
       if (token === seq && isCurrentSession(session)) problem.value = '动态字段加载失败，请重新打开详情';
     }
@@ -196,9 +199,11 @@ export function useInlineFields(resource: Module) {
         problem.value = '权限已变化，请重新打开业务详情';
       }
     } else if (active && old && now.revision !== old.revision) {
-      if (ready.value && Object.keys(patch.value).length) {
+      // 按旧字段权检查草稿。新布局中已隐藏的动态字段不应被当成无改动而覆盖。
+      const previous = old.fields.filter(f => !f.field.anchor?.startsWith('rows.'));
+      if (ready.value && Object.keys(changedValues(previous, values.value, initial.value, creating.value)).length) {
         problem.value = '页面设置已变化，请重新打开详情后再编辑';
-      } else void load(active.id, active.version, active.copy, active.detail, active.editable);
+      } else void loadWith(readEntry, active.id, active.version, active.copy, active.detail, active.editable, true);
     }
   });
   function detailIssue() {
@@ -254,6 +259,7 @@ export function useInlineFields(resource: Module) {
     reset: () => design.reset(record.value ?? {}, !record.value),
     visible,
     ready,
+    retaining,
     problem,
     invalid,
     section,

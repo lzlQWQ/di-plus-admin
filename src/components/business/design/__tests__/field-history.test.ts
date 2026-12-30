@@ -6,9 +6,23 @@ import { fileURLToPath } from 'node:url';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import { canReadFieldHistory, type Module } from '../modules';
 import FieldHistory from '../field-history.vue';
+import Workspace from '../workspace.vue';
+import { provideDesign } from '../page-design';
 
-const mock = vi.hoisted(() => ({ read: vi.fn(), current: true }));
-vi.mock('/@/lib/axios', () => ({ getRequest: mock.read }));
+const mock = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn(), current: true }));
+vi.mock('/@/lib/axios', () => ({ getRequest: mock.read, putRequest: mock.write }));
+vi.mock('ant-design-vue', () => ({ message: { success: vi.fn(), warning: vi.fn() }, Modal: { confirm: vi.fn() } }));
+vi.mock('/@/components/framework/record-list/header-filters', () => ({ provideHeaderFilters: vi.fn() }));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
+  default: {
+    props: ['dataSource'],
+    setup(props: { dataSource: unknown[] }, { slots }: Vue.SetupContext) {
+      return () => props.dataSource.map(record => slots.bodyCell?.({ column: { key: 'action' }, record }));
+    },
+  },
+}));
+vi.mock('../field-filters.vue', () => ({ default: () => null }));
+vi.mock('../field-input.vue', () => ({ default: { inheritAttrs: false, setup: (_: unknown, { attrs }: Vue.SetupContext) => () => Vue.h('field', attrs) } }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => 1, isCurrentSession: () => mock.current }));
 vi.mock('@ant-design/icons-vue', () => ({ HistoryOutlined: () => null }));
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
@@ -19,9 +33,10 @@ const user = Vue.reactive({
   hasPermission: (key: string) => !denied.has(key),
   canViewField: () => true,
 });
-const component = FieldHistory as unknown as Record<string, unknown>;
-if (!component.render && component.ssrRender) {
-  const filename = fileURLToPath(new URL('../field-history.vue', import.meta.url));
+for (const [file, view] of [['field-history', FieldHistory], ['workspace', Workspace]] as const) {
+  const component = view as unknown as Record<string, unknown>;
+  if (component.render || !component.ssrRender) continue;
+  const filename = fileURLToPath(new URL('../' + file + '.vue', import.meta.url));
   const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
   const { bindings } = compileScript(descriptor, { id: filename });
   const template = compileTemplate({
@@ -65,6 +80,57 @@ beforeEach(() => {
   mock.read.mockReset().mockResolvedValue({ data: { items: [event], next: cursor } });
 });
 afterEach(() => unmount?.());
+
+it('动态工作簿按原主键回读并保留展开的变更记录，下一次保存使用最新版本，回读串单则锁定', async () => {
+  const root = node('root');
+  const saved = vi.fn();
+  const close = vi.fn();
+  const row = (version: number, value: string) => ({ id, version, editable: true, extensions: { ext_note: [value] } });
+  const latest = row(9, '最新值');
+  const page = { rows: [row(2, '旧值')], total: 1 };
+  mock.write.mockReset().mockResolvedValue({});
+  mock.read.mockImplementation(async (path: string, params?: { ids?: string }) => {
+    if (path.endsWith('/extensions')) return { data: { revision: 4, fields: [{
+      field: { code: 'ext_note', name: '备注信息', kind: 'TEXT', anchor: 'record', active: true },
+      edit: true, create: false, options: [],
+    }] } };
+    if (path.endsWith('/history')) return { data: { items: [{ ...event, operatorName: mock.write.mock.calls.length ? '测试乙' : '测试甲' }] } };
+    if (params?.ids === id) return { data: { rows: [mock.write.mock.calls.length === 1 ? latest : { ...latest, id: '2' }] } };
+    return { data: mock.write.mock.calls.length ? { rows: [], total: 0 } : page };
+  });
+  const app = renderer.createApp({
+    setup() {
+      const design = provideDesign('customer', true);
+      return () => design.schema.value ? Vue.h(Workspace, { onSaved: saved, onClose: close }) : null;
+    },
+  });
+  app.provide(Vue.ssrContextKey, { modules: new Set() });
+  for (const name of ['button', 'timeline', 'timeline-item', 'alert', 'empty', 'drawer', 'pagination', 'form', 'form-item', 'row', 'input']) {
+    app.component('a-' + name, container(name));
+  }
+  app.mount(root);
+  unmount = () => app.unmount();
+  await settle();
+  await click(root, '编辑');
+  await click(root, '动态字段变更记录');
+  expect(content(root)).toContain('测试甲');
+  const input = () => all(root).find(n => n.type === 'field');
+  input()!.props['onUpdate:value'](['首次']);
+  await settle();
+  await click(root, '保存修改');
+  expect(saved).toHaveBeenCalledOnce();
+  expect(input()?.props.value).toEqual(['最新值']);
+  expect(content(root)).toContain('测试乙');
+  expect(all(root).find(n => n.type === 'button' && content(n) === '保存修改')?.props.disabled).toBe(true);
+  input()!.props['onUpdate:value'](['再次']);
+  await settle();
+  await click(root, '保存修改');
+  expect(mock.write).toHaveBeenLastCalledWith('/admin/pageFields/customer/values', { id, version: 9, revision: 4, values: { ext_note: ['再次'] } });
+  expect(input()).toBeUndefined();
+  expect(content(root)).not.toContain('保存修改');
+  expect(all(root).filter(n => n.type === 'drawer' && n.props.open)).toHaveLength(2);
+  expect(close).not.toHaveBeenCalled();
+});
 
 it.each(['support:dataChangeLog:query', 'support:dataChangeLog:detail', 'customer:archive:query'])('缺少 %s 时不出现入口也不加载', (permission) => {
   denied.add(permission);

@@ -31,7 +31,7 @@
   import type { Id } from '/@/types/id';
   import { canReadFieldHistory, type Module } from './modules';
 
-  const props = defineProps<{ resource: Module; recordId: Id }>();
+  const props = defineProps<{ resource: Module; recordId: Id; version?: number }>();
   const user = useUserStore();
   const allowed = computed(() => !!props.recordId && canReadFieldHistory(props.resource, user));
   const open = ref(false);
@@ -63,6 +63,14 @@
     reset
   );
   onBeforeUnmount(reset);
+  watch(() => props.version, () => {
+    if (!open.value || !allowed.value) return;
+    // 同一记录保存后先保留已展开内容，等最新一页返回再替换，避免编辑区暂时跳到顶部。
+    generation++;
+    before.value = undefined;
+    busy.value = false;
+    void load();
+  });
 
   function toggle() {
     if (open.value) return reset();
@@ -86,7 +94,8 @@
     try {
       const { data } = await dataChangeLogApi.fieldHistory(resource, recordId, before.value);
       if (!valid()) return;
-      events.value.push(...data.items.map(displayEvent));
+      if (before.value) events.value.push(...data.items.map(displayEvent));
+      else events.value = data.items.map(displayEvent);
       before.value = data.next;
     } catch {
       if (!valid()) return;

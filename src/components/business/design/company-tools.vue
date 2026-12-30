@@ -16,20 +16,21 @@
       @click="standalone">{{appearance.aliases?.['列表·独立发送'] || '发送通知'}}</a-button>
     <template v-if="draft">
       <div class="design-strip" role="group" aria-label="公司布局操作">
-        <a-button v-if="rights.publish" type="primary" @click="publish" :loading="saving">发布到全公司</a-button>
+        <a-button v-if="rights.publish" type="primary" @click="publish" :loading="saving" :disabled="blocked">发布到全公司</a-button>
+        <span v-if="blocked" class="design-tip">已发布，未能读取最新设置，请退出设计后重新打开。</span>
         <span v-if="!rights.publish" class="design-tip">仅预览，未获发布权限</span>
-        <a-button v-if="rights.fields || rights.required || rights.layout || (rights.buttons && !businessOnly)" @click="openFields()" :disabled="saving"
+        <a-button v-if="rights.fields || rights.required || rights.layout || (rights.buttons && !businessOnly)" @click="openFields()" :disabled="saving || blocked"
           ><template #icon><FormOutlined /></template>字段管理</a-button
         >
-        <a-button v-if="rights.layout && !embedded && !compact" :disabled="saving" @click="settings('columns')">
+        <a-button v-if="rights.layout && !embedded && !compact" :disabled="saving || blocked" @click="settings('columns')">
           <template #icon><TableOutlined /></template>配置表头
         </a-button>
-        <a-button v-if="rights.layout || rights.buttons || rights.required" @click="settings(rights.layout || rights.required ? 'form' : 'buttons')" :disabled="saving"
+        <a-button v-if="rights.layout || rights.buttons || rights.required" @click="settings(rights.layout || rights.required ? 'form' : 'buttons')" :disabled="saving || blocked"
           ><template #icon><EyeOutlined /></template>显示与隐藏</a-button
         >
         <a-button @click="cancel" :disabled="saving">退出设计</a-button>
       </div>
-      <div v-if="selected" class="design-strip" role="group" aria-label="选中项操作">
+      <div v-if="selected && !blocked" class="design-strip" role="group" aria-label="选中项操作">
         <strong>{{ selected.label }}</strong>
         <a-button v-if="!selected.button && rights.layout" :disabled="saving || visiblePosition <= 0" @click="move(-1)"
           ><template #icon><ArrowLeftOutlined /></template>左移</a-button
@@ -43,7 +44,7 @@
         <a-button v-if="(rights.fields || rights.required || rights.layout) && selected.key.startsWith('ext_')" :disabled="saving" @click="openFields(selected.key)">编辑字段</a-button>
         <a-button v-if="rights.buttons && selected.button" :disabled="saving" @click="buttonOpen=true">按钮设置</a-button>
       </div>
-      <span v-else class="design-tip">{{ embedded ? '编辑公司共享字段' : '点虚线按钮或列头调整 · 暂不应用个人列设置' }}</span>
+      <span v-else-if="!blocked" class="design-tip">{{ embedded ? '编辑公司共享字段' : '点虚线按钮或列头调整 · 暂不应用个人列设置' }}</span>
       <a-drawer v-if="selected?.button && rights.buttons" v-model:open="buttonOpen" title="按钮设置" :width="'min(560px,100vw)'">
         <div class="sort-hint">
           <strong>{{selected.label}}</strong>
@@ -125,7 +126,7 @@
         </template>
       </a-drawer>
     </template>
-    <DesignTools v-if="!projection" ref="editor" embedded :disabled="saving" :anchors="anchors" />
+    <DesignTools v-if="!projection" ref="editor" embedded :disabled="saving || blocked" :anchors="anchors" @published="published" />
     <Workspace v-if="workspace && showWorkspace" @close="workspace = false" @saved="saved" />
     <a-button v-for="key in children" :key="key" @click="child = key">{{ modules[key].title }}字段</a-button>
     <a-drawer v-if="child" :open="true" :width="'min(800px,100vw)'" :title="modules[child].title" @close="child = undefined">
@@ -204,6 +205,7 @@
     restore = ref(false),
     saving = ref(false);
   const draft = ref<Designer['page']>();
+  const blocked = ref(false);
   const settingsTab = ref('columns');
   function settings(tab: string) {
     settingsTab.value = tab;
@@ -491,6 +493,7 @@
     if(!draft.value)return;
     e.preventDefault();
     e.stopImmediatePropagation();
+    if (saving.value || blocked.value) return;
     buttonOpen.value=rights.value.buttons;
     selected.value = { key: label(b), label: label(b), button: true };
   }
@@ -504,6 +507,7 @@
   });
   watch([appearance, draft, selected], repaint, { deep: true });
   onBeforeUnmount(() => {
+    requestNo++;
     observer?.disconnect();
     host?.removeEventListener('click', pick, true);
     for (const b of buttons()) b.classList.remove('company-hidden', 'company-target', 'company-picked');
@@ -515,9 +519,22 @@
   });
   watch(rights, cancel);
   watch(schema, (_new, previous) => {
-    if (previous) cancel();
+    if (previous && (!_new || (!design.publishing.value && previous.revision !== _new.revision))) cancel();
     if (parent?.resource === resource && parent.schema.value?.revision !== schema.value?.revision) void parent.refresh();
   });
+  function install(data: Designer) {
+    candidates.value = data.requiredCandidates ?? [];
+    initialLayout = JSON.stringify(data.page);
+    // 字段抽屉可继续编辑，不能让它未发布的修改进入公司布局草稿。
+    draft.value = JSON.parse(initialLayout);
+    previousOrder.value = [...data.page.appearance.order];
+    blocked.value = false;
+  }
+  function published(data?: Designer) {
+    if (!draft.value || !rights.value.edit) return;
+    if (data) install(data);
+    else blocked.value = true;
+  }
   async function start() {
     if (!rights.value.edit || opening.value || !schema.value) return;
     const session = captureSession();
@@ -526,9 +543,7 @@
     try {
       const { data } = await design.configure();
       if (current !== requestNo || !isCurrentSession(session)) return;
-      candidates.value = data.requiredCandidates ?? [];
-      initialLayout = JSON.stringify(data.page);
-      draft.value = data.page;
+      install(data);
     } finally {
       if (current === requestNo) opening.value = false;
     }
@@ -537,23 +552,30 @@
     requestNo++;
     opening.value = false;
     draft.value = undefined;
+    blocked.value = false;
+    candidates.value = [];
     initialLayout = '';
     buttonOpen.value=false;
     restore.value = false;
     selected.value = undefined;
   }
   function publish() {
-    if (!rights.value.publish || !draft.value) return;
+    if (!rights.value.publish || !draft.value || saving.value || blocked.value) return;
+    if (JSON.stringify(draft.value) === initialLayout) {
+      message.info('公司布局没有变化');
+      return;
+    }
+    const session = captureSession(), current = requestNo, page = draft.value;
     Modal.confirm({
       title: '发布到全公司？',
       content: '新布局对所有用户生效，个人配置和字段权限会保留。',
       okText: '确认发布',
       onOk: async () => {
-        if (!draft.value) return;
+        if (page !== draft.value || current !== requestNo || !isCurrentSession(session) || !rights.value.publish || saving.value || blocked.value) return;
         saving.value = true;
         try {
-          await design.publish(draft.value);
-          cancel();
+          const latest = await design.publish(page);
+          if (page === draft.value && current === requestNo && isCurrentSession(session)) published(latest);
         } finally {
           saving.value = false;
         }
@@ -561,6 +583,7 @@
     });
   }
   async function openFields(code?: string, op?: string) {
+    if (blocked.value) return;
     if (JSON.stringify(draft.value) !== initialLayout)
       return message.info('请先发布布局调整，或退出设计后重试');
     await nextTick();

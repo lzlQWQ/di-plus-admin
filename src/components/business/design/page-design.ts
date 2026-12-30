@@ -335,6 +335,7 @@ export function provideDesign(resource: Resource, workspace = false) {
   const mayLoadSchema = computed(() => access.value.query ||
     (resource === 'orderTask' && user.permissionsReady && user.hasPermission(modules.orderTask.permission + ':query')));
   const designing = ref(false);
+  const publishing = ref(false);
   const anchor = ref('');
   const creating = ref(false);
   const values = ref<Values>({});
@@ -453,10 +454,10 @@ export function provideDesign(resource: Resource, workspace = false) {
     const buttons=[...pending].filter(([key,rev])=>rev===revision&&callable(key,'saved')).map(([key])=>key);
     return buttons.length||copying ? {params:{pageActions:JSON.stringify({revision,buttons,copy:copying})}} : undefined;
   }
-  function reset(row: unknown, isNew: boolean) {
+  function reset(row: unknown, isNew: boolean, keepDesigner = false) {
     pending.clear();
     copying=isNew&&!!(row as {id?:string})?.id;
-    designing.value = false;
+    if (!keepDesigner) designing.value = false;
     creating.value = isNew;
     const source = (row as { extensions?: Values })?.extensions ?? {};
     initial.value = isNew ? {} : source;
@@ -483,13 +484,26 @@ export function provideDesign(resource: Resource, workspace = false) {
   async function publish(page: Designer['page']) {
     const session = captureSession();
     if (!rights.value.publish) throw new Error('没有发布页面权限');
-    await putRequest(path, page);
-    if (!isCurrentSession(session)) return;
-    await refresh();
-    if (!isCurrentSession(session)) return;
-    designing.value = false;
-    published.value[modules[resource].source] = schema.value?.revision;
-    message.success('页面已发布，适用于全公司');
+    if (publishing.value) throw new Error('正在发布页面');
+    publishing.value = true;
+    try {
+      await putRequest(path, page);
+      if (!isCurrentSession(session) || !rights.value.edit) return;
+      // 发布接口不返回版本或新字段编码。运行时授权字段和完整设计稿均以服务端回读为准。
+      const [runtime, editor] = await Promise.allSettled([refresh(), configure()]);
+      if (!isCurrentSession(session) || !rights.value.edit) return;
+      const revision = schema.value?.revision;
+      if (runtime.status === 'fulfilled' && revision != null && revision > page.revision) {
+        published.value[modules[resource].source] = revision;
+        if (editor.status === 'fulfilled' && editor.value.data?.page?.revision === revision) {
+          message.success('页面已发布，适用于全公司');
+          return editor.value.data;
+        }
+      }
+      message.warning('页面已发布，未能读取最新设置，请关闭后重新打开');
+    } finally {
+      publishing.value = false;
+    }
   }
   async function configure() {
     if (!rights.value.edit) throw new Error('没有编辑页面权限');
@@ -519,6 +533,7 @@ export function provideDesign(resource: Resource, workspace = false) {
     rights,
     access,
     designing,
+    publishing,
     anchor,
     schema,
     busy,

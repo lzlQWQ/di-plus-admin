@@ -4,12 +4,13 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, click, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
-import { designKey, type Designer, type Field, type provideDesign } from '/@/components/business/design/page-design';
+import { designKey, type Designer, type Field, type FilterPreset, type provideDesign } from '/@/components/business/design/page-design';
 import DesignTools from '/@/components/business/design/design-tools.vue';
+import FilterSettings from '../filter-settings.vue';
 
 const mock = vi.hoisted(() => ({ warn: vi.fn(), confirm: vi.fn(), publish: vi.fn() }));
-vi.mock('ant-design-vue', () => ({ message: { warning: mock.warn }, Modal: { confirm: mock.confirm } }));
-vi.mock('@ant-design/icons-vue', () => ({ EditOutlined: () => null, FormOutlined: () => null, PlusOutlined: () => null }));
+vi.mock('ant-design-vue', () => ({ message: { warning: mock.warn, info: vi.fn(), success: vi.fn() }, Modal: { confirm: mock.confirm } }));
+vi.mock('@ant-design/icons-vue', () => ({ EditOutlined: () => null, FormOutlined: () => null, PlusOutlined: () => null, SettingOutlined: () => null }));
 vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn() }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => 1, isCurrentSession: () => true }));
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => ({ hasPermission: () => false }) }));
@@ -17,12 +18,14 @@ vi.mock('/@/views/system/webhook/hooks', () => ({ hooksApi: {} }));
 vi.mock('/@/views/system/webhook/binding.vue', () => ({ default: () => null }));
 vi.mock('/@/views/system/webhook/delivery-log.vue', () => ({ default: () => null }));
 vi.mock('../hook-rows.vue', () => ({ default: () => null }));
+vi.mock('../field-input.vue', () => ({ default: () => null }));
 vi.mock('../value-rule.vue', () => ({ default: () => null }));
 vi.mock('../company-required.vue', () => ({ default: () => null }));
 
-const component = DesignTools as unknown as Record<string, unknown>;
-if (!component.render && component.ssrRender) {
-  const filename = fileURLToPath(new URL('../design-tools.vue', import.meta.url));
+for (const [file, view] of [['design-tools', DesignTools], ['filter-settings', FilterSettings]] as const) {
+  const component = view as unknown as Record<string, unknown>;
+  if (component.render || !component.ssrRender) continue;
+  const filename = fileURLToPath(new URL('../' + file + '.vue', import.meta.url));
   const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
   const { bindings } = compileScript(descriptor, { id: filename });
   const template = compileTemplate({
@@ -38,6 +41,50 @@ if (!component.render && component.ssrRender) {
 let unmount: () => void;
 beforeEach(() => { vi.clearAllMocks(); });
 afterEach(() => unmount?.());
+
+it('筛选设置连续保存保留个人或公司作用域，回读下一版本且优先使用个人条件', async () => {
+  const root = node('root');
+  const apply = vi.fn();
+  const personal = Vue.ref<FilterPreset>();
+  const empty = { pins: [], values: {}, base: {} };
+  const schema = Vue.ref({ revision: 4, appearance: { preset: empty as FilterPreset } });
+  const design = {
+    resource: 'productItem', schema, personal, rights: Vue.ref({ layout: true, publish: true }),
+    designing: Vue.ref(false), searchable: Vue.ref([]), filters: Vue.ref({}),
+    defaults: Vue.computed(() => personal.value ?? schema.value.appearance.preset),
+    savePersonal: (value?: FilterPreset) => { personal.value = value; },
+    configure: async () => ({ data: { page: { revision: schema.value.revision, appearance: {} } } }),
+    publish: vi.fn(async (page: Designer['page']) => {
+      schema.value = { revision: page.revision + 2, appearance: { preset: page.appearance.preset! } };
+      return { page: schema.value };
+    }),
+  };
+  const app = renderer.createApp(FilterSettings, { base: { status: 'DRAFT' }, onApply: apply });
+  app.provide(Vue.ssrContextKey, { modules: new Set() });
+  app.provide(designKey, design as unknown as ReturnType<typeof provideDesign>);
+  for (const tag of ['button', 'modal', 'space', 'radio-group', 'radio-button']) app.component('a-' + tag, container(tag));
+  app.mount(root);
+  unmount = () => app.unmount();
+  await click(root, '筛选设置');
+  await click(root, '保存个人默认');
+  expect(apply).toHaveBeenCalledWith({ status: 'DRAFT' });
+  const scope = () => all(root).find(n => n.type === 'radio-group')!;
+  scope().props.onChange({ target: { value: true } });
+  await settle();
+  await click(root, '使用当前条件');
+  await click(root, '发布公司默认');
+  expect(scope().props.value).toBe(true);
+  await click(root, '移除单据条件');
+  await click(root, '发布公司默认');
+  expect(design.publish.mock.calls.map(([page]) => page.revision)).toEqual([4, 6]);
+  expect(apply).toHaveBeenCalledOnce();
+  scope().props.onChange({ target: { value: false } });
+  await settle();
+  await click(root, '恢复公司默认');
+  expect(apply).toHaveBeenLastCalledWith({});
+  expect(scope().props.value).toBe(false);
+});
+
 async function mount(options: { section?: string; code?: string; layoutOnly?: boolean; empty?: boolean; picked?: string } = {}) {
   const root = node('root');
   const item: Field = { code: 'ext_brand', name: '品牌要求', anchor: 'name', kind: 'TEXT', active: true, inList: true, searchable: true };
@@ -91,6 +138,62 @@ async function keydown(entry: TestNode, key: string) {
 }
 
 describe('页面设计的动态字段导航', () => {
+  it('连续发布保留抽屉、筛选与选中字段，第二次提交使用服务端编码及新版本', async () => {
+    const { root, active, search, input, name, design } = await mount();
+    await click(root, '新增字段');
+    name()!.props['onUpdate:value']('任务编号');
+    await search('任务');
+    const { data } = await design.configure();
+    const generated = { ...data.page.fields[2], code: 'ext_generated', name: '任务编号', anchor: 'name' };
+    data.page.fields.unshift(generated);
+    data.page.revision = 16;
+    mock.publish.mockResolvedValueOnce(data);
+    await click(root, '发布页面');
+    expect(all(root).find(n => n.type === 'drawer')?.props.open).toBe(true);
+    expect(input()?.props.value).toBe('任务');
+    expect(content(active())).toContain('任务编号');
+    expect(content(active())).not.toContain('未发布');
+    await click(root, '发布页面');
+    expect(mock.publish).toHaveBeenCalledOnce();
+    name()!.props['onUpdate:value']('任务号');
+    mock.publish.mockResolvedValueOnce({ ...data, page: { ...data.page, revision: 19 } });
+    await click(root, '发布页面');
+    const page = mock.publish.mock.calls[1][0] as Designer['page'];
+    expect(page.revision).toBe(16);
+    expect(page.fields.filter(f => f.code === 'ext_generated')).toEqual([expect.objectContaining({ name: '任务号' })]);
+    expect(page.fields.filter(f => f.anchor === 'rows.materials')).toHaveLength(2);
+    await click(root, '取消');
+    expect(mock.confirm).not.toHaveBeenCalled();
+    expect(all(root).find(n => n.type === 'drawer')?.props.open).toBe(false);
+  });
+
+  it('已发布但无法回读时留窗锁定，不能重复发布', async () => {
+    const { root, name } = await mount();
+    name()!.props['onUpdate:value']('新名称');
+    mock.publish.mockResolvedValueOnce(undefined);
+    await click(root, '发布页面');
+    const button = all(root).find(n => n.type === 'button' && content(n).trim() === '发布页面')!;
+    expect(button.props.disabled).toBe(true);
+    await button.props.onClick();
+    expect(mock.publish).toHaveBeenCalledOnce();
+    expect(all(root).find(n => n.type === 'drawer')?.props.open).toBe(true);
+    await click(root, '取消');
+    expect(mock.confirm).not.toHaveBeenCalled();
+  });
+
+  it('发布时撤权，迟到的回读不能恢复抽屉字段', async () => {
+    const { root, rights, choices, design, name } = await mount();
+    name()!.props['onUpdate:value']('新名称');
+    let resolve!: (data: Designer) => void;
+    mock.publish.mockImplementationOnce(() => new Promise<Designer>(done => { resolve = done; }));
+    const pending = click(root, '发布页面');
+    rights.value = { ...rights.value, edit: false };
+    await settle();
+    resolve((await design.configure()).data);
+    await pending;
+    expect(choices()).toHaveLength(0);
+    expect(name()).toBeUndefined();
+  });
   it('一次列出主字段的名称、类型、位置与状态，打开指定项并用方向键切换', async () => {
     const { root, choices, active, name } = await mount({ code: 'ext_supplier' });
     expect(choices().map(content)).toEqual(['1品牌要求文本启用款名 后', '2交货日期日期启用款号 后 · 必填', '3外部分类字典单选停用款名 后']);

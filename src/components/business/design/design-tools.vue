@@ -36,8 +36,9 @@
         @close="close"
       >
         <a-spin :spinning="saving">
-          <template v-if="draft">
-            <a-alert show-icon message="发布后全公司共用此布局，数据按档案和字段权限显示。" type="info" />
+          <div v-if="draft" :inert="saving || blocked">
+            <a-alert v-if="blocked" show-icon message="已发布，未能读取最新设置。请关闭后重新打开。" type="warning" />
+            <a-alert v-else show-icon message="发布后全公司共用此布局，数据按档案和字段权限显示。" type="info" />
             <a-tabs v-model:active-key="tab">
               <a-tab-pane v-if="picked" key="picked" :tab="picked.label">
                 <div class="quick-detail">
@@ -231,12 +232,12 @@
                 </a-list>
               </a-tab-pane>
             </a-tabs>
-          </template>
+          </div>
         </a-spin>
         <template #footer>
           <a-space wrap>
             <a-button :disabled="saving" @click="close">取消</a-button>
-            <a-button v-if="rights.publish" type="primary" :loading="saving" :disabled="!draft" @click="save">发布页面</a-button>
+            <a-button v-if="rights.publish" type="primary" :loading="saving" :disabled="!draft || blocked || disabled" @click="save">发布页面</a-button>
             <small v-else>仅预览，未获发布权限</small>
           </a-space>
         </template>
@@ -245,7 +246,7 @@
   </div>
 </template>
 <script setup lang="ts">
-  import { computed, nextTick, ref, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { EditOutlined, FormOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -262,6 +263,7 @@
   import CompanyRequired from './company-required.vue';
   import { isRequired, systemRequired, systemFieldOptions } from './required-fields';
   const props = defineProps<{ section?: string; embedded?: boolean; id?: string; disabled: boolean; snapshot?:()=>string; anchors: { label: string; value: string }[] }>();
+  const emit = defineEmits<{ published: [design: Designer | undefined] }>();
   const { rights, designing, anchor, resource, schema, busy, notify, callable,runHook,queue,configure, publish } = useDesign();
   const original = !props.section && ['productItem', 'materialItem', 'materialAccessory'].includes(resource);
   const generated = generatedByWorkflow(resource);
@@ -271,16 +273,22 @@
   const hasDetailFlow = computed(() => Object.keys(schema.value?.appearance.flows ?? {}).some((key) =>
     key.startsWith('明细·') && (designing.value || callable(key, 'manual'))));
   const canConfigure = computed(() => manage.value || arrange.value || rights.value.required);
-  watch(rights, () => {
+  function discard() {
     seq++;
     open.value = false;
     draft.value = undefined;
+    outside = [];
+    baseline = '';
     designing.value = false;
-  });
+  }
+  watch(rights, discard);
+  watch(schema, (current, previous) => { if (!current && previous) discard(); });
+  onBeforeUnmount(() => { seq++; });
   defineExpose({ openEditor });
   const open = ref(false);
   const index = ref(0);
   const saving = ref(false);
+  const blocked = ref(false);
   const tab = ref('fields');
   const draft = ref<Designer>();
   const requiredSearch = ref('');
@@ -527,6 +535,14 @@
     }
   });
   let outside: Field[] = [];
+  function install(result: Designer) {
+    const inside = (f: Field) => props.section ? f.anchor === 'rows.' + props.section : !f.anchor.startsWith('rows.');
+    outside = result.page.fields.filter(f => !inside(f));
+    const fields = result.page.fields.filter(inside);
+    draft.value = { ...result, page: { ...result.page, fields } };
+    baseline = JSON.stringify(draft.value.page);
+    return fields;
+  }
   async function openEditor(after?: string, code?: string, action?: string, target?: DetailTarget) {
     if (!rights.value.edit || saving.value || props.disabled) return;
     const session = captureSession();
@@ -538,22 +554,19 @@
     fieldSearch.value = '';
     tab.value = target ? 'picked' : canConfigure.value ? 'fields' : 'actions';
     open.value = true;
+    blocked.value = false;
     saving.value = true;
     draft.value = undefined;
     index.value = 0;
     try {
       const result = await configure();
       if (request !== seq || !isCurrentSession(session) || !rights.value.edit) return;
-      const inside = (f: Field) => props.section ? f.anchor === 'rows.' + props.section : !f.anchor.startsWith('rows.');
-      outside = result.data.page.fields.filter(f => !inside(f));
-      result.data.page.fields = result.data.page.fields.filter(inside);
-      draft.value = result.data;
-      baseline = JSON.stringify(result.data.page);
+      const fields = install(result.data);
       if (after && manage.value) add(after);
       if (code)
         index.value = Math.max(
           0,
-          result.data.page.fields.findIndex((f) => f.code === code)
+          fields.findIndex((f) => f.code === code)
         );
       if (action && hooks.value) {
         tab.value = 'actions';
@@ -567,7 +580,7 @@
   }
   function close() {
     if (saving.value) return;
-    if (draft.value && baseline !== JSON.stringify(draft.value.page)) {
+    if (!blocked.value && draft.value && baseline !== JSON.stringify(draft.value.page)) {
       const confirmation = Modal.confirm({
         title: '放弃未发布的页面修改？',
         okText: '放弃',
@@ -580,8 +593,12 @@
     } else open.value = false;
   }
   async function save() {
-    if (!rights.value.publish || !draft.value || saving.value || props.disabled) return;
+    if (!rights.value.publish || !open.value || !draft.value || saving.value || blocked.value || props.disabled) return;
     const page = draft.value.page;
+    if (baseline === JSON.stringify(page)) {
+      message.info('页面设置没有变化');
+      return;
+    }
     const invalid = page.fields.findIndex((f) => !f.name.trim() || (isDictionary(f) && !f.dictionary));
     if (invalid >= 0) {
       tab.value = 'fields';
@@ -596,10 +613,21 @@
       message.warning('请填写按钮名称');
       return;
     }
+    const session = captureSession(), request = seq;
+    const field = selected.value;
     saving.value = true;
     try {
-      await publish({ ...page, fields: [...outside, ...page.fields] });
-      open.value = false;
+      const result = await publish({ ...page, fields: [...outside, ...page.fields] });
+      if (request !== seq || !isCurrentSession(session) || !rights.value.edit || page !== draft.value?.page) return;
+      emit('published', result);
+      blocked.value = !result;
+      if (!result) return;
+      const fields = install(result);
+      if (field) {
+        const matches = fields.filter(f => field.code ? f.code === field.code
+          : f.anchor === field.anchor && f.name === field.name.trim() && f.kind === field.kind);
+        index.value = matches.length === 1 ? fields.indexOf(matches[0]) : 0;
+      }
     } finally {
       saving.value = false;
     }

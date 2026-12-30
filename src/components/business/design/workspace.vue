@@ -1,5 +1,5 @@
 <template>
-  <a-drawer :open="true" :width="'min(1150px, 100vw)'" :title="meta.title + (readonly ? ' · 来源动态字段' : ' · 动态字段')" @close="emit('close')">
+  <a-drawer :open="true" :width="'min(1150px, 100vw)'" :title="meta.title + (readonly ? ' · 来源动态字段' : ' · 动态字段')" :closable="!saving" :keyboard="!current" @close="closeWorkspace">
     <div class="query-form">
       <a-form @submit="load(1)">
         <a-row class="query-form-row">
@@ -55,9 +55,10 @@
         @change="load"
       />
     </div>
-    <a-drawer :open="!!current" :width="'min(480px,100vw)'" :title="current && title(current)" @close="close">
-      <FieldHistory v-if="current && !readonly && design.access.value.query" :resource="design.resource" :record-id="current.id" />
-      <a-form v-if="current" layout="vertical">
+    <a-drawer :open="!!current" :width="'min(480px,100vw)'" :title="current && title(current)" :closable="!saving" :keyboard="!saving" :mask-closable="!saving" @close="close">
+      <a-alert v-if="blocked" type="warning" show-icon message="动态字段已保存，未能读取最新记录。请关闭后刷新列表并核对查看权限。" />
+      <FieldHistory v-if="current && !blocked && !readonly && design.access.value.query" :resource="design.resource" :record-id="current.id" :version="current.version" />
+      <a-form v-if="current && !blocked" layout="vertical">
         <a-form-item v-for="f in shownFields" :key="f.field.code" :label="f.field.name"
           :required="editable(current) && f.edit && f.field.required">
           <FieldInput
@@ -70,8 +71,8 @@
       </a-form>
       <template #footer>
         <div class="bar">
-          <a-button @click="close">关闭</a-button>
-          <a-button v-if="current && editable(current)" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存修改</a-button>
+          <a-button :disabled="saving" @click="close">关闭</a-button>
+          <a-button v-if="current && !blocked && editable(current)" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存修改</a-button>
         </div>
       </template>
     </a-drawer>
@@ -82,7 +83,7 @@
   import { provideHeaderFilters } from '/@/components/framework/record-list/header-filters';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { PAGE_SIZE } from '/@/constants/common-const';
-  import { computed, ref, onMounted, watch } from 'vue';
+  import { computed, ref, onBeforeUnmount, onMounted, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { getDownload, getRequest, putRequest, postRequest } from '/@/lib/axios';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -108,6 +109,7 @@
   const uploading = ref(false),
     loading = ref(false),
     saving = ref(false),
+    blocked = ref(false),
     file = ref<HTMLInputElement>();
   const shownFields = computed(() => design.fields.value.filter((item) => design.shown(item.field.code)));
   const canExport = computed(() => !!design.fields.value.length && design.access.value.export);
@@ -147,7 +149,12 @@
       if (token === seq) loading.value = false;
     }
   }
-  watch(design.schema, () => {
+  onBeforeUnmount(() => {
+    seq++;
+    current.value = undefined;
+  });
+  watch(design.schema, (now, previous) => {
+    if (now && now.revision === previous?.revision && design.access.value.query) return;
     seq++;
     rows.value = [];
     current.value = undefined;
@@ -163,34 +170,60 @@
     void load();
   }
   function select(row: Entry) {
+    if (saving.value || current.value || !design.access.value.query) return;
+    blocked.value = false;
     design.reset(row, false);
     current.value = row;
   }
+  function closeWorkspace() {
+    if (current.value) close();
+    else if (!saving.value) emit('close');
+  }
   function close() {
     if (saving.value) return;
-    if (dirty.value)
+    const row = current.value;
+    if (!blocked.value && dirty.value)
       Modal.confirm({
         title: '放弃未保存的动态字段修改？',
         onOk: () => {
-          current.value = undefined;
+          if (row === current.value && !saving.value) current.value = undefined;
         },
       });
     else current.value = undefined;
   }
   async function save() {
-    if (!current.value || !editable(current.value) || !dirty.value || saving.value) return;
+    if (!current.value || !editable(current.value) || !dirty.value || saving.value || blocked.value || !design.access.value.query) return;
     const missing = fieldIssue(design.fields.value, design.values.value, design.initial.value, false);
     if (missing) return message.warning(missing.message);
     const session = captureSession();
+    const row = current.value;
+    const revision = design.schema.value?.revision;
+    const active = () => isCurrentSession(session) && row === current.value && design.access.value.query && revision === design.schema.value?.revision;
     saving.value = true;
     try {
-      const { id, version } = current.value;
-      await putRequest(base + '/values', { id, version, revision: design.schema.value?.revision, values: design.patch.value });
-      if (!isCurrentSession(session)) return;
-      current.value = undefined;
-      message.success('动态字段已更新');
+      const { id, version } = row;
+      await putRequest(base + '/values', { id, version, revision, values: design.patch.value });
+      if (!active()) return;
+      // 保存后可能不再匹配当前列表条件，必须按主键单独回读，不依赖列表页或猜测新版本。
+      const response = await getRequest(base + '/page', { ids: id, size: 1 }).catch(() => undefined) as unknown as
+        { data: { rows: Entry[] } } | undefined;
+      if (!active()) return;
+      const latest = response?.data?.rows?.[0];
+      if (latest && latest.id === id && Number.isSafeInteger(latest.version) && latest.version >= version) {
+        design.reset(latest, false);
+        current.value = latest;
+        rows.value = rows.value.map(item => item.id === id ? latest : item);
+        message.success('动态字段已更新');
+      } else {
+        blocked.value = true;
+        design.reset({}, false);
+        current.value = { id, version, editable: false, extensions: {} };
+        rows.value = rows.value.filter(item => item.id !== id);
+      }
       emit('saved');
-      await load(page.value);
+      void load(page.value).catch(() => {
+        if (isCurrentSession(session) && current.value) message.warning('动态字段已保存，列表刷新失败');
+      });
     } finally {
       saving.value = false;
     }
