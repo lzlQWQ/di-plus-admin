@@ -28,7 +28,10 @@
               @update:value="change(record.bySize.get(column.dimension), $event)"
             />
             <span v-else>{{ displayDecimal(record.bySize.get(column.dimension).quantity) }}</span>
-            <div v-if="showSku" class="sku-note">{{ record.bySize.get(column.dimension).skuName || '未分规格' }}</div>
+            <div v-if="showSku" class="sku-note">
+              {{ record.bySize.get(column.dimension).skuName || '未分规格' }}
+              <small v-if="skuColumns.length">{{ referenceText(skuColumns, record.bySize.get(column.dimension)) }}</small>
+            </div>
           </template>
         </template>
         <strong v-else-if="column.dataIndex === 'subtotal'">{{ total(record.lines, 'quantity') }}</strong>
@@ -53,13 +56,23 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { displayDecimal } from '/@/lib/decimal';
-  import type { Line } from '/@/api/business/cooperation/cooperation-api';
+  import type { Kind, Line } from '/@/api/business/cooperation/cooperation-api';
+  import { referenceText, useCooperationFields } from '../references';
   import { sizeMatrix, total, validQuantity } from '/@/components/business/cooperation/components/detail-lines';
 
-  const props = defineProps<{ showSku?: boolean;  rows: Line[]; rowKey: (row: Line) => string; editable: boolean; collapsed: boolean; byBin?: boolean }>();
+  const props = defineProps<{ kind: Kind; showSku?: boolean; rows: Line[]; rowKey: (row: Line) => string; editable: boolean; collapsed: boolean; byBin?: boolean }>();
   const emit = defineEmits<{ change: [row: Line, value: string | undefined] }>();
   const matrix = computed(() => sizeMatrix(props.rows, props.rowKey, props.byBin));
   const omitted = computed(() => props.rows.length - matrix.value.included.length);
+  // 款号和库位是分组键。SKU 逐尺码关联，不能把首条行的资料复制给整组。
+  type Group = ReturnType<typeof sizeMatrix>['groups'][number];
+  const groupColumns = useCooperationFields<Group>({
+    kind: props.kind, fields: ['styleId', 'binId'], rows: () => matrix.value.groups, subject: group => group.first,
+    visible: key => key === 'styleId' || !!props.byBin,
+  });
+  const skuColumns = useCooperationFields<Line>({
+    kind: props.kind, fields: ['skuId'], rows: () => matrix.value.included, visible: () => !!props.showSku,
+  });
   const columns = computed(() => [
     { dataIndex: 'styleName', title: '款号', width: 176, headerQuery: false },
     { dataIndex: 'po', title: 'PO', width: 108, headerQuery: false },
@@ -74,6 +87,7 @@
       headerQuery: false,
     })),
     { dataIndex: 'subtotal', title: '合计', width: 110, headerQuery: false },
+    ...groupColumns.value,
   ]);
   function change(row: Line, value: string | null) {
     if (props.editable && matrix.value.included.includes(row)) emit('change', row, value ?? undefined);

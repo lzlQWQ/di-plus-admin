@@ -35,11 +35,16 @@ export interface OutsideRow {
   number?: string;
   date?: string;
   factoryName?: string;
+  factoryId?: Id;
   warehouseName?: string;
+  warehouseId?: Id;
   sourceNumber?: string;
+  sourceId?: Id;
   materialName?: string;
+  materialId?: Id;
   spec?: string;
   batch?: string;
+  inboundId?: Id;
   unit?: string;
   quantity?: string;
   consumed?: string;
@@ -53,6 +58,8 @@ export interface OutsideRow {
 
 export interface OutsideEvent {
   id: Id;
+  documentId?: Id;
+  documentKind?: PickKind | TransferKind;
   eventTime?: string;
   actionName?: string;
   number?: string;

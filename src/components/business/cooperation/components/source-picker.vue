@@ -12,6 +12,13 @@
       <a-space wrap>
         <a-input-search v-model:value="search" placeholder="查找来源明细" aria-label="查找来源明细" allow-clear @search="load" />
         <span>{{ sourceLabel }}</span>
+        <ReferenceSummary
+          :key="sourceField"
+          :kind="kind"
+          :field="sourceField"
+          :row="{ [sourceField]: mpsId || source }"
+          :enabled="!!sourceLabel && !failed && !loading && canView(kind, field)"
+        />
       </a-space>
       <a-alert v-if="failed" message="来源明细读取失败，请重新查询" type="error" show-icon />
       <span class="hint">
@@ -19,6 +26,7 @@
         保存草稿即占用，剩余数量可下次转入。重新查询会清空勾选。
       </span>
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         ref="detailTable"
         :table-id="TABLE_ID_CONST.EMBEDDED.COOPERATION_SOURCE"
         :loading="loading"
@@ -71,12 +79,15 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { ref, computed, onBeforeUnmount, watch } from 'vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
-  import { cooperationApi, captions, type Kind, type Option, type Line } from '/@/api/business/cooperation/cooperation-api';
+  import { cooperationApi, captions, canView, configs, type Kind, type Option, type Line } from '/@/api/business/cooperation/cooperation-api';
+  import ReferenceSummary from './reference-summary.vue';
+  import { useCooperationFields } from '../references';
   import { displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { sourceChoices, total, validConsumption, validQuantity } from '/@/components/business/cooperation/components/detail-lines';
@@ -101,6 +112,13 @@
   const loading = ref(false),
     failed = ref(false);
   const choices = ref<ReturnType<typeof sourceChoices>>([]);
+  const sourceField = computed(() => props.mpsId ? 'mpsId' : configs[props.kind].source ? 'sourceId' : 'productionId');
+  const rowAnchors = useReferenceAnchors();
+  const candidateColumns = useCooperationFields<Option>({
+    kind: props.kind, fields: ['styleId', 'skuId', 'materialId', 'stockId'], rows: () => choices.value,
+    visible: key => !failed.value && !loading.value && canView(props.kind, props.field) && props.fields.includes(key) &&
+      rowAnchors.visible(key.replace(/Id$/, 'Name')) && (key !== 'skuId' || choices.value.some((row: Option) => row.skuName)),
+  });
   const { detailTable, matched, syncRows } = useDetailPage(choices, selected, (row) => row.value);
   const inScope = computed(() => new Map(matched.value.map((row) => [row.value, row])));
   const chosen = computed(() => {
@@ -120,6 +138,7 @@
         width: key.endsWith('Id') ? 215 : 115,
         ...detailHeader(key === 'available', (row: Option) => Reflect.get(row, key.replace(/Id$/, 'Name'))),
       })),
+    ...candidateColumns.value,
     { dataIndex: 'take', title: props.kind === 'consume' ? '本次实耗' : '本次数量', width: 134, fixed: 'right',
       ...detailHeader(true, (row: Option) => row.take) },
     ...(props.withLoss ? [{ dataIndex: 'lossQuantity', title: '本次损耗', width: 134, fixed: 'right',

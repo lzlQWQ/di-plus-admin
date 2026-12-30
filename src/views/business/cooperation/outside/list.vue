@@ -52,7 +52,14 @@
       <a-card size="small" :bordered="false">
         <div class="table-btn-block">
           <div class="table-operate-block">
-            <ReportNote :notes="notes" :row="list.single" :save="saveNote" :disabled="blocked" @saved="refresh" />
+            <ReportNote
+              :notes="notes"
+              :row="list.single"
+              :save="saveNote"
+              :refresh-after-save="refreshNote"
+              :disabled="blocked"
+              @saved="refresh"
+            />
             <a-button v-if="canTrace" :disabled="blocked || !list.single" @click="list.open(list.single)">在外流水</a-button>
             <a-button v-if="canReadSource" :disabled="blocked || !origin(list.single)" @click="openDocument(list.single)">查看领料单</a-button>
             <a-button
@@ -82,6 +89,7 @@
               :model-value="columns"
               :refresh="refresh"
               @update:model-value="setColumns"
+              @columns-state="referenceSettingsChanged"
             />
           </div>
         </div>
@@ -92,7 +100,7 @@
           v-else
           v-bind="list.table"
           row-key="id"
-          :columns="columns"
+          :columns="personalListColumns"
           :data-source="rows"
           :query="paging"
           size="small"
@@ -140,12 +148,13 @@
           >{{ labels[target] }}</a-button
         >
       </OutsideDetail>
-      <CooperationForm v-if="destination" :key="destination" ref="editor" :kind="destination" @saved="refresh" />
+      <CooperationForm v-if="destination" :key="destination" ref="editor" :kind="destination" @saved="refreshNote" />
     </template>
   </section>
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { SearchOutlined, ReloadOutlined, DownloadOutlined, UpOutlined, DownOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -161,6 +170,7 @@
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { canView, canTransfer, configs, pickSources, type Kind } from '/@/api/business/cooperation/cooperation-api';
+  import { canReadPick, useOutsideFields } from '/@/components/business/cooperation/outside-references';
   import { outsideApi, type OutsideFilters, type OutsideRow, type TransferKind } from '/@/api/business/cooperation/outside-api';
   import CooperationForm from '/@/components/business/cooperation/form.vue';
   import SourceFilters from './components/source-filters.vue';
@@ -176,18 +186,7 @@
   }
   const permitted = computed(() => user.permissionsReady && user.hasPermission('cooperation:outside:query'));
   const granted = (key: string) => permitted.value && user.canViewField('cooperationOutside', key);
-  const sources = computed(() =>
-    !permitted.value
-      ? []
-      : pickSources.filter((kind) => {
-          const parent = configs[kind].sources[0];
-          return (
-            parent &&
-            ['status', 'lines', 'quantity', 'sourceId', 'sourceLineId', 'warehouseId', 'materialId'].every((k) => canView(kind, k)) &&
-            ['number', 'status', 'lines', 'lineType', 'quantity', 'materialId', 'factoryId'].every((k) => canView(parent, k))
-          );
-        })
-  );
+  const sources = computed(() => permitted.value ? pickSources.filter(canReadPick) : []);
   const sourceOptions = computed(() => sources.value.map((value) => ({ value, label: configs[value].title })));
   const keywordTitle = computed(() =>
     (['number', 'sourceNumber', 'materialName', 'batch'] as const)
@@ -279,6 +278,14 @@
     exporting = ref(false),
     total = ref(0);
   const current = ref<OutsideRow>();
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => undefined, () => [...columns.value, ...referenceColumns.value], () => false,
+  );
+  const referenceColumns = useOutsideFields(
+    () => rows.value,
+    key => permitted.value && !loading.value && !failed.value && view(key) && referenceVisible(key),
+    'list', () => !sourceKind.value
+  );
   const editor = ref<InstanceType<typeof CooperationForm>>();
   const destination = ref<Kind>();
   const opening = ref(false);
@@ -381,13 +388,21 @@
     void refresh();
   }
   let generation = 0;
-  async function refresh() {
+  async function refreshNote() {
+    await list.refreshAfterSave(() => refreshRows(true), list.single?.id);
+  }
+  function refresh() {
+    return refreshRows();
+  }
+  async function refreshRows(retain = false) {
     const token = ++generation,
       session = captureSession();
     const active = () => token === generation && isCurrentSession(session) && permitted.value;
-    list.clear();
-    list.locate(undefined);
-    current.value = undefined;
+    if (!retain) {
+      list.clear();
+      list.locate(undefined);
+      current.value = undefined;
+    }
     failed.value = false;
     if (!permitted.value || !sources.value.length || !baseColumns.value.length) {
       rows.value = [];
@@ -403,13 +418,15 @@
       const last = Math.max(1, Math.ceil(total.value / paging.pageSize));
       if (paging.pageNum > last) {
         paging.pageNum = last;
-        await refresh();
+        await refreshRows(retain);
         return;
       }
       rows.value = data.list;
+      if (retain && current.value) current.value = rows.value.find((row) => row.id === current.value?.id);
     } catch {
       if (!active()) return;
       failed.value = true;
+      current.value = undefined;
       rows.value = [];
       total.value = 0;
       errorReporter.captureError(new Error('读取在外库存失败'));

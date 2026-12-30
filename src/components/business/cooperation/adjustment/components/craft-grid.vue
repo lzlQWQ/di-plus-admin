@@ -1,6 +1,7 @@
 <template>
   <div ref="host" class="craft-grid" data-change-field="lines">
     <RecordTable
+      @column-visibility="rowAnchors.changed"
       ref="table"
       :table-id="TABLE_ID_CONST.ADJUST_CRAFTS[kind]"
       row-key="key"
@@ -82,6 +83,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, nextTick, onBeforeUnmount, ref, toRaw } from 'vue';
   import { Modal } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
@@ -89,6 +91,7 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import type { AdjustmentKind, Craft } from '/@/api/business/cooperation/adjustment/adjustment-model';
   import { occupied, unitPrice, type DraftLine } from '/@/components/business/cooperation/adjustment/draft';
+  import { useCooperationFields } from '../../references';
   import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import { useRowColumns } from '/@/components/business/design/row-columns';
   import RowCell from '/@/components/business/design/row-cell.vue';
@@ -103,6 +106,7 @@
     kind: AdjustmentKind;
     outputs: DraftLine[];
     caption: (id: Id) => string;
+    originalLine: (id: Id) => object | undefined;
     view: (key: string) => boolean;
     writable: boolean;
     history: boolean;
@@ -145,6 +149,11 @@
       )
   );
   const priceText = (row: PricingRow) => totals.value.get(row.line)?.value ?? '—';
+  const rowAnchors = useReferenceAnchors();
+  const lineFields = useCooperationFields<PricingRow>({
+    kind: props.kind, fields: ['styleId', 'materialId'], rows: () => rows.value, subject: row => props.originalLine(row.line.lineId),
+    visible: key => props.view('lines') && props.view(key) && rowAnchors.visible('caption'),
+  });
   const columns = computed(() => [
     {
       title: '原单产出行',
@@ -191,6 +200,7 @@
         ]
       : []),
     { title: '产出数量', dataIndex: 'quantity', width: 124, align: 'right', ...detailHeader(true, (row: PricingRow) => row.line.quantity) },
+    ...lineFields.value,
     ...(props.view('craftName')
       ? rowFields.columns('adjustmentCrafts').map((column) => ({
           ...column,

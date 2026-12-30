@@ -11,6 +11,7 @@
     @cancel="cancel"
   >
     <a-space direction="vertical" class="approval" :size="12">
+      <small v-if="sourceSummary" class="source-summary">{{ sourceSummary }}</small>
       <div v-if="plan.inKind">
         <a-space v-if="job.kind === 'material' && canView(job.kind, 'noNeedIn')" wrap class="skip">
           本次免入库
@@ -21,6 +22,7 @@
         <template v-else>
           <p>{{ configs[plan.inKind].title }} · {{ result(plan.approveIn, plan.postIn) }}</p>
           <EntryField :kind="plan.inKind" :row="inbound" field="warehouseId" label="加工入库仓库" :readonly="busy" @change="setInbound" />
+          <ReferenceSummary :kind="plan.inKind" field="warehouseId" :row="inbound" :enabled="permitted && !skip" />
         </template>
       </div>
       <template v-if="issue">
@@ -42,6 +44,7 @@
               :show-fullscreen="false"
               :refresh="refresh"
               @update:model-value="setColumns"
+              @columns-state="referenceSettingsChanged"
             />
           </div>
         </div>
@@ -51,7 +54,7 @@
           ref="table"
           v-bind="list.table"
           row-key="key"
-          :columns="columns"
+          :columns="personalListColumns"
           :data-source="picks"
           :local-value="cell"
           :local-page="localPage"
@@ -120,9 +123,12 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { allowed, canView, configs, type Option } from '/@/api/business/cooperation/cooperation-api';
+  import ReferenceSummary from './reference-summary.vue';
+  import { referenceText, useCooperationFields, useProjection } from '../references';
   import { displayDecimal } from '/@/lib/decimal';
   import { compareNumber } from '/@/components/business/design/row-columns';
   import { permittedColumns } from '/@/components/business/design/company-order';
@@ -174,6 +180,28 @@
     { dataIndex: 'quantity', title: '本次领用量', width: 156, headerCompare: compareNumber },
   ]);
   const columns = ref(initial.value);
+  const sourceFields = useProjection<typeof job.row>({
+    source: configs[job.kind].resource, label: configs[job.kind].title, slot: 'approvalSource',
+    rows: () => [job.row], id: row => row.id,
+    enabled: () => permitted.value && canView(job.kind, 'number') && !!job.row.number,
+  });
+  const sourceSummary = computed(() => referenceText(sourceFields.value, job.row));
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => displayColumns.value,
+  );
+  const shown = (key: string) => permitted.value && issue.value && referenceVisible(key);
+  const materialFields = useCooperationFields<PickRow>({
+    kind: 'material', fields: ['materialId'], rows: () => picks.value, visible: () => shown('material'),
+    subject: row => canView(row.raw.kind, 'materialId')
+      ? { materialId: row.raw.materialId, accessoryFlag: row.raw.kind === 'accessoryissue' } : undefined,
+  });
+  const pickFields = (['warehouseId', 'stockId'] as const).map(key => useProjection<PickRow>({
+    source: key === 'warehouseId' ? 'basicWarehouse' : 'supplyInventory',
+    label: key === 'warehouseId' ? '领料仓库' : '库存批次', slot: 'pick_' + key,
+    rows: () => picks.value, enabled: () => shown(key),
+    id: row => canView(row.raw.kind, key) ? row[key] : undefined,
+  }));
+  const displayColumns = computed(() => [...columns.value, ...materialFields.value, ...pickFields.flatMap(group => group.value)]);
   const columnKey = computed(() => initial.value.map((col) => col.dataIndex).join(','));
   function setColumns(next: typeof initial.value) {
     columns.value = permittedColumns(next, (item) => initial.value.some((col) => col.dataIndex === item.dataIndex));
@@ -327,6 +355,10 @@
   }
 </script>
 <style scoped>
+  .source-summary {
+    color: var(--di-secondary);
+    overflow-wrap: anywhere;
+  }
   .skip {
     margin-bottom: 12px;
   }

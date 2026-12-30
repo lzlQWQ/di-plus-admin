@@ -14,7 +14,8 @@
     :save-label="queued.length ? '批量保存草稿' : '保存草稿'"
     @close="reset"
   >
-    <div class="coop-sheet">
+    <a-alert v-if="savedIssue" type="warning" show-icon :message="savedIssue" />
+    <div v-else class="coop-sheet">
       <RecordSection class="sheet-card" title="单据信息">
         <template #meta>
           <a-tag v-if="status" :color="status === 'POSTED' ? 'success' : status === 'APPROVED' ? 'processing' : undefined">{{
@@ -65,6 +66,13 @@
                 :readonly="!write(key) || busy || headerLocked(key)"
                 v-on="{ change: setHeader.bind(null, key) }"
               />
+              <ReferenceSummary
+                v-if="key.endsWith('Id') && draft[key]"
+                :kind="kind"
+                :field="key"
+                :row="draft"
+                :enabled="visible && !collapsed && shown(key)"
+              />
               <span v-if="key === 'warehouseId' && suggested && write(key)" class="summary">按默认规则带入，可更换</span>
               <span v-if="editable && !write(key)" class="blocked">无修改权限</span>
             </a-form-item>
@@ -105,12 +113,20 @@
                 :readonly="!write(key) || busy"
                 v-on="{ change: setHeader.bind(null, key) }"
               />
+              <ReferenceSummary
+                v-if="key === 'contractId' && draft[key]"
+                :kind="kind"
+                :field="key"
+                :row="draft"
+                :enabled="visible && tab === 'notes' && shown(key)"
+              />
               <span v-if="editable && !write(key)" class="blocked">无修改权限</span>
             </a-form-item>
           </a-form>
         </template>
         <SizeMatrix
           v-else-if="tab === 'matrix' && showMatrix"
+          :kind="kind"
           :rows="outputs"
           :row-key="rowKey"
           :collapsed="collapsed"
@@ -193,6 +209,7 @@
             {{ tab === 'BOM' ? '暂无用料明细' : '暂无明细' }}
           </div>
           <RecordTable
+            @column-visibility="rowAnchors.changed"
             v-else
             ref="detailTable"
             :table-id="detailTableId"
@@ -240,7 +257,7 @@
     <template #footer="{ close: leave }">
       <div class="coop-actions">
         <a-space wrap>
-          <a-button :disabled="busy" @click="leave">{{ editable ? '取消' : '关闭' }}</a-button>
+          <a-button :disabled="busy" @click="leave">{{ editable && (!original || dirty) ? '取消' : '关闭' }}</a-button>
           <a-button v-if="editable" type="primary" data-design-button="保存" :loading="busy" :disabled="!!original && !dirty" @click="save"
             >{{ queued.length ? '批量保存草稿（' + (queued.length + 1) + ' 张）' : '保存草稿' }}</a-button
           >
@@ -266,7 +283,7 @@
             </template>
           </a-dropdown>
         </a-space>
-        <a-space wrap class="summary">
+        <a-space v-if="!savedIssue" wrap class="summary">
           <span v-if="kind === 'settle'">仅记内部台账</span>
           <span v-if="totals.quantity != null"
             >{{ names.totalQuantity }} <strong>{{ displayDecimal(totals.quantity) }}</strong></span
@@ -317,6 +334,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { ref, shallowRef, computed, watch, nextTick, onBeforeUnmount } from 'vue';
   import dayjs from 'dayjs';
   import { Modal, message } from 'ant-design-vue';
@@ -362,6 +380,8 @@
     type Option,
   } from '/@/api/business/cooperation/cooperation-api';
   import EntryField from '/@/components/business/cooperation/components/entry-field.vue';
+  import ReferenceSummary from './components/reference-summary.vue';
+  import { outsideLots, useCooperationFields, useProjection } from './references';
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import SourcePicker from '/@/components/business/cooperation/components/source-picker.vue';
@@ -415,6 +435,7 @@
     original = ref<DocumentRow>();
   const recordIds = ref<string[]>([]);
   const initial = ref('');
+  const savedIssue = ref('');
   const tab = ref('');
   const checked = ref<string[]>([]);
   let epoch = 0,
@@ -445,14 +466,14 @@
   }
   const status = computed(() => (view('status') ? original.value?.status : undefined));
   const title = computed(
-    () => config.title + (original.value ? (view('number') && original.value.number ? ' · ' + original.value.number : '') : ' · 新建')
+    () => config.title + (savedIssue.value ? '' : original.value ? (view('number') && original.value.number ? ' · ' + original.value.number : '') : ' · 新建')
   );
   const source = computed(() => (view(sourceField) ? text(draft.value[sourceField]) : undefined));
   const mpsNumber = computed(() => (kind === 'process' && view('mpsId') ? text(draft.value.mpsName) : undefined));
   const lines = computed(() => draft.value.lines ?? []);
   const queued = ref<{ body: DocumentRow; key: string; title: string }[]>([]);
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value, allocations: queued.value.map((row) => row.key) }));
-  const dirty = computed(() => visible.value && (queued.value.length > 0 || extra.dirty.value || initial.value !== draftValue(draft.value)));
+  const dirty = computed(() => visible.value && !savedIssue.value && (queued.value.length > 0 || extra.dirty.value || initial.value !== draftValue(draft.value)));
   const editable = computed(
     () =>
       !readOnly.value &&
@@ -581,7 +602,7 @@
     if (['quantity', 'lossQuantity', 'price', 'amount'].includes(key)) return editable.value ? 128 : 110;
     return cellWrite(key) ? 126 : 92;
   }
-  const columns = computed(() => [
+  const lineColumns = computed(() => [
     { dataIndex: 'idx', title: '行', width: 52, headerQuery: false },
     ...[...displayKeys(tab.value === 'BOM'), 'amount']
       .filter((key) => view(key) && (editable.value || activeRows.value.some((row) => row[key] != null)))
@@ -594,6 +615,26 @@
       })),
     ...rowFields.columns('lines'),
   ]);
+  const rowAnchors = useReferenceAnchors();
+  const lineVisible = (key: string) =>
+    visible.value && (tab.value === 'OUTPUT' || tab.value === 'BOM') && view('lines') && view(key) &&
+    rowAnchors.visible(key) && lineColumns.value.some(column => column.dataIndex === key);
+  const lineReferences = useCooperationFields<Line>({
+    kind, fields: config.columns, rows: () => activeRows.value, visible: lineVisible,
+  });
+  const outsideStock = outsideLots();
+  const stockReferences = useProjection<Line>({
+    source: 'supplyInventory', label: '库存批次', slot: 'outsideStock',
+    rows: () => activeRows.value, id: outsideStock.id,
+    enabled: () => config.outside && lineVisible('stockId') && view('sourceLineId'),
+  });
+  const planReferences = useProjection<Line>({
+    source: 'materialPlan', label: '用料计划', slot: 'sourcePlan',
+    enabled: () => kind === 'material' && lineVisible('sourceBomId') && shown('productionId'),
+    rows: () => activeRows.value,
+    id: row => row.sourceBomId ? draft.value.productionId : undefined,
+  });
+  const columns = computed(() => [...lineColumns.value, ...lineReferences.value, ...stockReferences.value, ...planReferences.value]);
   const mayAppend = computed(
     () =>
       write('lines') &&
@@ -826,7 +867,10 @@
   }
   function copyLine(row: Line) {
     const result = copyValues(row, config.columns);
-    if (config.outside && view('stockId') && row.stockName) result.stockName = row.stockName;
+    if (config.outside && view('stockId') && row.stockName) {
+      result.stockName = row.stockName;
+      outsideStock.bind(result, row.sourceLineId, outsideStock.id(row));
+    }
     rowFields.copy('lines', row, result);
     return result;
   }
@@ -837,7 +881,10 @@
   function addSources(rows: Option[]) {
     if (!sourced.value || !source.value || !mayAppend.value) return;
     const incoming = rows.map((row) => fromSource(row, reference, write, (key) => lineKeys(false).includes(key) && view(key)));
-    if (config.outside && view('stockId')) incoming.forEach((row, index) => (row.stockName = rows[index].stockName));
+    if (config.outside && view('stockId')) incoming.forEach((row, index) => {
+      row.stockName = rows[index].stockName;
+      outsideStock.bind(row, rows[index].value, rows[index].stockId);
+    });
     const blocked = rows.some((row) =>
       ['styleId', 'materialId', 'color', 'size', 'po', 'spec'].some((key) => row[key] != null && lineKeys(false).includes(key) && !write(key))
     );
@@ -891,6 +938,7 @@
     );
   }
   function reset() {
+    savedIssue.value = '';
     priceScope.value = undefined;
     queued.value = [];
     ++epoch;
@@ -978,21 +1026,26 @@
         if (write('dueDate') && text(draft.value.dueDate) && text(draft.value.dueDate)! < dayjs().format('YYYY-MM-DD'))
           draft.value.dueDate = undefined;
         draft.value.lines ??= [];
-        if (input.sourceId && config.source && write('sourceId')) {
-          draft.value.sourceId = input.sourceId;
-          draft.value.sourceName = input.sourceName;
-          if (returning && write('warehouseId')) {
-            const { data } = await api.options('sourceId', input.sourceName);
-            if (token !== epoch || !isCurrentSession(session)) return;
-            const entry = data.find((item) => item.value === input.sourceId);
-            if (!entry?.warehouseId) {
+        if (input.sourceId && config.source) {
+          // 从列表转单时只用旧单号缩小查询，按目标单据当前可选的来源主键重新核对。
+          if (!can('transfer') || !write('sourceId')) return;
+          const { data } = await api.options('sourceId', input.sourceName);
+          if (token !== epoch || !isCurrentSession(session) || !can('transfer') || !write('sourceId')) return;
+          const entry = data.find((item) => item.value === input.sourceId);
+          if (!entry?.label || (config.outside && !pickSources.some((s) => s === entry.sourceKind && canUsePick(s)))) {
+            message.warning('来源单据不可用，请刷新来源并核对状态和权限');
+            return;
+          }
+          if (returning) {
+            if (!write('warehouseId') || !entry.warehouseId) {
               message.warning('原仓库不可用，请刷新来源并核对仓库及字段权限');
               return;
             }
-            draft.value.sourceName = entry.label;
             draft.value.warehouseId = entry.warehouseId;
             draft.value.warehouseName = entry.warehouseName;
           }
+          draft.value.sourceId = entry.value;
+          draft.value.sourceName = entry.label;
         }
       }
       tab.value = tabs.value[0]?.key ?? '';
@@ -1252,12 +1305,71 @@
       rows.slice(1).forEach((row) => setLine(row, 'price', price));
     });
   }
-  function writeFailed(error: unknown) {
+  function needsReview(error: unknown) {
     const e = error as { data?: { code?: number }; response?: { status?: number } };
-    if ((e?.data?.code == null && e?.response?.status !== 403) || e?.data?.code === 30004 || e?.data?.code === 30038) {
-      reset();
-      emit('saved');
+    return (e?.data?.code == null && e?.response?.status !== 403) || e?.data?.code === 30004 || e?.data?.code === 30038;
+  }
+  function lockSaved(issue: string) {
+    // 写入已完成或结果待核对。不能沿用原草稿、旧版本或创建权限继续提交。
+    savedIssue.value = issue;
+    readOnly.value = true;
+    checked.value = [];
+    original.value = undefined;
+    draft.value = {};
+    recordIds.value = [];
+    queued.value = [];
+    extra.design.reset({}, true);
+    message.warning(issue);
+  }
+  function savedSelection(rows: Line[]) {
+    const persisted = new Set(lines.value.map((row) => row.id).filter(Boolean));
+    const selected = new Set(checkedRows.value.map(rowKey));
+    // 旧行按主键保留勾选。新行只按可见业务值识别，重复组合无法区分时不冒选。
+    const fields = config.columns.filter(view);
+    const signature = (row: Line) => JSON.stringify(fields.map((key) => {
+      const value = text(row[key])?.trim();
+      return numeric.has(key) && value ? displayDecimal(value) : value || '';
+    }));
+    const incoming = new Map<string, number>();
+    const chosen = new Map<string, number>();
+    for (const line of lines.value) {
+      if (line.id) continue;
+      const key = signature(line);
+      incoming.set(key, (incoming.get(key) ?? 0) + 1);
+      if (selected.has(rowKey(line))) chosen.set(key, (chosen.get(key) ?? 0) + 1);
     }
+    const counts = new Map<string, number>();
+    for (const line of rows) {
+      if (!line.id || persisted.has(line.id)) continue;
+      const key = signature(line);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return rows.flatMap((line) => {
+      if (!line.id) return [];
+      if (persisted.has(line.id)) return selected.has(line.id) ? [line.id] : [];
+      const key = signature(line);
+      return chosen.has(key) && chosen.get(key) === incoming.get(key) && chosen.get(key) === counts.get(key) ? [line.id] : [];
+    });
+  }
+  async function refreshSaved(id: string, token: number) {
+    const previous = original.value;
+    if (token !== epoch || !isCurrentSession(session) || !can('query') || (previous && previous.id !== id)) return false;
+    const { data } = await api.detail(id);
+    if (
+      token !== epoch || !isCurrentSession(session) || !can('query') || !data || data.id !== id ||
+      data.version == null || !Number.isSafeInteger(data.version) || data.version < 0 ||
+      (previous?.version != null && data.version <= previous.version)
+    ) return false;
+    await extra.load(id, data.version);
+    if (token !== epoch || !isCurrentSession(session) || !can('query') || !extra.ready.value || extra.problem.value) return false;
+    const selected = checked.value.length ? savedSelection(data.lines ?? []) : [];
+    original.value = data;
+    draft.value = JSON.parse(JSON.stringify(data));
+    useDefault = false;
+    suggested.value = false;
+    checked.value = write('lines') ? selected : [];
+    initial.value = draftValue(draft.value);
+    return true;
   }
   async function save() {
     if (proofUploading.value) return;
@@ -1271,18 +1383,49 @@
       }
       const body = buildPayload();
       if (!body || !editable.value || !isCurrentSession(session)) return;
+      const count = queued.value.length + 1;
+      const restore = panel.value?.captureScroll?.();
+      let id: string | undefined;
       try {
-        if (queued.value.length) {
+        if (count > 1) {
           if (!validGroup(body)) return;
-          await api.allocate([...queued.value.map((row) => row.body), body], extra.design.actionConfig());
-        } else await api.save(body, extra.design.actionConfig());
-        if (token !== epoch || !isCurrentSession(session)) return;
-        message.success(queued.value.length ? '已保存 ' + (queued.value.length + 1) + ' 张外协草稿' : '已保存草稿');
-        reset();
-        emit('saved');
+          const result = await api.allocate([...queued.value.map((row) => row.body), body], extra.design.actionConfig());
+          if (token !== epoch || !isCurrentSession(session)) return false;
+          // 批量分配接口按请求顺序返回主键。正在编辑的一张排在冻结的分配单之后。
+          const ids = result?.data;
+          if (Array.isArray(ids) && ids.length === count && new Set(ids).size === count &&
+            ids.every((key) => typeof key === 'string' && /^\d+$/.test(key))) {
+            recordIds.value = [...ids];
+            id = ids[count - 1];
+          }
+        } else {
+          const result = await api.save(body, extra.design.actionConfig());
+          id = result?.data ?? original.value?.id;
+        }
       } catch (error) {
-        if (token === epoch && isCurrentSession(session)) writeFailed(error);
+        if (token === epoch && isCurrentSession(session) && needsReview(error)) {
+          lockSaved('保存结果或单据版本需核对，请在列表确认后重新打开。');
+          emit('saved');
+        }
+        return false;
       }
+      if (token !== epoch || !isCurrentSession(session)) return false;
+      const result = count > 1 ? '已保存 ' + count + ' 张外协草稿' : '已保存草稿';
+      queued.value = [];
+      emit('saved');
+      const refreshed = typeof id === 'string' && /^\d+$/.test(id) && await refreshSaved(id, token).catch(() => false);
+      if (token !== epoch || !isCurrentSession(session)) return false;
+      if (!refreshed) {
+        lockSaved(result + '，未能读取最新详情，请从列表重新打开。');
+        return false;
+      }
+      busy.value = false;
+      await nextTick();
+      if (token !== epoch || !isCurrentSession(session)) return false;
+      panel.value?.resetChanges?.();
+      message.success(result);
+      await restore?.();
+      return token === epoch && isCurrentSession(session) && !dirty.value;
     } finally {
       if (token === epoch) busy.value = false;
     }
@@ -1301,7 +1444,10 @@
         reset();
         emit('saved');
       } catch (error) {
-        if (!(error instanceof ApprovalStopped) && token === epoch && isCurrentSession(session)) writeFailed(error);
+        if (!(error instanceof ApprovalStopped) && token === epoch && isCurrentSession(session) && needsReview(error)) {
+          reset();
+          emit('saved');
+        }
       } finally {
         if (token === epoch) busy.value = false;
       }

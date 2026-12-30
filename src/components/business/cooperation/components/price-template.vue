@@ -12,6 +12,7 @@
       <a-alert v-if="failure" :message="failure" type="error" show-icon />
       <template v-if="!source">
         <RecordTable
+          @column-visibility="sourceAnchors.changed"
           key="sources"
           :table-id="TABLE_ID_CONST.BUSINESS.COOPERATION_PRICE_SOURCE"
           row-key="id"
@@ -61,7 +62,9 @@
         </div>
       </template>
       <template v-else>
+        <small v-if="sourceSummary" class="source-summary">{{ sourceSummary }}</small>
         <RecordTable
+          @column-visibility="previewAnchors.changed"
           key="preview"
           ref="detailTable"
           :table-id="TABLE_ID_CONST.BUSINESS.COOPERATION_PRICE_PREVIEW"
@@ -107,6 +110,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { canView, cooperationApi, type DocumentRow } from '/@/api/business/cooperation/cooperation-api';
   import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
@@ -117,6 +121,7 @@
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { referenceText, useCooperationFields, useProjection } from '../references';
 
   const props = defineProps<{ factoryId: string; processId: string; targets: PriceTarget[] }>();
   const emit = defineEmits<{ close: []; apply: [changes: PriceChange[]] }>();
@@ -135,14 +140,37 @@
   const rows = shallowRef<DocumentRow[]>([]);
   const source = shallowRef<DocumentRow>();
   const list = useRecordList(() => rows.value, { disabled: () => loading.value, open: inspect });
+  const readable = () => !loading.value && !failure.value && current(epoch) && canView('process', 'number') && canView('process', 'status');
+  const sourceAnchors = useReferenceAnchors();
+  const previewAnchors = useReferenceAnchors();
+  const sourceFields = useProjection<DocumentRow>({
+    source: 'cooperationProcess', label: '工价来源', slot: 'priceSource', view: 'list',
+    rows: () => rows.value, id: row => row.id, enabled: () => !source.value && readable() && sourceAnchors.visible('number'),
+  });
+  const headerFields = useCooperationFields<DocumentRow>({
+    kind: 'process', fields: ['factoryId', 'processId', 'productionId'], rows: () => rows.value, view: 'list',
+    visible: field => !source.value && readable() && sourceAnchors.visible(field.replace(/Id$/, 'Name')),
+  });
+  const sourceDetails = useProjection<DocumentRow>({
+    source: 'cooperationProcess', label: '工价来源', slot: 'priceSourceDetail',
+    rows: () => source.value ? [source.value] : [], id: row => row.id, enabled: () => !!source.value && readable(),
+  });
+  const sourceSummary = computed(() => source.value && referenceText(sourceDetails.value, source.value));
   const columns = computed(() => [
     { dataIndex: 'number', title: '加工单号', width: 200, configurable: false },
     ...(canView('process', 'date') ? [{ dataIndex: 'date', title: '开单日期', width: 135 }] : []),
     { dataIndex: 'factoryName', title: '加工厂', width: 200 },
     { dataIndex: 'processName', title: '外发工序', width: 165 },
     ...(canView('process', 'productionId') ? [{ dataIndex: 'productionName', title: '生产订单', width: 175 }] : []),
+    ...sourceFields.value,
+    ...headerFields.value,
   ]);
-  const previewColumns = [
+  const preview = computed(() => priceMatches(props.targets, source.value?.lines || []));
+  const styleFields = useCooperationFields<Match>({
+    kind: 'process', fields: ['styleId'], rows: () => preview.value,
+    visible: () => !!source.value && readable() && previewAnchors.visible('styleName'),
+  });
+  const previewColumns = computed(() => [
     { dataIndex: 'lineNo', title: '产出行', width: 86, ...detailHeader(true, (row: Match) => row.lineNo) },
     { dataIndex: 'styleName', title: '款号', width: 195 },
     { dataIndex: 'color', title: '颜色', width: 100 },
@@ -150,9 +178,9 @@
     { dataIndex: 'oldPrice', title: '原工价', width: 130, align: 'right', configurable: false, ...detailHeader(true, (row: Match) => row.oldPrice) },
     { dataIndex: 'newPrice', title: '来源工价', width: 130, align: 'right', configurable: false, ...detailHeader(true, (row: Match) => row.newPrice) },
     { dataIndex: 'result', title: '匹配结果', width: 150, configurable: false },
-  ];
+    ...styleFields.value,
+  ]);
   const selected = ref<string[]>([]);
-  const preview = computed(() => priceMatches(props.targets, source.value?.lines || []));
   const available = computed(() => preview.value.filter((row) => row.selectable));
   const { detailTable, matched, syncRows } = useDetailPage(preview, selected, (row) => row.key);
   const chosen = computed(() => {
@@ -274,6 +302,11 @@
 </script>
 
 <style scoped>
+  .source-summary {
+    color: var(--di-secondary);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .price-content {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

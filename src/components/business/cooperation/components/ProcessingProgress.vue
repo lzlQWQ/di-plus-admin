@@ -8,6 +8,7 @@
     :body-style="{ maxHeight: '72dvh', overflow: 'auto' }"
     @cancel="emit('close')"
   >
+    <small v-if="sourceSummary" class="source-summary">{{ sourceSummary }}</small>
     <div class="table-btn-block">
       <div class="table-operate-block">
         <a-radio-group v-model:value="mode" button-style="solid" :disabled="busy" aria-label="明细类型">
@@ -21,6 +22,7 @@
           :model-value="columns"
           :refresh="load"
           @update:model-value="setColumns"
+          @columns-state="referenceSettingsChanged"
         />
       </div>
     </div>
@@ -32,7 +34,7 @@
       :key="mode"
       ref="table"
       row-key="id"
-      :columns="shown"
+      :columns="personalListColumns"
       :data-source="rows"
       :custom-row="list.customRow"
       :row-selection="selection"
@@ -64,10 +66,11 @@
       </a-space>
     </template>
   </a-modal>
-  <OrderForm v-if="target" :key="target" ref="editor" :kind="target" :navigation="{}" @saved="load" />
+  <OrderForm v-if="target" :key="target" ref="editor" :kind="target" :navigation="{}" @saved="purchaseSaved" />
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -80,6 +83,7 @@
   import OrderForm from '/@/components/business/order/form.vue';
   import { can, canView } from '/@/api/business/cooperation/cooperation-api';
   import { processingProgress, type ProcessingLine, type Progress } from '/@/api/business/cooperation/processing-api';
+  import { referenceText, useCooperationFields, useProjection } from '../references';
   import { canPurchase, processingTarget, purchaseLine, type Purchase } from '/@/components/business/cooperation/components/processing';
   import { resolveMaterials } from '/@/components/business/cooperation/components/processing-archive';
   import type { Id } from '/@/types/id';
@@ -124,6 +128,21 @@
         !(['reservedQty', 'issuedQty', 'returnedQty', 'purchasedQty', 'availablePurchaseQty'].includes(dataIndex) && mode.value === 'OUTPUT')
     )
   );
+  const readable = () => !editor.value?.open && !loading.value && !failure.value && allowed();
+  const sourceFields = useProjection<Progress>({
+    source: 'cooperationMaterial', label: '物料加工单', slot: 'progressSource',
+    rows: () => progress.value ? [progress.value] : [], enabled: () => readable() && !!number.value,
+    id: row => row.id === props.id ? row.id : undefined,
+  });
+  const sourceSummary = computed(() => progress.value && referenceText(sourceFields.value, progress.value));
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => displayColumns.value,
+  );
+  const materialFields = useCooperationFields<ProcessingLine>({
+    kind: 'material', fields: ['materialId'], rows: () => rows.value,
+    visible: () => readable() && referenceVisible('materialName') && shown.value.some(column => column.dataIndex === 'materialName'),
+  });
+  const displayColumns = computed(() => [...shown.value, ...materialFields.value]);
   function setColumns(next: typeof initial) {
     columns.value = permittedColumns(next, (col) => initial.some((item) => item.dataIndex === col.dataIndex));
     table.value?.reset();
@@ -166,6 +185,18 @@
   const session = captureSession();
   let epoch = 0;
   const current = (token: number) => token === epoch && isCurrentSession(session) && allowed();
+  let refreshPending = false;
+  function purchaseSaved() {
+    // 采购单原地保存时进度窗仍在后台。退出采购单再读取最终占用量，避免漏刷或打断连续编辑。
+    if (busy.value) refreshPending = true;
+    else void load();
+  }
+  watch(busy, (active) => {
+    if (!active && refreshPending) {
+      refreshPending = false;
+      void load();
+    }
+  });
   async function load() {
     if (busy.value || !current(epoch)) return;
     const token = ++epoch;
@@ -218,6 +249,12 @@
   onBeforeUnmount(() => ++epoch);
 </script>
 <style scoped>
+  .source-summary {
+    display: block;
+    margin-bottom: 8px;
+    color: var(--di-secondary);
+    overflow-wrap: anywhere;
+  }
   .table-btn-block,
   .query-table-page {
     display: flex;

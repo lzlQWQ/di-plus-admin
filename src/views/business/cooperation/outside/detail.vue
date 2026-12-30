@@ -1,11 +1,12 @@
 <template>
   <RecordPanel :open="true" :dirty="false" :title="title" :navigation="navigation" @close="emit('close')">
-    <section v-if="info.length || amounts.length" class="overview" aria-label="领料明细">
+    <section v-if="info.length || amounts.length || sourceSummary" class="overview" aria-label="领料明细">
       <div v-if="info.length" class="info">
         <span v-for="entry in info" :key="entry.label"
           >{{ entry.label }} <b>{{ entry.value }}</b></span
         >
       </div>
+      <small v-if="sourceSummary" class="source-summary">{{ sourceSummary }}</small>
       <dl v-if="amounts.length">
         <div v-for="entry in amounts" :key="entry.label" :class="{ emphasis: entry.key === 'available' }">
           <dt>{{ entry.label }}</dt>
@@ -26,6 +27,7 @@
           :refresh="load"
           :show-fullscreen="false"
           @update:model-value="setColumns"
+          @columns-state="referenceSettingsChanged"
         />
       </div>
     </div>
@@ -34,7 +36,7 @@
     <RecordTable
       v-else
       row-key="id"
-      :columns="columns"
+      :columns="personalListColumns"
       :data-source="events"
       :query="paging"
       :loading="loading"
@@ -72,6 +74,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -85,6 +88,8 @@
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { outsideApi, type OutsideRow, type OutsideEvent } from '/@/api/business/cooperation/outside-api';
+  import { useEventFields, useOutsideFields } from '/@/components/business/cooperation/outside-references';
+  import { referenceText } from '/@/components/business/cooperation/references';
   import { useUserStore } from '/@/store/modules/system/user';
   const props = defineProps<{ row: OutsideRow; navigation: RecordNavigation }>();
   const emit = defineEmits<{ close: [] }>();
@@ -153,6 +158,16 @@
     total = ref(0),
     loading = ref(false),
     failed = ref(false);
+  const sourceFields = useOutsideFields(() => [props.row], key => !loading.value && !failed.value && view(key), 'detail', () => true);
+  const sourceSummary = computed(() => referenceText(sourceFields.value, props.row));
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => displayColumns.value,
+  );
+  const eventFields = useEventFields(
+    () => events.value,
+    key => !loading.value && !failed.value && view(key) && (key === 'kind' || referenceVisible(key))
+  );
+  const displayColumns = computed(() => [...columns.value, ...eventFields.value]);
   const paging = reactive({ pageNum: 1, pageSize: PAGE_SIZE });
   function page(num: number, size: number) {
     paging.pageNum = size === paging.pageSize ? num : 1;
@@ -196,6 +211,10 @@
   onBeforeUnmount(() => generation++);
 </script>
 <style scoped>
+  .source-summary {
+    overflow-wrap: anywhere;
+    color: var(--di-secondary);
+  }
   .overview {
     display: grid;
     gap: 12px;

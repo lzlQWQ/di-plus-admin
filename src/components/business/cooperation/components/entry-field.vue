@@ -9,7 +9,8 @@
     :disabled="!!missingContext"
     :loading="loading"
     :filter-option="field === 'skuId' ? matchingSku : false"
-    :dropdown-style="field === 'skuId' ? { maxWidth: 'min(560px, calc(100vw - 24px))' } : undefined"
+    :dropdown-style="{ maxWidth: 'min(560px, calc(100vw - 24px))' }"
+    :virtual="false"
     :dropdown-match-select-width="false"
     allow-clear
     show-search
@@ -17,17 +18,16 @@
     @search="search"
     @change="pick"
   >
-    <template v-if="field === 'skuId'" #option="item">
+    <template #option="item">
       <span class="sku-option">{{ item.label }}</span>
-    </template>
-    <template v-else-if="field === 'stockId'" #option="batch">
-      <span>{{ batch.label }}</span>
-      <span v-if="canView(kind, 'available') && batch.available != null" class="batch-note">可用 {{ displayDecimal(batch.available) }}</span>
-    </template>
-    <template v-else-if="field === 'sourceId' && configs[kind].outside" #option="pick">
-      <span>{{ pick.label }}</span>
-      <span class="batch-note">{{ sourceKindName(pick.sourceKind) }}</span>
-      <span v-if="pick.warehouseName && canView(kind, 'warehouseId')" class="batch-note">{{ pick.warehouseName }}</span>
+      <span v-if="field === 'stockId' && canView(kind, 'available') && item.available != null" class="batch-note">
+        可用 {{ displayDecimal(item.available) }}
+      </span>
+      <template v-if="field === 'sourceId' && configs[kind].outside">
+        <span class="batch-note">{{ sourceKindName(item.sourceKind) }}</span>
+        <span v-if="item.warehouseName && canView(kind, 'warehouseId')" class="batch-note">{{ item.warehouseName }}</span>
+      </template>
+      <small v-if="optionNotes.get(item.value)" class="reference-note">{{ optionNotes.get(item.value) }}</small>
     </template>
   </a-select>
   <a-auto-complete
@@ -66,6 +66,7 @@
     type Line,
   } from '/@/api/business/cooperation/cooperation-api';
   import { text } from '/@/components/business/cooperation/components/detail-lines';
+  import { referenceText, useCooperationFields } from '../references';
 
   // 此处候选依赖单据类型、来源、仓库、物料或款号，不可复用全局平铺候选。
   const props = defineProps<{ kind: Kind; row: Line; field: string; label: string; warehouse?: string; readonly?: boolean }>();
@@ -95,6 +96,22 @@
       : items.value
   );
   const loading = ref(false);
+  const showing = ref(false);
+  const candidatesVisible = () => showing.value && !loading.value && !props.readonly && !missingContext.value;
+  const candidateFields = useCooperationFields<Option>({
+    kind: props.kind, fields: [props.field], rows: () => items.value, view: 'list', option: true,
+    visible: key => key === props.field && candidatesVisible(),
+  });
+  const candidateWarehouses = useCooperationFields<Option>({
+    kind: props.kind, fields: props.field === 'sourceId' && configs[props.kind].outside ? ['warehouseId'] : [],
+    rows: () => items.value.filter(row => !!row.warehouseName), view: 'list',
+    visible: () => props.field === 'sourceId' && candidatesVisible() && canView(props.kind, 'sourceId'),
+  });
+  // 历史已选项只是回显，不当成当前候选。选中事件仍返回原始 option。
+  const optionNotes = computed(() => {
+    const columns = [...candidateFields.value, ...candidateWarehouses.value];
+    return new Map(columns.length ? items.value.map(item => [item.value, referenceText(columns, item)] as const) : []);
+  });
   let epoch = 0;
   let timer: ReturnType<typeof setTimeout>;
 
@@ -114,12 +131,14 @@
     );
   }
   function reset() {
+    showing.value = false;
     ++epoch;
     clearTimeout(timer);
     loading.value = false;
     items.value = [];
   }
   function opened(open: boolean) {
+    showing.value = open;
     if (open) void load();
     else {
       ++epoch;
@@ -130,9 +149,9 @@
   function search(keyword: string) {
     clearTimeout(timer);
     ++epoch;
+    loading.value = true;
     if (props.field === 'skuId') {
       items.value = [];
-      loading.value = true;
     }
     timer = setTimeout(() => load(keyword), 240);
   }
@@ -171,6 +190,14 @@
 </script>
 <style scoped>
   .sku-option {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .reference-note {
+    display: block;
+    color: var(--di-secondary);
+    font-size: 12px;
+    line-height: 1.5;
     white-space: normal;
     overflow-wrap: anywhere;
   }

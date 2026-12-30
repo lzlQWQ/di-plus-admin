@@ -23,6 +23,7 @@
             class="reference"
             v-on="{ change: selectReference.bind(null, field) }"
           />
+          <ReferenceSummary v-if="criteria[field]" :kind="kind" :field="field" :row="criteria" view="list" :enabled="view(field)" />
         </a-form-item>
         <a-form-item v-if="view('date')" class="query-form-item" label="业务日期">
           <a-range-picker v-model:value="dates" value-format="YYYY-MM-DD" @change="dateChange" />
@@ -84,6 +85,7 @@
             group="coop"
             :document-row="list.single"
             :disabled="blocked || editing"
+            :refresh-after-save="refreshSaved"
             @reload-list="refresh"
           />
           <a-button v-if="view('status')" :disabled="blocked || !list.single" :loading="historyLoading" @click="history">变更记录</a-button>
@@ -107,7 +109,14 @@
           />
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="columnKey" :table-id="meta.tableId" :model-value="columns" :refresh="refresh" @update:model-value="setColumns" />
+          <TableOperator
+            :key="columnKey"
+            :table-id="meta.tableId"
+            :model-value="columns"
+            :refresh="refresh"
+            @columns-state="referenceSettingsChanged"
+            @update:model-value="setColumns"
+          />
         </div>
       </div>
       <a-alert v-if="failed" message="加载失败，请刷新重试" type="error" show-icon />
@@ -116,7 +125,7 @@
         v-bind="list.table"
         row-key="id"
         :query="query"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :loading="loading"
         :pagination="false"
@@ -157,9 +166,9 @@
     </a-card>
     <ProcessingProgress v-if="progressId" :id="progressId" @close="progressId = undefined" />
     <ProcessingApproval v-if="approval" :key="approval.row.id" :job="approval" />
-    <AdjustmentForm v-if="adjustable" ref="adjustmentEditor" :kind="adjustable" @reload-list="refresh" />
-    <CooperationForm ref="editor" :kind="kind" :ids="ids" @saved="refresh" @transfer="transfer" />
-    <CooperationForm v-if="destination" :key="destination" ref="transferEditor" :kind="destination" @saved="refresh" />
+    <AdjustmentForm v-if="adjustable" ref="adjustmentEditor" :kind="adjustable" @reload-list="refreshSaved" />
+    <CooperationForm ref="editor" :kind="kind" :ids="ids" @saved="refreshSaved" @transfer="transfer" />
+    <CooperationForm v-if="destination" :key="destination" ref="transferEditor" :kind="destination" @saved="refreshSaved" />
     <a-modal v-model:open="historyOpen" title="变更记录 · 最近 100 次操作" :footer="null">
       <a-list :data-source="events" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }" size="small">
         <template #renderItem="{ item }"
@@ -173,6 +182,7 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { DownOutlined, UpOutlined, SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -215,6 +225,8 @@
   import AdjustmentForm from '/@/components/business/cooperation/adjustment/form.vue';
   import { adjustmentKind } from '/@/components/business/cooperation/adjustment/draft';
   import EntryField from '/@/components/business/cooperation/components/entry-field.vue';
+  import ReferenceSummary from './components/reference-summary.vue';
+  import { useCooperationFields } from './references';
   import ReceiptReview from '/@/components/business/stock/components/receipt-review.vue';
   import ProcessingProgress from '/@/components/business/cooperation/components/ProcessingProgress.vue';
   import ProcessingApproval from '/@/components/business/cooperation/components/processing-approval.vue';
@@ -470,6 +482,15 @@
   const baseKeys = computed(() => new Set(baseColumns.value.map((column) => column.dataIndex)));
   const columnKey = computed(() => Array.from(baseKeys.value).join(','));
   const columns = ref([...baseColumns.value]);
+  const arrangedColumns = computed(() => company.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => shownColumns.value,
+  );
+  const referenceColumns = useCooperationFields<DocumentRow>({
+    kind, fields: meta.headers, rows: () => rows.value, view: 'list',
+    visible: field => !loading.value && !failed.value && referenceVisible(labelKey(field)),
+  });
+  const shownColumns = computed(() => [...arrangedColumns.value, ...referenceColumns.value]);
   function setColumns(next: typeof columns.value) {
     columns.value = permittedColumns(next, (column) => baseKeys.value.has(column.dataIndex));
   }
@@ -498,6 +519,9 @@
   }
   function refresh() {
     return load(applied.value ?? conditions());
+  }
+  function refreshSaved(id?: string) {
+    return list.refreshAfterSave(refresh, id);
   }
   function page(num: number, size: number) {
     query.pageNum = query.pageSize === size ? num : 1;

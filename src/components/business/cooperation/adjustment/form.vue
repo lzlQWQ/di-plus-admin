@@ -1,6 +1,7 @@
 <template>
   <RecordPanel
     v-if="draft && document && book && base"
+    ref="panel"
     class="coop-adjustment-panel"
     :open="visible"
     :tracking-ready="visible"
@@ -13,11 +14,13 @@
     save-label="提交调整"
     @close="reset"
   >
-    <div class="sheet">
+    <a-alert v-if="submitIssue" type="warning" show-icon :message="submitIssue" />
+    <div v-else class="sheet">
       <RecordSection class="sheet-card" title="调整与合同">
         <template #meta>
           <a-tag :color="selected?.status === 'PENDING' ? 'gold' : 'processing'">{{ selected ? states[selected.status] : '当前单据' }}</a-tag>
           <span v-if="view('factoryId')">{{ document.factoryName }}</span>
+          <ReferenceSummary v-if="view('factoryId')" :kind="kind" field="factoryId" :row="document" :enabled="visible" />
           <DesignTools :disabled="busy || dirty" :anchors="[{ value: 'record', label: '主记录 · 动态字段' }]" />
           <a-button type="link" class="collapse" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
             {{ collapsed ? '展开单头' : '收起单头' }} <DownOutlined v-if="collapsed" /><UpOutlined v-else />
@@ -79,6 +82,7 @@
           </p>
           <p v-if="reviewable && !selected?.canApprove" class="hint">审核通过前需有权查看本次变更的全部字段。</p>
           <RecordTable
+            @column-visibility="lineAnchors.changed"
             :table-id="TABLE_ID_CONST.ADJUST_LINES[kind]"
             :key="recordId"
             row-key="lineId"
@@ -121,6 +125,7 @@
           :kind="kind"
           :outputs="outputs"
           :caption="caption"
+          :original-line="originalLine"
           :view="view"
           :writable="editCraft"
           :history="!!selected"
@@ -139,6 +144,7 @@
                 >带入合同条款</a-button
               >
               <span v-if="view('contractId')">{{ document.contractName }}</span>
+              <ReferenceSummary v-if="view('contractId')" :kind="kind" field="contractId" :row="document" :enabled="visible" />
             </div>
           </div>
           <a-textarea
@@ -237,11 +243,12 @@
             按日期先后填写，最多 60 期。分期合计须等于产出金额加其他费用。币种可留空。指定币种时按申请日汇率将本位币金额折算为原币，提交后可查看。
           </p>
           <RecordTable
+            @column-visibility="termAnchors.changed"
             ref="subTable"
             :table-id="TABLE_ID_CONST.ADJUST_TERMS[kind]"
             :row-key="rowKey"
             :data-source="terms"
-            :columns="termColumns"
+            :columns="[...termColumns, ...currencyFields]"
             :row-selection="editTerms ? selection : undefined"
             :scroll="scroll"
             :pagination="false"
@@ -321,7 +328,7 @@
             >审核通过</a-button
           >
         </a-space>
-        <span v-if="view('totalAmount')">
+        <span v-if="!submitIssue && view('totalAmount')">
           总金额
           <template v-if="selected">{{ displayDecimal(selected.oldTotalAmount) }} → </template>
           <strong>{{ displayDecimal(selected ? selected.totalAmount : amount(draft)) }}</strong> 元
@@ -331,10 +338,13 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { DownOutlined, PlusOutlined, UpOutlined } from '@ant-design/icons-vue';
   import { Modal, message } from 'ant-design-vue';
   import { can, configs, cooperationApi, labelKey, type DocumentRow } from '/@/api/business/cooperation/cooperation-api';
+  import ReferenceSummary from '../components/reference-summary.vue';
+  import { useCooperationFields, useProjection } from '../references';
   import { adjustmentApi } from '/@/api/business/cooperation/adjustment/adjustment-api';
   import CraftGrid from '/@/components/business/cooperation/adjustment/components/craft-grid.vue';
   import type { AdjustmentKind, Adjustments, Installment } from '/@/api/business/cooperation/adjustment/adjustment-model';
@@ -383,6 +393,8 @@
   const access = computed(() => rights(kind));
   const view = (key: string) => access.value.view(key);
   const uploading = ref(false);
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const submitIssue = ref('');
   const visible = ref(false),
     loading = ref(false),
     busy = ref(false),
@@ -425,7 +437,7 @@
   const editable = computed(() => {
     const a = access.value;
     return (
-      visible.value &&
+      visible.value && !submitIssue.value &&
       document.value?.status === 'APPROVED' &&
       !recordId.value &&
       !pending.value &&
@@ -433,13 +445,14 @@
     );
   });
   const reviewable = computed(
-    () => visible.value && document.value?.status === 'APPROVED' && selected.value?.status === 'PENDING' && access.value.review
+    () => visible.value && !submitIssue.value && document.value?.status === 'APPROVED' && selected.value?.status === 'PENDING' && access.value.review
   );
   const templateText = computed(() =>
     view('contractId') && view('contractText') && user.canViewField('basicCovenant', 'covenant') ? book.value?.contractTemplate ?? '' : ''
   );
   const dirty = computed(() => editable.value && draftValue(draft.value) !== draftValue(base.value));
   const origin = computed(() => new Map(document.value?.lines?.map((row, i) => [row.id, { row, index: i + 1 }])));
+  const originalLine = (id: Id) => origin.value.get(id)?.row;
   const captions = computed(() => {
     const keys = ['styleId', 'materialId', 'po', 'color', 'size', 'spec'].filter(view).map(labelKey);
     return new Map(
@@ -468,6 +481,13 @@
       : draft.value?.lines ?? []
   );
   const hiddenLimit = computed(() => rows.value.some((row) => row.minimum == null));
+  const lineAnchors = useReferenceAnchors();
+  const termAnchors = useReferenceAnchors();
+  const lineFields = useCooperationFields<DraftLine>({
+    kind, fields: ['styleId', 'materialId'], rows: () => rows.value, subject: row => originalLine(row.lineId),
+    visible: field => visible.value && tab.value === 'lines' && !submitIssue.value && !!adjustmentKind(kind) &&
+      view(field) && lineAnchors.visible('caption'),
+  });
   const columns = computed(() => [
     {
       title: '原单行 / 款色码或物料',
@@ -495,6 +515,7 @@
           { title: '目标单价', dataIndex: 'price', ...detailHeader(true, unitPrice) },
         ]
       : []),
+    ...lineFields.value,
   ]);
   const outputs = computed(() => rows.value.filter((row) => row.lineType === 'OUTPUT'));
   const showCrafts = computed(() => (view('craftName') || view('craftPrice')) && outputs.value.length > 0);
@@ -522,6 +543,13 @@
   const editTerms = computed(
     () => editable.value && access.value.installments && (access.value.currency || !base.value?.installments.some((term) => term.currencyId))
   );
+  // 编辑态由 CommonSelect 显示引用资料。只读历史分期使用原币种主键，不改动快照名和汇率。
+  const currencyFields = useProjection<Installment>({
+    source: 'basicCurrency', label: '分期币种', slot: 'termCurrency',
+    rows: () => terms.value, id: row => row.currencyId,
+    enabled: () => visible.value && !submitIssue.value && tab.value === 'terms' && view('installmentCurrencyId') &&
+      termAnchors.visible('currencyName') && !(editTerms.value && access.value.currency),
+  });
   function switchTab(next: string | number) {
     if (!uploading.value && typeof next === 'string') tab.value = next;
   }
@@ -596,8 +624,9 @@
     checked.value = [];
   }
   watch(recordId, () => {
-    tab.value = 'lines';
-  });
+    if (!busy.value) tab.value = 'lines';
+    checked.value = [];
+  }, { flush: 'sync' });
   watch(tab, () => {
     checked.value = [];
   });
@@ -606,6 +635,7 @@
   let confirmation: ReturnType<typeof Modal.confirm> | undefined;
   function reset() {
     epoch++;
+    submitIssue.value = '';
     if (visible.value) designing.value = false;
     confirmation?.destroy();
     confirmation = undefined;
@@ -620,28 +650,32 @@
   function current(token: number) {
     return token === epoch && isCurrentSession(session) && !!adjustmentKind(kind);
   }
+  async function read(id: Id) {
+    const [{ data: original }, { data }] = await Promise.all([cooperationApi(kind).detail(id), api.history(id)]);
+    if (original?.id !== id || original.version == null || original.version !== data?.version ||
+      !['APPROVED', 'VOID'].includes(original.status ?? '')) return;
+    return { original, data };
+  }
+  function fill(original: DocumentRow, data: Adjustments) {
+    base.value = initial(original, data, access.value);
+    draft.value = initial(original, data, access.value);
+    document.value = original;
+    book.value = data;
+  }
   async function open(id: Id) {
     if (visible.value || loading.value || busy.value || !adjustmentKind(kind)) return;
     const token = ++epoch;
     session = captureSession();
     loading.value = true;
     try {
-      const [{ data: original }, { data }] = await Promise.all([cooperationApi(kind).detail(id), api.history(id)]);
+      const latest = await read(id);
       if (!current(token)) return;
-      if (
-        original.id !== id ||
-        original.version == null ||
-        original.version !== data.version ||
-        !['APPROVED', 'VOID'].includes(original.status ?? '')
-      ) {
+      if (!latest) {
         message.warning('原单状态或版本已变化，请重新打开');
         emit('reloadList');
         return;
       }
-      base.value = initial(original, data, access.value);
-      draft.value = initial(original, data, access.value);
-      document.value = original;
-      book.value = data;
+      fill(latest.original, latest.data);
       recordId.value = pending.value?.id ?? '';
       visible.value = true;
     } catch {
@@ -697,21 +731,47 @@
           }
           return;
         }
-        await api.submit(validated.body);
-      } else {
-        if (!reviewable.value || !selected.value || (action === 'approve' && !selected.value.canApprove)) return;
-        await api.review(action, { id: original.id, version: original.version, adjustmentId: selected.value.id });
+        const restore = panel.value?.captureScroll?.();
+        const result = await api.submit(validated.body);
+        if (!current(token)) return false;
+        emit('reloadList');
+        // 提交返回的是申请主键。沿用原加工单主键查历史，只展示本次申请，不以最新一条代替。
+        const id = result?.data;
+        const latest = id ? await read(original.id).catch(() => undefined) : undefined;
+        if (!current(token)) return false;
+        const saved = latest?.data.history?.find((row) => row.id === id);
+        if (!latest || !saved || latest.data.version <= original.version) {
+          submitIssue.value = '调整申请已提交，未能读取最新记录，请从列表重新打开。';
+          message.warning(submitIssue.value);
+          return false;
+        }
+        fill(latest.original, latest.data);
+        recordId.value = saved.id;
+        if (tab.value === 'crafts' && !showCrafts.value) tab.value = 'lines';
+        busy.value = false;
+        await nextTick();
+        if (!current(token)) return false;
+        panel.value?.resetChanges?.();
+        message.success('调整申请已提交，' + states[saved.status]);
+        await restore?.();
+        return current(token) && !dirty.value;
       }
+      if (!reviewable.value || !selected.value || (action === 'approve' && !selected.value.canApprove)) return;
+      await api.review(action, { id: original.id, version: original.version, adjustmentId: selected.value.id });
       if (!current(token)) return;
-      message.success({ submit: '调整申请已提交，等待审核', approve: '调整已生效', reject: '调整已驳回' }[action]);
+      message.success({ approve: '调整已生效', reject: '调整已驳回' }[action]);
       reset();
       emit('reloadList');
     } catch (error) {
       if (!current(token)) return;
       const failure = error as { data?: { code?: number }; response?: { status?: number } };
       if ((failure?.data?.code == null && failure?.response?.status !== 403) || failure?.data?.code === 30038) {
-        reset();
+        if (action === 'submit') {
+          submitIssue.value = '提交结果或版本需核对，请在列表确认后重新打开。';
+          message.warning(submitIssue.value);
+        } else reset();
         emit('reloadList');
+        return false;
       }
     } finally {
       if (token === epoch) busy.value = false;

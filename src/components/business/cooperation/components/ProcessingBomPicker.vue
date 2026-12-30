@@ -35,6 +35,7 @@
           :refresh="load"
           :show-fullscreen="false"
           @update:model-value="setColumns"
+          @columns-state="referenceSettingsChanged"
         />
       </div>
     </div>
@@ -50,7 +51,7 @@
       ref="table"
       v-bind="tableBinding"
       :row-key="keyOf"
-      :columns="reviewing ? reviewColumns : columns"
+      :columns="personalListColumns"
       :data-source="rows"
       :loading="busy"
       :query="reviewing ? undefined : headers"
@@ -95,6 +96,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, onMounted, reactive, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -112,6 +114,7 @@
   import type { PlanLine, PlanQuery } from '/@/api/business/order/material-plan/material-plan-model';
   import { canUsePlan, copyPlan, planView, planVisible } from '/@/components/business/cooperation/components/processing';
   import { resolveMaterials } from '/@/components/business/cooperation/components/processing-archive';
+  import { useCooperationFields, useProjection } from '../references';
 
   const props = defineProps<{ write: (key: string) => boolean; output?: boolean; order?: string; orderId?: Id; remaining?: number }>();
   const emit = defineEmits<{ close: []; append: [rows: Line[], production?: Option] }>();
@@ -191,6 +194,23 @@
     },
   });
   const { busy, appending, failure, rows, tableBinding, targets, total, count, reviewing, needsReview, review, clear } = selection;
+  const activeColumns = computed(() => reviewing.value ? reviewColumns : columns.value);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => displayColumns.value,
+  );
+  const hasColumn = (...keys: string[]) =>
+    allowed.value && !busy.value && !failure.value && referenceVisible(...keys);
+  const visibleRows = computed(() => rows.value.filter(row => planVisible(user, row)));
+  const materialFields = useCooperationFields<Row>({
+    kind: 'material', fields: ['materialId'], rows: () => visibleRows.value, view: 'list',
+    subject: row => ({ materialId: row.itemId, accessoryFlag: row.accessoryFlag }), visible: () => hasColumn('itemCode', 'itemName'),
+  });
+  // 计划和生产单共用生产订单主键，BOM 行和来源明细键只用于原有的勾选与复核。
+  const orderFields = ['productionOrder', 'materialPlan'].map(source => useProjection<Row>({
+    source, label: source === 'productionOrder' ? '生产订单' : '用料计划', slot: 'plan_' + source, view: 'list',
+    rows: () => visibleRows.value, id: row => row.sourceOrderId, enabled: () => hasColumn('orderNo'),
+  }));
+  const displayColumns = computed(() => [...activeColumns.value, ...materialFields.value, ...orderFields.flatMap(group => group.value)]);
   function search() {
     applied.value = keyword.value;
     page(1, pageSize.value);
