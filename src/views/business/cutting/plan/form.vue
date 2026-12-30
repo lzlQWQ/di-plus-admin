@@ -21,23 +21,9 @@
           <span v-for="key in sourceLabels" :key="key">{{ labels[key] }} {{ original[key] || '—' }}</span>
           <span v-if="view('excessQty') && original.excessQty != null">超裁 {{ original.excessQty }} 件</span>
         </a-space>
-        <a-tabs v-model:active-key="tab">
+        <a-tabs v-model:active-key="tab" :tab-bar-style="original && view('tickets') ? undefined : { display: 'none' }">
           <a-tab-pane key="plan" tab="裁剪与拉布">
             <section v-if="!original" class="source">
-              <a-space wrap>
-                <a-input-search
-                  v-model:value="keyword"
-                  placeholder="制单号"
-                  :maxlength="100"
-                  :loading="searching"
-                  :disabled="busy || hasBatch"
-                  @search="loadSources"
-                />
-                <span v-if="batchMode">已选 {{ batchPlans.length }} / {{ maxBatchPlans }} 行，合计 {{ batchTotal }} 件</span>
-                <span v-else>选择配码行或排产，自动带入日期与可裁件数</span>
-                <a-button v-if="sourceTable?.hasQuery" type="link" :disabled="busy" @click="sourceTable.reset()">恢复全部来源</a-button>
-                <a-button v-if="hasBatch" type="link" :disabled="busy" @click="selectedRows = {}">清空已选</a-button>
-              </a-space>
               <a-alert
                 v-if="batchMode"
                 type="info"
@@ -51,11 +37,31 @@
                 :row-key="sourceKey"
                 :data-source="sources"
                 :loading="searching"
+                empty-hint="请核对已审核制单和剩余可裁件数"
                 :pagination="false"
                 :scroll="{ x: 'max-content', y: batchMode ? 278 : 182 }"
                 size="small"
                 bordered
               >
+                <template v-if="sourceFailed" #emptyText>
+                  <a-alert type="error" show-icon message="来源加载失败，请重新查询" />
+                </template>
+                <template #action>
+                  <a-space wrap>
+                    <a-input-search
+                      v-model:value="keyword"
+                      placeholder="制单号"
+                      :maxlength="100"
+                      :loading="searching"
+                      :disabled="busy || hasBatch"
+                      @search="loadSources"
+                    />
+                    <span v-if="batchMode">已选 {{ batchPlans.length }} / {{ maxBatchPlans }} 行，合计 {{ batchTotal }} 件</span>
+                    <span v-else>选择配码行或排产，自动带入日期与可裁件数</span>
+                    <a-button v-if="sourceTable?.hasQuery" type="link" :disabled="busy" @click="sourceTable.reset()">恢复全部来源</a-button>
+                    <a-button v-if="hasBatch" type="link" :disabled="busy" @click="selectedRows = {}">清空已选</a-button>
+                  </a-space>
+                </template>
                 <template #bodyCell="{ record, column }">
                   <a-checkbox
                     v-if="column.key === 'pick' && batchMode"
@@ -64,9 +70,16 @@
                     aria-label="选择配码行"
                     @change="toggle(record)"
                   />
-                  <a-button v-else-if="column.key === 'pick'" type="link" :disabled="busy" @click="pick(record)">{{
-                    selected && sourceKey(selected) === sourceKey(record) ? '已选' : '选择'
-                  }}</a-button>
+                  <a-button
+                    v-else-if="column.key === 'pick'"
+                    class="pick"
+                    type="link"
+                    :disabled="busy"
+                    :aria-pressed="!!selected && sourceKey(selected) === sourceKey(record)"
+                    @click="pick(record)"
+                  >
+                    {{ selected && sourceKey(selected) === sourceKey(record) ? '已选' : '选择' }}
+                  </a-button>
                   <a-input-number
                     v-else-if="column.key === 'planned' && selectedRows[sourceKey(record)]"
                     v-model:value="selectedRows[sourceKey(record)].quantity"
@@ -89,7 +102,7 @@
             </section>
             <a-form layout="vertical" :model="draft" :disabled="busy" @finish="save">
               <div class="grid">
-                <a-form-item v-for="key in visibleFields" :key="key" :label="labels[key]" :required="['quantity', 'cutDate'].includes(key)">
+                <a-form-item v-for="key in visibleFields" :key="key" :class="{ notes: key === 'remark' }" :label="labels[key]" :required="['quantity', 'cutDate'].includes(key)">
                   <a-date-picker
                     v-if="key === 'cutDate'"
                     v-model:value="draft.cutDate"
@@ -116,32 +129,6 @@
             </a-form>
           </a-tab-pane>
           <a-tab-pane v-if="original && view('tickets')" key="cards" tab="扎包与扫码">
-            <section v-if="original.status === 'APPROVED' && cardAccess.every(view)" class="scanner">
-              <a-space wrap>
-                <a-input
-                  v-model:value.trim="ticketNo"
-                  :disabled="busy"
-                  :maxlength="18"
-                  placeholder="扫码或选择工票"
-                  @press-enter.prevent="run('scan')"
-                />
-                <a-button v-if="act('scan')" type="primary" :disabled="busy || !ticketNo" @click="run('scan')">扫码确认</a-button>
-                <a-popconfirm v-if="act('unscan')" title="确认撤销这张工票的扫码记录？" @confirm="run('unscan')">
-                  <a-button :disabled="busy || !ticketNo">撤销扫码</a-button>
-                </a-popconfirm>
-              </a-space>
-              <a-space wrap>
-                <template v-if="act('split')">
-                  <a-input-number v-model:value="splitQty" :min="1" :precision="0" :disabled="busy" placeholder="拆出件数" />
-                  <a-button :disabled="busy || !ticketNo || !splitQty" @click="run('split')">拆扎</a-button>
-                </template>
-                <template v-if="act('exception')">
-                  <a-input v-model:value.trim="reason" :maxlength="300" :disabled="busy" placeholder="异常原因" />
-                  <a-button :disabled="busy || !ticketNo || !reason" @click="run('exception')">登记异常卡</a-button>
-                </template>
-                <a-button v-if="act('restore')" :disabled="busy || !ticketNo" @click="run('restore')">恢复异常卡</a-button>
-              </a-space>
-            </section>
             <RecordTable
               row-key="id"
               :table-id="TABLE_ID_CONST.BUSINESS.CUTTING_LINES"
@@ -152,6 +139,34 @@
               size="small"
               bordered
             >
+              <template #action>
+                <section v-if="original.status === 'APPROVED' && cardAccess.every(view)" class="scanner">
+                  <a-space wrap>
+                    <a-input
+                      v-model:value.trim="ticketNo"
+                      :disabled="busy"
+                      :maxlength="18"
+                      placeholder="扫码或选择工票"
+                      @press-enter.prevent="run('scan')"
+                    />
+                    <a-button v-if="act('scan')" type="primary" :disabled="busy || !ticketNo" @click="run('scan')">扫码确认</a-button>
+                    <a-popconfirm v-if="act('unscan')" title="确认撤销这张工票的扫码记录？" @confirm="run('unscan')">
+                      <a-button :disabled="busy || !ticketNo">撤销扫码</a-button>
+                    </a-popconfirm>
+                  </a-space>
+                  <a-space wrap>
+                    <template v-if="act('split')">
+                      <a-input-number v-model:value="splitQty" :min="1" :precision="0" :disabled="busy" placeholder="拆出件数" />
+                      <a-button :disabled="busy || !ticketNo || !splitQty" @click="run('split')">拆扎</a-button>
+                    </template>
+                    <template v-if="act('exception')">
+                      <a-input v-model:value.trim="reason" :maxlength="300" :disabled="busy" placeholder="异常原因" />
+                      <a-button :disabled="busy || !ticketNo || !reason" @click="run('exception')">登记异常卡</a-button>
+                    </template>
+                    <a-button v-if="act('restore')" :disabled="busy || !ticketNo" @click="run('restore')">恢复异常卡</a-button>
+                  </a-space>
+                </section>
+              </template>
               <template #bodyCell="{ record, column }">
                 <a v-if="column.dataIndex === 'ticketNo' && record.ticketStatus !== 'VOID'" @click="ticketNo = record.ticketNo">{{
                   record.ticketNo
@@ -241,6 +256,7 @@
   const loading = ref(false),
     saving = ref(false),
     searching = ref(false),
+    sourceFailed = ref(false),
     failed = ref(false),
     isOpen = ref(false);
   const busy = computed(() => loading.value || saving.value || searching.value);
@@ -262,16 +278,18 @@
   const visibleFields = computed(() => editable.filter((key) => view(key) && (!batchMode.value || !['quantity', 'cutDate'].includes(key))));
   const summary = computed(() => (['actualQty', 'layers', 'ratio', 'bundleSize'].every(view) ? bundleSummary(draft.value) : ''));
   const sourceLabels = computed(() => (['mpsNumber', 'scheduleNumber', 'itemCode', 'color', 'sizeName'] as const).filter(view));
+  const sourceWidths: Record<string, number> = { mpsNumber: 158, scheduleNumber: 158, itemCode: 102, color: 96, sizeName: 96, quantity: 112, cutDate: 126 };
   const sourceColumns = computed(() => [
-    ...(batchMode.value ? [{ key: 'pick', title: '选择', width: 68, fixed: 'left' as const }] : []),
+    { key: 'pick', title: '选择', width: 66, fixed: 'left' as const, headerQuery: false },
     ...[...sourceLabels.value, 'quantity', 'cutDate'].map((dataIndex) => ({
       dataIndex,
       key: dataIndex,
       title: dataIndex === 'quantity' ? '可裁件数' : labels[dataIndex],
-      width: dataIndex.endsWith('Number') ? 200 : dataIndex === 'cutDate' && batchMode.value ? 172 : 125,
+      width: dataIndex === 'cutDate' && batchMode.value ? 172 : sourceWidths[dataIndex],
     })),
-    batchMode.value ? { key: 'planned', title: '计划件数', width: 132 } : { key: 'pick', title: '操作', width: 76 },
+    ...(batchMode.value ? [{ key: 'planned', title: '计划件数', width: 132, configurable: false, headerQuery: false }] : []),
   ]);
+  const cardWidths: Record<string, number> = { seq: 96, ticketNo: 162, ticketQty: 112, ticketStatus: 112, parentNo: 162, reason: 112, scanTime: 166 };
   const cardColumns = computed(() =>
     cardFields
       .filter(view)
@@ -279,7 +297,7 @@
         dataIndex,
         key: dataIndex,
         title: labels[dataIndex],
-        width: ['ticketNo', 'parentNo', 'scanTime'].includes(dataIndex) ? 200 : 120,
+        width: cardWidths[dataIndex],
       }))
   );
   const mainActions = computed(() => {
@@ -320,6 +338,7 @@
   async function loadSources() {
     if (searching.value || hasBatch.value || !can('add')) return;
     searching.value = true;
+    sourceFailed.value = false;
     const token = sequence,
       session = captureSession();
     try {
@@ -328,6 +347,8 @@
       const { data } = await api.sources(keyword.value || undefined);
       if (token === sequence && isCurrentSession(session)) sources.value = data.filter((s) => !s.scheduleId || write('scheduleId', true));
     } catch (e) {
+      if (token !== sequence || !isCurrentSession(session)) return;
+      sourceFailed.value = true;
       errorReporter.captureError(e);
     } finally {
       searching.value = false;
@@ -499,12 +520,23 @@
   .grid :deep(.ant-picker) {
     width: 100%;
   }
-  .source,
+  .grid .notes {
+    grid-column: 1 / -1;
+  }
+  .source {
+    min-width: 0;
+    margin-bottom: 14px;
+  }
+  .source > .ant-alert {
+    margin-bottom: 10px;
+  }
+  .pick {
+    padding-inline: 4px;
+  }
   .scanner {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
-    margin-bottom: 14px;
     min-width: 0;
   }
   .source :deep(.ant-space-item),
