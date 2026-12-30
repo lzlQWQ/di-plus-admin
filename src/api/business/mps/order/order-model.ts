@@ -29,6 +29,7 @@ export interface Source {
   lines?: Line[];
 }
 export interface SuitOption {
+  readonly itemId?: Id;
   partId: Id;
   setItemCode: string;
   itemCode: string;
@@ -75,7 +76,13 @@ export interface Operation extends Step {
   id: Id;
 }
 export type Snapshot = 'materials' | 'measurements' | 'crafts' | 'routes' | 'packs';
-export interface MpsOrder extends Partial<Record<Snapshot, Record<string, string>[]>> {
+export interface MaterialSnapshot {
+  readonly materialId?: Id;
+  readonly accessoryFlag?: boolean;
+  readonly [key: string]: string | boolean | undefined;
+}
+export interface MpsOrder extends Partial<Record<Exclude<Snapshot, 'materials'>, Record<string, string>[]>> {
+  materials?: MaterialSnapshot[];
   id: Id;
   splitItemId?: Id;
   version: number;

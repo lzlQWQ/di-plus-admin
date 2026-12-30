@@ -15,6 +15,7 @@
   >
     <div class="issue-body">
       <div class="scope"><strong>已选 {{ sources.length }} 张生产订单</strong>{{ sources.map((row) => row.orderNo).join('、') }}</div>
+      <ReferenceValues v-for="order in sources" :key="order.id" source="productionOrder" :label="order.orderNo || '生产订单'" :id="order.id" :enabled="open && batchIssue()" />
       <a-space wrap>
         <a-radio-group v-if="single && colorIssue()" v-model:value="byColor" :disabled="saving" aria-label="下达范围">
           <a-radio :value="false">按整款（全部配码）</a-radio>
@@ -27,10 +28,11 @@
       <template v-else-if="byColor && single">
         <a-alert v-if="failed" type="error" show-icon message="配码读取不完整或订单已变化，请关闭后刷新核对。" />
         <RecordTable
+          @column-visibility="rowAnchors.changed"
           v-else
           :table-id="TABLE_ID_CONST.BUSINESS.MPS_COLOR_ISSUE"
           row-key="key"
-          :columns="columns"
+          :columns="colorDisplayColumns"
           :data-source="choices"
           :loading="loading || saving"
           :row-selection="rowSelection"
@@ -79,6 +81,9 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -102,6 +107,8 @@
   const saving = ref(false);
   type Choice = ReturnType<typeof colorChoices>[number];
   const choices = ref<Choice[]>([]);
+  // 同名款号或颜色不能作为引用键。按来源行号取回本组已核验的款号档案键。
+  const itemsByLine = ref(new Map<string, string>());
   const exact = computed(() => choices.value.every((row) => row.colorCode != null));
   const state = (row: Choice) => row.occupied ? '已有占用' : row.quantity ? '可下达' : '数量异常';
   const columns = computed(() => [
@@ -136,6 +143,7 @@
     open.value = saving.value = failed.value = loading.value = false;
     byColor.value = approve.value = false;
     choices.value = [];
+    itemsByLine.value.clear();
     keepVisible([]);
   }
   function close() {
@@ -171,6 +179,7 @@
         failed.value = true;
         return;
       }
+      itemsByLine.value = new Map(rows.flatMap(line => line.productionLineId && line.itemId ? [[line.productionLineId, line.itemId] as const] : []));
       choices.value = groups;
     } catch {
       if (valid(seq)) failed.value = true;
@@ -205,6 +214,16 @@
       if (seq === generation) saving.value = false;
     }
   }
+
+  const rowAnchors = useReferenceAnchors();
+  const colorReferences = useProductionReferences(() => choices.value, [
+    {
+      source: 'productItem', label: '款号', slot: 'itemId',
+      enabled: () => open.value && !!byColor.value && colorIssue() && rowAnchors.visible('itemCode'),
+      id: row => itemsByLine.value.get(row.ids[0]),
+    },
+  ]);
+  const colorDisplayColumns = computed(() => [...(columns.value), ...colorReferences.value]);
 </script>
 <style scoped>
   .issue-body {

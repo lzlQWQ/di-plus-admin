@@ -12,6 +12,7 @@
     @cancel="close"
   >
     <div class="issue-body">
+      <ReferenceValues source="productionOrder" label="生产订单" :id="source?.id" :enabled="open && splitSuit()" />
       <a-space wrap>
         <span>制单号后缀</span>
         <a-radio-group v-model:value="suffix" aria-label="制单号后缀" :disabled="saving">
@@ -24,10 +25,11 @@
       <span>每个勾选的子款生成一张制单。下达数量按每套用量和规格对照计算，生成后不能改量。筛选会取消隐藏行的勾选。</span>
       <a-alert v-if="failed" type="error" show-icon message="读取套装组成失败，请关闭后重新打开。" />
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         :table-id="TABLE_ID_CONST.EMBEDDED.MPS_SUIT"
         v-else
         row-key="partId"
-        :columns="columns"
+        :columns="suitDisplayColumns"
         :data-source="options"
         :loading="loading || saving"
         :row-selection="rowSelection"
@@ -64,6 +66,9 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import type { Order } from '/@/api/business/order/order-api';
@@ -165,6 +170,15 @@
       if (generation === seq) saving.value = false;
     }
   }
+
+  const rowAnchors = useReferenceAnchors();
+  const suitReferences = useProductionReferences(() => options.value, [
+    {
+      source: 'productItem', label: '套装子款', slot: 'itemId',
+      enabled: () => open.value && splitSuit() && rowAnchors.visible('itemCode', 'itemName'), id: row => row.itemId,
+    },
+  ], 'detail');
+  const suitDisplayColumns = computed(() => [...(columns), ...suitReferences.value]);
 </script>
 <style scoped>
   .issue-body {

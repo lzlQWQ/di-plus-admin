@@ -15,10 +15,11 @@
       </div>
       <a-alert v-if="failure" type="error" show-icon :message="failure" />
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         :key="reviewing ? 'review' : 'options'"
         :table-id="reviewing ? undefined : TABLE_ID_CONST.MPS_PICK[group]"
         :row-key="keyOf"
-        :columns="reviewing ? reviewColumns : columns"
+        :columns="sourceDisplayColumns"
         :data-source="rows"
         :loading="busy"
         :query="reviewing ? undefined : query"
@@ -57,6 +58,8 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, reactive, ref, watch } from 'vue';
   import Decimal from 'decimal.js';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -169,6 +172,20 @@
   }
   if (isLine) watch(keyword, () => { if (query.keyword !== keyword.value.trim()) search(); });
   search();
+
+  const rowAnchors = useReferenceAnchors();
+  const sourceReferences = useProductionReferences(() => rows.value, [
+    {
+      source: 'productItem', label: '款号', slot: 'itemId',
+      enabled: () => isLine && allowed() && view('itemId') && view('itemCode') && rowAnchors.visible('itemCode', 'itemName'),
+      id: row => (row as Line).itemId,
+    },
+    {
+      source: 'processOperation', label: '工序', slot: 'operationId',
+      enabled: () => !isLine && allowed() && rowAnchors.visible('operationName', 'operationCode'), id: row => row.id,
+    },
+  ]);
+  const sourceDisplayColumns = computed(() => [...(reviewing.value ? reviewColumns.value : columns.value), ...sourceReferences.value]);
 </script>
 <style scoped>
   .pick {

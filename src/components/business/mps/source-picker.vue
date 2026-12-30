@@ -31,6 +31,7 @@
               <button v-for="order in orders" :key="order.id" type="button" :aria-pressed="order.id === current?.id" @click="choose(order.id)">
                 <strong>{{ order.number }}</strong>
                 <span>订单 · {{ order.productionNo }}</span>
+                  <span v-for="column in orderReferences" :key="column.key">{{ column.title }} · {{ column.companyDisplay(order) }}</span>
               </button>
             </nav>
           </section>
@@ -43,10 +44,11 @@
                 : '勾选同一张制单下的明细，切换制单会清空勾选'
             }}</span>
             <RecordTable
+              @column-visibility="rowAnchors.changed"
               :table-id="TABLE_ID_CONST.MPS_SOURCE[mode]"
               :key="current.id"
               row-key="id"
-              :columns="columns"
+              :columns="sourceDisplayColumns"
               :data-source="current.lines"
               :custom-row="mode === 'order' ? undefined : list.customRow"
               :row-selection="mode === 'multiple' ? list.table.rowSelection : undefined"
@@ -74,6 +76,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { mpsApi } from '/@/api/business/mps/order/order-api';
   import type { Execution, Line } from '/@/api/business/mps/order/order-model';
@@ -173,6 +177,27 @@
     { immediate: true }
   );
   onBeforeUnmount(() => generation++);
+
+  const rowAnchors = useReferenceAnchors();
+  const sourceReferences = useProductionReferences(() => current.value?.lines ?? [], [
+    {
+      source: 'productItem', label: '款号', slot: 'itemId',
+      enabled: () => canPickExecution() && view('itemId') && view('itemCode')
+        && !loading.value && !failed.value && rowAnchors.visible('itemCode', 'itemName'), id: row => row.itemId,
+    },
+  ]);
+  const sourceDisplayColumns = computed(() => [...(columns.value), ...sourceReferences.value]);
+
+  const orderReferences = useProductionReferences(() => orders.value, [
+    {
+      source: 'mpsOrder', label: '制单', slot: 'id',
+      enabled: () => canPickExecution(), id: row => row.id,
+    },
+    {
+      source: 'productionOrder', label: '订单', slot: 'productionId',
+      enabled: () => canPickExecution() && view('productionId'), id: row => row.productionId,
+    },
+  ]);
 </script>
 
 <style scoped>

@@ -44,7 +44,14 @@
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button v-if="transfer()" type="primary" :disabled="blocked" @click="create"><PlusOutlined />从生产订单下达</a-button>
-          <a-button v-if="reverseOrder()" v-privilege="'mps:order:reverseOrder'" :disabled="blocked || editing" :loading="openingReverse" @click="startReverse">独立制单并生成订单</a-button>
+          <a-button
+            v-if="reverseOrder()"
+            v-privilege="'mps:order:reverseOrder'"
+            :disabled="blocked || editing || !canReverseMps()"
+            :loading="openingReverse"
+            :title="reverseHint"
+            @click="startReverse"
+          >独立制单并生成订单{{ reverseOrderEnabled === false ? '（未开启）' : '' }}</a-button>
           <a-button :disabled="blocked || !list.single" @click="list.open(list.single)">详情</a-button>
           <a-button
             v-for="entry in links"
@@ -84,7 +91,14 @@
           />
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="columnKey" :table-id="meta.tableId" :model-value="columns" :refresh="refresh" @update:model-value="setColumns" />
+          <TableOperator
+            :key="columnKey"
+            :table-id="meta.tableId"
+            :model-value="columns"
+            :refresh="refresh"
+            @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="failed" message="加载失败，请刷新重试" type="error" show-icon />
@@ -93,7 +107,7 @@
         v-bind="list.table"
         row-key="id"
         :query="query"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :loading="loading"
         :pagination="false"
@@ -129,8 +143,8 @@
         />
       </div>
     </a-card>
-    <MpsForm ref="editor" :navigation="list.navigation" @reload-list="refresh" />
-    <component :is="reverseEditor" v-if="reverseEditor" ref="reversePanel" kind="productionOrder" :reverse-mps="api.reverseOrder" :can-reverse-mps="reverseOrder" @saved="refresh" />
+    <MpsForm ref="editor" :navigation="list.navigation" @reload-list="list.refreshAfterSave(refresh, $event)" />
+    <component :is="reverseEditor" v-if="reverseEditor" ref="reversePanel" kind="productionOrder" :reverse-mps="api.reverseOrder" :can-reverse-mps="canReverseMps" @saved="refresh" />
     <ExcelImport
       v-if="importDocument()"
       ref="importer"
@@ -153,6 +167,8 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { DownOutlined, UpOutlined, SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -200,15 +216,22 @@
   const reverseEditor = shallowRef<ProductionEditor>();
   const reversePanel = ref<InstanceType<ProductionEditor>>();
   const openingReverse = ref(false);
+  const reverseOrderEnabled = ref<boolean>();
+  const canReverseMps = () => reverseOrderEnabled.value === true && reverseOrder();
+  const reverseHint = computed(() => {
+    if (reverseOrderEnabled.value === true) return undefined;
+    if (reverseOrderEnabled.value === false) return '公司未开启「允许制单并生成生产订单」，可从已审核的生产订单下达制单';
+    return loading.value ? '正在核对独立制单设置' : '未能确认独立制单设置或操作权限，请刷新后重试';
+  });
   // 独立制单始终打开全新正文，不透传已选制单或复制历史来源。
   async function startReverse() {
-    if (blocked.value || editing.value || !reverseOrder()) return;
+    if (blocked.value || editing.value || !canReverseMps()) return;
     const session = captureSession();
     openingReverse.value = true;
     try {
       reverseEditor.value ??= (await import('/@/components/business/order/form.vue')).default;
       await nextTick();
-      if (isCurrentSession(session) && reverseOrder()) await reversePanel.value?.start();
+      if (isCurrentSession(session) && canReverseMps()) await reversePanel.value?.start();
     } finally {
       openingReverse.value = false;
     }
@@ -433,6 +456,7 @@
     const token = ++generation,
       session = captureSession();
     if (!hasSource()) {
+      reverseOrderEnabled.value = undefined;
       loading.value = false;
       return;
     }
@@ -449,11 +473,13 @@
         return;
       }
       rows.value = data.list;
+      reverseOrderEnabled.value = data.reverseOrderEnabled;
       applied.value = params;
     } catch {
       if (generation !== token || !isCurrentSession(session)) return;
       rows.value = [];
       total.value = 0;
+      reverseOrderEnabled.value = undefined;
       applied.value = undefined;
       failed.value = true;
     } finally {
@@ -464,6 +490,7 @@
     [() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query'), columnKey],
     () => {
       columns.value = [...baseColumns.value];
+      reverseOrderEnabled.value = undefined;
       applied.value = undefined;
       rows.value = [];
       total.value = 0;
@@ -480,6 +507,18 @@
   onBeforeUnmount(() => {
     generation++;
   });
+
+  const displayedColumns = computed(() => company.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: includesColumn, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => recordColumns.value
+  );
+  const referenceColumns = useProductionReferences(() => rows.value, [
+    {
+      source: 'productionOrder', label: '生产订单', slot: 'productionId',
+      enabled: () => view('productionId') && includesColumn('productionNo'), id: row => row.productionId,
+    },
+  ]);
+  const recordColumns = computed(() => [...displayedColumns.value, ...referenceColumns.value]);
 </script>
 <style scoped>
   .mps-list {

@@ -21,7 +21,7 @@ export const mpsImportApi: ExcelImportApi<MpsImport> = {
 };
 const response = <T>(request: unknown) => request as Promise<ResponseModel<T>>;
 export const mpsApi = {
-  page: (params: Query) => response<{ list: MpsOrder[]; total: number }>(getRequest(`${base}/page`, params)),
+  page: (params: Query) => response<{ list: MpsOrder[]; total: number; reverseOrderEnabled?: boolean }>(getRequest(`${base}/page`, params)),
   detail: (id: Id) => response<MpsOrder>(getRequest(`${base}/${id}`)),
   executions: (params: ExecutionQuery) => response<Execution[]>(getRequest(`${base}/executions`, params)),
   sources: (keyword?: string, id?: Id) => response<Source[]>(getRequest(`${base}/options`, { keyword, id })),

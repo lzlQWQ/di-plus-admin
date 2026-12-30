@@ -245,6 +245,8 @@ export function useMpsAccess() {
     transfer() && can('reverseOrder') && can('approve') && view('status') && !missing().length &&
     ['order:productionorder:add', 'order:productionorder:approve', 'customer:archive:query'].every((key) => user.hasPermission(key)) &&
     ['name', 'status'].every((key) => user.canViewField('customer', key)) &&
+    user.canViewField('productItem', 'name') &&
+    ['itemCode', 'itemName'].some((key) => user.canViewField('productionOrderLine', key)) &&
     ['externalNo', 'partyId', 'orderDate', 'deliveryDate', 'lines'].every((key) => order(key) && user.canEditField('productionOrderCreate', key)) &&
     ['itemId', 'quantity'].every((key) => user.canViewField('productionOrderLine', key) && user.canEditField('productionOrderLineCreate', key));
   const splitSuit = () =>

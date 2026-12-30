@@ -3,18 +3,19 @@
     ref="panel"
     class="mps-panel"
     :open="visible"
-    :title="title"
-    :navigation="original ? navigation : undefined"
+    :title="savedIssue ? '保存结果' : title"
+    :navigation="savedIssue ? undefined : original && (navigation?.recordKey == null || navigation.recordKey === original.id) ? navigation : undefined"
     :busy="locked"
-    :dirty="dirty"
+    :dirty="!savedIssue && dirty"
     :draft="tracked"
     :change-labels="titles"
-    :tracking-ready="extra.ready.value"
-    :save-changes="editable ? save : undefined"
+    :tracking-ready="!savedIssue && extra.ready.value"
+    :save-changes="savedIssue ? undefined : editable ? save : undefined"
     save-label="保存草稿"
     @close="reset"
   >
-    <div class="sheet">
+    <a-alert v-if="savedIssue" type="warning" show-icon :message="savedIssue" />
+    <div v-else class="sheet">
       <RecordSection class="sheet-card" title="制单信息">
         <template #meta>
           <a-tag v-if="status" :color="colors[status]">{{ states[status] }}</a-tag>
@@ -36,6 +37,7 @@
             >
               <template v-if="!write(key) || (key === 'productionId' && original)">
                 <span class="readonly">{{ key === 'productionId' ? draft.productionNo || '—' : draft[key] || '—' }}</span>
+                <ReferenceValues v-if="key === 'productionId'" inline source="productionOrder" label="生产订单" :id="draft.productionId" :enabled="!collapsed && shown(key)" />
                 <span v-if="editable && !write(key) && key !== 'productionId'" class="blocked">无修改权限</span>
               </template>
               <CommonSelect
@@ -112,6 +114,7 @@
             >
           </div>
           <p class="hint" v-if="split && tab === 'lines'">按子款生成，生产行和本次下达数量已锁定。</p>
+          <ReferenceValues v-if="split && tab === 'lines'" source="productItem" label="下达子款" :id="original?.splitItemId" :enabled="shown('itemId') && shown('lines')" />
           <p class="hint" v-else-if="editable && tab === 'lines'">
             {{ !draft.productionId ? '先选择生产订单，再勾选同款生产行。' : '保存草稿即占用下达数量。可分多次下达，作废或删除后释放。' }}
           </p>
@@ -121,11 +124,12 @@
         </template>
         <p v-else class="hint">首次保存时记录的来源快照，来源变更不会自动覆盖此处内容。</p>
         <RecordTable
+          @column-visibility="rowAnchors.changed"
           :table-id="TABLE_ID_CONST.MPS_SHEET[tab]"
           v-if="view(tab)"
           :key="tab"
           :row-key="rowKey"
-          :columns="columns"
+          :columns="sourceDisplayColumns"
           ref="detailTable"
           :data-source="dataRows"
           :local-page="localPage"
@@ -187,7 +191,11 @@
       <ArchiveSummary :fields="audit" />
     </div>
     <template #footer="{ close }">
-      <div class="actions">
+      <a-space v-if="savedIssue" wrap>
+        <a-button :disabled="locked" @click="requestClose">关闭</a-button>
+        <a-button v-if="pendingRead && can('query')" :loading="busy" @click="retryRead">重试读取</a-button>
+      </a-space>
+      <div v-else class="actions">
         <a-space wrap>
           <a-button :disabled="locked" @click="close">{{ editable ? '取消' : '关闭' }}</a-button>
           <PrintPreview
@@ -247,7 +255,10 @@
   />
 </template>
 <script setup lang="ts">
-  import { ref, computed, watch, onBeforeUnmount } from 'vue';
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
+  import { nextTick, ref, computed, watch, onBeforeUnmount } from 'vue';
   import PrintPreview from '/@/components/business/print/print-preview.vue';
   import type { PrintPreviewVO } from '/@/api/business/print/print-model';
   import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
@@ -301,10 +312,13 @@
     groups,
   } from './access';
   defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore();
   const { links, canFollow, follow } = useMpsLinks();
   const { can, view, write: canWrite, missing, allowed, transfer, order, hasSource, snapshotView } = useMpsAccess();
+  const savedIssue = ref('');
+  type SavedDraft = { id: Id; version?: number; token: number; restore?: () => Promise<void> };
+  const pendingRead = ref<SavedDraft>();
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const headerForm = ref<FormInstance>();
   const extra = useInlineFields(meta.resource);
@@ -471,6 +485,8 @@
     });
   }
   function reset() {
+    pendingRead.value = undefined;
+    savedIssue.value = '';
     detailTable.value?.reset?.();
     epoch++;
     confirm?.destroy();
@@ -720,18 +736,71 @@
     patch.productionVersion = draft.value.productionVersion;
     return extra.attach(patch);
   }
-  function writeFailed(error: unknown) {
+  function writeFailed(error: unknown, retain = false) {
     const e = error as { data?: { code?: number }; response?: { status?: number } };
     const code = e?.data?.code;
     if (code === 30004 || code === 30038 || (code == null && e?.response?.status !== 403)) {
       if (code === 30004) message.warning('请求结果未知，请刷新核对后再操作');
-      reset();
+      if (retain) savedIssue.value = '保存结果或版本待核对。请关闭后从列表重新打开，确认后再操作。';
+      else reset();
       emit('reloadList');
     }
   }
+  // 写入已确认后只重读同一制单，不重放新增、修改或转单。
+  async function readDraft(receipt: SavedDraft) {
+    const { id, version, token, restore } = receipt;
+    const current = () => visible.value && valid(token);
+    if (!current()) return false;
+    try {
+      const record = (await api.detail(id)).data;
+      if (!current()) return false;
+      if (!record || record.id !== id || !Number.isSafeInteger(record.version) || record.version < 0 ||
+        (version != null && record.version <= version)) throw new Error('草稿版本不可用');
+      await extra.load(record.id, record.version, false, undefined, undefined, true);
+      if (!current()) return false;
+      if (!extra.ready.value || extra.problem.value) throw new Error('扩展资料不可用');
+      // 只按持久化行键或唯一来源恢复勾选。相同档案可在多道工序中复用，不按数组位置猜行。
+      const key = tab.value === 'steps' ? 'operationId' : 'productionLineId';
+      const previous = dataRows.value.filter((item) => checked.value.includes(rowKey(item)));
+      original.value = record;
+      draft.value = JSON.parse(JSON.stringify(record));
+      source.value = undefined;
+      checked.value = canRemove.value ? previous.flatMap((before) => {
+        const id = Reflect.get(before, 'id');
+        const origin = Reflect.get(before, key);
+        const matches = dataRows.value.filter((item) => id ? Reflect.get(item, 'id') === id : origin && Reflect.get(item, key) === origin);
+        return matches.length === 1 ? [rowKey(matches[0])] : [];
+      }) : [];
+      initial.value = draftValue(draft.value);
+      pendingRead.value = undefined;
+      savedIssue.value = '';
+      await nextTick();
+      if (!current()) return false;
+      panel.value?.resetChanges?.();
+      await restore?.();
+      return current();
+    } catch {
+      if (current()) {
+        pendingRead.value = receipt;
+        savedIssue.value = '已保存，暂时无法读取最新制单。可重试读取或关闭后从列表核对。';
+      }
+      return false;
+    }
+  }
+  async function retryRead() {
+    const receipt = pendingRead.value;
+    if (!savedIssue.value || !receipt || locked.value || !visible.value || !valid(receipt.token)) return;
+    busy.value = true;
+    try {
+      await readDraft(receipt);
+    } finally {
+      if (receipt.token === epoch) busy.value = false;
+    }
+  }
   async function save() {
-    if (!editable.value || locked.value || !visible.value || !isCurrentSession(session) || (original.value && !dirty.value)) return;
+    if (savedIssue.value || !editable.value || locked.value || !visible.value || !isCurrentSession(session) || (original.value && !dirty.value)) return;
     const token = epoch;
+    const restore = panel.value?.captureScroll?.();
     busy.value = true;
     try {
       if (!extra.validate()) {
@@ -740,14 +809,26 @@
       }
       const body = payload();
       if (!body || !editable.value || !isCurrentSession(session)) return;
+      const before = original.value;
+      let id: Id | undefined;
       try {
-        await api.save(body, extra.design.actionConfig());
-        if (token !== epoch || !isCurrentSession(session)) return;
-        message.success('已保存草稿');
-        reset();
-        emit('reloadList');
+        const result = await api.save(body, extra.design.actionConfig());
+        id = result?.data;
       } catch (error) {
-        if (token === epoch && isCurrentSession(session)) writeFailed(error);
+        if (token === epoch && isCurrentSession(session)) writeFailed(error, true);
+        return false;
+      }
+      if (token !== epoch || !isCurrentSession(session)) return false;
+      message.success('已保存草稿');
+      if (typeof id !== 'string' || !/^[1-9]\d{0,18}$/.test(id) || (id.length === 19 && id > '9223372036854775807') || (before && before.id !== id)) {
+        savedIssue.value = '已保存，未能核对制单编号。请关闭后从列表核对，勿重复提交。';
+        emit('reloadList', before?.id);
+        return false;
+      }
+      try {
+        return await readDraft({ id, version: before?.version, token, restore });
+      } finally {
+        if (token === epoch && isCurrentSession(session)) emit('reloadList', id);
       }
     } finally {
       if (token === epoch) busy.value = false;
@@ -788,6 +869,36 @@
   watch([() => user.loginStamp, () => user.permissionsReady, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query')], reset);
   onBeforeUnmount(reset);
   defineExpose({ visible, busy: locked, showModal, requestClose });
+
+  const rowAnchors = useReferenceAnchors();
+  const sourceReferences = useProductionReferences<(typeof dataRows.value)[number]>(() => dataRows.value, [
+    {
+      source: 'productItem', label: '款号', slot: 'itemId',
+      enabled: () => visible.value && tab.value === 'lines' && shown('itemId') && shown('itemCode')
+        && rowAnchors.visible('itemCode', 'itemName'), id: row => 'itemId' in row && typeof row.itemId === 'string' ? row.itemId : undefined,
+    },
+    {
+      source: 'processOperation', label: '工序', slot: 'operationId',
+      enabled: () => visible.value && tab.value === 'steps' && shown('operationId') && rowAnchors.visible('operationName', 'operationCode'),
+      id: row => 'operationId' in row && typeof row.operationId === 'string' ? row.operationId : undefined,
+    },
+  ], 'detail');
+  const snapshotMaterials = computed(() => visible.value && tab.value === 'materials' && view('materials')
+    && (['materialName', 'materialCode'].some(key => shown(key) && snapshotView('materials', key) && rowAnchors.visible(labelKey(key))))
+    ? draft.value.materials ?? [] : []);
+  const materialReferences = useProductionReferences(() => snapshotMaterials.value, [
+    {
+      source: 'materialItem', label: '面料', slot: 'fabricId',
+      enabled: () => snapshotMaterials.value.some(row => row.accessoryFlag === false && !!row.materialId),
+      id: row => row.accessoryFlag === false ? row.materialId : undefined,
+    },
+    {
+      source: 'materialAccessory', label: '辅料', slot: 'accessoryId',
+      enabled: () => snapshotMaterials.value.some(row => row.accessoryFlag === true && !!row.materialId),
+      id: row => row.accessoryFlag === true ? row.materialId : undefined,
+    },
+  ], 'detail');
+  const sourceDisplayColumns = computed(() => [...columns.value, ...sourceReferences.value, ...materialReferences.value]);
 </script>
 <style scoped>
   :global(.record-panel.mps-panel .record-panel-body) {
