@@ -3,12 +3,12 @@ import { defineComponent, h } from 'vue';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import List from '../list.vue';
 
-const api = vi.hoisted(() => ({ month: vi.fn(), freeze: vi.fn(), release: vi.fn(), confirm: vi.fn(), frozenVisible: false }));
+const api = vi.hoisted(() => ({ month: vi.fn(), salary: vi.fn(), freeze: vi.fn(), release: vi.fn(), confirm: vi.fn(), frozenVisible: false, salaryVisible: false }));
 vi.mock('/@/api/business/attendance/record/record-api', () => ({ attendanceApi: api }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     hasPermission: () => true,
-    canViewField: (_resource: string, key: string) => key !== 'salary' && (key !== 'frozen' || api.frozenVisible),
+    canViewField: (_resource: string, key: string) => (key !== 'salary' || api.salaryVisible) && (key !== 'frozen' || api.frozenVisible),
   }),
 }));
 vi.mock('ant-design-vue', () => ({
@@ -23,8 +23,9 @@ vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: () =
 vi.mock('/@/components/framework/record-list/record-header.vue', () => ({ default: container('header') }));
 
 const month = '2027-01';
-function mount(frozenVisible = false) {
+function mount(frozenVisible = false, salaryVisible = false) {
   api.frozenVisible = frozenVisible;
+  api.salaryVisible = salaryVisible;
   vi.clearAllMocks();
   const root = node('root');
   const app = renderer.createApp(List);
@@ -66,9 +67,27 @@ function mount(frozenVisible = false) {
   return { app, root, form, result, headers, header, load, select, disabled };
 }
 
+it('工资试算后在表格左上方展示月合计，保留零值，时薪改变后清空', async () => {
+  api.salary.mockResolvedValue({ data: [{ period: month, salary: '0.00' }] });
+  const { app, root, form } = mount(false, true);
+  try {
+    Object.assign(form().model, { employeeId: '1001', month, hourlyRate: '25.50', overtimeRate: '35' });
+    await settle();
+    await click(root, '工资试算');
+    await settle();
+    expect(content(root)).toContain('月试算工资 0');
+    expect(api.salary).toHaveBeenCalledWith({ employeeId: '1001', month, hourlyRate: '25.50', overtimeRate: '35' });
+    form().model.hourlyRate = '27';
+    await settle();
+    expect(content(root)).not.toContain('月试算工资');
+  } finally {
+    app.unmount();
+  }
+});
+
 it('整月授权结果按表头筛选、数字排序和重置，月合计可辨且不因筛选重算', async () => {
   const data = [
-    { period: month, worked: 111 },
+    { period: month, worked: 111, salary: '590.50' },
     { period: month + '-01', worked: 11 },
     { period: month + '-31', worked: 100 },
   ];
@@ -76,6 +95,7 @@ it('整月授权结果按表头筛选、数字排序和重置，月合计可辨�
   const { app, root, result, headers, header, load } = mount();
   try {
     await load();
+    expect(content(root)).not.toContain('月试算工资');
     expect(headers().length).toBe(10);
     expect(headers().every((props) => !props.resizeOnly && !props.filterOnly)).toBe(true);
     expect(header('salary')).toBeUndefined();
@@ -95,7 +115,7 @@ it('整月授权结果按表头筛选、数字排序和重置，月合计可辨�
     await click(root, '重置');
     await load();
     expect(result().length).toBe(3);
-    expect(result()[0]).toEqual({ period: month + ' · 月合计', worked: 111 });
+    expect(result()[0]).toEqual({ ...data[0], period: month + ' · 月合计' });
     expect(data[0].period).toBe(month);
   } finally {
     app.unmount();

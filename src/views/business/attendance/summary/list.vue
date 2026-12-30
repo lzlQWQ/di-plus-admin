@@ -13,10 +13,10 @@
         >
         <template v-if="canCalculate">
           <a-form-item class="query-form-item" label="正常时薪"
-            ><a-input-number v-model:value="query.hourlyRate" :string-mode="true" :min="0" :precision="2"
+            ><a-input-number v-model:value="query.hourlyRate" :string-mode="true" :formatter="decimalInput" :min="0" :precision="2"
           /></a-form-item>
           <a-form-item class="query-form-item" label="加班时薪"
-            ><a-input-number v-model:value="query.overtimeRate" :string-mode="true" :min="0" :precision="2"
+            ><a-input-number v-model:value="query.overtimeRate" :string-mode="true" :formatter="decimalInput" :min="0" :precision="2"
           /></a-form-item>
           <a-form-item class="query-form-item"><a-button @click="run(true)">工资试算</a-button></a-form-item>
         </template>
@@ -28,8 +28,9 @@
           <template v-if="canAct">
             <a-button v-if="can('freeze')" :disabled="busy || !command('freeze')" @click="confirmChange('freeze')">冻结</a-button>
             <a-button v-if="can('release')" :disabled="busy || !command('release')" @click="confirmChange('release')">解冻</a-button>
-            <span class="attendance-tip">{{ hint }}</span>
           </template>
+          <strong v-if="canCalculate && monthly?.salary != null" role="status">月试算工资 {{ displayDecimal(monthly.salary) }}</strong>
+          <span v-if="canAct" class="attendance-tip">{{ hint }}</span>
           <span v-else>{{ note }}</span>
         </div>
         <div class="table-setting-block">
@@ -75,7 +76,7 @@
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
-  import { displayDecimal } from '/@/lib/decimal';
+  import { decimalInput, displayDecimal } from '/@/lib/decimal';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { permittedColumns } from '/@/components/business/design/company-order';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
