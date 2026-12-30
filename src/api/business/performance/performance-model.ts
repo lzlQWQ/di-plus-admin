@@ -1,5 +1,6 @@
 import type { Id } from '/@/types/id';
 import type { PageParamModel } from '/@/api/base-model/page-param-model';
+import { displayDecimal } from '/@/lib/decimal';
 
 export type Domain = 'rule' | 'account';
 export type Resource = 'performanceRule' | 'performanceAccount';
@@ -251,6 +252,7 @@ export const visibleValues = (key: string, value: unknown) => {
   if (key === 'kind') return kinds[value as Kind] ?? '—';
   if (key === 'status') return states[value as keyof typeof states] ?? '—';
   if (typeof value === 'boolean') return value ? '是' : '否';
+  if (['M', 'P', 'H', 'S'].includes(types[key as Field])) return displayDecimal(value);
   return value;
 };
 export const required: Record<Kind | 'CLOSE', Field[]> = {

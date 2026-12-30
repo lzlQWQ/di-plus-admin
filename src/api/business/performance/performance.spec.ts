@@ -67,7 +67,15 @@ describe('绩效与奖励', () => {
   });
   it('空值与数值零显示区分', () => {
     expect(visibleValues('actualAmount', null)).toBe('—');
-    expect(visibleValues('actualAmount', '0.00')).toBe('0.00');
+    expect(visibleValues('actualAmount', '0.00')).toBe('0');
     expect(visibleValues('enabled', false)).toBe('否');
+  });
+  it('只对金额、比例与工时去尾零，保留高精度与编号文本', () => {
+    expect(visibleValues('actualAmount', '1234567890123456.10')).toBe('1234567890123456.1');
+    expect(visibleValues('actualAmount', '-100.10')).toBe('-100.1');
+    expect(visibleValues('waterElec', '2.20')).toBe('2.2');
+    expect(visibleValues('adjustRate', '80.0050')).toBe('80.005');
+    expect(visibleValues('hours', '1.1E-7')).toBe('0.00000011');
+    expect(visibleValues('number', '001.00')).toBe('001.00');
   });
 });

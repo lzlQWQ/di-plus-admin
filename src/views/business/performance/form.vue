@@ -91,7 +91,8 @@
           />
           <a-input-number
             v-else-if="['M', 'P', 'H'].includes(types[key])"
-            :value="draft[key] as string"
+            :value="decimalControlValue(draft[key] as string)"
+            :formatter="decimalInput"
             :string-mode="true"
             :min="0"
             :max="types[key] === 'P' ? 100 : undefined"
@@ -133,6 +134,7 @@
 <script setup lang="ts">
   import { computed, ref, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
+  import { decimalControlValue, decimalInput } from '/@/lib/decimal';
   import type { Id } from '/@/types/id';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
@@ -381,6 +383,9 @@
   defineExpose({ showModal, requestClose, busy, visible });
 </script>
 <style scoped>
+  .ant-alert + .ant-alert {
+    margin-top: 8px;
+  }
   .performance-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));

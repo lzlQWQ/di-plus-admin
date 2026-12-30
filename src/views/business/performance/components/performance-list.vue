@@ -246,7 +246,10 @@
   );
   const list = useRecordList<Row>(() => rows.value, {
     disabled: () => busy.value || !!confirm.value,
-    open: (row) => (tab.value === 'page' ? editor.value?.showModal('update', row) : undefined),
+    open: (row) => {
+      if (tab.value === 'page') return editor.value?.showModal('update', row);
+      if (pending.value) return openSource('generate', row);
+    },
     isOpen: () => editing.value,
     beforeLeave: async () => !editing.value || !!(await editor.value?.requestClose()),
   });
@@ -359,8 +362,8 @@
       if (token === generation) loading.value = false;
     }
   }
-  function openSource(mode: 'close' | 'generate') {
-    if (!blocked.value && list.single && can(mode) && can('pending')) void editor.value?.showModal(mode, list.single);
+  function openSource(mode: 'close' | 'generate', source: Row | undefined = list.single) {
+    if (pending.value && !blocked.value && source && can(mode) && can('pending')) return editor.value?.showModal(mode, source);
   }
   async function execute() {
     const op = confirm.value,
