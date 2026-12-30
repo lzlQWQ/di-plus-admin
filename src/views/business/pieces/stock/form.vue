@@ -81,10 +81,21 @@
           </a-row>
         </a-card>
         <a-card v-if="batch" size="small" title="按箱收货" data-change-field="receipts">
-          <div class="table-btn-block">
-            <div class="table-operate-block">
+          <RecordTable
+            v-bind="selection.table"
+            row-key="ticketId"
+            :table-id="TABLE_ID_CONST.BUSINESS.PIECE_STOCK_RECEIPTS"
+            :columns="receiptColumns"
+            :data-source="receipts"
+            :pagination="false"
+            :scroll="{ x: 'max-content' }"
+            size="small"
+            bordered
+          >
+            <template #action>
+              <!-- 工票加入下方明细后，搜索框保持空选，允许连续扫码。 -->
               <a-select
-                :value="undefined"
+                :value="[]"
                 show-search
                 :filter-option="false"
                 :options="options"
@@ -98,19 +109,7 @@
               />
               <a-button :disabled="busy || !selection.targets.length" @click="removeTickets">移除工票</a-button>
               <span>已加入 {{ receipts.length }} / {{ batchLimit }} 张</span>
-            </div>
-          </div>
-          <RecordTable
-            v-bind="selection.table"
-            row-key="ticketId"
-            :table-id="TABLE_ID_CONST.BUSINESS.PIECE_STOCK_RECEIPTS"
-            :columns="receiptColumns"
-            :data-source="receipts"
-            :pagination="false"
-            :scroll="{ x: 'max-content' }"
-            size="small"
-            bordered
-          >
+            </template>
             <template #bodyCell="{ record, column }">
               <a-input
                 v-if="column.dataIndex === 'boxCode'"
@@ -199,9 +198,9 @@
   const receipts = ref<ReceiptTicket[]>([]);
   const selection = useRecordList<ReceiptTicket>(() => receipts.value, { key: (row) => row.ticketId, disabled: () => busy.value });
   const receiptColumns = [
-    { dataIndex: 'ticketNo', title: '工票', width: 220 },
-    { dataIndex: 'boxCode', title: '收货箱码 *', width: 210, configurable: false },
-    { dataIndex: 'quantity', title: '入库件数 *', width: 150, configurable: false },
+    { dataIndex: 'ticketNo', title: '工票', width: 164 },
+    { dataIndex: 'boxCode', title: '收货箱码 *', width: 164, configurable: false },
+    { dataIndex: 'quantity', title: '入库件数 *', width: 140, configurable: false },
   ];
   const editable = computed(
     () =>
@@ -505,6 +504,7 @@
 <style scoped>
   .ant-form {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
 </style>

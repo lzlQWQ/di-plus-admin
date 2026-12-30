@@ -136,7 +136,7 @@
     >
       <a-spin :spinning="reporting">
         <a-card :title="list.single?.ticketNo" size="small">
-          <div class="table-btn-block">
+          <div class="table-btn-block report-tools">
             <div class="table-operate-block">
               <span v-if="reportKind === 'kits'">同生产配码下可齐套 {{ reportRows[0]?.kitQty ?? '—' }} 套</span>
               <span v-else>各仓实存扣除待出库预占后为可用件数</span>
@@ -146,6 +146,7 @@
                 v-if="reportKind"
                 :key="reportKind"
                 v-model="reportColumns"
+                :show-fullscreen="false"
                 :table-id="reportKind === 'stock' ? TABLE_ID_CONST.BUSINESS.PIECE_STOCK_FLOW : TABLE_ID_CONST.BUSINESS.PIECE_STOCK_KITS"
                 :refresh="refreshReport"
               />
@@ -251,17 +252,29 @@
   const actions = computed(() => (Object.keys(transitions) as Action[]).filter((k) => can(k) && view('status')));
   const returnable = computed(() => list.single?.status === 'POSTED' && list.single?.kind === 'cutIn' && !!list.single.ticketId);
   const keys = computed(() => listKeys.filter(view));
+  const reportWidths: Partial<Record<Column, number>> = {
+    warehouseId: 232,
+    balance: 88,
+    reserved: 106,
+    available: 88,
+    number: 176,
+    kind: 120,
+    status: 100,
+    deltaQty: 106,
+  };
+  function columnWidth(key: Column, table: boolean) {
+    if (!table && reportWidths[key]) return reportWidths[key];
+    return ['number', 'ticketId', 'boxCode', 'sourceId', 'warehouseId', 'targetWarehouseId', 'remark', 'createTime', 'updateTime'].includes(key)
+      ? 200
+      : 130;
+  }
   function makeColumns(keys: Column[], table = false): TableColumn[] {
     return keys.map((dataIndex) => ({
       dataIndex,
       key: dataIndex,
       title: labels[dataIndex],
-      ellipsis: true,
-      width: ['number', 'ticketId', 'boxCode', 'sourceId', 'warehouseId', 'targetWarehouseId', 'remark', 'createTime', 'updateTime'].includes(
-        dataIndex
-      )
-        ? 200
-        : 130,
+      ellipsis: table || dataIndex !== 'warehouseId',
+      width: columnWidth(dataIndex, table),
       headerQuery: table && ['number', 'boxCode', 'kind', 'status', 'quantity', 'createTime'].includes(dataIndex) ? true : 'resize',
     }));
   }
@@ -443,5 +456,8 @@
   .piece-list {
     min-width: 0;
     container-type: inline-size;
+  }
+  .report-tools {
+    align-items: center;
   }
 </style>
