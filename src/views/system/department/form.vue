@@ -10,13 +10,13 @@
     :draft="form"
     :save-changes="writable ? onSubmit : undefined"
     :title="form.id ? '部门详情' : '新建部门'"
-    :navigation="form.id ? navigation : undefined"
+    :navigation="form.id && navigation?.recordKey === form.id ? navigation : undefined"
     :open="visibleFlag"
     :busy="submitting"
     :dirty="dirty"
     @close="onClose"
   >
-    <a-alert v-if="blocked" type="warning" show-icon message="保存未确认，请先核对列表，再关闭此窗口重新打开。" />
+    <a-alert v-if="blocked" type="warning" show-icon :message="savedNotice || '保存未确认，请先核对列表，再关闭此窗口重新打开。'" />
     <a-form ref="formRef" :disabled="!writable || submitting" :model="form" :rules="rules" :label-col="{ span: 5 }">
       <a-form-item label="上级部门" name="parentId" data-change-field="parentId">
         <DepartmentTreeSelect
@@ -116,7 +116,7 @@
   };
 
   const form = reactive<DepartmentForm>({ ...formDefault });
-  const { panel, dirty, markSaved, blocked, requestClose } = usePanelDraft(form, visibleFlag, submitting);
+  const { panel, dirty, markSaved, blocked, requestClose, beginSave, savedNotice } = usePanelDraft(form, visibleFlag, submitting);
   const writable = computed(() => !blocked.value && (form.id ? userStore.hasPermission('system:department:update') : userStore.hasPermission('system:department:add')));
 
   const rules = {
@@ -129,6 +129,15 @@
 
   async function show(rowData?: DepartmentVO, parentId?: Id) {
     if (visibleFlag.value && !(await requestClose())) return;
+    fill(rowData, parentId);
+    markSaved();
+    visibleFlag.value = true;
+    void nextTick(() => {
+      formRef.value?.clearValidate();
+      departmentTreeSelectRef.value?.queryDepartmentTree();
+    });
+  }
+  function fill(rowData?: DepartmentVO, parentId?: Id) {
     Object.assign(form, formDefault);
     initialManagerId.value = null;
     initialManagerName.value = '';
@@ -147,12 +156,6 @@
       form.parentId = parentId;
     }
     createTime.value = rowData?.createTime;
-    markSaved();
-    visibleFlag.value = true;
-    void nextTick(() => {
-      formRef.value?.clearValidate();
-      departmentTreeSelectRef.value?.queryDepartmentTree();
-    });
   }
 
   function onClose() {
@@ -169,6 +172,7 @@
     if (!userStore.hasPermission(permission)) return;
 
     const snapshot = captureSession(userStore.getToken);
+    const state = beginSave();
     submitting.value = true;
     let loadingShown = false;
     try {
@@ -192,15 +196,21 @@
         sort: form.sort ?? 0,
         remark: form.remark,
       };
-      if (form.id) {
-        await departmentApi.update(form.id, { ...payload, id: form.id });
-      } else {
-        await departmentApi.add(payload);
-      }
-      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      if (!state.current()) return false;
+      const id = form.id;
+      const result = id ? await departmentApi.update(id, { ...payload, id }) : await departmentApi.add(payload);
+      if (!state.current() || !isCurrentSession(snapshot, userStore.getToken)) return false;
+      const savedId = id ?? result?.data;
       message.success('操作成功');
       emits('reloadList');
-      onClose();
+      return await state.accept(async () => {
+        if (!savedId) return;
+        const { data } = await departmentApi.getDetail(savedId);
+        return data?.id === savedId ? data : undefined;
+      }, (row) => {
+        fill(row);
+        departmentTreeSelectRef.value?.queryDepartmentTree();
+      }, () => userStore.hasPermission('system:department:query'));
     } catch (err) {
       if (!isCurrentSession(snapshot, userStore.getToken)) return;
       const failure = readSaveFailure(err);

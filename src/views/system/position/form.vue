@@ -5,13 +5,13 @@
     :draft="form"
     :save-changes="writable ? onSubmit : undefined"
     :title="form.id ? '职务详情' : '新建职务'"
-    :navigation="form.id ? navigation : undefined"
+    :navigation="form.id && navigation?.recordKey === form.id ? navigation : undefined"
     :open="visibleFlag"
     :busy="submitting"
     :dirty="dirty"
     @close="onClose"
   >
-    <a-alert v-if="blocked" type="warning" show-icon message="保存未确认，请先核对列表，再关闭此窗口重新打开。" />
+    <a-alert v-if="blocked" type="warning" show-icon :message="savedNotice || '保存未确认，请先核对列表，再关闭此窗口重新打开。'" />
     <a-form ref="formRef" :disabled="!writable || submitting" :model="form" :rules="rules" :label-col="{ span: 6 }">
       <a-form-item label="职务名称" name="positionName">
         <a-input :disabled="!writable || submitting" style="width: 100%" v-model:value="form.positionName" placeholder="职务名称" />
@@ -61,17 +61,18 @@
   const visibleFlag = ref(false);
   async function show(rowData?: PositionVO) {
     if (visibleFlag.value && !(await requestClose())) return;
+    fill(rowData);
+    markSaved();
+    visibleFlag.value = true;
+    nextTick(() => formRef.value?.clearValidate());
+  }
+  function fill(rowData?: PositionVO) {
     Object.assign(form, formDefault);
     if (rowData) {
       const { id, positionName, positionLevel, sort, remark } = rowData;
       Object.assign(form, { id, positionName, positionLevel, sort, remark });
     }
     createTime.value = rowData?.createTime;
-    markSaved();
-    visibleFlag.value = true;
-    nextTick(() => {
-      formRef.value?.clearValidate();
-    });
   }
   function onClose() {
     Object.assign(form, formDefault);
@@ -88,35 +89,41 @@
   };
   let form = reactive({ ...formDefault });
   const submitting = ref(false);
-  const { panel, dirty, markSaved, blocked, requestClose } = usePanelDraft(form, visibleFlag, submitting);
+  const { panel, dirty, markSaved, blocked, requestClose, beginSave, guardFailure, savedNotice } = usePanelDraft(form, visibleFlag, submitting);
   const writable = computed(() => !blocked.value && (form.id ? useUserStore().hasPermission('system:position:update') : useUserStore().hasPermission('system:position:add')));
   const rules = { positionName: [{ required: true, message: '请输入职务名称' }] }; // 点击确定，验证表单
 
   async function onSubmit() {
     if (!writable.value || submitting.value) return;
+    const state = beginSave();
     submitting.value = true;
     try {
       await formRef.value.validateFields();
-      await save();
+      if (state.current()) return await save(state);
     } catch {
       message.error('参数验证错误，请仔细填写表单数据!');
     } finally {
       submitting.value = false;
     }
   } // 新建、编辑API
-  async function save() {
+  async function save(state: ReturnType<typeof beginSave>) {
     if (!useUserStore().hasPermission(form.id ? 'system:position:update' : 'system:position:add')) return;
     Loading.show();
     try {
-      if (form.id) {
-        await positionApi.update(form);
-      } else {
-        await positionApi.add(form);
-      }
+      const id = form.id;
+      const result = id ? await positionApi.update(form) : await positionApi.add(form);
+      if (!state.current()) return false;
+      const savedId = id ?? result?.data;
       message.success('操作成功');
       emits('reloadList');
-      onClose();
+      return await state.accept(async () => {
+        if (!savedId) return;
+        const { data } = await positionApi.queryList();
+        return (data as PositionVO[]).find((row) => row.id === savedId);
+      }, fill, () => useUserStore().hasPermission('system:position:query'));
     } catch (err) {
+      if (!state.current()) return false;
+      guardFailure(err);
       errorReporter.captureError(err);
     } finally {
       Loading.hide();

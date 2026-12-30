@@ -10,24 +10,24 @@
     :draft="form"
     :save-changes="writable ? () => onSubmit(false) : undefined"
     :title="form.id ? '用户详情' : '新建用户'"
-    :navigation="form.id ? navigation : undefined"
+    :navigation="form.id && navigation?.recordKey === form.id ? navigation : undefined"
     :open="visible"
     :busy="submitting"
     :dirty="dirty"
     @close="onClose"
   >
-    <a-alert v-if="blocked" type="warning" show-icon :message="saveNotice" />
+    <a-alert v-if="blocked" type="warning" show-icon :message="savedNotice || saveNotice" />
     <a-typography-paragraph v-if="userStore.administratorFlag && form.id">员工 ID {{ form.id }}</a-typography-paragraph>
     <a-form ref="formRef" :disabled="!writable || submitting" :model="form" :rules="rules" layout="vertical">
       <a-form-item v-if="canView('realName')" label="姓名" name="realName">
         <a-input v-model:value.trim="form.realName" :disabled="isReadonly('realName') || submitting" placeholder="请输入姓名" />
         <p v-if="realNameManaged" class="hint">姓名由开放平台维护</p>
-        <p v-else-if="isReadonly('realName')" class="field-readonly-tip">【无修改权限】</p>
+        <p v-else-if="!blocked && isReadonly('realName')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
       <a-form-item v-if="canView('phone')" label="手机号" name="phone">
         <a-input v-model:value.trim="form.phone" :disabled="isReadonly('phone') || submitting" placeholder="请输入手机号" />
-        <p v-if="isReadonly('phone')" class="field-readonly-tip">【无修改权限】</p>
+        <p v-if="!blocked && isReadonly('phone')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
       <a-form-item v-if="canView('departmentId')" label="所属部门" name="departmentId" data-change-field="departmentId">
@@ -39,19 +39,19 @@
           placeholder="请选择所属部门"
         />
         <a-input v-else :value="readonlyDisplay.departmentName" disabled placeholder="无" />
-        <p v-if="isReadonly('departmentId')" class="field-readonly-tip">【无修改权限】</p>
+        <p v-if="!blocked && isReadonly('departmentId')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
       <a-form-item v-if="canView('username')" label="登录名" name="username">
         <a-input v-model:value.trim="form.username" :disabled="isReadonly('username') || submitting" placeholder="请输入登录名" />
         <p v-if="!form.id" class="hint">初始密码默认为：随机</p>
         <p v-if="usernameManaged" class="hint">登录账号由开放平台维护</p>
-        <p v-else-if="isReadonly('username')" class="field-readonly-tip">【无修改权限】</p>
+        <p v-else-if="!blocked && isReadonly('username')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
       <a-form-item v-if="canView('email')" label="邮箱" name="email">
         <a-input v-model:value.trim="form.email" :disabled="isReadonly('email') || submitting" placeholder="请输入邮箱（选填）" />
-        <p v-if="isReadonly('email')" class="field-readonly-tip">【无修改权限】</p>
+        <p v-if="!blocked && isReadonly('email')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
       <a-form-item v-if="canView('gender')" label="性别" name="gender" data-change-field="gender">
@@ -62,7 +62,7 @@
           placeholder="请选择性别"
           enum-name="GENDER_ENUM"
         />
-        <p v-if="isReadonly('gender')" class="field-readonly-tip">【无修改权限】</p>
+        <p v-if="!blocked && isReadonly('gender')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
       <a-form-item v-if="canView('disabledFlag')" label="状态" name="disabledFlag">
@@ -75,13 +75,13 @@
           false-label="启用"
           placeholder="请选择状态"
         />
-        <p v-if="isReadonly('disabledFlag')" class="field-readonly-tip">【无修改权限】</p>
+        <p v-if="!blocked && isReadonly('disabledFlag')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
       <a-form-item v-if="canView('positionId')" label="职务" name="positionId" data-change-field="positionId">
         <PositionSelect v-if="canEdit('positionId')" :disabled="submitting" v-model:value="form.positionId" placeholder="请选择职务" />
         <a-input v-else :value="readonlyDisplay.positionName" disabled placeholder="无" />
-        <p v-if="isReadonly('positionId')" class="field-readonly-tip">【无修改权限】</p>
+        <p v-if="!blocked && isReadonly('positionId')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
       <a-form-item v-if="canView('roleIdList')" label="角色" name="roleIdList" data-change-field="roleIdList">
@@ -98,7 +98,7 @@
           </a-select-option>
         </a-select>
         <a-input v-else :value="readonlyDisplay.roleNames.join('，')" disabled placeholder="无" />
-        <p v-if="isReadonly('roleIdList')" class="field-readonly-tip">【无修改权限】</p>
+        <p v-if="!blocked && isReadonly('roleIdList')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
       <a-form-item v-if="canView('remark')" label="备注" name="remark">
@@ -109,7 +109,7 @@
           :rows="3"
           placeholder="请输入备注（选填）"
         />
-        <p v-if="isReadonly('remark')" class="field-readonly-tip">【无修改权限】</p>
+        <p v-if="!blocked && isReadonly('remark')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
       <a-form-item v-if="form.id && canView('administratorFlag')" label="超级管理员">
         {{ administrator == null ? '—' : administrator ? '是' : '否' }}
@@ -141,6 +141,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import { computed, nextTick, reactive, ref } from 'vue';
+  import { PAGE_SIZE } from '/@/constants/common-const';
   import { roleApi } from '/@/api/system/role-api';
   import { userApi, type UserCreateDTO, type UserUpdateDTO, type UserVO } from '/@/api/system/user-api';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
@@ -309,7 +310,7 @@
   }
 
   const form = reactive<UserFormState>(createDefaults(true));
-  const { panel, dirty, markSaved, blocked, requestClose } = usePanelDraft(form, visible, submitting);
+  const { panel, dirty, markSaved, blocked, requestClose, beginSave, savedNotice } = usePanelDraft(form, visible, submitting);
   const writable = computed(() => !blocked.value && userStore.hasPermission(form.id ? 'system:user:update' : 'system:user:add'));
   const initialValues = ref<InitialUserValues>(createEmptyInitialValues());
   const readonlyDisplay = ref<ReadonlyDisplayState>(createEmptyReadonlyDisplay());
@@ -598,6 +599,7 @@
     }
 
     const snapshot = captureSession(userStore.getToken);
+    const state = beginSave();
     submitting.value = true;
     let loadingShown = false;
     try {
@@ -612,7 +614,7 @@
         }
         return;
       }
-      if (!isCurrentSession(snapshot, userStore.getToken) || !userStore.hasPermission(requiredPermission)) {
+      if (!state.current() || !isCurrentSession(snapshot, userStore.getToken) || !userStore.hasPermission(requiredPermission)) {
         return;
       }
       if (isEdit) {
@@ -623,7 +625,7 @@
         }
         Loading.show();
         loadingShown = true;
-        await updateUser(updatePayload, snapshot, keepAdding);
+        return await updateUser(updatePayload, snapshot, state);
       } else {
         const missingFields = getMissingCreateFields();
         if (missingFields.length > 0) {
@@ -632,7 +634,7 @@
         }
         Loading.show();
         loadingShown = true;
-        await addUser(buildCreatePayload(), snapshot, keepAdding);
+        return await addUser(buildCreatePayload(), snapshot, keepAdding, state);
       }
     } finally {
       submitting.value = false;
@@ -657,19 +659,45 @@
     }
   }
 
-  async function addUser(payload: UserCreateDTO, snapshot: SessionSnapshot, keepAdding: boolean) {
+  type SaveState = ReturnType<typeof beginSave>;
+  async function savedUser(state: SaveState, id?: Id, username?: string) {
+    emit('refresh');
+    const allowed = () => userStore.hasPermission('system:user:query') && !!userStore.permissionsReady && (!username || canView('username'));
+    return state.accept(async () => {
+      let savedId = id;
+      if (!savedId && username) {
+        const { data } = await userApi.queryPage({ keyword: username, pageNum: 1, pageSize: PAGE_SIZE });
+        if (!state.current() || !allowed() || !Array.isArray(data?.list) || data.total !== data.list.length) return;
+        const matches = (data.list as UserVO[]).filter((row) => row.username === username);
+        if (matches.length !== 1) return;
+        savedId = matches[0].id;
+      }
+      if (!savedId) return;
+      const { data } = await userApi.detail(savedId);
+      const row = data as UserVO | undefined;
+      if (row?.id !== savedId || (username && row.username !== username)) return;
+      return row;
+    }, (row) => {
+      applyRowToForm(row);
+      formRef.value?.clearValidate();
+      if (canEdit('roleIdList')) void queryAllRole();
+    }, allowed);
+  }
+
+  async function addUser(payload: UserCreateDTO, snapshot: SessionSnapshot, keepAdding: boolean, state: SaveState) {
     try {
       const { data } = await userApi.create(payload);
-      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      if (!state.current() || !isCurrentSession(snapshot, userStore.getToken)) return false;
       message.success('添加成功');
-      emit('show-account', canView('username') ? payload.username : undefined, data);
-      if (keepAdding) {
+      if (data && userStore.hasPermission('system:user:add')) emit('show-account', canView('username') ? payload.username : undefined, data);
+      if (keepAdding && userStore.hasPermission('system:user:add')) {
         reset();
+        await nextTick();
         markSaved();
-      } else {
-        onClose();
+        emit('refresh');
+        return true;
       }
-      emit('refresh');
+      return savedUser(state, undefined, payload.username);
     } catch (error) {
       if (!isCurrentSession(snapshot, userStore.getToken)) return;
       const failure = readSaveFailure(error);
@@ -679,26 +707,20 @@
           passwordUnavailable: true,
           mode: 'saved',
         });
-        onClose();
-        emit('refresh');
+        return savedUser(state, undefined, payload.username);
       } else {
         handleSaveFailure(error, failure.code);
       }
     }
   }
 
-  async function updateUser(payload: UserUpdateDTO, snapshot: SessionSnapshot, keepAdding: boolean) {
+  async function updateUser(payload: UserUpdateDTO, snapshot: SessionSnapshot, state: SaveState) {
     try {
       await userApi.update(payload);
       if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      if (!state.current()) return false;
       message.success('更新成功');
-      if (keepAdding) {
-        reset();
-        markSaved();
-      } else {
-        onClose();
-      }
-      emit('refresh');
+      return savedUser(state, payload.id);
     } catch (error) {
       if (!isCurrentSession(snapshot, userStore.getToken)) return;
       const failure = readSaveFailure(error);
@@ -707,8 +729,7 @@
           summary: '员工资料已保存，但部分会话注销或缓存清理未完成',
           mode: 'saved',
         });
-        onClose();
-        emit('refresh');
+        return savedUser(state, payload.id);
       } else {
         handleSaveFailure(error, failure.code);
       }

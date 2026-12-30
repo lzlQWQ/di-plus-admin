@@ -16,7 +16,7 @@
     :dirty="dirty"
     @close="onClose"
   >
-    <a-alert v-if="blocked" type="warning" show-icon message="保存未确认，请先核对列表，再关闭此窗口重新打开。" />
+    <a-alert v-if="blocked" type="warning" show-icon :message="savedNotice || '保存未确认，请先核对列表，再关闭此窗口重新打开。'" />
     <RecordSection title="基本信息" :hint="record?.createTime ? '创建于 ' + record.createTime : undefined">
       <a-form ref="formRef" :disabled="!writable || saving || memberBusy" :model="form" :rules="rules" layout="vertical">
         <a-row :gutter="16">
@@ -97,6 +97,7 @@
   import { userGroupApi } from '/@/api/system/user-group/user-group-api';
   import type { UserGroupVO } from '/@/api/system/user-group/user-group-model';
   import EnumRadio from '/@/components/framework/enum-radio/index.vue';
+  import { PAGE_SIZE } from '/@/constants/common-const';
   import { USER_GROUP_STATUS } from '/@/constants/system/user-group-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -132,7 +133,7 @@
   }
 
   const form = reactive<UserGroupFormState>(createDefaultForm());
-  const { panel, dirty, markSaved, blocked, requestClose } = usePanelDraft(form, visible, saving);
+  const { panel, dirty, markSaved, blocked, requestClose, beginSave, guardFailure, savedNotice } = usePanelDraft(form, visible, saving);
   const writable = computed(() => !blocked.value && userStore.hasPermission(form.id ? 'system:userGroup:update' : 'system:userGroup:add'));
   const createdHere = ref(false);
   const canContinue = computed(() => !form.id && writable.value && canManage.value);
@@ -152,6 +153,12 @@
   async function showModal(row?: UserGroupVO) {
     if (visible.value && !(await requestClose())) return;
     createdHere.value = false;
+    fill(row);
+    markSaved();
+    visible.value = true;
+    void nextTick(() => formRef.value?.clearValidate());
+  }
+  function fill(row?: UserGroupVO) {
     record.value = row;
     Object.assign(form, createDefaultForm());
     if (row) {
@@ -161,9 +168,6 @@
       form.status = row.status;
       form.remark = row.remark || '';
     }
-    markSaved();
-    visible.value = true;
-    void nextTick(() => formRef.value?.clearValidate());
   }
 
   function onClose() {
@@ -174,6 +178,7 @@
   /** 校验前置位 saving 消除异步连点窗口，finally 中无条件复位。 */
   async function onSubmit(keepOpen = false) {
     if (memberBusy.value || !writable.value || saving.value || !userStore.hasPermission(submitPermission.value)) return;
+    const state = beginSave();
     saving.value = true;
     try {
       form.groupName = form.groupName.trim();
@@ -182,37 +187,25 @@
       } catch {
         return;
       }
-      if (!writable.value) return;
-      const remark = form.remark.trim();
-      if (form.id) {
-        await userGroupApi.update({
-          id: form.id,
-          groupName: form.groupName,
-          sortOrder: form.sortOrder ?? 0,
-          status: form.status,
-          remark: remark || undefined,
-        });
-        message.success('保存成功');
-      } else {
-        const result = await userGroupApi.create({
-          groupName: form.groupName,
-          sortOrder: form.sortOrder ?? 0,
-          status: form.status,
-          remark: remark || undefined,
-        });
-        message.success('新建成功');
-        if (keepOpen && canContinue.value && result.data) {
-          createdHere.value = true;
-          form.id = String(result.data);
-          record.value = { ...form, id: form.id, memberCount: 0, sortOrder: form.sortOrder ?? 0 };
-          markSaved();
-          emit('reloadList');
-          return;
-        }
-      }
-      visible.value = false;
+      if (!writable.value || !state.current()) return false;
+      const input = { groupName: form.groupName, sortOrder: form.sortOrder ?? 0, status: form.status, remark: form.remark.trim() || undefined };
+      const oldId = form.id;
+      const result = oldId ? await userGroupApi.update({ ...input, id: oldId }) : await userGroupApi.create(input);
+      if (!state.current()) return false;
+      const id = oldId ?? result?.data;
+      message.success(oldId ? '保存成功' : '新建成功');
       emit('reloadList');
+      if (!oldId) createdHere.value = true;
+      const ok = await state.accept(async () => {
+        if (!id) return;
+        const { data } = await userGroupApi.queryPage({ groupName: input.groupName, pageNum: 1, pageSize: PAGE_SIZE });
+        return data.list.find((group) => group.id === id);
+      }, fill, () => userStore.hasPermission('system:userGroup:query'));
+      if (ok && keepOpen && canManage.value) members.value?.$el?.scrollIntoView?.({ block: 'nearest' });
+      return ok;
     } catch (error) {
+      if (!state.current()) return false;
+      guardFailure(error);
       errorReporter.captureError(error);
     } finally {
       saving.value = false;

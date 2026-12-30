@@ -24,7 +24,7 @@
     <template #footer="{ close }">
       <a-space style="display: flex; justify-content: flex-start">
         <a-button @click="close">{{ writable ? '取消' : '关闭' }}</a-button>
-        <a-button v-if="writable" type="primary" :loading="submitting" :disabled="submitting" @click="handleOk">确定</a-button>
+        <a-button v-if="writable" type="primary" :loading="submitting" :disabled="submitting || (!!form.departmentId && !dirty)" @click="handleOk">确定</a-button>
       </a-space>
     </template>
   </RecordPanel>
@@ -88,7 +88,7 @@
   }
 
   async function handleOk() {
-    if (!writable.value || submitting.value || !canUpdateDepartment()) return;
+    if ((form.departmentId && !dirty.value) || !writable.value || submitting.value || !canUpdateDepartment()) return;
     if (!userIdList.value.length) {
       message.warning('请选择要调整部门的员工');
       return;
@@ -116,7 +116,8 @@
       if (!isCurrentSession(snapshot, userStore.getToken)) return;
       message.success('调整部门成功');
       emit('refresh');
-      closeModal();
+      await nextTick();
+      if (visible.value && canUpdateDepartment()) markSaved();
     } catch (error) {
       if (!isCurrentSession(snapshot, userStore.getToken)) return;
       const failure = readSaveFailure(error);
@@ -126,7 +127,8 @@
           mode: 'saved',
         });
         emit('refresh');
-        closeModal();
+        await nextTick();
+        if (visible.value && canUpdateDepartment()) markSaved();
       } else if (failure.code === 30038 || failure.code === 30002 || failure.code === 30005) {
         errorReporter.captureError(error);
         emit('refresh');

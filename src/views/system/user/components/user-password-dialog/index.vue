@@ -5,7 +5,7 @@
   * @date 2026-08-19
 -->
 <template>
-  <a-modal v-model:open="visible" :z-index="9999" :width="500" title="提示" :closable="false" :mask-closable="false">
+  <a-modal :open="visible" @cancel="closeModal" :z-index="9999" :width="500" title="提示" :closable="false" :mask-closable="false">
     <ul>
       <li v-if="displayUsername">登录名: {{ displayUsername }}</li>
       <li>密码: {{ showLoginPassword }}</li>
@@ -21,7 +21,7 @@
 <script setup lang="ts">
   import { message } from 'ant-design-vue';
   import Clipboard from 'clipboard';
-  import { computed, ref } from 'vue';
+  import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
 
   const userStore = useUserStore();
@@ -49,6 +49,8 @@
     showLoginPassword.value = '';
   }
 
+  onBeforeUnmount(closeModal);
+  watch([() => userStore.getToken, () => userStore.permissionVersion, () => userStore.permissionsReady], closeModal);
   function handleCopy() {
     const textToCopy = clipboardText.value;
     const clipboard = new Clipboard('.account-copy', {

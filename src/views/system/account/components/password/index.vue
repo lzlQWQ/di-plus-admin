@@ -2,7 +2,7 @@
   <div class="password-container">
     <!--  内容区域-->
     <div class="password-form-area">
-      <a-form ref="formRef" :model="form" :rules="rules" layout="vertical">
+      <a-form ref="formRef" :disabled="saving" :model="form" :rules="rules" layout="vertical">
         <a-form-item label="原密码" name="oldPassword">
           <a-input-password class="form-item" v-model:value.trim="form.oldPassword" type="password" placeholder="请输入原密码" autocomplete="off" />
         </a-form-item>
@@ -13,12 +13,13 @@
           <a-input-password class="form-item" v-model:value.trim="form.confirmPwd" type="password" placeholder="请输入确认密码" autocomplete="off" />
         </a-form-item>
       </a-form>
-      <a-button type="primary" class="save-password" @click="onSubmit">修改密码</a-button>
+      <a-button type="primary" class="save-password" :loading="saving" @click="onSubmit">修改密码</a-button>
     </div>
   </div>
 </template>
 <script setup lang="ts">
-  import { computed, onMounted, reactive, ref } from 'vue';
+  import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { message } from 'ant-design-vue';
   import { Loading } from '/@/components/framework/loading/index';
   import { userApi } from '/@/api/system/user-api';
@@ -69,42 +70,52 @@ const passwordComplexityEnabledRules = {
   const rules = computed(() => {
     return passwordComplexityEnabledFlag.value ? passwordComplexityEnabledRules : commonRules;
   });
-const formDefault = {
+  const formDefault = {
     oldPassword: '',
-    newPassword: '', confirmPwd: undefined as string | undefined,
+    newPassword: '',
+    confirmPwd: undefined as string | undefined,
   };
   let form = reactive({
     ...formDefault,
   });
-async function onSubmit() {
-    formRef.value
-      .validate()
-      .then(
-async () => {
-        if (form.newPassword !== form.confirmPwd) {
-          message.error('新密码与确认密码不一致');
-          return;
-        }
-        Loading.show();
-        try {
-          await userApi.updatePassword(form);
-          message.success('修改成功');
-
-          form.oldPassword = '';
-          form.newPassword = '';
-          form.confirmPwd = '';
-
-          emits('onSuccess');
-        } catch (error) {
-          errorReporter.captureError(error);
-        } finally {
-          Loading.hide();
-        }
-      })
-      .catch((error: unknown) => {
-        console.log('error', error);
+  const saving = ref(false);
+  let active = true;
+  onBeforeUnmount(() => {
+    active = false;
+    Object.assign(form, formDefault);
+  });
+  async function onSubmit() {
+    if (!active || saving.value) return;
+    const session = captureSession();
+    saving.value = true;
+    try {
+      try {
+        await formRef.value.validate();
+      } catch {
         message.error('参数验证错误，请仔细填写表单数据!');
-      });
+        return;
+      }
+      if (!active || !isCurrentSession(session)) return;
+      if (form.newPassword !== form.confirmPwd) {
+        message.error('新密码与确认密码不一致');
+        return;
+      }
+      Loading.show();
+      try {
+        await userApi.updatePassword(form);
+        if (!active || !isCurrentSession(session)) return;
+        message.success('修改成功');
+        emits('onSuccess');
+      } catch (error) {
+        errorReporter.captureError(error);
+      } finally {
+        Object.assign(form, formDefault);
+        formRef.value?.clearValidate();
+        Loading.hide();
+      }
+    } finally {
+      saving.value = false;
+    }
   }
 </script>
 <style lang="less" scoped>

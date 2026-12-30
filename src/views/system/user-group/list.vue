@@ -90,11 +90,11 @@
         :page-size-options="PAGE_SIZE_OPTIONS"
         :total="total"
         :show-total="showTableTotal"
-        @change="queryData"
+        @change="queryData()"
       />
     </div>
 
-    <UserGroupForm ref="formRef" :navigation="list.navigation" @reload-list="queryData" />
+    <UserGroupForm ref="formRef" :navigation="list.navigation" @reload-list="list.refreshAfterSave(() => queryData(true))" />
   </a-card>
 </template>
 
@@ -163,11 +163,11 @@
   }
 
   let requestSeq = 0;
-  async function queryData() {
+  async function queryData(afterSave = false) {
     const seq = ++requestSeq;
     if (!userStore.hasPermission('system:userGroup:query')) return;
     const session = captureSession(userStore.getToken);
-    list.clear();
+    if (!afterSave) list.clear();
     tableLoading.value = true;
     try {
       const res = await userGroupApi.queryPage({

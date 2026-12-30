@@ -8,10 +8,10 @@
   <a-form v-if="userStore.hasPermission('system:department:query')" class="query-form">
     <a-row class="query-form-row">
       <a-form-item label="部门名称" class="query-form-item">
-        <a-input style="width: 220px" v-model:value.trim="queryForm.keywords" placeholder="请输入部门名称" @press-enter="queryData" />
+        <a-input style="width: 220px" v-model:value.trim="queryForm.keywords" placeholder="请输入部门名称" @press-enter="queryData()" />
       </a-form-item>
       <a-form-item class="query-form-item">
-        <a-button type="primary" @click="queryData">
+        <a-button type="primary" @click="queryData()">
           <template #icon> <SearchOutlined /> </template> 查询
         </a-button>
         <a-button @click="resetQuery">
@@ -82,7 +82,7 @@
       <span class="record-count">共 {{ total }} 条，已选 {{ list.selected.length }} 条</span>
     </div>
 
-    <DepartmentForm ref="formRef" :navigation="list.navigation" @reload-list="queryData" />
+    <DepartmentForm ref="formRef" :navigation="list.navigation" @reload-list="list.refreshAfterSave(() => queryData(true))" />
   </a-card>
 </template>
 
@@ -191,7 +191,7 @@
     void queryData();
   }
 
-  async function queryData() {
+  async function queryData(afterSave = false) {
     if (!userStore.hasPermission('system:department:query')) return;
     const seq = ++querySeq;
     const snapshot = captureSession(userStore.getToken);
@@ -200,7 +200,8 @@
       const res = await departmentApi.queryTree(queryForm.keywords ? { keywords: queryForm.keywords } : undefined);
       if (seq !== querySeq || !isCurrentSession(snapshot, userStore.getToken)) return;
       tableData.value = res.data || [];
-      expandedRowKeys.value = collectAllIds(tableData.value);
+      const available = collectAllIds(tableData.value);
+      expandedRowKeys.value = afterSave ? expandedRowKeys.value.filter(id => available.includes(id)) : available;
     } catch (e) {
       if (seq !== querySeq || !isCurrentSession(snapshot, userStore.getToken)) return;
       errorReporter.captureError(e);

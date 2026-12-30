@@ -141,12 +141,12 @@
           v-model:current="params.pageNum"
           v-model:page-size="params.pageSize"
           :total="total"
-          @change="queryUser"
+          @change="queryUser()"
           :show-total="showTableTotal"
         />
       </div>
-      <UserFormModal ref="userFormModal" :navigation="list.navigation" @refresh="queryUser" @show-account="showAccount" />
-      <UserDepartmentFormModal ref="userDepartmentFormModal" @refresh="queryUser" />
+      <UserFormModal ref="userFormModal" :navigation="list.navigation" @refresh="list.refreshAfterSave(() => queryUser(true))" @show-account="showAccount" />
+      <UserDepartmentFormModal ref="userDepartmentFormModal" @refresh="list.refreshAfterSave(() => queryUser(true))" />
       <UserPasswordDialog ref="userPasswordDialog" />
     </a-card>
   </div>
@@ -316,12 +316,12 @@
     void queryUser();
   }
 
-  async function queryUser() {
+  async function queryUser(afterSave = false) {
     if (!userStore.hasPermission('system:user:query')) return;
     const seq = ++querySeq;
     const snapshot = captureSession(userStore.getToken);
     tableLoading.value = true;
-    list.clear();
+    if (!afterSave) list.clear();
     errorMessage.value = '';
     try {
       const res = await userApi.queryPage(params);

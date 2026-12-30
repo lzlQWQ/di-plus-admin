@@ -168,7 +168,7 @@
         <span class="record-count">共 {{ total }} 条，已选 {{ list.selected.length }} 条</span>
       </div>
     </a-card>
-    <MenuOperateModal ref="menuOperateModal" :navigation="list.navigation" @reloadList="query" />
+    <MenuOperateModal ref="menuOperateModal" :navigation="list.navigation" @reloadList="refreshAfterSave()" />
   </div>
 </template>
 <script setup lang="ts">
@@ -331,7 +331,10 @@
   }
   onMounted(query);
   let requestSeq = 0;
-  async function query() {
+  function refreshAfterSave() {
+    return list.refreshAfterSave(() => query(true));
+  }
+  async function query(afterSave = false) {
     if (dirty.value || busy.value) {
       message.info('请先保存或放弃排序');
       return;
@@ -355,10 +358,10 @@
       points.value = source.filter((r) => r.menuType === MENU_TYPE_ENUM.POINTS.value);
       baseline.value = JSON.stringify(positions(rows.value));
       history.value = [];
-      current.value = undefined;
+      if (!afterSave || !rows.value.some((row) => row.id === current.value)) current.value = undefined;
       if (searching.value) {
         tableData.value = buildMenuTableTree(results);
-        expanded.value = (results as MenuRow[]).map((r) => r.id);
+        if (!afterSave) expanded.value = (results as MenuRow[]).map((r) => r.id);
       } else {
         rebuild();
         if (!initialized) {
@@ -536,8 +539,13 @@
   watch(() => list.current?.id, (id) => {
     current.value = id && lookup.value.has(id) ? id : undefined;
   });
+  // 菜单表没有跨行单元格，Ant 的 tr:hover 已覆盖整行。避免每次经过单元格
+  // 都同步更新展开树中数千个悬停监听器。单元格内按钮和拖动手柄仍接收自己的事件。
+  function useRowHover(event: MouseEvent) {
+    if (event.target instanceof HTMLTableCellElement && event.target.parentElement === event.currentTarget) event.stopPropagation();
+  }
   function rowBindings(row: MenuRow, index: number) {
-    const attrs = list.customRow(row, index);
+    const attrs = { ...list.customRow(row, index), onMouseenterCapture: useRowHover, onMouseleaveCapture: useRowHover };
     const item = lookup.value.get(row.id);
     if (!item || !canArrange.value) return attrs;
     return {
@@ -629,7 +637,7 @@
       baseline.value = JSON.stringify(positions(rows.value));
       history.value = [];
       busy.value = false;
-      await query();
+      await refreshAfterSave();
       message.success('菜单顺序已保存');
       try {
         const { data } = await loginApi.queryInfo({ sessionSnapshot: session, timeout: 10000 });

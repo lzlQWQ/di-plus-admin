@@ -74,11 +74,11 @@
         v-model:current="queryForm.pageNum"
         v-model:pageSize="queryForm.pageSize"
         :total="total"
-        @change="queryData"
+        @change="queryData()"
         :show-total="showTableTotal"
       />
     </div>
-    <PositionForm ref="formRef" :navigation="list.navigation" @reload-list="queryData" />
+    <PositionForm ref="formRef" :navigation="list.navigation" @reload-list="list.refreshAfterSave(() => queryData(true))" />
   </a-card>
 </template>
 <script setup lang="ts">
@@ -130,12 +130,12 @@
     queryData();
   }
   let requestSeq = 0;
-  async function queryData() {
+  async function queryData(afterSave = false) {
     const seq = ++requestSeq;
     if (!useUserStore().hasPermission('system:position:query')) return;
     const session = captureSession(useUserStore().getToken);
     tableLoading.value = true;
-    list.clear();
+    if (!afterSave) list.clear();
     try {
       let queryResult = await positionApi.queryPage(queryForm);
       if (seq !== requestSeq || !isCurrentSession(session, useUserStore().getToken)) return;

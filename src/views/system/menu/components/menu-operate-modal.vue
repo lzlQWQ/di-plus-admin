@@ -5,13 +5,13 @@
     :draft="form"
     :save-changes="writable ? () => onSubmit(false) : undefined"
     :title="form.id ? '菜单详情' : '新建菜单'"
-    :navigation="form.id ? navigation : undefined"
+    :navigation="form.id && navigation?.recordKey === form.id ? navigation : undefined"
     :open="visible"
     :busy="submitting"
     :dirty="dirty"
     @close="onClose"
   >
-    <a-alert v-if="blocked" type="warning" show-icon message="保存未确认，请先核对列表，再关闭此窗口重新打开。" />
+    <a-alert v-if="blocked" type="warning" show-icon :message="savedNotice || '保存未确认，请先核对列表，再关闭此窗口重新打开。'" />
     <a-form ref="formRef" :disabled="!writable || submitting" :labelCol="{ span: 5 }" :labelWrap="true" :model="form" :rules="rules">
       <a-form-item label="菜单类型" name="menuType">
         <a-radio-group :disabled="!writable || submitting" v-model:value="form.menuType" button-style="solid">
@@ -137,7 +137,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, readSaveFailure, reportSessionCleanupIncomplete } from '/@/lib/session-response';
   import { Loading } from '/@/components/framework/loading'; // ----------------------- 以下是字段定义 emits props ------------------------
-  import { ROOT_ID, toId } from '/@/types/id';
+  import { ROOT_ID } from '/@/types/id';
   // emit
   const emit = defineEmits(['reloadList']); // ----------------------- 展开、隐藏编辑窗口 ------------------------
   const userStore = useUserStore();
@@ -155,13 +155,18 @@
     remark?: string;
   }) {
     if (visible.value && !(await requestClose())) return;
+    fill(rowData);
+    markSaved();
+    visible.value = true;
+  }
+  function fill(rowData?: Parameters<typeof showDrawer>[0]) {
     Object.assign(form, formDefault);
     if (rowData) {
       Object.assign(form, {
         ...rowData,
-        id: rowData.id == null ? undefined : toId(rowData.id),
-        parentId: rowData.parentId == null ? ROOT_ID : toId(rowData.parentId),
-        contextMenuId: rowData.contextMenuId == null ? undefined : toId(rowData.contextMenuId),
+        id: rowData.id ?? undefined,
+        parentId: rowData.parentId ?? ROOT_ID,
+        contextMenuId: rowData.contextMenuId ?? undefined,
         menuNo: rowData.menuType === MENU_TYPE_ENUM.POINTS.value ? '' : rowData.menuNo ?? '',
         remark: rowData.remark ?? '',
       });
@@ -169,9 +174,7 @@
         form.parentId = null;
       }
     }
-    markSaved();
-    // 首次打开时下拉树会自行加载，只有保存并继续新增时才复用已挂载的树。
-    visible.value = true;
+
   }
   function refreshParentAndContext() {
     nextTick(() => {
@@ -211,7 +214,7 @@
     frameUrl: undefined,
   };
   let form = reactive({ ...formDefault });
-  const { panel, dirty, markSaved, blocked, requestClose } = usePanelDraft(form, visible, submitting);
+  const { panel, dirty, markSaved, blocked, requestClose, beginSave, savedNotice } = usePanelDraft(form, visible, submitting);
   const writable = computed(() => !blocked.value && (form.id ? useUserStore().hasPermission('system:menu:update') : useUserStore().hasPermission('system:menu:add')));
   function continueResetForm() {
     refreshParentAndContext();
@@ -274,6 +277,7 @@
     const isUpdate = Boolean(form.id);
     if (!writable.value || !userStore.hasPermission(isUpdate ? 'system:menu:update' : 'system:menu:add') || submitting.value) return;
     const snapshot = captureSession(userStore.getToken);
+    const state = beginSave();
     submitting.value = true;
     let loadingShown = false;
     try {
@@ -292,20 +296,26 @@
       params.menuNo = params.menuType === MENU_TYPE_ENUM.POINTS.value ? '' : params.menuNo.trim();
       if (!isCurrentSession(snapshot, userStore.getToken)) return;
       if (!writable.value) return;
-      if (params.id) {
-        await menuApi.update(params);
-      } else {
-        await menuApi.create(params);
-      }
-      if (!isCurrentSession(snapshot, userStore.getToken)) return;
-      message.success(`${params.id ? '修改' : '添加'}成功`);
-      if (continueFlag) {
-        continueResetForm();
-        markSaved();
-      } else {
-        onClose();
-      }
+      if (!state.current()) return false;
+      const result = params.id ? await menuApi.update(params) : await menuApi.create(params);
+      if (!state.current() || !isCurrentSession(snapshot, userStore.getToken)) return false;
+      const id = params.id ?? result?.data;
+      message.success(isUpdate ? '修改成功' : '添加成功');
       emit('reloadList');
+      if (continueFlag && !isUpdate && writable.value) {
+        continueResetForm();
+        await nextTick();
+        markSaved();
+        return true;
+      }
+      return await state.accept(async () => {
+        if (!id) return;
+        const { data } = await menuApi.queryList();
+        return (data as NonNullable<Parameters<typeof fill>[0]>[]).find((row) => row.id === id);
+      }, (row) => {
+        fill(row);
+        refreshParentAndContext();
+      }, () => userStore.hasPermission('system:menu:query'));
     } catch (error) {
       if (!isCurrentSession(snapshot, userStore.getToken)) return;
       const failure = readSaveFailure(error);
@@ -314,7 +324,9 @@
           summary: `${isUpdate ? '菜单修改' : '菜单添加'}已保存，但部分账号权限缓存刷新未完成`,
           mode: 'saved',
         });
-        onClose();
+        markSaved();
+        blocked.value = true;
+        savedNotice.value = '菜单已保存，请关闭后重新打开核对最新权限。';
         emit('reloadList');
       } else if (failure.code === 30038 || failure.code === 30002 || failure.code === 30005) {
         blocked.value = true;
