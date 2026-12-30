@@ -17,7 +17,7 @@
     @close="close"
   >
     <a-alert v-if="failed" type="error" show-icon message="读取失败，请核对批次、来源权限或刷新台账后重试。" />
-    <template v-else-if="writing">
+    <template v-if="writing && !failed">
       <a-spin v-if="loading" tip="正在核对批次" />
       <template v-else>
         <a-alert
@@ -48,7 +48,7 @@
         <a-alert v-if="uncertain" type="warning" show-icon message="本次提交未确认成功。请关闭窗口并查看占用与追溯，核实后再操作。" />
       </template>
     </template>
-    <template v-else>
+    <template v-else-if="!writing">
       <a-alert
         v-if="mode === 'trace'"
         show-icon
@@ -59,9 +59,10 @@
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button v-if="mode === 'lots'" @click="back">返回款色</a-button>
-          <a-button v-if="mode === 'skc'" :disabled="!list.single || loading" @click="drill(list.single)">批次明细</a-button>
+          <a-button v-if="mode === 'skc'" :disabled="!columns.length || !list.single || loading" @click="drill(list.single)">批次明细</a-button>
+          <a-button v-if="hasHeaders" :disabled="loading" @click="resetHeaders">清空表头条件</a-button>
           <span v-if="mode === 'skc'">按当前台账条件统计，未明确颜色或单位的批次不计入。</span>
-          <span v-if="mode === 'lots'">{{ groupLabel }}</span>
+          <span v-if="mode === 'lots'" class="group-label">{{ groupLabel }}</span>
         </div>
         <div class="table-setting-block">
           <TableOperator v-if="baseColumns.length" :key="tableId" v-model="columns" :table-id="tableId" :refresh="load" :show-fullscreen="false" />
@@ -69,16 +70,21 @@
       </div>
       <a-empty v-if="!columns.length" description="无可见列，请核对字段授权或列设置" />
       <RecordTable
-        v-else
+        v-else-if="!failed"
+        :key="tableId"
         v-bind="mode === 'skc' ? list.table : {}"
         row-key="id"
         :columns="columns"
+        :query="mode === 'trace' ? undefined : paging"
+        :local-value="traceValue"
         :data-source="records"
         :loading="loading"
+        :empty-hint="mode === 'skc' ? '请核对台账条件、款色和计量单位' : '请核对来源范围或返回台账重新查询'"
         size="small"
         bordered
         :pagination="false"
         :scroll="{ x: 'max-content' }"
+        @query-change="search"
       >
         <template #bodyCell="{ column, record, text }">
           <a v-if="mode === 'skc' && column.dataIndex === 'itemCode'" @click.stop="drill(record)">{{ text }}</a>
@@ -87,11 +93,11 @@
           <template v-else>{{ text || '—' }}</template>
         </template>
       </RecordTable>
-      <div v-if="mode !== 'trace'" class="query-table-page">
+      <div v-if="mode !== 'trace' && !failed" class="query-table-page">
         <span v-if="mode === 'skc'" class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
-          :current="pageNum"
-          :page-size="pageSize"
+          :current="paging.pageNum"
+          :page-size="paging.pageSize"
           :total="total"
           :disabled="loading"
           :page-size-options="PAGE_SIZE_OPTIONS"
@@ -124,7 +130,8 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { states } from '/@/api/business/stock/stock-api';
   import { finishedLotApi, type FinishedSnapshot, type FinishedTrace } from '/@/api/business/stock/finished-lot-api';
-  import type { StockQuery, StockRow } from '/@/api/business/stock/stock-report-api';
+  import type { PageParams, StockQuery, StockRow } from '/@/api/business/stock/stock-report-api';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { canCreateStock } from '/@/components/business/stock/document-permissions';
   import { useReportAccess } from '/@/components/business/stock/report-permissions';
   import { titles, type ReportField } from '/@/components/business/stock/report-fields';
@@ -183,9 +190,12 @@
         ? canRebatch.value && !!draft.newBatch.trim() && snapshots.value.every((s) => s.batch !== draft.newBatch.trim())
         : mode.value === 'merge' && canMerge.value && snapshots.value.some((s) => s.id === draft.targetId))
   );
-  const pageNum = ref(1),
-    pageSize = ref(PAGE_SIZE),
-    total = ref(0);
+  // 两层查排、页码和条数独立维护，钻取不使用款色合计条件过滤批次。
+  const overview = reactive<PageParams & HeaderQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
+  const details = reactive<PageParams & HeaderQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
+  const paging = computed(() => mode.value === 'lots' ? details : overview);
+  const hasHeaders = computed(() => mode.value !== 'trace' && !!(paging.value.headerSort || paging.value.headerFilters?.length));
+  const total = ref(0);
   const group = ref<string>(),
     groupLabel = ref('');
   const records = ref<(StockRow & FinishedTrace)[]>([]);
@@ -221,15 +231,32 @@
     },
     { immediate: true }
   );
-  let token = 0,
-    previous = 1;
-  let filters: StockQuery;
+  // 全列隐藏会卸载表格，不等子组件发出变更。恢复显示后不能继续套用已隐藏的筛选或选中行。
+  watch(columns, (next) => {
+    if (next.length || (mode.value !== 'skc' && mode.value !== 'lots')) return;
+    list.clear();
+    list.locate(undefined);
+    if (hasHeaders.value) resetHeaders();
+  });
+  let token = 0;
+  let filters: StockQuery | undefined;
+  function traceValue(row: FinishedTrace, field: string) {
+    const value = row[field as keyof FinishedTrace];
+    return field === 'sourceStatus' && value ? states[value] || value : value;
+  }
   function describe(row: StockRow) {
     return [row.warehouseName, row.itemCode, row.color, row.size, row.batch, '实存 ' + displayDecimal(row.balance)].filter(Boolean).join(' · ');
   }
   function close() {
     token++;
     mode.value = undefined;
+    list.clear();
+    list.locate(undefined);
+    group.value = undefined;
+    groupLabel.value = '';
+    filters = undefined;
+    for (const layer of [overview, details]) clearLayer(layer);
+    total.value = 0;
     records.value = [];
     chosen.value = [];
     snapshots.value = [];
@@ -240,35 +267,47 @@
   function start(action: Mode) {
     if (mode.value || saving.value) return;
     chosen.value = props.rows.slice();
-    filters = props.query();
-    group.value = undefined;
+    filters = action === 'skc' ? props.query() : undefined;
     draft.newBatch = draft.targetId = '';
     uncertain.value = false;
     mode.value = action;
-    pageNum.value = 1;
     void load();
   }
   function drill(row?: StockRow) {
-    if (!row || !canSkc.value || mode.value !== 'skc') return;
-    previous = pageNum.value;
+    if (!row || !canSkc.value || mode.value !== 'skc' || loading.value || !columns.value.length || !records.value.includes(row)) return;
     group.value = row.id;
     groupLabel.value = [row.warehouseName, row.itemCode, row.color].filter(Boolean).join(' · ');
     mode.value = 'lots';
-    pageNum.value = 1;
-    void load();
+    resetHeaders();
   }
   function back() {
+    if (mode.value !== 'lots') return;
     mode.value = 'skc';
     group.value = undefined;
-    pageNum.value = previous;
+    void load();
+  }
+  function clearLayer(layer: PageParams & HeaderQuery) {
+    layer.headerFilters = [];
+    layer.headerSort = undefined;
+    layer.pageNum = 1;
+  }
+  function resetHeaders() {
+    clearLayer(paging.value);
+    void load();
+  }
+  function search() {
+    if (mode.value !== 'skc' && mode.value !== 'lots') return;
+    paging.value.pageNum = 1;
     void load();
   }
   function page(num: number, size: number) {
-    pageNum.value = size === pageSize.value ? num : 1;
-    pageSize.value = size;
+    if (mode.value !== 'skc' && mode.value !== 'lots') return;
+    paging.value.pageNum = size === paging.value.pageSize ? num : 1;
+    paging.value.pageSize = size;
     void load();
   }
   async function load() {
+    if (!mode.value || ((mode.value === 'skc' || mode.value === 'lots') && !canSkc.value)) return;
     const generation = ++token;
     const session = captureSession();
     const current = () => generation === token && isCurrentSession(session);
@@ -293,15 +332,25 @@
         const { data } = await finishedLotApi.trace(chosen.value[0].id);
         if (current()) records.value = data;
       } else {
-        const params = { ...filters, pageNum: pageNum.value, pageSize: pageSize.value, groupKey: group.value };
-        const { data } = await (group.value ? finishedLotApi.lots(params) : finishedLotApi.skc(params));
+        const layer = paging.value;
+        if (!PAGE_SIZE_OPTIONS.includes(String(layer.pageSize))) Object.assign(layer, { pageNum: 1, pageSize: PAGE_SIZE });
+        const params = { ...filters, pageNum: layer.pageNum, pageSize: layer.pageSize, groupKey: group.value };
+        const { data } = await (group.value ? finishedLotApi.lots(params, layer) : finishedLotApi.skc(params, layer));
         if (!current()) return;
-        records.value = data.list;
         total.value = data.total;
+        const last = Math.max(1, Math.ceil(data.total / layer.pageSize));
+        if (layer.pageNum > last) {
+          layer.pageNum = last;
+          await load();
+          return;
+        }
+        records.value = data.list;
       }
-    } catch (error) {
-      if (current()) failed.value = true;
-      errorReporter.captureError(error);
+    } catch {
+      if (!current()) return;
+      failed.value = true;
+      total.value = 0;
+      errorReporter.captureError(new Error(labels[mode.value] + '读取失败'));
     } finally {
       if (generation === token) loading.value = false;
     }
@@ -329,6 +378,10 @@
 </script>
 
 <style scoped>
+  .group-label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .batch-form {
     margin-top: 16px;
     overflow-wrap: anywhere;

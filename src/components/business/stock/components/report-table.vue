@@ -202,11 +202,18 @@
   }
   const batch = computed(() => {
     if (!isFinished || list.targets.length <= 1 || list.targets.some((row) => !row.note)) return undefined;
-    return list.targets.map((row) => ({
-      id: row.id,
-      note: row.note!,
-      label: [row.warehouseName, row.itemCode, row.color, row.size, row.batch].filter(Boolean).join(' · '),
-    }));
+    const showColor = sourceView('color', props.category);
+    const showSize = sourceView('size', props.category);
+    return list.targets.map((row) => {
+      const summary = [row.itemCode, showColor && row.color, showSize && row.size].filter(Boolean).join(' · ');
+      return {
+        id: row.id,
+        note: row.note!,
+        label: [row.warehouseName, summary, row.batch].filter(Boolean).join(' · '),
+        summary,
+        detail: [row.batch, row.warehouseName].filter(Boolean).join(' · '),
+      };
+    });
   });
   defineExpose({ navigation, loading, resetHeaders, canOpenSingle, openSingle });
 

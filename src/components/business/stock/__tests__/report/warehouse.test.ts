@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { defineComponent, h, ref } from 'vue';
+import { defineComponent, h, reactive, ref } from 'vue';
 import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
 import StockReport from '../../report-list.vue';
 import { reportConfig, filterConditions, columnsFor, reportFields } from '../../report-fields';
@@ -211,7 +211,7 @@ describe('库存预警转采购', () => {
   });
   it('同仓同物料按颜色规格合并，顺序不受勾选先后影响，保留动态字段操作', async () => {
     const first = { ...source, color: '蓝', spec: '60' };
-    const next = { ...source, id: lotId, color: '蓝', spec: '70' };
+    const next = { ...source, id: lotId, color: '蓝', spec: '70', purchaseHistory: [{ id: lotId, orderNo: 'CG002', status: 'DRAFT', quantity: '2' }] };
     mocks.get.mockResolvedValueOnce({ data: { list: [first, next], total: 2 } });
     const { root, find } = await mount('warning');
     find('table').rowSelection.onChange([lotId, groupKey]);
@@ -219,6 +219,34 @@ describe('库存预警转采购', () => {
     mocks.get.mockResolvedValueOnce({ data: first }).mockResolvedValueOnce({ data: next });
     await click(root, '预警转采购');
     expect(content(root)).toContain('合并 2 条预警');
+    const grid = find('table');
+    expect(grid['row-key']).toBe('id');
+    expect(grid['data-source']).toEqual([first, next]);
+    expect(grid.columns.map((column: { dataIndex: string }) => column.dataIndex)).toEqual([
+      'itemCode', 'suggestedQuantity', 'unit', 'color', 'spec', 'available', 'lowerQuantity', 'upperQuantity',
+      'transitQuantity', 'draftQuantity', 'balance', 'reserved',
+    ]);
+    expect(find('table', 1)['data-source']).toEqual(first.purchaseHistory);
+    const row = () => grid['custom-row'](grid['data-source'][1], 1);
+    row().onClick({ detail: 1 });
+    await settle();
+    expect(row()['aria-current']).toBe(true);
+    expect(find('table', 1)['data-source']).toEqual(next.purchaseHistory);
+    expect(content(root)).toContain('第 2 行');
+    grid.onRowsChange([next, first]);
+    await settle();
+    expect(find('table', 1)['data-source']).toEqual(next.purchaseHistory);
+    grid.onRowsChange([first]);
+    await settle();
+    expect(find('table', 1)['data-source']).toEqual(first.purchaseHistory);
+    grid.onRowsChange([]);
+    await settle();
+    expect(all(root).some((entry) => entry.props['aria-label'] === '转单历史')).toBe(false);
+    grid.onRowsChange([next]);
+    await settle();
+    expect(content(root)).toContain('当前显示 1 条，仍按全部 2 条合并');
+    expect(find('table', 1)['data-source']).toEqual(next.purchaseHistory);
+    expect(mocks.get).toHaveBeenCalledTimes(3);
     await vi.waitFor(() => expect(all(root).find((n) => content(n).trim() === '新建面料采购单' && n.type === 'button')?.props.disabled).toBe(false));
     await click(root, '新建面料采购单');
     expect(purchase.start).toHaveBeenCalledWith(first, [next]);
@@ -228,6 +256,81 @@ describe('库存预警转采购', () => {
     expect(purchase.post).toHaveBeenLastCalledWith('/admin/order/fabric-purchase/warnings/' + groupKey, input, {
       params: { pageActions: '保存', additionalIds: lotId },
     });
+  });
+  it('无须补货行被筛掉也不能部分开单，回车定位和重新测算保持原预警，条码和小数精度不丢失', async () => {
+    const first = { ...source, materialBarcode: '00001', suggestedQuantity: '0', upperQuantity: undefined };
+    const next = { ...source, id: lotId, materialBarcode: '00002', suggestedQuantity: '1E-8', purchaseHistory: [] };
+    mocks.get.mockResolvedValueOnce({ data: { list: [first, next], total: 2 } });
+    const { root, find } = await mount('warning');
+    find('table').rowSelection.onChange([groupKey, lotId]);
+    await settle();
+    mocks.get.mockResolvedValueOnce({ data: first }).mockResolvedValueOnce({ data: next });
+    await click(root, '预警转采购');
+    const grid = find('table');
+    expect(grid['data-source'][1].materialBarcode).toBe('00002');
+    const column = (field: string) => grid.columns.find((entry: { dataIndex: string }) => entry.dataIndex === field);
+    expect(column('materialBarcode')).toBeDefined();
+    expect(column('upperQuantity').headerValue(first)).toBe('—');
+    expect(column('suggestedQuantity').headerValue(next)).toBe('0.00000001');
+    expect(column('suggestedQuantity').headerCompare('0.09', '0.1')).toBe(-1);
+    grid['custom-row'](grid['data-source'][1], 1).onKeydown({ key: 'Enter', preventDefault: vi.fn() });
+    await settle();
+    expect(find('table', 1)['data-source']).toEqual([]);
+    grid.onRowsChange([next]);
+    await settle();
+    expect(content(root)).not.toContain('新建面料采购单');
+    expect(find('alert').message).toContain('第 1 行无需补货');
+    const updated = [{ id: lotId, orderNo: 'CG003', status: 'DRAFT', quantity: '0.00000001' }];
+    mocks.get.mockResolvedValueOnce({ data: first }).mockResolvedValueOnce({ data: { ...next, purchaseHistory: updated } });
+    await click(root, '重新测算');
+    expect(find('table', 1)['data-source']).toEqual(updated);
+    expect(content(root)).toContain('第 2 行');
+  });
+  it('超过 50 条禁止合并，分批测算中任一行失败不展示部分额度', async () => {
+    const rows = Array.from({ length: 51 }, (_, index) => ({ ...source, id: String(index + 1) }));
+    mocks.get.mockResolvedValueOnce({ data: { list: rows, total: rows.length } });
+    const { root, find } = await mount('warning');
+    const choose = find('table').rowSelection.onChange;
+    choose(rows.map((row) => row.id));
+    await settle();
+    expect(all(root).find((n) => n.type === 'button' && content(n).trim() === '预警转采购')?.props.disabled).toBe(true);
+    choose(rows.slice(0, 50).map((row) => row.id));
+    await settle();
+    for (const entry of rows.slice(0, 5)) mocks.get.mockResolvedValueOnce({ data: entry });
+    mocks.get.mockRejectedValueOnce(new Error('第 6 行测算失败'));
+    await click(root, '预警转采购');
+    expect(mocks.get).toHaveBeenCalledTimes(11);
+    expect(find('alert').type).toBe('error');
+    expect(find('table', 1)).toBeUndefined();
+    expect(content(root)).not.toContain('新建面料采购单');
+    for (const entry of rows.slice(0, 50)) mocks.get.mockResolvedValueOnce({ data: entry });
+    await click(root, '重新测算');
+    await vi.waitFor(() => expect(find('table')['data-source']).toHaveLength(50));
+    expect(content(root)).toContain('合并 50 条预警');
+  });
+  it('测算响应新增无权规格时整批拒显，已打开的清单撤销历史查看权后立即关闭', async () => {
+    const original = mocks.denied;
+    mocks.denied = reactive(new Set(['fabricPurchaseLine.spec']));
+    try {
+      const next = { ...source, id: lotId };
+      mocks.get.mockResolvedValueOnce({ data: { list: [source, next], total: 2 } });
+      const { root, find } = await mount('warning');
+      find('table').rowSelection.onChange([groupKey, lotId]);
+      await settle();
+      mocks.get.mockResolvedValueOnce({ data: source }).mockResolvedValueOnce({ data: { ...next, spec: '70' } });
+      await click(root, '预警转采购');
+      expect(find('alert').type).toBe('error');
+      expect(find('table', 1)).toBeUndefined();
+      mocks.get.mockResolvedValueOnce({ data: source }).mockResolvedValueOnce({ data: next });
+      await click(root, '重新测算');
+      expect(find('table')['data-source']).toEqual([source, next]);
+      mocks.denied.add('stockWarning.purchaseHistory');
+      await settle();
+      expect(find('panel')).toBeUndefined();
+      expect(content(root)).not.toContain('预警转采购');
+    } finally {
+      mocks.denied = original;
+    }
   });
   it.each([
     'stock:warning:purchase',
