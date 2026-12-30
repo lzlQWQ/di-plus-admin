@@ -133,6 +133,7 @@ vi.mock('/@/components/business/design/page-design', () => {
       shown: () => false,
       reset: vi.fn(),
       opened: vi.fn(),
+      refresh: vi.fn().mockResolvedValue(undefined),
       queue: vi.fn(),
       actionConfig: () => undefined,
     }),
@@ -203,7 +204,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
       expose({ resetChanges: vi.fn(), requestClose: vi.fn().mockResolvedValue(true), dirty: false });
       return () =>
         props.open
-          ? h('record-panel', { draft: props.draft }, [
+          ? h('record-panel', { draft: props.draft, saveChanges: props.saveChanges }, [
               ...(slots.default?.() || []),
               ...(slots.footer?.({ close: vi.fn() }) || []),
             ])
@@ -275,9 +276,11 @@ import {
   orderImportColumns,
   transitions,
   type Kind,
+  type Line,
   type Order,
   type ProductionMilestonePreviewDTO,
   type ProductionMilestonePreviewVO,
+  type SampleOrigin,
 } from '/@/api/business/order/order-api';
 import { milestoneBasisKey } from '/@/components/business/order/components/production-sheets';
 import OrderForm from '/@/components/business/order/form.vue';
@@ -413,12 +416,15 @@ const formRenderer = createRenderer<StyledTestNode, StyledTestNode>({
   },
 });
 
-function mountForm(kind: Kind) {
+function mountForm(kind: Kind, extraProps: Record<string, unknown> = {}) {
   const host = styledNode('root');
-  const formRef = ref<{ start: (row?: Order, copy?: boolean) => Promise<void>; close: () => void }>();
+  const formRef = ref<{
+    start: (row?: Order, copy?: boolean, seed?: { lines: Line[]; source?: Order; sample?: SampleOrigin }) => Promise<unknown>;
+    close: () => void;
+  }>();
   const Wrapper = defineComponent({
     setup() {
-      return () => h(OrderForm, { ref: formRef, kind });
+      return () => h(OrderForm, { ref: formRef, kind, ...extraProps });
     },
   });
   const app = formRenderer.createApp(Wrapper);
@@ -527,6 +533,249 @@ describe('单据边界', () => {
 });
 
 describe('生产订单排产方案选择、竞态防覆盖、复制与保存载荷', () => {
+  it.each(['stay', 'leave', 'mismatch'])('生产订单新增回读后按保存入口反馈，错误不报成功 %s', async (mode) => {
+    const source: Order = {
+      id: '5002', version: 2, status: 'DRAFT', partyId: '3001', partyName: '客户甲',
+      orderDate: '2026-12-01', deliveryDate: '2099-12-20',
+      lines: [{ id: 'L1', itemId: 'I1', itemCode: 'S01', itemName: '衬衫', quantity: '50' }],
+    };
+    getRequestMock.mockResolvedValue({ data: source });
+    postRequestMock.mockResolvedValue({ code: 0, data: '9999' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start({ id: source.id }, true);
+      await settle();
+      const panel = () => all(host).find((el) => el.type === 'record-panel')!;
+      const status = () => all(host).find((el) => el.props.role === 'status' && el.props.class === 'order-save-result');
+      const live = status()!;
+      expect(live.props).toMatchObject({ 'aria-live': 'polite', 'aria-atomic': 'true' });
+      expect(content(live)).toBe('');
+      getRequestMock.mockResolvedValue({ data: {
+        ...source, id: mode === 'mismatch' ? source.id : '9999', orderNo: 'DEMO-PROD-001', version: 3,
+      } });
+      if (mode === 'leave') expect(await panel().props.saveChanges()).toBe(true);
+      else all(host).find((el) => el.type === 'button' && content(el).trim() === '保存')!.props.onClick();
+      await vi.advanceTimersByTimeAsync(0);
+      await settle();
+      expect(postRequestMock).toHaveBeenCalledTimes(1);
+      if (mode === 'mismatch') {
+        expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('未能读取最新单据'));
+        expect(status()).toBeUndefined();
+        expect(messageSuccessMock).not.toHaveBeenCalled();
+        return;
+      }
+      expect(panel().props.title).toContain('DEMO-PROD-001');
+      expect(status()).toBe(live);
+      if (mode === 'leave') {
+        expect(messageSuccessMock).toHaveBeenCalledExactlyOnceWith('保存成功');
+        expect(content(live)).toBe('');
+        return;
+      }
+      expect(messageSuccessMock).not.toHaveBeenCalled();
+      expect(content(live)).toBe('保存成功');
+      expect(live.props.tabindex).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(content(live)).toBe('');
+      expect(panel().props.title).toContain('DEMO-PROD-001');
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+  it.each(['business', 'uncertain'])('写入失败时不显示面板保存反馈、不报成功且不残留定时器 %s', async (failure) => {
+    const source: Order = {
+      id: '5002', version: 2, status: 'DRAFT', partyId: '3001', partyName: '客户甲',
+      orderDate: '2026-12-01', deliveryDate: '2099-12-20',
+      lines: [{ id: 'L1', itemId: 'I1', itemCode: 'S01', itemName: '衬衫', quantity: '50' }],
+    };
+    getRequestMock.mockResolvedValue({ data: source });
+    postRequestMock.mockRejectedValueOnce(
+      failure === 'business' ? { data: { code: 30001, msg: '业务校验未通过' } } : { response: { status: 503 } }
+    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start({ id: source.id }, true);
+      await settle();
+      const status = () => all(host).find((el) => el.props.role === 'status' && el.props.class === 'order-save-result');
+      const live = status()!;
+      expect(content(live)).toBe('');
+      const timersBefore = vi.getTimerCount();
+      all(host).find((el) => el.type === 'button' && content(el).trim() === '保存')!.props.onClick();
+      await vi.advanceTimersByTimeAsync(0);
+      await settle();
+      expect(postRequestMock).toHaveBeenCalledTimes(1);
+      expect(messageSuccessMock).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(timersBefore);
+      if (failure === 'business') {
+        expect(status()).toBe(live);
+        expect(content(live)).toBe('');
+      } else {
+        expect(status()).toBeUndefined();
+      }
+      await vi.advanceTimersByTimeAsync(3500);
+      expect(messageSuccessMock).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(timersBefore);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+  it.each(['close', 'unmount'])('面板保存成功反馈计时期间 %s 立即回收定时器', async (action) => {
+    const source: Order = {
+      id: '5002', version: 2, status: 'DRAFT', partyId: '3001', partyName: '客户甲',
+      orderDate: '2026-12-01', deliveryDate: '2099-12-20',
+      lines: [{ id: 'L1', itemId: 'I1', itemCode: 'S01', itemName: '衬衫', quantity: '50' }],
+    };
+    getRequestMock.mockResolvedValue({ data: source });
+    postRequestMock.mockResolvedValue({ code: 0, data: '9999' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    let unmounted = false;
+    const dispose = () => {
+      if (!unmounted) {
+        unmounted = true;
+        unmount();
+      }
+    };
+    try {
+      await formRef.value!.start({ id: source.id }, true);
+      await settle();
+      getRequestMock.mockResolvedValue({ data: { ...source, id: '9999', orderNo: 'DEMO-PROD-002', version: 3 } });
+      const timersBefore = vi.getTimerCount();
+      all(host).find((el) => el.type === 'button' && content(el).trim() === '保存')!.props.onClick();
+      await vi.advanceTimersByTimeAsync(0);
+      await settle();
+      const live = all(host).find((el) => el.props.role === 'status' && el.props.class === 'order-save-result')!;
+      expect(content(live)).toBe('保存成功');
+      expect(vi.getTimerCount()).toBe(timersBefore + 1);
+      if (action === 'close') {
+        formRef.value!.close();
+        await settle();
+        expect(all(host).some((el) => el.props.class === 'order-save-result')).toBe(false);
+      } else {
+        dispose();
+      }
+      expect(vi.getTimerCount()).toBe(timersBefore);
+      await vi.advanceTimersByTimeAsync(3500);
+      expect(messageSuccessMock).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(timersBefore);
+    } finally {
+      dispose();
+      vi.useRealTimers();
+    }
+  });
+  it.each(['reverse', 'sampleSeed', 'sampleLinked', 'requisition'])(
+    '反向制单、样单转产、申购即使点保存按钮也走原全局提示且无面板状态位 %s',
+    async (mode) => {
+      const base: Order = {
+        id: '5002', version: 2, status: 'DRAFT', partyId: '3001', partyName: '客户甲',
+        orderDate: '2026-12-01', deliveryDate: '2099-12-20',
+        lines: [{ id: 'L1', itemId: 'I1', itemCode: 'S01', itemName: '衬衫', quantity: '50' }],
+      };
+      const reverseMpsMock = vi.fn().mockResolvedValue({ code: 0, data: '9999' });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { host, formRef, unmount } = mountForm(
+        mode === 'requisition' ? 'fabricRequisition' : 'productionOrder',
+        mode === 'reverse' ? { reverseMps: reverseMpsMock, canReverseMps: () => true } : {}
+      );
+      const panel = () => all(host).find((el) => el.type === 'record-panel')!;
+      const status = () => all(host).find((el) => el.props.role === 'status' && el.props.class === 'order-save-result');
+      const fillField = async (code: string, value: string) => {
+        const item = all(host).find((el) => el.type === 'a-form-item' && el.props.field === code);
+        expect(item, `字段 ${code} 表单项存在`).toBeDefined();
+        const nodes = all(item!);
+        const select = nodes.find((el) => el.type === 'common-select' && el.props.onPick);
+        if (select) {
+          select.props.onPick(value);
+          await settle();
+          return;
+        }
+        const picker = nodes.find((el) => el.type === 'a-date-picker' && el.props.onChange);
+        if (picker) {
+          picker.props.onChange(value);
+          await settle();
+          return;
+        }
+        const input = nodes.find((el) => el.type === 'a-input' && el.props.onInput && !el.props.disabled);
+        expect(input, `字段 ${code} 可写控件存在`).toBeDefined();
+        input!.props.onInput(value);
+        await settle();
+      };
+      try {
+        getRequestMock.mockResolvedValue({ data: mode === 'sampleLinked' ? { ...base, sampleLinked: true } : base });
+        if (mode === 'reverse') {
+          await formRef.value!.start();
+          await settle();
+          await fillField('partyId', '3001');
+          await fillField('orderDate', '2026-12-01');
+          await fillField('deliveryDate', '2099-12-20');
+          await fillField('externalNo', 'EXT-REV-001');
+          Object.assign((panel().props.draft as Order).lines![0]!, { itemId: 'I1', itemCode: 'S01', itemName: '衬衫', quantity: '50' });
+          await settle();
+        } else if (mode === 'sampleSeed') {
+          permState.permissions.add('sample:order:transferProduction');
+          permState.permissions.add('sample:order:query');
+          await formRef.value!.start(undefined, false, {
+            lines: base.lines!, source: base, sample: { sampleOrderId: '7001', sampleOrderVersion: 2 },
+          });
+          expect((panel().props.draft as Order).partyId).toBe('3001');
+          await settle();
+        } else if (mode === 'sampleLinked') {
+          await formRef.value!.start({ id: base.id }, false);
+          await settle();
+          await fillField('externalNo', 'SAMPLE-EXT-001');
+        } else {
+          await formRef.value!.start({ id: base.id }, true);
+          await settle();
+        }
+        expect(status()).toBeUndefined();
+
+        if (mode === 'reverse') {
+          getRequestMock.mockResolvedValue({ data: { ...base, id: '9999', externalNo: 'EXT-REV-001', orderNo: 'DEMO-REV-001', version: 3 } });
+        } else if (mode === 'sampleLinked') {
+          putRequestMock.mockResolvedValue({ code: 0, data: base.id });
+          getRequestMock.mockResolvedValue({ data: { ...base, sampleLinked: true, externalNo: 'SAMPLE-EXT-001', orderNo: 'DEMO-SAMPLE-LINK', version: 3 } });
+        } else if (mode === 'sampleSeed') {
+          postRequestMock.mockResolvedValue({ code: 0, data: '9999' });
+          getRequestMock.mockResolvedValue({ data: { ...base, id: '9999', sampleLinked: true, orderNo: 'DEMO-SAMPLE-001', version: 3 } });
+        } else {
+          postRequestMock.mockResolvedValue({ code: 0, data: '9999' });
+          getRequestMock.mockResolvedValue({ data: { ...base, id: '9999', orderNo: 'DEMO-NEW-001', version: 3 } });
+        }
+        const label = mode === 'reverse' ? '确认审核制单及生产订单' : '保存';
+        all(host).find((el) => el.type === 'button' && content(el).trim() === label)!.props.onClick();
+        await vi.advanceTimersByTimeAsync(0);
+        await settle();
+
+        const debug = JSON.stringify({ warnings: messageWarningMock.mock.calls, infos: messageInfoMock.mock.calls, post: postRequestMock.mock.calls.length, put: putRequestMock.mock.calls.length, reverse: reverseMpsMock.mock.calls.length, success: messageSuccessMock.mock.calls });
+        expect(status(), debug).toBeUndefined();
+        expect(messageWarningMock, debug).not.toHaveBeenCalled();
+        if (mode === 'reverse') {
+          expect(reverseMpsMock, debug).toHaveBeenCalledTimes(1);
+          expect(postRequestMock, debug).not.toHaveBeenCalled();
+          expect(putRequestMock, debug).not.toHaveBeenCalled();
+          expect(messageSuccessMock, debug).toHaveBeenCalledExactlyOnceWith('保存成功');
+        } else if (mode === 'sampleLinked') {
+          expect(putRequestMock, debug).toHaveBeenCalledTimes(1);
+          expect(postRequestMock, debug).not.toHaveBeenCalled();
+          expect(messageSuccessMock, debug).toHaveBeenCalledExactlyOnceWith('保存成功');
+        } else if (mode === 'sampleSeed') {
+          expect(postRequestMock, debug).toHaveBeenCalledTimes(1);
+          expect(String(postRequestMock.mock.calls[0][0])).toContain('sample-transfers');
+          expect(messageSuccessMock, debug).toHaveBeenCalledExactlyOnceWith('已生成生产订单草稿');
+        } else {
+          expect(postRequestMock).toHaveBeenCalledTimes(1);
+          expect(String(postRequestMock.mock.calls[0][0])).toContain('/admin/order/fabric-requisition');
+          expect(messageSuccessMock).toHaveBeenCalledExactlyOnceWith('保存成功');
+        }
+      } finally {
+        unmount();
+        vi.useRealTimers();
+      }
+    }
+  );
   it('选启用大货方案无需先填交期即展开有序候选且不插行，切换方案后迟到响应不覆盖', async () => {
     let resolveFirst!: (val: { data: ApsPeriodVO }) => void;
     let resolveSecond!: (val: { data: ApsPeriodVO }) => void;

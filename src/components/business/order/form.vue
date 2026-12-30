@@ -696,7 +696,7 @@
           type="primary"
           :loading="saving"
           :disabled="busy"
-          data-design-button="保存" @click="save"
+          data-design-button="保存" @click="save(true)"
           >{{ reverseMps ? '确认审核制单及生产订单' : '保存' }}</a-button
         >
         <template v-if="!saveNotice && !referenceOnly && (design.rights.value.fields || design.rights.value.required || design.rights.value.layout)">
@@ -725,6 +725,15 @@
         >
       </a-space>
       <div v-if="!saveNotice" class="totals">
+        <span
+          v-if="localFeedback && (canSave || saving || savedHere)"
+          class="order-save-result"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          :style="savedHere ? { color: token.colorText, background: token.colorSuccessBg } : undefined"
+          >{{ savedHere ? '保存成功' : '' }}</span
+        >
         <a-tag v-if="draft.status">{{ statusNames[draft.status] }}</a-tag
         ><span v-if="view('totalQty')"
           >数量 <b>{{ total('quantity') }}</b></span
@@ -1057,6 +1066,17 @@
   const sampleUncertain = ref(false);
   const sampleSource = computed(() => production && !!(sampleSeed.value || draft.value.sampleLinked));
   const fixedSource = computed(() => warningSource.value || processingSource.value || sampleSource.value);
+  // 留页保存的反馈放在面板内，避免视口顶部的全局消息遮住单号。退出、转单及双单审核沿用原消息。
+  const localFeedback = computed(() => production && !props.referenceOnly && !props.reverseMps && !fixedSource.value);
+  const savedHere = ref(false);
+  watch([open, busy, () => panel.value?.dirty], ([visible, working, dirty]) => {
+    if (!visible || working || dirty) savedHere.value = false;
+  });
+  watch(savedHere, (saved, _, cleanup) => {
+    if (!saved) return;
+    const timer = setTimeout(() => { savedHere.value = false; }, 3000);
+    cleanup(() => clearTimeout(timer));
+  });
   const sourceLocked = (line: Line, key: string) =>
     (sampleSource.value && ['itemId', 'color', 'colorCode', 'sizeName'].includes(key)) ||
     (fixedSource.value && ['itemId', 'unitName', 'productionNo'].includes(key)) ||
@@ -3038,7 +3058,7 @@
     }
     return data;
   }
-  async function save() {
+  async function save(stay = false) {
     if (!open.value || !canSave.value || busy.value || !openingSession || !isCurrentSession(openingSession)) return false;
     const row = draft.value;
     const revision = design.schema.value?.revision;
@@ -3078,7 +3098,7 @@
     }
     // 只改单头扩展时，不要求用户补录旧单的 PO、结算资料或历史明细。
     const input = payload();
-    if (row.id && input.extensions && Object.keys(input).length === 3 && !reviewed.value) return persist(input, true, revision);
+    if (row.id && input.extensions && Object.keys(input).length === 3 && !reviewed.value) return persist(input, true, revision, stay);
     const invalid = (s: string) => {
       tab.value = 'main';
       collapsed.value = false;
@@ -3174,7 +3194,7 @@
       message.info('没有可保存的修改');
       return;
     }
-    return persist(input, !!row.id, revision);
+    return persist(input, !!row.id, revision, stay);
   }
   function lockAfterSave(notice: string) {
     // 写入已经生效。即使详情不再可读也不能回到可提交的新增态。
@@ -3290,7 +3310,7 @@
   function afterAdjustment() {
     return refreshSource(true);
   }
-  async function persist(input: Record<string, unknown>, update: boolean, revision?: number) {
+  async function persist(input: Record<string, unknown>, update: boolean, revision: number | undefined, stay: boolean) {
     const token = generation, session = openingSession, before = draft.value;
     if (!open.value || !session || !isCurrentSession(session) || busy.value || !canSave.value || update !== !!before.id) return false;
     if (revision !== design.schema.value?.revision) {
@@ -3333,6 +3353,7 @@
       const added = (result as { data?: unknown } | undefined)?.data;
       const id = update ? before.id : typeof added === 'string' && added.trim() ? added : undefined;
       const success = sampleSeed.value ? '已生成生产订单草稿' : '保存成功';
+      const inPanel = stay && localFeedback.value;
       const ready = await syncAfterSave(id, before, current);
       if (!current()) return false;
       if (!ready) {
@@ -3343,8 +3364,9 @@
         }
         return false;
       }
-      message.success(success);
+      if (!inPanel) message.success(success);
       await restore?.();
+      if (inPanel && current()) savedHere.value = true;
       return current();
     } finally {
       if (token === generation) saving.value = false;
@@ -3574,6 +3596,20 @@
     margin-left: auto;
     overflow-wrap: anywhere;
     font-size: 13px;
+  }
+  // 在右对齐的汇总区前端留出四字宽度，成功和清除时不改变按钮或金额的位置。
+  .order-save-result {
+    display: inline-block;
+    box-sizing: content-box;
+    min-inline-size: 4em;
+    margin-inline-end: 8px;
+    padding-inline: 6px;
+    border-radius: 4px;
+    line-height: 22px;
+    font-weight: 500;
+    text-align: center;
+    vertical-align: middle;
+    white-space: nowrap;
   }
   .totals b {
     font-size: 16px;
