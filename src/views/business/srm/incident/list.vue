@@ -68,6 +68,7 @@
   .incidents {
     --record-border: var(--di-border);
     --record-primary: var(--di-link);
+    container: incident / inline-size;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -77,5 +78,16 @@
   .hint {
     color: var(--di-secondary);
     margin: 8px 0 12px;
+  }
+  @container incident (max-width: 420px) {
+    /* 窄屏下给表头、正文和翻行的分页留位，长筛选与工具区各自滚动。 */
+    .incidents :deep(.query-form) {
+      max-height: clamp(144px, 24dvh, 224px);
+      overflow: auto;
+    }
+    .incidents :deep(.table-btn-block > .table-operate-block) {
+      max-height: 80px;
+      overflow: auto;
+    }
   }
 </style>
