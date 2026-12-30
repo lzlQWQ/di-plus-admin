@@ -29,6 +29,7 @@
 <script setup lang="ts">
   import { ref, watch } from 'vue';
   import { UnorderedListOutlined } from '@ant-design/icons-vue';
+  import { leadingTabOffset } from '/@/components/framework/record-panel/tab-viewport';
   const props = defineProps<{ tabs: string[]; counts?: Record<string, number | undefined>; label?: string }>();
   const active = defineModel<string>({ required: true });
   const bar = ref<HTMLElement>();
@@ -73,6 +74,12 @@
     if (!nav) return;
     const button = nav.querySelector<HTMLElement>('[aria-selected="true"]');
     if (button) {
+      const first = nav.querySelector<HTMLElement>('[role="tab"]');
+      const offset = first && leadingTabOffset(nav, first, button);
+      if (offset != null) {
+        nav.scrollLeft = offset;
+        return;
+      }
       const bounds = button.getBoundingClientRect(),
         frame = nav.getBoundingClientRect();
       if (bounds.left < frame.left) nav.scrollLeft += bounds.left - frame.left - 16;

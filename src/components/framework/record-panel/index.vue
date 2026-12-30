@@ -116,6 +116,7 @@
   import { snapshot, changedKeys, confirmChanges, markChanges } from './changes';
   import { type RecordNavigation } from '../record-list';
   import { MIN_WIDTH, MOBILE, canDock, panelWidth, resizeIntent } from './width';
+  import { restoreLeadingTabs } from './tab-viewport';
 
   defineOptions({ inheritAttrs: false });
   const props = withDefaults(
@@ -323,13 +324,20 @@
     ([el, dock], _, onCleanup) => {
       const layout = el && dock ? document.querySelector('.admin-layout-content')?.parentElement : null;
       layoutWidth.value = layout?.clientWidth;
-      if (!layout || typeof ResizeObserver === 'undefined') return;
+      if (!el || typeof ResizeObserver === 'undefined') return;
+      let previousWidth = el.clientWidth;
       const observer = new ResizeObserver(() => {
-        if (layoutWidth.value === layout.clientWidth) return;
-        cancelDrag();
-        layoutWidth.value = layout.clientWidth;
+        if (layout && layoutWidth.value !== layout.clientWidth) {
+          cancelDrag();
+          layoutWidth.value = layout.clientWidth;
+        }
+        // 只在面板变宽时收回窄屏偏移，不干预手动横滚或拖动分隔线。
+        const available = el.clientWidth;
+        if (available > previousWidth) restoreLeadingTabs(el);
+        previousWidth = available;
       });
-      observer.observe(layout);
+      if (layout) observer.observe(layout);
+      observer.observe(el);
       onCleanup(() => observer.disconnect());
     },
     { flush: 'post' }
