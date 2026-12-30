@@ -3,8 +3,8 @@
   <div>
     <a-select
       :value="selectValue"
-      :show-search="!!options"
-      :filter-option="options ? filterOption : undefined"
+      show-search
+      :filter-option="filterOption"
       :loading="loading"
       :on-search="options ? onSearch : undefined"
       @dropdown-visible-change="visibilityChanged"
