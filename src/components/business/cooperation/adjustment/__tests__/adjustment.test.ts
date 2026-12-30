@@ -5,10 +5,13 @@ import * as Vue from 'vue';
 import { defineComponent, h, ssrContextKey } from 'vue';
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import type { Adjustments } from '/@/api/business/cooperation/adjustment/adjustment-model';
+import type { DocumentRow } from '/@/api/business/cooperation/cooperation-api';
 import { amount, adjustmentKind, initial, rights, validate } from '/@/components/business/cooperation/adjustment/draft';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import Form from '/@/components/business/cooperation/adjustment/form.vue';
+import CraftGrid from '/@/components/business/cooperation/adjustment/components/craft-grid.vue';
 import { useRowColumns } from '/@/components/business/design/row-columns';
+import { PAGE_SIZE } from '/@/constants/common-const';
 
 const api = vi.hoisted(() => ({
   getRequest: vi.fn(),
@@ -30,7 +33,11 @@ vi.mock('/@/store/modules/system/user', () => ({
     canEditField: (_: string, key: string) => !api.denied.has('edit.' + key),
   }),
 }));
-vi.mock('ant-design-vue', () => ({ message: { warning: api.warning, success: vi.fn() }, Modal: { confirm: api.confirm } }));
+vi.mock('ant-design-vue', () => ({
+  message: { warning: api.warning, success: vi.fn() },
+  Modal: { confirm: api.confirm },
+  theme: { useToken: () => ({ token: Vue.ref({}) }) },
+}));
 vi.mock('@ant-design/icons-vue', () => ({ DownOutlined: () => null, UpOutlined: () => null, PlusOutlined: () => null }));
 vi.mock('/@/components/framework/record-panel/record-section.vue', () => ({ default: container('section') }));
 vi.mock('/@/components/business/design/design-tools.vue', () => ({ default: () => null }));
@@ -51,20 +58,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
         h('panel', attrs, [slots.default?.(), slots.footer?.({ close: vi.fn() })]),
   }),
 }));
-vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
-  default: defineComponent({
-    setup:
-      (_, { attrs, slots }) =>
-      () => {
-        const rows = (attrs['data-source'] ?? attrs.dataSource) as object[];
-        return h(
-          'table',
-          attrs,
-          rows.flatMap((record) => (attrs.columns as object[]).map((column) => slots.bodyCell?.({ record, column })))
-        );
-      },
-  }),
-}));
+vi.mock('/@/components/framework/record-list/record-header.vue', () => ({ default: container('header') }));
 
 const original = {
   id: '9007199254740993001',
@@ -87,6 +81,29 @@ const data: Adjustments = {
     { lineId: material.id, minimum: '8.5' },
   ],
 };
+const extra = { ...output, id: '9007199254740993004', styleName: '夏款', quantity: '3' };
+const locked = { ...output, id: '9007199254740993005', styleName: '秋款', quantity: '1' };
+const multiple = { ...original, lines: [...original.lines, extra, locked] };
+const multiBook: Adjustments = {
+  ...data,
+  limits: [...data.limits, { lineId: extra.id, minimum: '0' }, { lineId: locked.id, minimum: '1' }],
+  history: [
+    {
+      id: '71',
+      status: 'APPROVED',
+      lines: [
+        {
+          lineId: output.id,
+          crafts: [
+            { id: '91', name: '车缝', price: '2.11' },
+            { id: '92', name: '包装', price: '2.2' },
+          ],
+        },
+        { lineId: locked.id, crafts: [{ id: '93', name: '锁边', price: '2' }] },
+      ],
+    },
+  ],
+};
 function setupDraft(book: Adjustments = data) {
   const access = rights('process');
   const draft = initial(original, book, access);
@@ -107,6 +124,20 @@ afterEach(() => {
 });
 
 describe('加工调整的差量与权限', () => {
+  it('工序动态必填定位到所属真实产出和草稿，未拆价占位、用料不参与工序编号', () => {
+    const access = rights('material');
+    const base = initial(multiple, data, access);
+    const draft = initial(multiple, data, access);
+    draft.reason = '核对工序';
+    draft.lines[2].crafts.push({ name: '裁剪', price: '0', rowExtensions: { ext_1: ['一车间'] } }, { name: '锁边', price: '1' });
+    const columns = useRowColumns({
+      resource: 'cooperationMaterial',
+      rowFields: Vue.ref([{ field: { active: true, anchor: 'rows.adjustmentCrafts', code: 'ext_1', required: true, name: '车间' }, create: true }]),
+    } as unknown as Parameters<typeof useRowColumns>[0]);
+    const result = validate(multiple, base, draft, access, columns);
+    expect(result).toMatchObject({ tab: 'crafts', lineId: extra.id, error: expect.stringContaining('车间') });
+    expect('error' in result && result.craft).toBe(draft.lines[2].crafts[1]);
+  });
   it('费用明细按定点合计，附件和币种只传主键，汇率与原币合计不能写回', () => {
     const { draft, save } = setupDraft();
     draft.fees = [
@@ -269,9 +300,13 @@ describe('加工调整的差量与权限', () => {
   });
 });
 
-const component = Form as unknown as Record<string, unknown>;
-if (!component.render && component.ssrRender) {
-  const filename = fileURLToPath(new URL('../form.vue', import.meta.url));
+for (const [source, path] of [
+  [Form, '../form.vue'],
+  [CraftGrid, '../components/craft-grid.vue'],
+] as const) {
+  const component = source as unknown as Record<string, unknown>;
+  if (component.render || !component.ssrRender) continue;
+  const filename = fileURLToPath(new URL(path, import.meta.url));
   const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
   const { bindings } = compileScript(descriptor, { id: filename });
   const result = compileTemplate({
@@ -283,21 +318,206 @@ if (!component.render && component.ssrRender) {
   });
   component.render = new Function('Vue', result.code)({ ...Vue, vShow: {} });
 }
-async function mount(book: Adjustments = data) {
-  const app = renderer.createApp(Form, { kind: 'material', onReloadList: api.reload });
+async function mount(book: Adjustments = data, document: DocumentRow = original, kind: 'process' | 'material' = 'material') {
+  const app = renderer.createApp(Form, { kind, onReloadList: api.reload });
   app.provide(ssrContextKey, { modules: new Set() });
-  for (const tag of ['button', 'tag', 'form', 'form-item', 'input', 'space', 'tabs', 'tab-pane', 'textarea', 'select', 'date-picker'])
+  app.component(
+    'a-table',
+    defineComponent({
+      setup:
+        (_, { attrs, slots }) =>
+        () => {
+          const rows = attrs.dataSource as object[];
+          const columns = attrs.columns as object[];
+          return h('table', attrs, [
+            ...columns.map((column) => slots.headerCell?.({ column })),
+            ...rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column }))),
+          ]);
+        },
+    })
+  );
+  for (const tag of ['button', 'tag', 'form', 'form-item', 'input', 'space', 'tabs', 'tab-pane', 'textarea', 'select', 'date-picker', 'pagination'])
     app.component('a-' + tag, container(tag));
   const root = node('root');
   const form = app.mount(root) as InstanceType<typeof Form>;
   unmount = () => app.unmount();
-  api.getRequest.mockResolvedValueOnce({ data: original }).mockResolvedValueOnce({ data: book });
+  api.getRequest.mockResolvedValueOnce({ data: document }).mockResolvedValueOnce({ data: book });
   await form.open(original.id);
   await settle();
   const find = (key: string) => all(root).find((el) => el.props['aria-label'] === key || el.type === key)!.props;
-  return { root, form, find };
+  const button = (label: string) => all(root).find((el) => el.props.onClick && content(el).trim() === label)?.props;
+  const header = (field: string) => all(root).find((el) => el.type === 'header' && el.props.field === field)?.props;
+  const field = (label: string) =>
+    all(root)
+      .filter((el) => el.props['aria-label'] === label)
+      .map((el) => el.props);
+  const table = () => {
+    const t = find('table');
+    const rows = t.dataSource;
+    return {
+      rows,
+      select: t.rowSelection ?? t['row-selection'],
+      row: (index: number) => (t.customRow ?? t['custom-row'])(rows[index], index),
+      key: t.rowKey ?? t['row-key'],
+    };
+  };
+  async function switchTab(tab: string) {
+    find('tabs')['onUpdate:activeKey'](tab);
+    await settle();
+  }
+  return { root, form, find, header, field, table, button, switchTab };
 }
 describe('调整与合同面板', () => {
+  it('外协整表对照所有产出，未拆价行添加后清除筛选，直接编辑不同产出的工价并按原归属提交', async () => {
+    const { root, table, field, header, button, switchTab, find } = await mount(multiBook, multiple, 'process');
+    find('调整原因')['onUpdate:value']('改工序');
+    await switchTab('crafts');
+    expect(field('计价产出行')).toHaveLength(0);
+    expect(content(root)).toContain('3 行产出 · 3 项工序');
+    expect(content(root)).toContain('未拆价');
+    expect(content(root)).toContain('已占用');
+    expect(table().rows).toHaveLength(4);
+    expect(table().rows[2]).toMatchObject({ line: { lineId: extra.id, crafts: [] } });
+    expect(table().select.getCheckboxProps(table().rows[2]).disabled).toBe(true);
+    expect(table().select.getCheckboxProps(table().rows[3]).disabled).toBe(true);
+    expect(field('工价')).toHaveLength(2);
+    expect(button('添加工序')?.disabled).toBe(true);
+    header('caption')!.onFilter('夏款');
+    await settle();
+    expect(table().rows).toHaveLength(1);
+    table().row(0).onClick({ detail: 1 });
+    await settle();
+    expect(content(root)).toContain('新增至');
+    await click(root, '添加工序');
+    expect(table().rows).toHaveLength(4);
+    expect(table().row(2)['aria-current']).toBe(true);
+    const key = table().rows[2].key;
+    field('工序名称')[2]['onUpdate:value']('整烫');
+    field('工价')[2]['onUpdate:value']('0.50000001');
+    field('工价')[0]['onUpdate:value']('0');
+    await settle();
+    expect(table().rows[2].key).toBe(key);
+    expect(content(root)).toContain('0.50000001');
+    await switchTab('lines');
+    await switchTab('crafts');
+    expect(field('工价').map((item) => item.value)).toEqual(['0', '2.2', '0.50000001']);
+    await click(root, '提交调整');
+    expect(api.postRequest).toHaveBeenCalledWith('/admin/cooperation/process/adjustments', {
+      id: original.id,
+      version: 0,
+      reason: '改工序',
+      lines: [
+        {
+          lineId: output.id,
+          crafts: [
+            { id: '91', name: '车缝', price: '0' },
+            { id: '92', name: '包装', price: '2.2' },
+          ],
+        },
+        { lineId: extra.id, crafts: [{ name: '整烫', price: '0.50000001' }] },
+      ],
+    });
+  });
+  it('物料调整按小数排序，筛掉勾选取消旧移除，确认时复核可见与占用，仅移除实际选中工序', async () => {
+    const { root, table, header, button, switchTab, find } = await mount(multiBook, multiple);
+    find('调整原因')['onUpdate:value']('移除工序');
+    await switchTab('crafts');
+    header('price')!.onSort();
+    await settle();
+    expect(
+      table()
+        .rows.map((item: { key: string }) => item.key)
+        .filter((key: string) => !key.startsWith('empty-'))
+    ).toEqual(['93', '91', '92']);
+    table().select.onChange(['93']);
+    await settle();
+    await click(root, '移除所选');
+    expect(api.confirm).not.toHaveBeenCalled();
+    table().select.onChange(['92']);
+    await settle();
+    await click(root, '移除所选');
+    const first = api.confirm.mock.calls[0][0];
+    header('name')!.onFilter('车缝');
+    await settle();
+    expect(button('移除所选')?.disabled).toBe(true);
+    first.onOk();
+    first.afterClose();
+    await click(root, '清空筛选');
+    expect(table().rows).toHaveLength(4);
+    table().select.onChange(['91']);
+    await settle();
+    await click(root, '移除所选');
+    api.confirm.mock.calls[1][0].onOk();
+    await settle();
+    expect(table().rows).toHaveLength(3);
+    await click(root, '提交调整');
+    expect(api.postRequest.mock.calls[0][1].lines).toEqual([{ lineId: output.id, crafts: [{ id: '92', name: '包装', price: '2.2' }] }]);
+  });
+  it('新增与校验会清除表头条件并翻至原工序页，未拆价展示不产生变动', async () => {
+    const lines = Array.from({ length: PAGE_SIZE + 1 }, (_, index) => ({ ...output, id: 'LINE' + index, styleName: '样款' + index }));
+    const { root, table, header, find, switchTab } = await mount(data, { ...original, lines });
+    await switchTab('crafts');
+    expect(find('panel').dirty).toBe(false);
+    expect(table().rows).toHaveLength(PAGE_SIZE);
+    find('调整原因')['onUpdate:value']('补工序');
+    header('caption')!.onFilter('样款' + PAGE_SIZE);
+    await settle();
+    table().row(0).onClick({ detail: 1 });
+    await settle();
+    await click(root, '添加工序');
+    expect(find('pagination').current).toBe(2);
+    expect(table().rows[0].line.lineId).toBe('LINE' + PAGE_SIZE);
+    await switchTab('lines');
+    await click(root, '提交调整');
+    expect(find('tabs')['active-key']).toBe('crafts');
+    expect(find('pagination').current).toBe(2);
+    expect(table().row(0)['aria-current']).toBe(true);
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('工序名称'));
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+  it('价格不可见时不显示工价、产出单价与可写入口，待审历史全表按原行只读', async () => {
+    api.denied.add('price');
+    const { root, table, field, header, button, switchTab } = await mount(
+      {
+        ...multiBook,
+        history: [{ ...multiBook.history[0], status: 'PENDING' }],
+      },
+      multiple
+    );
+    await switchTab('crafts');
+    expect(header('price')).toBeUndefined();
+    expect(header('unitPrice')).toBeUndefined();
+    expect(table().rows).toHaveLength(3);
+    expect(table().select).toBeUndefined();
+    expect(field('工序名称')).toHaveLength(0);
+    expect(button('添加工序')).toBeUndefined();
+    expect(content(root)).toContain('车缝');
+    expect(content(root)).toContain('锁边');
+    expect(content(root)).not.toContain('2.11');
+  });
+  it.each(['fees', 'terms'])('%s 筛掉所选不能移除，添加清空原筛选并保留完整草稿', async (tab) => {
+    const { root, table, field, header, button, switchTab } = await mount();
+    await switchTab(tab);
+    const add = tab === 'fees' ? '添加费用' : '添加分期';
+    const name = tab === 'fees' ? '费用备注' : '分期备注';
+    await click(root, add);
+    field(name)[0]['onUpdate:value']('保留');
+    await click(root, add);
+    field(name)[1]['onUpdate:value']('复核');
+    await settle();
+    const key = table().key(table().rows[0]);
+    table().select.onChange([key]);
+    await settle();
+    expect(button('移除所选')?.disabled).toBe(false);
+    header('note')!.onFilter('复核');
+    await settle();
+    expect(table().rows).toHaveLength(1);
+    expect(button('移除所选')?.disabled).toBe(true);
+    table().select.onChange([key]);
+    button('移除所选')!.onClick();
+    await click(root, add);
+    expect(field(name).map((item) => item.value)).toEqual(['保留', '复核', undefined]);
+  });
   it('合同附件上传中禁止提交，完成后可在同一申请拆分费用', async () => {
     const { root, find } = await mount();
     find('调整原因')['onUpdate:value']('补合同和费用');

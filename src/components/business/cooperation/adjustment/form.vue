@@ -63,7 +63,7 @@
           <span v-if="selected?.updateTime && view('adjustmentTime')" class="hint">最近处理时间 {{ selected.updateTime }}</span>
         </div>
       </RecordSection>
-      <section aria-label="调整内容" class="sheet-card">
+      <section ref="detail" aria-label="调整内容" class="sheet-card">
         <a-tabs :active-key="tab" size="small" @update:active-key="switchTab">
           <a-tab-pane key="lines" :tab="(selected ? '变更行' : '加工明细') + ' · ' + rows.length" />
           <a-tab-pane v-if="showCrafts" key="crafts" tab="工序计价" />
@@ -114,53 +114,21 @@
             <template #emptyText>本次未调整加工明细</template>
           </RecordTable>
         </template>
-        <template v-else-if="tab === 'crafts' && showCrafts && output">
-          <div class="table-btn-block">
-            <div class="table-operate-block">
-              <a-select
-                v-model:value="outputId"
-                class="line-select"
-                aria-label="计价产出行"
-                :options="outputOptions"
-                :dropdown-match-select-width="false"
-                :disabled="busy"
-              />
-              <a-button v-if="editCraft" type="primary" :disabled="busy || output.crafts.length >= 60" @click="output.crafts.push({})">
-                <PlusOutlined />添加工序
-              </a-button>
-              <a-button v-if="editCraft" danger :disabled="busy || !checked.length" @click="remove(output.crafts)">移除所选</a-button>
-            </div>
-            <div class="table-setting-block">
-              <span v-if="view('price')">产出单价 {{ displayDecimal(unitPrice(output)) }}</span>
-              <RowSettings v-if="!selected" group="adjustmentCrafts" :disabled="busy || dirty" />
-            </div>
-          </div>
-          <p v-if="editCraft" class="hint">工价合计作为本行单价。移除全部工序后可在加工明细中直接填写单价。</p>
-          <RecordTable
-            :table-id="TABLE_ID_CONST.ADJUST_CRAFTS[kind]"
-            :key="outputId"
-            :row-key="rowKey"
-            :data-source="output.crafts"
-            :columns="craftColumns"
-            :row-selection="editCraft ? selection : undefined"
-            :scroll="scroll"
-            :pagination="false"
-            size="small"
-            bordered
-            data-change-field="lines"
-          >
-            <template #bodyCell="{ column, record }">
-              <RowCell v-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="adjustmentCrafts" :editable="editCraft && !busy" />
-              <template v-else-if="column.dataIndex === 'name'">
-                <a-input v-if="editCraft" v-model:value="record.name" :maxlength="80" :disabled="busy" aria-label="工序名称" />
-                <span v-else>{{ record.name }}</span>
-              </template>
-              <DecimalNumber v-else-if="editCraft" v-model:value="record.price" :min="0" :controls="false" :disabled="busy" aria-label="工价" />
-              <span v-else>{{ displayDecimal(record.price) }}</span>
-            </template>
-            <template #emptyText>本行无工序拆价</template>
-          </RecordTable>
-        </template>
+        <CraftGrid
+          v-else-if="tab === 'crafts' && showCrafts"
+          :key="recordId"
+          ref="craftGrid"
+          :kind="kind"
+          :outputs="outputs"
+          :caption="caption"
+          :view="view"
+          :writable="editCraft"
+          :history="!!selected"
+          :busy="busy"
+          :dirty="dirty"
+          :wide="wide"
+          :scroll="scroll"
+        />
         <template v-else-if="tab === 'contract' && view('contractText')">
           <div class="table-btn-block">
             <div class="table-operate-block">
@@ -205,10 +173,11 @@
         <template v-else-if="tab === 'fees' && feeColumns.length">
           <div class="table-btn-block">
             <div class="table-operate-block">
-              <a-button v-if="editFees" type="primary" :disabled="busy || fees.length >= 60" @click="fees.push({})">
+              <a-button v-if="editFees" type="primary" :disabled="busy || fees.length >= 60" @click="addDetail(fees)">
                 <PlusOutlined />添加费用
               </a-button>
               <a-button v-if="editFees" danger :disabled="busy || !checked.length" @click="remove(fees)">移除所选</a-button>
+              <a-button v-if="subTable?.hasQuery" :disabled="busy" @click="subTable.reset()">清空筛选</a-button>
             </div>
             <div class="table-setting-block">
               <span v-if="view('feeAmount') && fees.length">费用合计 {{ total(fees, 'amount') }} 元</span>
@@ -217,6 +186,7 @@
           </div>
           <p v-if="editFees" class="hint">明细合计替换单头其他费用。清空已保存的明细后，其他费用归零，可在单头重新填写。</p>
           <RecordTable
+            ref="subTable"
             :table-id="TABLE_ID_CONST.ADJUST_FEES[kind]"
             :row-key="rowKey"
             :data-source="fees"
@@ -227,6 +197,8 @@
             size="small"
             bordered
             data-change-field="fees"
+            @local-rows="showDetails"
+            @query-change="checked = []"
           >
             <template #bodyCell="{ column, record }">
               <RowCell v-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="adjustmentFees" :editable="editFees && !busy" />
@@ -244,16 +216,17 @@
               />
               <a-input v-else v-model:value="record.note" :maxlength="200" :disabled="busy" aria-label="费用备注" />
             </template>
-            <template #emptyText>未拆分费用</template>
+            <template #emptyText>{{ fees.length ? '没有匹配的费用明细' : '未拆分费用' }}</template>
           </RecordTable>
         </template>
         <template v-else-if="tab === 'terms' && termColumns.length">
           <div class="table-btn-block">
             <div class="table-operate-block">
-              <a-button v-if="editTerms" type="primary" :disabled="busy || terms.length >= 60" @click="terms.push({})"
+              <a-button v-if="editTerms" type="primary" :disabled="busy || terms.length >= 60" @click="addDetail(terms)"
                 ><PlusOutlined />添加分期</a-button
               >
               <a-button v-if="editTerms" danger :disabled="busy || !checked.length" @click="remove(terms)">移除所选</a-button>
+              <a-button v-if="subTable?.hasQuery" :disabled="busy" @click="subTable.reset()">清空筛选</a-button>
             </div>
             <div class="table-setting-block">
               <span v-if="view('installmentAmount')">分期合计 {{ total(terms, 'amount') }} 元</span>
@@ -264,6 +237,7 @@
             按日期先后填写，最多 60 期。分期合计须等于产出金额加其他费用。币种可留空。指定币种时按申请日汇率将本位币金额折算为原币，提交后可查看。
           </p>
           <RecordTable
+            ref="subTable"
             :table-id="TABLE_ID_CONST.ADJUST_TERMS[kind]"
             :row-key="rowKey"
             :data-source="terms"
@@ -274,6 +248,8 @@
             size="small"
             bordered
             data-change-field="installments"
+            @local-rows="showDetails"
+            @query-change="checked = []"
           >
             <template #bodyCell="{ column, record }">
               <RowCell v-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="adjustmentTerms" :editable="editTerms && !busy" />
@@ -313,7 +289,7 @@
               />
               <a-input v-else v-model:value="record.note" :maxlength="200" :disabled="busy" aria-label="分期备注" />
             </template>
-            <template #emptyText>未安排分期</template>
+            <template #emptyText>{{ terms.length ? '没有匹配的付款分期' : '未安排分期' }}</template>
           </RecordTable>
         </template>
       </section>
@@ -355,11 +331,12 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { DownOutlined, PlusOutlined, UpOutlined } from '@ant-design/icons-vue';
   import { Modal, message } from 'ant-design-vue';
   import { can, configs, cooperationApi, labelKey, type DocumentRow } from '/@/api/business/cooperation/cooperation-api';
   import { adjustmentApi } from '/@/api/business/cooperation/adjustment/adjustment-api';
+  import CraftGrid from '/@/components/business/cooperation/adjustment/components/craft-grid.vue';
   import type { AdjustmentKind, Adjustments, Installment } from '/@/api/business/cooperation/adjustment/adjustment-model';
   import {
     amount,
@@ -415,8 +392,16 @@
   const draft = ref<Draft>(),
     base = ref<Draft>();
   const tab = ref('lines'),
-    recordId = ref(''),
-    outputId = ref('');
+    recordId = ref('');
+  const craftGrid = ref<InstanceType<typeof CraftGrid>>();
+  const detail = ref<HTMLElement>();
+  const wide = ref(false);
+  watch(detail, (el, _, cleanup) => {
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => (wide.value = entry.contentRect.width >= 640));
+    observer.observe(el);
+    cleanup(() => observer.disconnect());
+  });
   const labels = {
     reason: '调整原因',
     lines: '加工明细及工序',
@@ -455,16 +440,17 @@
   );
   const dirty = computed(() => editable.value && draftValue(draft.value) !== draftValue(base.value));
   const origin = computed(() => new Map(document.value?.lines?.map((row, i) => [row.id, { row, index: i + 1 }])));
+  const captions = computed(() => {
+    const keys = ['styleId', 'materialId', 'po', 'color', 'size', 'spec'].filter(view).map(labelKey);
+    return new Map(
+      [...origin.value].map(([id, { row, index }]) => {
+        const name = [index + ' · ' + (row.lineType === 'BOM' ? '用料' : '产出'), ...keys.map((key) => text(row[key]))];
+        return [id, name.filter(Boolean).join(' / ')] as const;
+      })
+    );
+  });
   function caption(id: Id) {
-    const source = origin.value.get(id);
-    if (!source) return '原明细已变更';
-    const { row, index } = source;
-    return [
-      index + ' · ' + (row.lineType === 'BOM' ? '用料' : '产出'),
-      ...['styleId', 'materialId', 'po', 'color', 'size', 'spec'].filter(view).map((key) => text(row[labelKey(key)])),
-    ]
-      .filter(Boolean)
-      .join(' / ');
+    return captions.value.get(id) ?? '原明细已变更';
   }
   const before = computed(() => {
     if (!selected.value) return new Map(base.value?.lines.map((row) => [row.lineId, row]));
@@ -483,7 +469,14 @@
   );
   const hiddenLimit = computed(() => rows.value.some((row) => row.minimum == null));
   const columns = computed(() => [
-    { title: '原单行 / 款色码或物料', dataIndex: 'caption', width: 252, fixed: 'left', headerValue: (row: DraftLine) => caption(row.lineId) },
+    {
+      title: '原单行 / 款色码或物料',
+      dataIndex: 'caption',
+      width: 252,
+      fixed: wide.value && 'left',
+      configurable: false,
+      headerValue: (row: DraftLine) => caption(row.lineId),
+    },
     { title: '原数量', dataIndex: 'oldQuantity', width: 120, ...detailHeader(true, (row: DraftLine) => before.value.get(row.lineId)?.quantity) },
     ...(!selected.value && view('available')
       ? [
@@ -504,15 +497,8 @@
       : []),
   ]);
   const outputs = computed(() => rows.value.filter((row) => row.lineType === 'OUTPUT'));
-  const outputOptions = computed(() => outputs.value.map((row) => ({ value: row.lineId, label: caption(row.lineId) })));
-  const output = computed(() => outputs.value.find((row) => row.lineId === outputId.value));
-  const craftColumns = computed(() => [
-    ...(view('craftName') ? [{ title: '工序名称', dataIndex: 'name', width: 250 }] : []),
-    ...(view('craftPrice') ? [{ title: '工价（元）', dataIndex: 'price' }] : []),
-    ...rowFields.columns('adjustmentCrafts'),
-  ]);
-  const showCrafts = computed(() => craftColumns.value.length > 0 && outputs.value.length > 0);
-  const editCraft = computed(() => editable.value && access.value.crafts && !!output.value && !occupied(output.value));
+  const showCrafts = computed(() => (view('craftName') || view('craftPrice')) && outputs.value.length > 0);
+  const editCraft = computed(() => editable.value && access.value.crafts && outputs.value.some((row) => !occupied(row)));
   const attachments = computed(() => (selected.value ? selected.value.contractFiles : draft.value?.contractFiles) ?? []);
   const fees = computed(() => (selected.value ? selected.value.fees : draft.value?.fees) ?? []);
   const editFees = computed(() => editable.value && access.value.fees);
@@ -565,10 +551,17 @@
   );
   const scroll = computed(() => ({ x: 'max-content', y: collapsed.value ? 'max(260px,calc(100dvh - 350px))' : 'max(240px,calc(100dvh - 520px))' }));
   const checked = ref<number[]>([]);
+  const subTable = ref<{ hasQuery: boolean; reset(): void }>();
+  const shown = shallowRef<readonly object[]>([]);
+  function showDetails(records: readonly object[]) {
+    shown.value = records;
+    if (checked.value.length) checked.value = checked.value.filter((key) => records.some((row) => rowKey(row) === key));
+  }
   const selection = computed(() => ({
     selectedRowKeys: checked.value,
+    getCheckboxProps: () => ({ disabled: busy.value }),
     onChange: (keys: number[]) => {
-      checked.value = keys;
+      if (!busy.value) checked.value = keys.filter((key) => shown.value.some((row) => rowKey(row) === key));
     },
   }));
   let sequence = 0;
@@ -577,17 +570,35 @@
     if (!keys.has(row)) keys.set(row, ++sequence);
     return keys.get(row)!;
   }
+  function canChangeDetail(list: object[]) {
+    return (
+      !busy.value &&
+      ((tab.value === 'fees' && editFees.value && list === draft.value?.fees) ||
+        (tab.value === 'terms' && editTerms.value && list === draft.value?.installments))
+    );
+  }
+  function addDetail(list: object[]) {
+    if (!canChangeDetail(list) || list.length >= 60) return;
+    checked.value = [];
+    subTable.value?.reset();
+    list.push({});
+    nextTick(() => {
+      if (canChangeDetail(list))
+        detail.value?.querySelector?.<HTMLInputElement>('tr.ant-table-row:last-of-type input:not([type="checkbox"]):not(:disabled)')?.focus();
+    });
+  }
   function remove(list: object[]) {
-    if (busy.value || !editable.value || !checked.value.length) return;
-    for (let index = list.length - 1; index >= 0; index--) if (checked.value.includes(rowKey(list[index]))) list.splice(index, 1);
+    if (!canChangeDetail(list) || !checked.value.length) return;
+    const picked = shown.value.filter((row) => checked.value.includes(rowKey(row)) && list.includes(row));
+    if (picked.length !== checked.value.length) return;
+    for (const row of picked) list.splice(list.indexOf(row), 1);
     if (list === draft.value?.fees && !list.length && base.value?.fees.length) draft.value.extraFee = '0';
     checked.value = [];
   }
   watch(recordId, () => {
     tab.value = 'lines';
-    outputId.value = outputs.value[0]?.lineId ?? '';
   });
-  watch([tab, outputId], () => {
+  watch(tab, () => {
     checked.value = [];
   });
   let session = captureSession();
@@ -602,8 +613,9 @@
     draft.value = base.value = undefined;
     document.value = book.value = undefined;
     checked.value = [];
+    shown.value = [];
     tab.value = 'lines';
-    outputId.value = recordId.value = '';
+    recordId.value = '';
   }
   function current(token: number) {
     return token === epoch && isCurrentSession(session) && !!adjustmentKind(kind);
@@ -631,7 +643,6 @@
       document.value = original;
       book.value = data;
       recordId.value = pending.value?.id ?? '';
-      outputId.value = outputs.value[0]?.lineId ?? '';
       visible.value = true;
     } catch {
       if (current(token)) reset();
@@ -677,9 +688,13 @@
         const validated = validate(original, base.value, draft.value, access.value, rowFields);
         if ('error' in validated) {
           tab.value = validated.tab;
-          if (validated.lineId) outputId.value = validated.lineId;
           collapsed.value = false;
           message.warning(validated.error);
+          await nextTick();
+          if (current(token)) {
+            if (validated.tab === 'crafts') craftGrid.value?.locate(validated.lineId, validated.craft);
+            if (validated.tab === 'fees' || validated.tab === 'terms') subTable.value?.reset();
+          }
           return;
         }
         await api.submit(validated.body);
@@ -748,9 +763,6 @@
   .sheet :deep(.ant-input-number),
   .sheet :deep(.ant-picker) {
     width: 100%;
-  }
-  .line-select {
-    width: min(288px, 100%);
   }
   .hint {
     color: var(--di-secondary);

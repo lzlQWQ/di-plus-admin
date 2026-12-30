@@ -141,7 +141,7 @@ function structuredCloneValues(values: Record<string, string[]>) {
   return Object.fromEntries(Object.entries(values).map(([code, items]) => [code, [...items]]));
 }
 
-// 工序按整单导入，表格按产出行切换。保留行对象引用，让导入只更新对应草稿行。
+// 工序按整单导入。仅展开真实工序，排序、筛选和没有拆价的产出占位均不影响草稿顺序。
 export function adjustmentSheet(draft: Draft) {
   return {
     adjustmentCrafts: draft.lines.flatMap((line) => line.crafts),
@@ -171,7 +171,7 @@ export function amount(draft: Draft) {
   );
 }
 
-type Validation = { error: string; tab: string; lineId?: Id } | { body: Application };
+type Validation = { error: string; tab: string; lineId?: Id; craft?: Craft } | { body: Application };
 export function validate(
   document: DocumentRow,
   base: Draft,
@@ -179,19 +179,26 @@ export function validate(
   access: Rights,
   fields?: Pick<ReturnType<typeof useRowColumns>, 'prepare' | 'missing'>
 ): Validation {
-  const error = (message: string, tab = 'lines', lineId?: Id) => ({ error: message, tab, lineId });
+  const error = (message: string, tab = 'lines', lineId?: Id, craft?: Craft) => ({ error: message, tab, lineId, craft });
   if (!document.id || document.version == null || document.status !== 'APPROVED') return error('请重新打开已审加工单');
   const reason = draft.reason.trim();
   if (!reason || reason.length > 300) return error('请填写调整原因，最多 300 字');
+  const sheet = adjustmentSheet(draft);
   const missing = fields?.missing(
-    adjustmentSheet(draft),
+    sheet,
     adjustmentSheet(base),
     (group) =>
       (group === 'adjustmentCrafts' && access.crafts) ||
       (group === 'adjustmentTerms' && access.installments) ||
       (group === 'adjustmentFees' && access.fees)
   );
-  if (missing) return error(missing.message, missing.group === 'adjustmentCrafts' ? 'crafts' : missing.group === 'adjustmentFees' ? 'fees' : 'terms');
+  if (missing?.group === 'adjustmentCrafts') {
+    // 明细校验以整单工序为序。定位不能套用表格位置，未拆价产出也占展示行。
+    const craft = sheet.adjustmentCrafts[missing.index];
+    const line = draft.lines.find((row) => row.crafts.includes(craft));
+    return error(missing.message, 'crafts', line?.lineId, craft);
+  }
+  if (missing) return error(missing.message, missing.group === 'adjustmentFees' ? 'fees' : 'terms');
   const body: Application = { id: document.id, version: document.version, reason, lines: [] };
   const attachments = draft.contractFiles.flatMap((file) => (file.id ? [file.id] : []));
   if (draftValue(attachments) !== draftValue(base.contractFiles.map((file) => file.id))) {
@@ -237,15 +244,15 @@ export function validate(
       update.quantity = displayDecimal(row.quantity);
     }
     if (draftValue(old.crafts) !== draftValue(row.crafts)) {
-      const invalid = (message: string) => error(label + message, 'crafts', row.lineId);
+      const invalid = (message: string, craft?: Craft) => error(label + message, 'crafts', row.lineId, craft);
       if (row.crafts.length > 60) return invalid('工序最多 60 项');
       if (!access.crafts || row.lineType !== 'OUTPUT' || occupied(row)) return invalid('不允许调整工序');
       const names = new Set<string>();
       update.crafts = [];
       for (const craft of row.crafts) {
         const name = craft.name?.trim();
-        if (!name || name.length > 80 || names.has(name)) return invalid('工序名称必填、不能重复且最多 80 字');
-        if (!valid(craft.price)) return invalid('工价须为非负数，最多 8 位小数');
+        if (!name || name.length > 80 || names.has(name)) return invalid('工序名称必填、不能重复且最多 80 字', craft);
+        if (!valid(craft.price)) return invalid('工价须为非负数，最多 8 位小数', craft);
         names.add(name);
         update.crafts.push({ id: craft.id, name, price: displayDecimal(craft.price) });
       }
