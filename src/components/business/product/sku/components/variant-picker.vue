@@ -29,11 +29,12 @@
         </div>
       <div class="table-setting-block">
         <TableOperator v-model="columns" :show-fullscreen="false"
+          @columns-state="referenceSettingsChanged"
           :table-id="price ? TABLE_ID_CONST.BUSINESS.PRODUCT_PRICE_PICKER : TABLE_ID_CONST.BUSINESS.PRODUCT_BARCODE_PICKER" :refresh="refresh" />
       </div>
     </div>
     <a-alert v-if="failed" type="error" message="候选加载失败，请刷新重试" show-icon />
-    <RecordTable v-else-if="open" :columns="columns" :data-source="rows" :query="query" :custom-row="list.customRow"
+    <RecordTable v-else-if="open" :columns="personalListColumns" :data-source="rows" :query="query" :custom-row="list.customRow"
       :loading="loading" size="small" bordered :pagination="false" row-key="key" :scroll="{ x: 'max-content' }" @query-change="search" />
     <div v-if="!failed" class="query-table-page">
       <span class="record-count">已选 {{ list.current ? 1 : 0 }} 条</span>
@@ -49,6 +50,9 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useStandardSources } from '/@/components/business/product/sku/standard-sources';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { computed, onBeforeUnmount, ref, shallowRef } from 'vue';
   import { message } from 'ant-design-vue';
   import { productBarcodeApi } from '/@/api/business/product/barcode/barcode-api';
@@ -143,6 +147,21 @@
   }
   onBeforeUnmount(cancel);
   defineExpose({ showModal });
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => [...columns.value, ...sourceFields.value, ...standardFields.value],
+  );
+  const { columns: sourceFields } = useReferenceFields({
+    source: 'productItem', label: '款号', slot: 'itemId',
+    rows: () => rows.value, refreshKey: () => rows.value, id: (row) => row.itemId,
+    enabled: () => open.value && available() && view('itemId') && referenceVisible('itemCode', 'itemName') && !loading.value && !failed.value,
+  });
+
+  const { columns: standardFields } = useStandardSources<SkuOption>({
+    rows: () => rows.value, read: field => view(field) && referenceVisible(field), ids: (row) => row,
+    refreshKey: () => rows.value,
+    enabled: () => open.value && available() && view('itemId') && !loading.value && !failed.value,
+  });
 </script>
 <style scoped>
   .query-form-item :deep(.ant-input-affix-wrapper) { width: 140px; max-width: 100%; }

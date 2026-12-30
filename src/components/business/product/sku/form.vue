@@ -14,6 +14,10 @@
           <span v-if="!price && write('subItemCode')">同色同码另建子款时，先填子款号再选组合。</span>
         </div>
         <ArchiveSummary v-if="context.length" :fields="context" />
+        <StandardValues :sources="sources" :read="view" :enabled="can('query') && view('itemId')" />
+        <SourceFields v-if="original && view('itemId')" :key="'source-' + original.version" :module="module" :id="original.id" />
+        <ReferenceValues v-else-if="!original && draft.itemId && view('itemId')" source="productItem" label="款号"
+          :id="draft.itemId" :enabled="can('query')" />
         <a-form v-if="price || barcodeKeys.length" class="basic-grid" layout="vertical" :model="draft" :disabled="saving || !!blocked">
           <template v-if="price">
             <a-form-item v-for="key in priceKeys" :key="key" :label="labels[key]" :name="key">
@@ -37,8 +41,7 @@
           </template>
         </a-form>
         <div v-if="price && editable" class="period-hint">至少填写一项价格。生效和失效日期均包含当日。</div>
-        <SourceFields v-if="original" :key="'source-' + original.version" :module="module" :id="original.id" />
-        <CreateFields v-else-if="!price" ref="createFields" :row="draft" :editable="editable && !saving && !blocked" />
+        <CreateFields v-if="!original && !price" ref="createFields" :row="draft" :editable="editable && !saving && !blocked" />
         <section v-if="linkedSku && skuFields.length">
           <strong>货品规格动态列</strong>
           <div v-if="linkedSku.version !== draft.version" class="period-hint">规格版本已变化，请刷新款号后核对动态列。</div>
@@ -67,6 +70,9 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import StandardValues from '/@/components/business/product/sku/standard-values.vue';
+  import { useSelectedSources } from '/@/components/business/product/sku/standard-sources';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import '/@/components/business/product/catalog.less';
   import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
@@ -105,6 +111,7 @@
   const picker = shallowRef<InstanceType<typeof VariantPicker>>();
   const original = shallowRef<SkuRecord>();
   const draft = ref<SkuOption>({});
+  const { sources, select: selectSources, reset: resetSources } = useSelectedSources();
   const columns = useRowColumns();
   const skuFields = computed(() => columns.fields('skus'));
   const linkedSku = computed(() => props.fixedItemId && draft.value.itemId === props.fixedItemId && can('query')
@@ -162,6 +169,7 @@
     open.value = false;
     savedWithoutDetail.value = false;
     original.value = undefined;
+    resetSources();
     draft.value = {};
     blocked.value = '';
     loading.value = false;
@@ -183,7 +191,7 @@
       (previous != null && data.version <= previous) || (itemId && itemId !== data.itemId) ||
       (props.fixedItemId && props.fixedItemId !== data.itemId)) throw new Error('规格已变化，请刷新后重试');
     original.value = data;
-    draft.value = { ...data };
+    draft.value = selectSources(data);
   }
   async function showModal(row?: SkuRecord) {
     if (!can('query') || open.value || (!row && (!can('add') || missing().length))) return;
@@ -217,6 +225,7 @@
     if (props.fixedItemId && props.fixedItemId !== row.itemId) return;
     if (!price && !canChoose(row, original.value, write)) return;
     const { itemId, itemVersion, itemCode, itemName, itemColorId, colorName, itemSizeId, sizeName, itemBrandId, brandName } = row;
+    selectSources(row);
     Object.assign(draft.value, { itemId, itemVersion, itemCode, itemName, itemColorId, colorName, itemSizeId, sizeName, itemBrandId, brandName });
     if (price) {
       Object.assign(draft.value, { id: row.id, version: row.version, barcode: row.barcode });
@@ -264,6 +273,7 @@
         if (!current(token)) return false;
         savedWithoutDetail.value = true;
         original.value = undefined;
+        resetSources();
         draft.value = {};
         emit('reloadList');
         if (!isStaleSessionError(error)) errorReporter.captureError(error);

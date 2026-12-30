@@ -1,9 +1,11 @@
 <template>
-  <RecordPanel ref="panel" :open="open" :title="original?.number || (original?'条码打印单':'新建条码打印单')" :busy="busy"
-    :navigation="original ? navigation : undefined" :tracking-ready="!busy" :draft="draft" :dirty="dirty" :change-labels="changeLabels"
-    :save-changes="editable ? save : undefined" @close="close">
+  <RecordPanel ref="panel" :open="open" :title="readError ? '条码打印单已保存' : original?.number || (original?'条码打印单':'新建条码打印单')" :busy="busy"
+    :navigation="original ? navigation : undefined" :tracking-ready="!loading" :draft="draft" :dirty="dirty" :change-labels="changeLabels"
+    :save-changes="editable && !blocked ? save : undefined" @close="close">
     <a-spin :spinning="busy">
-      <section v-if="open && !loading" class="label-form">
+      <a-alert v-if="readError" type="warning" :message="readError" show-icon />
+      <section v-else-if="open && !loading" class="label-form" :inert="busy || undefined">
+        <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
         <a-alert v-if="preview" type="success" message="模拟完成，仅预览正数行的标签与张数，未向打印机发送任务。" show-icon />
         <a-space v-if="original" wrap>
           <a-tag v-if="view('approved')" :color="original.approved?'success':'default'">{{ original.approved?'已审核':'未审核' }}</a-tag>
@@ -24,8 +26,10 @@
           <div v-for="(entry,index) in original.history" :key="index">{{ entry.time }} · {{ entry.operation }}</div>
         </details>
         <template v-if="view('lines')">
-          <RecordTable :key="preview?'preview':'lines'" :table-id="preview?TABLE_ID_CONST.BUSINESS.PRODUCT_LABEL_PREVIEW:TABLE_ID_CONST.BUSINESS.PRODUCT_LABEL_LINES"
-            :columns="columns" :data-source="visibleLines" :row-key="rowKey" size="small" bordered :scroll="{x:'max-content',y:'42vh'}" :pagination="false">
+          <RecordTable
+            @column-visibility="rowAnchors.changed"
+            :key="preview?'preview':'lines'" :table-id="preview?TABLE_ID_CONST.BUSINESS.PRODUCT_LABEL_PREVIEW:TABLE_ID_CONST.BUSINESS.PRODUCT_LABEL_LINES"
+            :columns="[...columns, ...sourceFields, ...standardFields]" :data-source="visibleLines" :row-key="rowKey" size="small" bordered :scroll="{x:'max-content',y:'42vh'}" :pagination="false">
             <template #action>
               <strong>{{ preview?'标签预览':'打印明细' }}</strong>
               <span v-if="lineView('quantity')">{{ visibleLines.length }} 行，共 {{ total }} 张</span>
@@ -50,14 +54,14 @@
               <template v-else>{{ text }}</template>
             </template>
           </RecordTable>
-          <BarcodePicker v-if="canPick" ref="picker" :lines="draft.lines" @choose="draft.lines.push(...$event)" />
+          <BarcodePicker v-if="canPick" ref="picker" :lines="draft.lines" @choose="chooseLines" />
         </template>
       </section>
     </a-spin>
     <template #footer="{close:request}">
       <a-space wrap>
         <a-button :disabled="busy" @click="request()">{{ editable?'取消':'关闭' }}</a-button>
-        <a-button v-if="editable" type="primary" :loading="busy" :disabled="!dirty" @click="save">保存</a-button>
+        <a-button v-if="editable" type="primary" :loading="busy" :disabled="!dirty || !!blocked" @click="save">保存</a-button>
         <template v-for="key in available" :key="key">
           <a-popconfirm :title="confirmation(key)" :disabled="dirty || busy" @confirm="act(key)">
             <a-button :type="key==='print'?'primary':'default'" :danger="['clear','remove'].includes(key)" :disabled="dirty || busy">{{actions[key]}}</a-button>
@@ -70,12 +74,15 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { separateSources, useStandardSources } from '/@/components/business/product/sku/standard-sources';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { computed, onBeforeUnmount, ref, shallowRef } from 'vue';
   import { message } from 'ant-design-vue';
   import dayjs from 'dayjs';
   import { labelApi } from '/@/api/business/product/label/label-api';
   import { sizeTranslateApi } from '/@/api/business/product/size-translate/size-translate-api';
-  import { actions, headings, lineHeadings, eligible, linePatch, type Action, type Draft, type Line, type Sheet } from '/@/api/business/product/label/label-model';
+  import { actions, headings, lineHeadings, eligible, linePatch, type Action, type Draft, type Line, type Sheet, type SourceLine } from '/@/api/business/product/label/label-model';
   import { skuAccess } from '/@/components/business/product/sku/access';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -89,12 +96,13 @@
   import BarcodePicker from '/@/views/business/product/label/components/barcode-picker.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
+  import { refreshSaved } from '../refresh-saved';
   import { errorReporter } from '/@/lib/error-reporter';
   import type { Id } from '/@/types/id';
 
   defineProps<{navigation?:RecordNavigation}>();
-  const emit=defineEmits<{reloadList:[]}>();
+  const emit=defineEmits<{reloadList:[id?:Id]}>();
   const user=useUserStore(), source=skuAccess('productBarcode',user);
   const inline=useInlineFields('productLabel'), dynamic=useRowColumns(inline.design);
   const open=ref(false),busy=ref(false),loading=ref(false),preview=ref(false);
@@ -106,7 +114,10 @@
   const view=(key:string)=>user.canViewField('productLabel',key);
   const lineView=(key:string)=>user.canViewField('productLabelLine',key);
   const can=(action:string)=>user.hasPermission('product:label:'+action);
-  const editable=computed(()=>!loading.value && (original.value ? original.value.approved===false && can('update') : can('add')));
+  const readError=ref(''), blocked=ref('');
+  const canQuery=()=>user.permissionsReady && can('query') && user.hasPermission('product:barcode:query') &&
+    user.hasPermission('product:item:query') && user.canViewField('productItem','skus');
+  const editable=computed(()=>open.value && !loading.value && !readError.value && canQuery() && (original.value ? original.value.approved===false && can('update') : can('add')));
   const write=(key:string)=>editable.value && view(key) && user.canEditField(original.value?'productLabel':'productLabelCreate',key);
   provideRowSheet(()=>draft.value,write,()=>original.value);
   const lineWrite=(key:string,create:boolean)=>lineView(key)&&user.canEditField(create?'productLabelLineCreate':'productLabelLine',key);
@@ -129,7 +140,7 @@
   ]);
   const available=computed(()=>(Object.keys(actions) as Action[]).filter(key=>{
     const row=original.value;
-    if(!row || !can(key)||!eligible(row,key)||!view('lines')||!sourceRead.value)return false;
+    if(!row || blocked.value || !canQuery() || !can(key)||!eligible(row,key)||!view('lines')||!sourceRead.value)return false;
     if(key==='remove'||key==='revoke')return true;
     if(key==='clear')return user.canEditField('productLabel','lines')&&lineWrite('quantity',false);
     return activeRead.value && lineView('quantity') && (key==='approve' || view('printCount'));
@@ -158,24 +169,33 @@
   let epoch=0;
   let changed=false;
   function close(){
+    sourceIds.value = new Map();
     epoch++;open.value=false;busy.value=false;loading.value=false;
     if(changed){changed=false;emit('reloadList');}
   }
   onBeforeUnmount(()=>{epoch++;});
   function requestClose(){return open.value?(panel.value?.requestClose()??Promise.resolve(false)):Promise.resolve(true);}
+  async function hydrateSheet(row?:Sheet, retain=false) {
+    original.value=row;
+    draft.value={
+      id:row?.id,version:row?.version,date:row?row.date:dayjs().format('YYYY-MM-DD'),remark:row?.remark,
+      lines: prepareLines(row?.lines ?? []),
+    };
+    initial.value=row?'':draftValue(draft.value);
+    loading.value=false;
+    await inline.load(row?.id,row?.version,false,row,editable.value,retain);
+  }
   async function showModal(id?:Id) {
-    if (busy.value)return;
+    if (busy.value || !canQuery())return;
+    readError.value='';blocked.value='';
     const session=captureSession(),token=++epoch;
     busy.value=true;loading.value=true;preview.value=false;open.value=true;
     notes.value='';translations.value={};batch.value=1;original.value=undefined;
     try{
       const row=id?(await labelApi.detail(id)).data:undefined;
       if(token!==epoch||!isCurrentSession(session))return;
-      original.value=row;
-      draft.value={id:row?.id,version:row?.version,date:row?row.date:dayjs().format('YYYY-MM-DD'),remark:row?.remark,lines:JSON.parse(JSON.stringify(row?.lines??[]))};
-      initial.value=row?'':draftValue(draft.value);
-      loading.value=false;
-      await inline.load(row?.id,row?.version,false,row,editable.value);
+      if(!canQuery() || (id && row?.id!==id))throw new Error('未取得当前打印单，请刷新后重试');
+      await hydrateSheet(row);
     }catch(e){if(token===epoch&&isCurrentSession(session)){errorReporter.captureError(e);close();}}
     finally{if(token===epoch){busy.value=false;loading.value=false;}}
   }
@@ -184,7 +204,7 @@
     message.warning('操作未确认成功，请刷新列表核对单据和模拟次数后再操作。');
   }
   async function save(){
-    if(busy.value||!dirty.value)return;
+    if(busy.value||!dirty.value||blocked.value||!editable.value)return false;
     busy.value=true;
     const session=captureSession(),token=epoch;
     try{
@@ -197,12 +217,41 @@
         if(issue)return message.warning(issue.message);
       }
       const body=inline.attach(patch.value), old=original.value;
+      const restore=panel.value?.captureScroll?.();
+      let id=old?.id;
       if(old)await labelApi.update({...body,id:old.id,version:old.version});
-      else await labelApi.create(body);
-      if(token!==epoch||!isCurrentSession(session))return;
-      message.success('打印单已保存');changed=true;close();
-    }catch(e){if(token===epoch&&isCurrentSession(session))failure(e);}
+      else id=(await labelApi.create(body))?.data;
+      const current=()=>token===epoch&&open.value&&isCurrentSession(session);
+      if(!current())return false;
+      message.success('打印单已保存');
+      return await reloadSheet(id,old?.version,current,restore);
+    }catch(e){
+      if(token===epoch&&isCurrentSession(session)){
+        const {code}=readSaveFailure(e);
+        if(!code||code===30004)blocked.value='保存结果未明，请关闭后刷新列表核对再操作。';
+        else if([30038,30002,30005].includes(code))blocked.value='打印单或权限已变化，请关闭后刷新核对。';
+        errorReporter.captureError(e);
+      }
+      return false;
+    }
     finally{if(token===epoch)busy.value=false;}
+  }
+  async function reloadSheet(id: Id | undefined, previousVersion: number | undefined, current: () => boolean, restore?: () => Promise<void>) {
+    changed = false;
+    emit('reloadList',id);
+    return refreshSaved<Sheet>({
+      id, previousVersion, current, canQuery, restore, panel: panel.value, extra: inline,
+      read: async (key) => (await labelApi.detail(key)).data,
+      apply: (row) => hydrateSheet(row,true),
+      unavailable: (reason) => {
+        readError.value = reason;
+        original.value = undefined;
+        sourceIds.value = new Map();
+        draft.value = {lines:[]};
+        translations.value = {};
+        notes.value = '';
+      },
+    });
   }
   async function act(action:Action){
     const row=original.value;
@@ -210,12 +259,19 @@
     busy.value=true;
     const session=captureSession(),token=epoch;
     try{
+      const restore=action==='clear' ? panel.value?.captureScroll?.() : undefined;
       const {data}=await labelApi[action]({id:row.id,version:row.version});
-      if(token!==epoch||!isCurrentSession(session))return;
-      changed=true;message.success(actions[action]+'成功');
+      const current=()=>token===epoch&&open.value&&isCurrentSession(session);
+      if(!current())return;
+      message.success(actions[action]+'成功');
+      if(action==='clear'){
+        await reloadSheet(row.id,row.version,current,restore);
+        return;
+      }
+      changed=true;
       if(!data){close();return;}
       original.value=data;
-      draft.value={date:data.date,remark:data.remark,lines:data.lines??[]};
+      draft.value={date:data.date,remark:data.remark,lines:prepareLines(data.lines ?? [])};
       preview.value=true;translations.value={};
       await inline.load(data.id,data.version,false,data,false);
     }catch(e){if(token===epoch&&isCurrentSession(session))failure(e);}
@@ -232,6 +288,35 @@
     finally{if(token===epoch)busy.value=false;}
   }
   defineExpose({open,busy,showModal,requestClose});
+
+  // 标准档案标识单独索引，草稿、动态明细和打印内容仍按原条码与明细主键处理。
+  const sourceIds = shallowRef(new Map<Id, Pick<SourceLine, 'colorId' | 'sizeId'>>());
+  function prepareLines(lines: readonly SourceLine[], append = false) {
+    const map = append ? new Map(sourceIds.value) : new Map<Id, Pick<SourceLine, 'colorId' | 'sizeId'>>();
+    const output = lines.map((line) => {
+      const { ids, draft: business } = separateSources(line);
+      if (line.skuId) map.set(line.skuId, ids);
+      return business;
+    });
+    sourceIds.value = map;
+    return JSON.parse(JSON.stringify(output)) as Line[];
+  }
+  function chooseLines(lines: SourceLine[]) {
+    if (!canPick.value || busy.value || !open.value || blocked.value) return;
+    draft.value.lines.push(...prepareLines(lines, true));
+  }
+  const rowAnchors = useReferenceAnchors();
+  const { columns: standardFields } = useStandardSources<Line>({
+    rows: () => visibleLines.value, ids: (row) => row.skuId ? sourceIds.value.get(row.skuId) : undefined,
+    brand: false, read: (key) => key !== 'brandName' && lineView(key) && source.view(key) && rowAnchors.visible(key),
+    enabled: () => open.value && !loading.value && !readError.value && canQuery() && view('lines') && sourceRead.value && source.view('itemId'),
+  });
+  const { columns: sourceFields } = useReferenceFields({
+    source: 'productBarcode', label: '条码规格', slot: 'skuId',
+    rows: () => visibleLines.value, id: (row) => row.skuId,
+    enabled: () => open.value && !loading.value && !readError.value && canQuery() && view('lines') && sourceRead.value &&
+      source.view('itemId') && rowAnchors.visible('barcode', 'itemCode'),
+  });
 </script>
 
 <style scoped>

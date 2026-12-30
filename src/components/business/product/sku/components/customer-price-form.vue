@@ -13,6 +13,11 @@
           <span class="period-hint">保存后，规格和{{ labels[target] }}不可修改。</span>
         </a-space>
         <ArchiveSummary v-if="context.length" :fields="context" />
+        <StandardValues :sources="sources" :read="view" :enabled="can('query') && view('skuId') && view('itemCode')" />
+        <ReferenceValues v-if="draft.skuId && view('skuId') && view('itemCode')" source="productPrice"
+          label="价格规格" :id="draft.skuId" :enabled="can('query')" />
+        <ReferenceValues v-if="original && kind === 'customer' && draft.customerId && view('customerId')" source="customer"
+          label="客户" :id="draft.customerId" :enabled="can('query')" />
         <a-form class="basic-grid" layout="vertical" :model="draft" :disabled="saving || !!blocked">
           <a-form-item v-if="view(target)" :label="labels[target]" :name="target" :required="!original">
             <template v-if="original">
@@ -73,6 +78,9 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import StandardValues from '/@/components/business/product/sku/standard-values.vue';
+  import { useSelectedSources } from '/@/components/business/product/sku/standard-sources';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { customerPriceApi as api, type CustomerPrice, type PriceDraft, type PriceKind, type PriceSku } from '/@/api/business/product/price/customer-price-api';
@@ -110,6 +118,7 @@
   const picker = shallowRef<InstanceType<typeof CustomerPricePicker>>();
   const original = shallowRef<CustomerPrice>();
   const draft = ref<PriceDraft>({});
+  const { sources, select: selectSources, reset: resetSources } = useSelectedSources();
   const dates = computed(() => periods.filter(view));
   const title = computed(() => {
     const name = kindNames[props.kind];
@@ -144,6 +153,7 @@
     open.value = false;
     savedWithoutDetail.value = false;
     original.value = undefined;
+    resetSources();
     draft.value = {};
     blocked.value = '';
     loading.value = false;
@@ -159,7 +169,7 @@
       (source.skuId && view('skuId') && data.skuId !== source.skuId) ||
       (source[target] && view(target) && data[target] !== source[target])) throw new Error('定价记录已变化，请刷新后重试');
     original.value = data;
-    draft.value = { ...data };
+    draft.value = selectSources(data);
   }
   async function showModal(row?: CustomerPrice) {
     if (!can('query') || open.value || (!row && missing().length)) return;
@@ -180,6 +190,7 @@
   }
   function choose(row: PriceSku) {
     if (!current(epoch) || savedWithoutDetail.value || !canPick.value || saving.value || blocked.value || !row.skuId || !validSkuVersion(row.skuVersion)) return;
+    selectSources(row);
     draft.value.skuId = row.skuId;
     draft.value.skuVersion = row.skuVersion;
     for (const key of skuFields) draft.value[key] = view(key) ? row[key] : undefined;
@@ -218,6 +229,7 @@
         if (!current(token)) return false;
         savedWithoutDetail.value = true;
         original.value = undefined;
+        resetSources();
         draft.value = {};
         emit('reloadList');
         if (!isStaleSessionError(error)) errorReporter.captureError(error);

@@ -2,7 +2,7 @@
   <a-modal :open="true" title="批量调价" :width="560" :mask-closable="false" :keyboard="!saving" :closable="!saving" @cancel="cancel">
     <p v-if="rows.length">已选 {{ rows.length }} 个规格。填写的单价统一替换，留空保留原价，零元有效。原生效期和已开订单保持不变。</p>
     <div class="targets">
-      <a-tag v-for="row in rows" :key="row.id">{{ label(row) }}</a-tag>
+      <a-tag v-for="row in rows" :key="row.id">{{ label(row) }}<ReferenceLabel :detail="itemFields(row.itemId)" /><ReferenceLabel :detail="standardText(row)" /></a-tag>
     </div>
     <a-form v-if="rows.length" layout="vertical" :model="draft">
       <a-form-item v-for="field in available" :key="field" :label="labels[field]" :name="field">
@@ -20,6 +20,9 @@
 </template>
 
 <script setup lang="ts">
+  import { useStandardSources } from '/@/components/business/product/sku/standard-sources';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
   import { computed, ref, shallowRef } from 'vue';
   import { displayDecimal } from '/@/lib/decimal';
   import { message, Modal } from 'ant-design-vue';
@@ -39,7 +42,7 @@
   const saving = ref(false);
   const blocked = ref(false);
   const session = captureSession();
-  const { can, label, locked, write } = skuAccess('productPrice', useUserStore());
+  const { can, label, locked, write, view } = skuAccess('productPrice', useUserStore());
   const available = computed(() => amounts.filter((key) => write(key, false)));
   const dirty = computed(() => available.value.some((key) => draft.value[key]?.trim() &&
     rows.value.some((row) => displayDecimal(row[key]) !== displayDecimal(draft.value[key]))));
@@ -104,6 +107,16 @@
       saving.value = false;
     }
   }
+
+  const itemFields = useReferenceOptions({
+    source: 'productItem', label: '款号', rows: () => rows.value.map((row) => ({ value: row.itemId })),
+    enabled: () => isCurrentSession(session) && !blocked.value && view('itemId'),
+  });
+
+  const { description: standardText } = useStandardSources<SkuRecord>({
+    rows: () => rows.value, read: view, ids: (row) => row,
+    enabled: () => isCurrentSession(session) && !blocked.value && view('itemId'),
+  });
 </script>
 
 <style scoped>

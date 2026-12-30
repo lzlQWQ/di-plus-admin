@@ -1,3 +1,4 @@
+import type { SkuSources } from '/@/api/business/product/sku-model';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 import type { PageParamModel } from '/@/api/base-model/page-param-model';
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
@@ -25,7 +26,7 @@ export interface PriceSkuQuery extends PageParamModel, HeaderQuery {
   colorName?: string;
   sizeName?: string;
 }
-export interface PriceSku {
+export interface PriceSku extends SkuSources {
   skuId?: Id;
   skuVersion?: number;
   itemId?: Id;

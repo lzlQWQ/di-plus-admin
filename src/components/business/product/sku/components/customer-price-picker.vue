@@ -29,12 +29,13 @@
           :table-id="tableId"
           :refresh="refresh"
           @update:model-value="setColumns"
+          @columns-state="referenceSettingsChanged"
         />
       </div>
     </div>
     <a-alert v-if="failed" type="error" message="规格加载失败，请刷新重试" show-icon />
     <a-empty v-else-if="!columns.length" description="请在列设置中恢复已隐藏的列" />
-    <RecordTable v-else-if="open" :columns="columns" :data-source="rows" :query="query" :custom-row="list.customRow"
+    <RecordTable v-else-if="open" :columns="personalListColumns" :data-source="rows" :query="query" :custom-row="list.customRow"
       :loading="loading" size="small" bordered :pagination="false" row-key="skuId" :scroll="{ x: 'max-content' }" @query-change="search" />
     <div v-if="!failed" class="query-table-page">
       <span class="record-count">已选 {{ list.current ? 1 : 0 }} 条</span>
@@ -50,6 +51,9 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useStandardSources } from '/@/components/business/product/sku/standard-sources';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { customerPriceApi, type PriceKind, type PriceSku, type PriceSkuQuery } from '/@/api/business/product/price/customer-price-api';
@@ -152,4 +156,19 @@
   }
   onBeforeUnmount(cancel);
   defineExpose({ showModal });
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => [...columns.value, ...sourceFields.value, ...standardFields.value],
+  );
+  const { columns: sourceFields } = useReferenceFields({
+    source: 'productPrice', label: '价格规格', slot: 'skuId',
+    rows: () => rows.value, refreshKey: () => rows.value, id: (row) => row.skuId,
+    enabled: () => open.value && view('skuId') && view('itemCode') && referenceVisible('itemCode') && !loading.value && !failed.value,
+  });
+
+  const { columns: standardFields } = useStandardSources<PriceSku>({
+    rows: () => rows.value, read: field => view(field) && referenceVisible(field), ids: (row) => row,
+    refreshKey: () => rows.value,
+    enabled: () => open.value && view('skuId') && view('itemCode') && !loading.value && !failed.value,
+  });
 </script>

@@ -1,3 +1,4 @@
+import type { SkuSources } from '/@/api/business/product/sku-model';
 import type { PageParamModel } from '/@/api/base-model/page-param-model';
 import type { Values } from '/@/components/business/design/page-design';
 import type { Id } from '/@/types/id';
@@ -28,7 +29,9 @@ export interface Draft {
   lines?: Line[];
   extensions?: Values;
 }
+export type SourceLine = Line & Pick<SkuSources, 'colorId' | 'sizeId'>;
 export interface Sheet extends Identity, Draft {
+  lines?: SourceLine[];
   number?: string;
   approved?: boolean;
   printCount?: number;

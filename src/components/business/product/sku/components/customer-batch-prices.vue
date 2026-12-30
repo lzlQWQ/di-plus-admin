@@ -6,6 +6,9 @@
         <template #label>
           <span>{{ label(row) }} 元 · {{ row.effectiveFrom || '不限' }} 至 {{ row.effectiveTo || '不限' }}</span>
         </template>
+        <ReferenceLabel :detail="customerFields(row.customerId)" />
+        <ReferenceLabel :detail="skuFields(row.skuId)" />
+        <ReferenceLabel :detail="standardText(row)" />
         <DecimalNumber v-model:value="draft[row.id]" :disabled="saving || blocked" :controls="false" :placeholder="'原价 ' + displayDecimal(row.price)" style="width: 100%" />
       </a-form-item>
     </a-form>
@@ -20,6 +23,9 @@
 </template>
 
 <script setup lang="ts">
+  import { useStandardSources } from '/@/components/business/product/sku/standard-sources';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
   import { computed, ref, shallowRef } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { customerPriceApi as api, type CustomerPrice, type PriceKind } from '/@/api/business/product/price/customer-price-api';
@@ -99,6 +105,20 @@
       saving.value = false;
     }
   }
+
+  const customerFields = useReferenceOptions({
+    source: 'customer', label: '客户', rows: () => rows.value.map((row) => ({ value: row.customerId })),
+    enabled: () => isCurrentSession(session) && !blocked.value && props.kind === 'customer' && view('customerId'),
+  });
+  const skuFields = useReferenceOptions({
+    source: 'productPrice', label: '价格规格', rows: () => rows.value.map((row) => ({ value: row.skuId })),
+    enabled: () => isCurrentSession(session) && !blocked.value && view('skuId') && view('itemCode'),
+  });
+
+  const { description: standardText } = useStandardSources<CustomerPrice>({
+    rows: () => rows.value, read: view, ids: (row) => row,
+    enabled: () => isCurrentSession(session) && !blocked.value && view('skuId') && view('itemCode'),
+  });
 </script>
 
 <style scoped>

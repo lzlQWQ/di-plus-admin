@@ -43,7 +43,7 @@
         <a-pagination :current="query.pageNum" :page-size="query.pageSize" :total="total" :page-size-options="PAGE_SIZE_OPTIONS" show-size-changer show-quick-jumper :show-total="showTableTotal" @change="page" />
       </div>
     </a-card>
-    <LabelForm ref="form" :navigation="list.navigation" @reload-list="refresh" />
+    <LabelForm ref="form" :navigation="list.navigation" @reload-list="reloadSaved" />
   </section>
   <a-result v-else status="403" title="需要打印单、条码和款号查询权及货品规格查看权" />
 </template>
@@ -66,6 +66,7 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
+  import type { Id } from '/@/types/id';
   import { useUserStore } from '/@/store/modules/system/user';
   import LabelForm from '/@/views/business/product/label/form.vue';
 
@@ -104,15 +105,23 @@
   let sequence=0;
   async function refresh() {
     if (!allowed.value || (form.value?.open && !(await form.value.requestClose()))) return;
+    return loadList();
+  }
+  function reloadSaved(id?:Id) {
+    return form.value?.open ? list.refreshAfterSave(() => loadList(true), id) : loadList();
+  }
+  async function loadList(retain=false) {
+    if(!allowed.value)return;
     const session=captureSession(), token=++sequence;
-    list.clear(); list.locate(undefined); rows.value=[]; total.value=0; busy.value=true; failed.value=false;
+    if(!retain){list.clear();list.locate(undefined);rows.value=[];total.value=0;}
+    busy.value=true; failed.value=false;
     try {
       const {data}=await labelApi.page({...query.value});
       if (token!==sequence || !isCurrentSession(session)) return;
       rows.value=data.list; total.value=data.total;
-      if (!rows.value.length && query.value.pageNum>1) page(query.value.pageNum-1,query.value.pageSize);
+      if (!retain && !rows.value.length && query.value.pageNum>1) page(query.value.pageNum-1,query.value.pageSize);
     } catch (e) {
-      if (token===sequence && isCurrentSession(session)) {failed.value=true;errorReporter.captureError(e);}
+      if (token===sequence && isCurrentSession(session)) {failed.value=true;rows.value=[];total.value=0;errorReporter.captureError(e);}
     } finally {if(token===sequence) busy.value=false;}
   }
   function page(n:number,size:number) {query.value.pageNum=n;query.value.pageSize=size;void refresh();}

@@ -84,7 +84,14 @@ export interface SkuInput extends BarcodeDetails {
   effectiveTo?: string | null;
 }
 
-export interface SkuOption extends SkuInput, Partial<SkuIdentity> {
+// 服务端在当前款号、规格维度和标准档案的授权交集内返回。款内行键不等同标准档案键。
+export interface SkuSources {
+  readonly colorId?: Id | null;
+  readonly sizeId?: Id | null;
+  readonly brandId?: Id | null;
+}
+
+export interface SkuOption extends SkuInput, Partial<SkuIdentity>, SkuSources {
   previousPrices?: (Pick<SkuInput, 'tagPrice' | 'outPrice' | 'costPrice' | 'effectiveFrom' | 'effectiveTo'> & { changeTime: string })[];
   extensions?: Values;
   combinationEditable?: boolean;

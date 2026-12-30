@@ -49,11 +49,18 @@
           <CompanyTools v-if="sourceVisible" ref="tools" module="productPrice" :columns="columns" :rows="rows" inline-values />
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="signature" :table-id="tableId" :model-value="columns" :refresh="requestRefresh" @update:model-value="changeColumns" />
+          <TableOperator
+            :key="signature"
+            :table-id="tableId"
+            :model-value="columns"
+            :refresh="requestRefresh"
+            @update:model-value="changeColumns"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="failed" type="error" message="价格加载失败，请刷新重试" show-icon />
-      <RecordTable v-else v-bind="list.table" :columns="tools?.arranged ?? columns" :data-source="rows" :loading="loading" :query="query"
+      <RecordTable v-else v-bind="list.table" :columns="personalListColumns" :data-source="rows" :loading="loading" :query="query"
         :pagination="false" row-key="id" size="small" bordered :scroll="{ x: 'max-content' }" @query-change="search">
         <template #bodyCell="{ column, text }">
           <template v-if="column.dataIndex === 'approvedFlag'">
@@ -77,6 +84,9 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useStandardSources } from '/@/components/business/product/sku/standard-sources';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { message } from 'ant-design-vue';
@@ -296,4 +306,18 @@
   }, { immediate: true });
   defineExpose({ requestClose: leave });
   onBeforeUnmount(() => { sequence++; });
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => tools.value, () => [...(tools.value?.arranged ?? columns.value), ...customerFields.value, ...standardFields.value], () => sourceVisible.value,
+  );
+  const { columns: customerFields } = useReferenceFields<CustomerPrice>({
+    source: 'customer', label: '客户', slot: 'customer',
+    rows: () => rows.value, refreshKey: () => rows.value, id: (row) => row.customerId,
+    enabled: () => kind === 'customer' && can('query') && view('customerId') && referenceVisible('customerName') && !loading.value && !failed.value,
+  });
+
+  const { columns: standardFields } = useStandardSources<CustomerPrice>({
+    rows: () => rows.value, read: field => view(field) && referenceVisible(field), ids: (row) => row,
+    refreshKey: () => rows.value, enabled: () => can('query') && sourceVisible.value && !loading.value && !failed.value,
+  });
 </script>
