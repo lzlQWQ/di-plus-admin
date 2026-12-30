@@ -18,6 +18,16 @@ export type Action =
   | 'cancel';
 export type Status = 'DRAFT' | 'APPROVED' | 'READY' | 'ONLINE' | 'OFFLINE' | 'PENDING' | 'RECEIVED' | 'REWORK' | 'CANCELLED';
 
+/** 制单工序行用于定位，派工仍只提交工序档案主键。 */
+export interface TicketProcess {
+  stepId: Id;
+  processId: Id;
+  processName: string;
+  processCode?: string;
+  workHours?: string;
+  price?: string;
+}
+
 export interface Dispatch {
   id: Id;
   version: number;

@@ -26,7 +26,7 @@
             :name="key"
             :label="labels[key]"
             :required="writable(key) && required(key)"
-            :class="{ wide: key === 'ticketId' || key === 'remark' }"
+            :class="{ wide: key === 'ticketId' || key === 'remark' || (key === 'processId' && writable(key)) }"
             :data-design-field="key"
           >
             <template v-if="!writable(key)">
@@ -51,13 +51,11 @@
               </a-radio-group>
               <span v-else-if="searched" class="help">没有匹配的可用工票，请确认裁剪计划已审核并完成工票扫码。</span>
             </div>
-            <CommonSelect
+            <TicketProcessPicker
               v-else-if="key === 'processId'"
               v-model:value="draft.processId"
-              type="processOperation"
-              :params="{ onlyEnabled: true }"
+              :ticket-id="draft.ticketId"
               :disabled="busy"
-              placeholder="选择已审核工序"
             />
             <CommonSelect
               v-else-if="key === 'employeeId'"
@@ -184,6 +182,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
+  import TicketProcessPicker from './ticket-process-picker.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
 
@@ -394,6 +393,10 @@
       if (token === epoch) busy.value = false;
     }
   }
+  // 换票或重新查询时旧工序不再代表新制单。已有派工的只读来源保持不变。
+  watch(() => draft.value.ticketId, () => {
+    if (visible.value && !original.value) draft.value.processId = undefined;
+  }, { flush: 'sync' });
   watch(ticketSearch, () => {
     if (original.value || !visible.value) return;
     tickets.value = [];
