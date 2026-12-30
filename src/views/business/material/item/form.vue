@@ -1,6 +1,8 @@
 <template>
   <RecordPanel
-    page
+    :page="!archiveId"
+    :dialog-width="archiveId ? 1520 : undefined"
+    :class="{ 'supplier-material-dialog': archiveId }"
     ref="panel"
     :open="open"
     :draft="trackedDraft"
@@ -599,7 +601,7 @@
   const accessory = inject('accessoryArchive', false);
   const resource = accessory ? 'materialAccessory' : 'materialItem';
 
-  const props = defineProps<{ navigation?: RecordNavigation; preferDirectory?: boolean; archiveId?: Id; archiveReadonly?: boolean }>();
+  const props = defineProps<{ navigation?: RecordNavigation; preferDirectory?: boolean; archiveId?: Id; blockCreate?: boolean }>();
   const supplyCategory = ref<InstanceType<typeof SupplyCategory>>();
   const supplier = ref<InstanceType<typeof MaterialSupplier>>();
   const emit = defineEmits<{ reloadList: [id?: Id, updated?: boolean] }>();
@@ -741,6 +743,7 @@
     }
   }
   async function validateAndSave() {
+    if (props.blockCreate && !original.value.id) return message.warning('当前供方暂不能新增物料，请重新核对供货资格');
     if (useDirectory.value && writable('categoryId') && (!original.value.id || draft.value.categoryId !== original.value.categoryId)
       && !supplyCategory.value?.categoryId) {
       revealField('categoryId');
@@ -818,10 +821,8 @@
   }
 
   async function showModal(...args: Parameters<typeof openCatalog>) {
-    if (props.archiveReadonly) {
-      if (!args[0]?.id) return;
-      args[2] = true;
-    }
+    // 已有物料继续按物料自身权限处理，转供由 MaterialSupplier 和服务端另行核验。
+    if (props.blockCreate && !args[0]?.id) return;
     return openCatalog(...args);
   }
   defineExpose({ showModal, open, dirty, saving: busy, requestClose });
@@ -829,6 +830,13 @@
   provideRowSheet(()=>draft.value, key=>!busy.value && writable((key==='elements'?'composition':key) as Parameters<typeof writable>[0]));
 </script>
 <style scoped lang="less">
+  // 用料、选商记录有分页表。与公共弹窗的最大高度对齐，切页时不要移动页签和保存区。
+  :global(.record-panel.supplier-material-dialog.centered) {
+    min-height: 94dvh;
+  }
+  :global(.record-panel.supplier-material-dialog > .record-panel-body) {
+    container-type: size;
+  }
   .category-mode {
     padding-inline: 0;
     margin-bottom: 8px;

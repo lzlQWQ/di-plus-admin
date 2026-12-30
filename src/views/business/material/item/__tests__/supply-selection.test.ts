@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import MaterialSupplier from '/@/views/business/material/item/components/material-supplier.vue';
+import SupplierMaterials from '/@/views/business/material/item/components/supplier-materials.vue';
 import SupplyCategory from '/@/views/business/material/item/components/supply-category.vue';
 
 const mock = vi.hoisted(() => ({
@@ -25,6 +26,13 @@ vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn()
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/components/business/partner/reference-select.vue', () => ({ default: { render: () => null } }));
 vi.mock('/@/components/business/srm/supplier-picker.vue', () => ({ default: { render: () => null } }));
+vi.mock('/@/views/business/material/item/list.vue', async () => ({
+  default: (await import('/@/test-utils/renderer')).container('material-list'),
+}));
+vi.mock('/@/views/business/material/item/components/supply-history.vue', () => ({ default: { render: () => null } }));
+vi.mock('/@/api/business/order/order-api', () => ({
+  kinds: { fabricPurchase: { perm: 'order:fabricPurchase' }, accessoryPurchase: { perm: 'order:accessoryPurchase' } },
+}));
 const denied = reactive(new Set<string>());
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
@@ -48,6 +56,7 @@ function compile(component: Record<string, unknown>, id: string) {
   component.render = new Function('Vue', template.code)(vue);
 }
 compile(MaterialSupplier, 'material-supplier');
+compile(SupplierMaterials, 'supplier-materials');
 compile(SupplyCategory, 'supply-category');
 
 const archiveId = '90071992547409991';
@@ -102,6 +111,46 @@ function supplier(library = false) {
 }
 
 describe('面辅料选商', () => {
+  it('供方停用或类型不符只阻断新建，已有物料保持自身授权，撤销查询权后不挂载列表', async () => {
+    const root = node('root');
+    const props = reactive({ archiveId, supplierType: 3, blockCreate: true });
+    const app = renderer.createApp({ render: () => h(SupplierMaterials, props) });
+    app.component('a-tabs', container('tabs'));
+    app.component('a-tab-pane', container('pane'));
+    app.provide(vue.ssrContextKey, { modules: new Set() });
+    app.mount(root);
+    cleanups.push(() => app.unmount());
+    await settle();
+    const list = () => all(root).find((n) => n.type === 'material-list');
+    expect(list()?.props['block-create']).toBe(true);
+    expect(list()?.props['archive-readonly']).toBeUndefined();
+    props.blockCreate = false;
+    await settle();
+    expect(list()?.props['block-create']).toBe(false);
+    props.supplierType = 2;
+    await settle();
+    expect(list()?.props['block-create']).toBe(true);
+    denied.add('material:item:query');
+    await settle();
+    expect(list()?.props.accessory).toBe(true);
+    expect(list()?.props['block-create']).toBe(false);
+    denied.add('partnerSupplier.name');
+    await settle();
+    expect(list()).toBeUndefined();
+  });
+
+  it('未更换分类和供方时可编辑物料本身，换分类时重新核验供货资格', async () => {
+    mock.candidates.mockResolvedValue(noMatch);
+    const { state, el } = supplier();
+    await settle();
+    expect(state.id).toBe(archiveId);
+    expect(el.value?.validate()).toBeUndefined();
+    state.category = '2';
+    await settle();
+    expect(state.id).toBeNull();
+    expect(mock.warning).toHaveBeenCalledOnce();
+  });
+
   it('切换分类后无供货关系，清空ID与名称并提示，同时不能手填绕过', async () => {
     const { state, root } = supplier();
     await settle();
