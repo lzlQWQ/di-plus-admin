@@ -41,7 +41,7 @@
     <a-card size="small" :bordered="false" :hoverable="true">
       <a-row class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-privilege="'system:menu:add'" :disabled="dirty || busy" @click="showDrawer()">
+          <a-button v-privilege="'system:menu:add'" :disabled="dirty || busy" :aria-busy="creating === 'root' || undefined" @click="createMenu()">
             <template #icon> <PlusOutlined /> </template> 添加菜单
           </a-button>
           <template v-if="canArrange">
@@ -68,7 +68,8 @@
           <a-button
             v-privilege="'system:menu:add'"
             :disabled="dirty || busy || !list.single || list.single.menuType === MENU_TYPE_ENUM.POINTS.value || tableLoading"
-            @click="list.single && showAddSub(list.single)"
+            :aria-busy="creating === 'child' || undefined"
+            @click="list.single && createMenu(list.single)"
             >添加下级</a-button
           >
           <a-button v-privilege="'system:menu:update'" :disabled="!canModify" @click="list.single && confirmStatus(list.single)">
@@ -181,7 +182,7 @@
   import { nextTick } from 'vue';
   import { HolderOutlined, UndoOutlined, ExclamationCircleOutlined } from '@ant-design/icons-vue';
   import { message, Modal } from 'ant-design-vue';
-  import { computed, createVNode, onMounted, reactive, ref } from 'vue';
+  import { computed, createVNode, onBeforeUnmount, onDeactivated, onMounted, reactive, ref } from 'vue';
   import MenuOperateModal from './components/menu-operate-modal.vue';
   import { buildMenuTableTree, filterMenuByQueryForm } from './menu-data-handler';
   import { columns } from './menu-list-table-columns';
@@ -312,7 +313,10 @@
     disabled: () => tableLoading.value || busy.value,
     isOpen: () => !!menuOperateModal.value?.visible,
     open: showDrawer,
-    beforeLeave: () => (menuOperateModal.value?.visible ? menuOperateModal.value.requestClose() : true),
+    // 仅已打开的表单需要离开确认，避免普通点选让整棵目录的复选框反复禁用。
+    get beforeLeave() {
+      return menuOperateModal.value?.visible ? () => menuOperateModal.value.requestClose() : undefined;
+    },
   });
   function resetQuery() {
     tableRef.value?.reset();
@@ -424,24 +428,40 @@
   } // -------------- 添加、修改 右侧抽屉 --------------
 
   const menuOperateModal = ref();
-  function showDrawer(rowData?: MenuRow) {
+  function showDrawer(rowData: MenuRow) {
     if (dirty.value || busy.value) return message.info('请先保存或放弃排序');
-    if (!(rowData ? canQueryMenu.value : userStore.hasPermission('system:menu:add'))) return;
-    if (!rowData) {
-      menuOperateModal.value.showDrawer();
-      return;
-    }
+    if (!canQueryMenu.value) return;
     const { children: _children, ...formData } = rowData;
     menuOperateModal.value.showDrawer(formData);
   }
-  function showAddSub(rowData: MenuRow) {
-    if (rowData.menuType === MENU_TYPE_ENUM.POINTS.value || !userStore.hasPermission('system:menu:add')) return;
-    const subData = {
-      parentId: rowData.id,
-      menuType: rowData.menuType === MENU_TYPE_ENUM.CATALOG.value ? MENU_TYPE_ENUM.MENU.value : MENU_TYPE_ENUM.POINTS.value,
-      contextMenuId: rowData.menuType === MENU_TYPE_ENUM.MENU.value ? rowData.id : undefined,
-    };
-    menuOperateModal.value.showDrawer(subData);
+  const creating = ref<'root' | 'child'>();
+  let openFrame = 0;
+  let openTimer = 0;
+  function cancelCreate() {
+    cancelAnimationFrame(openFrame);
+    window.clearTimeout(openTimer);
+    creating.value = undefined;
+  }
+  onDeactivated(cancelCreate);
+  onBeforeUnmount(cancelCreate);
+  function createMenu(parent?: MenuRow) {
+    if (creating.value || dirty.value || busy.value || !userStore.hasPermission('system:menu:add')) return;
+    const session = captureSession(userStore.getToken);
+    creating.value = parent ? 'child' : 'root';
+    // 先绘制按钮反馈，再挂载表单。切换页签、账号或选中项后不再打开旧目标。
+    openFrame = requestAnimationFrame(() => {
+      openTimer = window.setTimeout(() => {
+        creating.value = undefined;
+        if (dirty.value || busy.value || !isCurrentSession(session, userStore.getToken) || !userStore.hasPermission('system:menu:add')) return;
+        if (!parent) return menuOperateModal.value.showDrawer();
+        if (tableLoading.value || list.single !== parent || parent.menuType === MENU_TYPE_ENUM.POINTS.value) return;
+        menuOperateModal.value.showDrawer({
+          parentId: parent.id,
+          menuType: parent.menuType === MENU_TYPE_ENUM.CATALOG.value ? MENU_TYPE_ENUM.MENU.value : MENU_TYPE_ENUM.POINTS.value,
+          contextMenuId: parent.menuType === MENU_TYPE_ENUM.MENU.value ? parent.id : undefined,
+        });
+      }, 0);
+    });
   }
 
   const rows = shallowRef<LayoutRow[]>([]);
@@ -629,6 +649,24 @@
   }
 </script>
 <style scoped>
+  /* 停靠宽度和表体高度只由外层布局使用，避免每次开关抽屉都向全树的单元格传播。 */
+  .menu-work :deep(.record-table) {
+    --record-dock: initial;
+  }
+  .menu-work :deep(.ant-table:not(.ant-table-empty) .ant-table-body > table) {
+    --record-body-height: initial;
+  }
+  .menu-work .ant-btn[aria-busy='true'] {
+    cursor: progress;
+    border-color: var(--ant-color-primary, #7950d1);
+    color: var(--ant-color-primary, #7950d1);
+    background: var(--ant-color-primary-bg, #f1edfd) linear-gradient(90deg, transparent, currentColor, transparent) center bottom / 65% 2px no-repeat;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .menu-work .ant-btn[aria-busy='true'] {
+      animation: record-row-progress 1.2s linear -0.6s infinite;
+    }
+  }
   .layout-tip {
     display: flex;
     align-items: center;

@@ -170,8 +170,8 @@
       }
     }
     markSaved();
+    // 首次打开时下拉树会自行加载，只有保存并继续新增时才复用已挂载的树。
     visible.value = true;
-    refreshParentAndContext();
   }
   function refreshParentAndContext() {
     nextTick(() => {
