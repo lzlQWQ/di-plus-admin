@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 import vue from '@vitejs/plugin-vue';
 import { defineConfig, loadEnv } from 'vite';
@@ -32,7 +34,20 @@ export default defineConfig(({ mode }) => {
         ['/admin', '/support'].map((prefix) => [prefix, { target: env.VITE_APP_API_URL || 'http://localhost:8300', changeOrigin: true }]),
       ),
     },
-    plugins: [vue()],
+    plugins: [
+      vue(),
+      {
+        // vue3-json-viewer 2.3.1 漏发了折叠箭头，仅在包内缺图时补齐背景。
+        name: 'json-viewer-toggle',
+        enforce: 'pre',
+        transform(css, id) {
+          const file = id.split('?', 1)[0];
+          if (!file.endsWith('/node_modules/vue3-json-viewer/dist/index.css') || existsSync(join(dirname(file), 'icon.svg'))) return;
+          const caret = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path fill="#888" d="M2 0L9 5 2 10Z"/></svg>';
+          return css.replace('url(./icon.svg)', `url("data:image/svg+xml,${encodeURIComponent(caret)}")`);
+        },
+      },
+    ],
     optimizeDeps: {
       include: ['ant-design-vue/es/locale/zh_CN', 'dayjs/locale/zh-cn', 'ant-design-vue/es/locale/en_US'],
       exclude: ['vue-demi'],
