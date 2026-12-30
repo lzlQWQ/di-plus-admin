@@ -2,7 +2,8 @@
   <div>
     <a-alert type="info" show-icon message="按中标单价生成采购价草稿，开模费不计入单价。审批和财审沿用采购价流程。" />
     <div class="price">
-      <a-form-item label="物料" name="materialId" required class="wide">
+      <!-- 采购价和审批分别保存草稿。父表不校验子表字段，转价前由 payload 核对采购价必填项、权限和日期。 -->
+      <a-form-item label="物料" name="materialId" required class="wide" :validate-trigger="[]">
         <a-radio-group :value="accessory" @change="switchKind">
           <a-radio :value="false" :disabled="!material()">面料</a-radio>
           <a-radio :value="true" :disabled="!material(true)">辅料</a-radio>
@@ -19,19 +20,19 @@
           @pick="pick"
         />
       </a-form-item>
-      <a-form-item v-if="access.view('spec')" label="规格" name="spec" required>
+      <a-form-item v-if="access.view('spec')" label="规格" name="spec" required :validate-trigger="[]">
         <a-input v-model:value.trim="draft.spec" :maxlength="128" :disabled="!write('spec')" />
       </a-form-item>
-      <a-form-item v-if="access.view('minQty')" label="最小适用量（含）" name="minQty" required
+      <a-form-item v-if="access.view('minQty')" label="最小适用量（含）" name="minQty" required :validate-trigger="[]"
         ><DecimalNumber v-model:value="draft.minQty" :controls="false" :min="0" :disabled="!write('minQty')"
       /></a-form-item>
       <a-form-item label="中标单价" name="taxIncluded"
         ><span>{{ included ? '含税' : '未税' }}（沿用中标报价）</span></a-form-item
       >
-      <a-form-item v-if="access.view('validFrom')" label="生效日" name="validFrom" required
+      <a-form-item v-if="access.view('validFrom')" label="生效日" name="validFrom" required :validate-trigger="[]"
         ><a-date-picker v-model:value="draft.validFrom" :disabled="!write('validFrom')" value-format="YYYY-MM-DD"
       /></a-form-item>
-      <a-form-item v-if="access.view('validTo')" label="截止日" name="validTo" required
+      <a-form-item v-if="access.view('validTo')" label="截止日" name="validTo" required :validate-trigger="[]"
         ><a-date-picker v-model:value="draft.validTo" :disabled="!write('validTo')" value-format="YYYY-MM-DD"
       /></a-form-item>
     </div>

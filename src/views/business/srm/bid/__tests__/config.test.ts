@@ -136,6 +136,10 @@ describe('采购价草稿', () => {
     dispose = () => app.unmount();
     const find = (tag: string) => all(root).filter((v) => v.type === tag);
     expect(content(root)).toContain(included ? '含税（沿用中标报价）' : '未税（沿用中标报价）');
+    const required = find('form-item').filter((field) => field.props.required != null);
+    expect(required.map((field) => field.props.name)).toEqual(['materialId', 'spec', 'minQty', 'validFrom', 'validTo']);
+    for (const field of required) expect(field.props['validate-trigger']).toEqual([]);
+    expect(entry.payload()).toBeUndefined();
     find('material-select')[0].props.onPick('123', 'MAT01', '参考物料');
     find('input')[0].props['onUpdate:value']('小号');
     find('decimal')[0].props['onUpdate:value']('1');
