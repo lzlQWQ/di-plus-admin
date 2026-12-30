@@ -206,76 +206,6 @@
         <InlineFields :disabled="busy || !editable" :unsaved="dirty" />
         <a-tabs v-model:activeKey="tab" size="small">
           <a-tab-pane v-if="view('lines')" key="lines" :tab="lineTitle + '（' + lines.length + '）'">
-            <div class="toolbar">
-              <a-button v-if="canExportReview && original" v-privilege="'sample:review:exportEvidence'" :disabled="busy || dirty" @click="downloadEvidence(original)">
-                导出本次带图评审
-              </a-button>
-              <a-button
-                v-if="write('lines')"
-                type="primary"
-                data-design-button="添加明细"
-                data-design-trigger="saved"
-                :disabled="busy"
-                @click="changeLines()"
-                ><PlusOutlined />添加明细</a-button
-              >
-              <QuoteMaterials
-                v-if="kind === 'quote' && parent && view('styleId') && ['lines', 'materialId', 'quantity', 'price'].every(write)"
-                :id="parent"
-                :color-name="String(draft.color || '')"
-                :size-name="String(draft.size || '')"
-                :loss="write('lossRate')"
-                :disabled="busy"
-                :spec="write('spec')"
-                :note="write('lineRemark')"
-                :lines="lines"
-                @append="appendMaterials"
-                @refresh="refreshMaterials"
-              />
-              <SourcePicker v-if="canBring" :quote="kind === 'quote'" :draft="draft" :disabled="busy" :write="write" @apply="applySource" />
-              <LoanPieces
-                v-if="kind === 'loan' && parent && can('scan') && ['lines', 'pieceCode', 'color', 'size', 'quantity'].every(write)"
-                :source-id="parent"
-                :lines="lines"
-                :disabled="busy"
-                @append="applyPieces"
-              />
-              <slot
-                v-if="kind === 'review' && original?.status === 'APPROVED' && original.result === '返修' && can('dispatch')"
-                name="dispatch"
-                :review="original"
-                :disabled="busy || dirty"
-              />
-              <SchedulePlan
-                v-if="
-                  kind === 'schedule' &&
-                  can('plan') &&
-                  ['lines', 'startDate', 'endDate'].every(write) &&
-                  ['sourceId', 'nodeId', 'employeeId'].every(view)
-                "
-                :draft="draft"
-                :disabled="busy"
-                @apply="applyPlan"
-              />
-              <GroupDispatch
-                v-if="kind === 'schedule' && ['lines', 'employeeId', 'nodeId', 'teamName', 'quantity', 'startDate', 'endDate'].every(write)"
-                :rows="lines"
-                :disabled="busy"
-                :repair="write('repairLineId')"
-                @apply="(next: Line[]) => { if (!busy && write('lines')) draft.lines = next }"
-              />
-              <LoanReturns
-                v-if="original && (canPartialReturn || canReturnHistory)"
-                :record="original"
-                :partial="canPartialReturn"
-                :history="canReturnHistory"
-                :show-returned="view('returnedQuantity')"
-                :disabled="busy || dirty"
-                @saved="refreshLoan"
-              />
-              <RowSettings group="lines" :disabled="busy || dirty" />
-              <a-button v-if="lineTable?.hasQuery" @click="lineTable.reset()">清除明细筛选和排序</a-button>
-            </div>
             <RecordTable
               :table-id="TABLE_ID_CONST.SAMPLE_LINES[kind]"
               ref="lineTable"
@@ -289,6 +219,76 @@
               bordered
               :scroll="{ x: 'max-content', y: 'max(240px, calc(100dvh - 480px))' }"
             >
+              <template #action>
+                <a-button v-if="canExportReview && original" v-privilege="'sample:review:exportEvidence'" :disabled="busy || dirty" @click="downloadEvidence(original)">
+                  导出本次带图评审
+                </a-button>
+                <a-button
+                  v-if="write('lines')"
+                  type="primary"
+                  data-design-button="添加明细"
+                  data-design-trigger="saved"
+                  :disabled="busy"
+                  @click="changeLines()"
+                  ><PlusOutlined />添加明细</a-button
+                >
+                <QuoteMaterials
+                  v-if="kind === 'quote' && parent && view('styleId') && ['lines', 'materialId', 'quantity', 'price'].every(write)"
+                  :id="parent"
+                  :color-name="String(draft.color || '')"
+                  :size-name="String(draft.size || '')"
+                  :loss="write('lossRate')"
+                  :disabled="busy"
+                  :spec="write('spec')"
+                  :note="write('lineRemark')"
+                  :lines="lines"
+                  @append="appendMaterials"
+                  @refresh="refreshMaterials"
+                />
+                <SourcePicker v-if="canBring" :quote="kind === 'quote'" :draft="draft" :disabled="busy" :write="write" @apply="applySource" />
+                <LoanPieces
+                  v-if="kind === 'loan' && parent && can('scan') && ['lines', 'pieceCode', 'color', 'size', 'quantity'].every(write)"
+                  :source-id="parent"
+                  :lines="lines"
+                  :disabled="busy"
+                  @append="applyPieces"
+                />
+                <slot
+                  v-if="kind === 'review' && original?.status === 'APPROVED' && original.result === '返修' && can('dispatch')"
+                  name="dispatch"
+                  :review="original"
+                  :disabled="busy || dirty"
+                />
+                <SchedulePlan
+                  v-if="
+                    kind === 'schedule' &&
+                    can('plan') &&
+                    ['lines', 'startDate', 'endDate'].every(write) &&
+                    ['sourceId', 'nodeId', 'employeeId'].every(view)
+                  "
+                  :draft="draft"
+                  :disabled="busy"
+                  @apply="applyPlan"
+                />
+                <GroupDispatch
+                  v-if="kind === 'schedule' && ['lines', 'employeeId', 'nodeId', 'teamName', 'quantity', 'startDate', 'endDate'].every(write)"
+                  :rows="lines"
+                  :disabled="busy"
+                  :repair="write('repairLineId')"
+                  @apply="(next: Line[]) => { if (!busy && write('lines')) draft.lines = next }"
+                />
+                <LoanReturns
+                  v-if="original && (canPartialReturn || canReturnHistory)"
+                  :record="original"
+                  :partial="canPartialReturn"
+                  :history="canReturnHistory"
+                  :show-returned="view('returnedQuantity')"
+                  :disabled="busy || dirty"
+                  @saved="refreshLoan"
+                />
+                <RowSettings group="lines" :disabled="busy || dirty" />
+                <a-button v-if="lineTable?.hasQuery" @click="lineTable.reset()">清除明细筛选和排序</a-button>
+              </template>
               <template #bodyCell="{ column, record }">
                 <span v-if="column.dataIndex === 'idx'">{{ lines.indexOf(record) + 1 }}</span>
                 <RowCell v-else-if="column.dynamic" :rows="[record]" :item="column.dynamic" group="lines" :editable="write('lines') && !busy" />

@@ -15,8 +15,6 @@
         <span>{{
           pendingPieces ? '逐件借样须扫码归还。按数量借出的行可直接填写件数。' : '只填写本次归还的行，留空不处理。还清后借单自动完成。'
         }}</span>
-        <RowSettings group="returns" :disabled="saving" />
-        <a-button :disabled="saving" @click="clear">清空填写</a-button>
       </div>
       <span v-if="editing && !showCode">当前无逐件码查看权限。请只填按数量借出的行，逐件借出的样衣需由有权限的同事扫码归还。</span>
       <div v-if="editing && pendingPieces" class="return-tools">
@@ -37,9 +35,6 @@
         </template>
         <span v-else class="error">逐件归还需扫码权限</span>
       </div>
-      <div v-if="!editing" class="return-tools">
-        <a-button :disabled="loading" @click="resetHistory">重置筛选</a-button>
-      </div>
       <RecordTable
         :table-id="editing ? TABLE_ID_CONST.EMBEDDED.SAMPLE_RETURNS : TABLE_ID_CONST.EMBEDDED.SAMPLE_RETURN_HISTORY"
         :query="editing ? undefined : headers"
@@ -54,6 +49,13 @@
         size="small"
         bordered
       >
+        <template #action>
+          <template v-if="editing">
+            <RowSettings group="returns" :disabled="saving" />
+            <a-button :disabled="saving" @click="clear">清空填写</a-button>
+          </template>
+          <a-button v-else :disabled="loading" @click="resetHistory">重置筛选</a-button>
+        </template>
         <template #bodyCell="{ column, record: row }">
           <RowCell
             v-if="column.dynamic"
