@@ -33,19 +33,19 @@
             <template #icon><PlusOutlined /></template>
             新建
           </a-button>
-          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.single" @click="list.single && (companyTools ? companyTools.detail(list.single.id, () => list.open(list.single)) : list.open(list.single))">详情</a-button>
           <ArchiveImport v-if="user.hasPermission('basic:company:import')" target="basicCompany" :disabled="locked" @success="requestRefresh" />
           <a-button v-if="user.hasPermission('basic:company:export')" :disabled="locked" @click="basicCompanyApi.exportRows(appliedQuery())"
             >导出</a-button
           >
           <a-button
             v-if="user.hasPermission('support:dataChangeLog:query')"
-            :disabled="locked || !list.current"
+            :disabled="locked || !list.single"
             @click="
-              list.current &&
+              list.single &&
                 router.push({
                   path: '/support/data-change-log/list',
-                  query: { businessType: String(DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM.BASIC_COMPANY.value), targetDataId: list.current.id },
+                  query: { businessType: String(DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM.BASIC_COMPANY.value), targetDataId: list.single.id },
                 })
             "
             >变更记录</a-button

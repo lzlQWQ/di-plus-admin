@@ -26,7 +26,7 @@
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button v-if="can('add')" type="primary" :disabled="locked || !warehouseId || enabled === false" @click="create">新建</a-button>
-          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.single" @click="list.single && (companyTools ? companyTools.detail(list.single.id, () => list.open(list.single)) : list.open(list.single))">详情</a-button>
           <a-button v-if="allowed('move')" :disabled="batchDisabled || partial" @click="move">移动</a-button>
           <a-button v-if="allowed('enable')" :disabled="batchDisabled" @click="changeStatus(true)">批量启用</a-button>
           <a-button v-if="allowed('disable')" :disabled="batchDisabled" @click="changeStatus(false)">批量停用</a-button>
@@ -325,7 +325,7 @@
   }
   function begin(key: Action) {
     if (!active() || batchDisabled.value || !allowed(key) || (key === 'move' && partial.value)) return;
-    targets.value = [...list.selected];
+    targets.value = list.selected.map((row) => ({ ...row }));
     action.value = key;
   }
   function changeStatus(enabled: boolean) {
@@ -368,7 +368,14 @@
   }
   async function confirm() {
     const key = action.value;
-    if (!key || !active() || !allowed(key) || saving.value || !props.warehouseId || !targets.value.length) return;
+    if (!key || !active() || saving.value || !props.warehouseId || !targets.value.length) return;
+    const selected = list.selected;
+    if (!allowed(key) || selected.length !== targets.value.length ||
+        targets.value.some((row, i) => row.id !== selected[i].id || row.version !== selected[i].version)) {
+      cancel();
+      message.warning('所选库位、版本或权限已变化，请重新选择');
+      return;
+    }
     const input = { warehouseId: props.warehouseId, rows: targets.value.map(({ id, version }) => ({ id, version })) };
     const current = sequence;
     saving.value = true;

@@ -24,20 +24,20 @@
           <a-button v-if="can('add')" :disabled="locked" type="primary" @click="create(false)"
             ><template #icon><PlusOutlined /></template>新建</a-button
           >
-          <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.single" @click="list.single && list.open(list.single)">详情</a-button>
           <a-button
             v-if="resource === 'basicContractParty' && can('share') && user.canEditField(resource, 'sharedIds')"
-            :disabled="locked || !list.current"
+            :disabled="locked || !list.single"
             @click="sharing"
             >共享公司</a-button
           >
           <a-button v-if="resource === 'basicCapacity' && can('add') && can('generate')" :disabled="locked" @click="create(true)">生成分期</a-button>
           <template v-if="resource === 'basicAgreement'">
-            <a-button v-if="can('copy') && can('add')" :disabled="locked || !list.current" @click="copy">复制新增</a-button>
-            <a-button v-if="can('approve') && view('approved')" :disabled="locked || list.current?.approved !== false" @click="review(true)"
+            <a-button v-if="can('copy') && can('add')" :disabled="locked || !list.single" @click="copy">复制新增</a-button>
+            <a-button v-if="can('approve') && view('approved')" :disabled="locked || list.single?.approved !== false" @click="review(true)"
               >审核</a-button
             >
-            <a-button v-if="can('unapprove') && view('approved')" :disabled="locked || list.current?.approved !== true" @click="review(false)"
+            <a-button v-if="can('unapprove') && view('approved')" :disabled="locked || list.single?.approved !== true" @click="review(false)"
               >撤审</a-button
             >
           </template>
@@ -98,7 +98,8 @@
 
 <script setup lang="ts">
   import { computed, ref, reactive, onMounted, watch, shallowRef } from 'vue';
-  import { message, Modal } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
+  import { useRecordAction } from '/@/components/business/record-action';
   import { useUserStore } from '/@/store/modules/system/user';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
@@ -200,27 +201,34 @@
     list.locate(undefined);
     await editor.value?.showModal(undefined, periods ? 'periods' : 'normal');
   }
+  const actionTargets = useRecordAction({ targets: () => list.targets, blocked: () => locked.value || !can('query'), leave });
   async function copy() {
-    const row = list.current;
-    if (!row || !(await leave()) || !can('copy') || !can('add')) return;
-    await editor.value?.showModal(row, 'copy');
+    const action = actionTargets.capture(() => !!list.single && can('copy') && can('add'));
+    if (!action || !(await action.prepare()) || !list.single) return;
+    await editor.value?.showModal(list.single, 'copy');
   }
   async function sharing() {
-    const row = list.current;
-    if (row && (await leave()) && can('share')) await editor.value?.showModal(row, 'share');
+    const action = actionTargets.capture(() => !!list.single && can('share') && user.canEditField(resource, 'sharedIds'));
+    if (!action || !(await action.prepare()) || !list.single) return;
+    list.locate(list.single.id);
+    await editor.value?.showModal(list.single, 'share');
   }
-  async function review(approve: boolean) {
-    const row = list.current;
+  function review(approve: boolean) {
     const action = approve ? 'approve' : 'unapprove';
-    if (!row || row.approved !== !approve || !can(action) || !(await leave())) return;
-    Modal.confirm({
-      title: approve ? '确认审核框架协议？' : '确认撤销审核？',
+    const row = list.single;
+    if (!row) return;
+    const identity = () => [view('number') && row.number, view('name') && row.name].filter(Boolean).join(' · ');
+    const label = identity();
+    const request = actionTargets.capture(() =>
+      resource === 'basicAgreement' && can(action) && view('approved') && list.single?.approved === !approve && label === identity());
+    if (!request) return;
+    request.confirm({
+      title: (approve ? '确认审核' : '确认撤审') + (label ? '「' + label + '」' : '所选框架协议') + '？',
       content: approve ? '审核后协议可用于发单，修改前须撤审。' : '已被发单引用的协议不能撤审。',
       async onOk() {
-        if (locked.value || !can(action) || !view('approved') || list.current?.id !== row.id) return;
         busy.value = true;
         try {
-          await contractApi[action]({ id: row.id, version: row.version });
+          await contractApi[action](request.items[0]);
           if (isCurrentSession(session)) {
             message.success(approve ? '已审核' : '已撤审');
             await load();

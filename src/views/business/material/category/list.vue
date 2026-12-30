@@ -36,7 +36,7 @@
             :disabled="locked"
             @success="requestRefresh"
           />
-          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.single" @click="list.single && (companyTools ? companyTools.detail(list.single.id, () => list.open(list.single)) : list.open(list.single))">详情</a-button>
           <a-button
             v-if="user.hasPermission('material:category:add') && edit('parentId')"
             :disabled="locked || !list.single || !!list.single.disabledFlag"

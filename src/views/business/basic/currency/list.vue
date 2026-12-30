@@ -57,20 +57,20 @@
             <template #icon><PlusOutlined /></template>
             新建
           </a-button>
-          <a-button v-if="user.hasPermission('basic:currency:add')" :disabled="locked || !list.current" @click="nextPeriod">新增汇率期间</a-button>
+          <a-button v-if="user.hasPermission('basic:currency:add')" :disabled="locked || !list.single" @click="nextPeriod">新增汇率期间</a-button>
           <a-button v-if="canCopy" :disabled="locked || copying || !list.targets.length" @click="copyMonth(true)">复制到当月</a-button>
-          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.single" @click="list.single && (companyTools ? companyTools.detail(list.single.id, () => list.open(list.single)) : list.open(list.single))">详情</a-button>
           <a-button v-if="user.hasPermission('basic:currency:export')" :disabled="locked" @click="basicCurrencyApi.exportRows(appliedQuery())"
             >导出</a-button
           >
           <a-button
             v-if="user.hasPermission('support:dataChangeLog:query')"
-            :disabled="locked || !list.current"
+            :disabled="locked || !list.single"
             @click="
-              list.current &&
+              list.single &&
                 router.push({
                   path: '/support/data-change-log/list',
-                  query: { businessType: String(DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM.BASIC_CURRENCY.value), targetDataId: list.current.id },
+                  query: { businessType: String(DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM.BASIC_CURRENCY.value), targetDataId: list.single.id },
                 })
             "
             >变更记录</a-button
@@ -185,7 +185,11 @@
   import type { MonthResult } from '/@/api/business/basic/currency/currency-api';
   import type { Id } from '/@/types/id';
   import dayjs from 'dayjs';
-  import { ref, computed, onMounted } from 'vue';
+  import { ref, computed, onMounted, watch } from 'vue';
+  import { message } from 'ant-design-vue';
+  import { useRecordAction } from '/@/components/business/record-action';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { isCurrentSession } from '/@/lib/session-response';
   import { useCatalogTable } from '/@/components/business/product/catalog';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -210,6 +214,7 @@
     form,
     locked,
     saved,
+    leave,
     create,
     batch,
     batchRows,
@@ -232,11 +237,18 @@
     { title: '买入汇率', dataIndex: 'inExchangeRate', width: 155 },
     { title: '卖出汇率', dataIndex: 'outExchangeRate', width: 155 },
   ]);
-  function nextPeriod() {
-    const row = list.current;
-    if (!row) return;
+  const actionTargets = useRecordAction({
+    targets: () => list.targets,
+    blocked: () => locked.value || !user.hasPermission('basic:currency:query'),
+    leave,
+  });
+  async function nextPeriod() {
+    const action = actionTargets.capture(() => !!list.single && user.hasPermission('basic:currency:add'));
+    if (!action || !(await action.prepare())) return;
+    const row = list.single;
+    if (!row || !action.valid()) return;
     const { code, name, symbol, exchangeRateType, standardId, baseFlag } = row;
-    create({ code, name, symbol, exchangeRateType, standardId, baseFlag });
+    await create({ code, name, symbol, exchangeRateType, standardId, baseFlag });
   }
   const canPeriod = computed(() => view('beginDate') && view('endDate'));
   const canGroup = computed(() => view('standardId') && view('baseFlag') && view('name') && view('code'));
@@ -297,17 +309,38 @@
     preview = ref(true);
   const report = ref<MonthResult[]>([]);
   const readyCount = computed(() => report.value.filter((v) => v.ready).length);
-  const sources = ref<{ id: Id; version: number }[]>([]);
+  let copyPreview: ReturnType<typeof actionTargets.capture>;
+  watch(canCopy, (allowed) => {
+    if (!allowed) {
+      copyPreview = undefined;
+      visible.value = false;
+      report.value = [];
+    }
+  });
   async function copyMonth(dry: boolean) {
-    if (copying.value) return;
+    if (copying.value || !canCopy.value || (!dry && (!visible.value || !preview.value || !readyCount.value))) return;
+    const request = dry ? actionTargets.capture(() => canCopy.value) : copyPreview;
+    if (!request || !request.valid()) {
+      visible.value = false;
+      message.warning('所选币种、版本或权限已变化，请重新核对');
+      return;
+    }
     copying.value = true;
     try {
-      if (dry) sources.value = list.targets.map(({ id, version }) => ({ id, version }));
-      const res = await basicCurrencyApi.copyMonth(sources.value, dry);
+      if (dry && !(await request.prepare())) return;
+      const res = await basicCurrencyApi.copyMonth(request.items, dry);
+      if (!isCurrentSession(request.session) || !canCopy.value || (dry && !request.valid())) return;
+      copyPreview = dry ? request : undefined;
       preview.value = dry;
       report.value = res.data;
       visible.value = true;
       if (!dry) await refresh();
+    } catch (error) {
+      if (isCurrentSession(request.session)) {
+        errorReporter.captureError(error);
+        visible.value = false;
+        copyPreview = undefined;
+      }
     } finally {
       copying.value = false;
     }

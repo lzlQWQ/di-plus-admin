@@ -8,6 +8,7 @@ import { locationColumns, locationImportColumns } from '/@/constants/business/ba
 import WarehouseList from '../list.vue';
 import WarehouseForm from '../form.vue';
 import LocationForm from '../../location/form.vue';
+import LocationList from '../../location/list.vue';
 import RecordHeader from '/@/components/framework/record-list/record-header.vue';
 
 const state = vi.hoisted(() => ({
@@ -17,7 +18,7 @@ const state = vi.hoisted(() => ({
   current: true,
   validate: vi.fn(),
   warn: vi.fn(),
-  warehouse: { queryTree: vi.fn(), queryDetail: vi.fn(), create: vi.fn(), update: vi.fn(), order: vi.fn() },
+  warehouse: { queryTree: vi.fn(), queryDetail: vi.fn(), create: vi.fn(), update: vi.fn(), order: vi.fn(), delete: vi.fn(), move: vi.fn() },
   location: { queryPage: vi.fn(), queryDetail: vi.fn(), create: vi.fn(), update: vi.fn(), updateStatus: vi.fn(), updateEmptyBox: vi.fn() },
   accessory: vi.fn(),
   manual: { queryListByRelation: vi.fn(), queryUserDetail: vi.fn() },
@@ -158,6 +159,8 @@ async function mount(component: Component, props: Record<string, unknown> = {}) 
     ' '
   ))
     app.component('a-' + name, container(name));
+  for (const name of 'collapse collapse-panel drawer list list-item skeleton switch tab-pane tabs typography-text'.split(' '))
+    app.component('a-' + name, container(name));
   app.component(
     'a-form',
     defineComponent({
@@ -224,6 +227,91 @@ describe('仓库与直属库位', () => {
     for (const action of ['详情', '移动', '上移', '下移', '删除'])
       expect(buttons.find((button) => content(button) === action)?.props.disabled).toBe(true);
   });
+  it('定位一仓、只勾二仓，新建下级默认继承二仓', async () => {
+    const { root, table } = await mount(WarehouseList);
+    table()['row-selection'].onChange(['3']);
+    await settle();
+    await click(root, '新建');
+    const draft = elements(root, 'panel').find((item) => item.props.draft?.parentId)?.props.draft;
+    expect(draft?.parentId).toBe('3');
+    expect(warehouse.create).not.toHaveBeenCalled();
+  });
+  it('定位一仓、只勾二仓，库位仍显示一仓，上移只提交二仓及其相邻版本', async () => {
+    const { root, table } = await mount(WarehouseList);
+    table()['row-selection'].onChange(['3']);
+    await settle();
+    expect(location.queryPage).toHaveBeenCalledOnce();
+    expect(location.queryPage).toHaveBeenCalledWith(expect.objectContaining({ warehouseId: '2' }));
+    await click(root, '上移');
+    expect(warehouse.order).toHaveBeenCalledWith({ id: '3', version: 4, direction: 'UP', adjacentId: '2', adjacentVersion: 1 });
+  });
+  it.each([false, true])('删除确认中展示所勾仓库，提交前重新检查权限（已撤权 %s）', async (revoked) => {
+    const { root, table } = await mount(WarehouseList);
+    table()['row-selection'].onChange(['3']);
+    await settle();
+    await click(root, '删除');
+    const confirmation = () => elements(root, 'modal').find((item) => item.props.title === '删除仓库' && item.props.open)!;
+    expect(content(confirmation())).toContain('二仓');
+    expect(content(confirmation())).not.toContain('一仓');
+    if (revoked) state.denied.add('basic:warehouse:delete');
+    await click(confirmation(), '删除');
+    if (revoked) expect(warehouse.delete).not.toHaveBeenCalled();
+    else expect(warehouse.delete).toHaveBeenCalledExactlyOnceWith({ id: '3', version: 4 });
+  });
+  it('多勾禁用单条工具，显式双击仍打开命中的仓库', async () => {
+    const { root, table } = await mount(WarehouseList);
+    table()['row-selection'].onChange(['2', '3']);
+    await settle();
+    for (const text of ['新建', '详情', '移动', '删除', '上移', '下移']) {
+      expect(elements(root, 'button').find((item) => content(item).trim() === text)?.props.disabled).toBe(true);
+    }
+    table()['custom-row'](table()['data-source'][0].children[1]).onDblclick({});
+    await settle();
+    expect(warehouse.queryDetail).toHaveBeenCalledWith('3');
+  });
+  it('勾选二仓后移动，确认只提交二仓与候选的新上级', async () => {
+    const { root, table } = await mount(WarehouseList);
+    table()['row-selection'].onChange(['3']);
+    await settle();
+    await click(root, '移动');
+    const dialog = elements(root, 'modal').find((item) => item.props.title === '移动仓库' && item.props.open)!;
+    expect(content(dialog)).toContain('二仓');
+    const select = elements(dialog, 'select')[0];
+    expect(select.props.options).toEqual([{ value: '2', label: '一仓' }]);
+    select.props['onUpdate:value']('2');
+    await settle();
+    await click(dialog, '确定');
+    expect(warehouse.move).toHaveBeenCalledExactlyOnceWith({ id: '3', version: 4, targetParentId: '2' });
+  });
+  it('收起无关分支保留二仓勾选，移动时排除乱序返回的子孙仓库', async () => {
+    const data = [
+      ...stores,
+      { id: '6', name: '二仓孙仓', parentId: '5', version: 1 },
+      { id: '5', name: '二仓子仓', parentId: '3', version: 1 },
+      { id: '4', name: '一仓子仓', parentId: '2', version: 1 },
+    ];
+    warehouse.queryTree.mockResolvedValue({ data });
+    const { root, table } = await mount(WarehouseList);
+    table()['row-selection'].onChange(['3']);
+    await settle();
+    table().onExpandedRowsChange(['1', '3']);
+    await settle();
+    expect(table()['row-selection'].selectedRowKeys).toEqual(['3']);
+    await click(root, '移动');
+    const modal = elements(root, 'modal').find((item) => item.props.open)!;
+    expect(content(modal)).toContain('二仓');
+    expect(elements(modal, 'select')[0].props.options.map((option: { value: string }) => option.value)).toEqual(['2', '4']);
+  });
+  it('收起树节点后清除隐藏的目标与库位，不允许从旧选择触发删除', async () => {
+    const { root, table } = await mount(WarehouseList);
+    table()['row-selection'].onChange(['3']);
+    await settle();
+    table().onExpandedRowsChange([]);
+    await settle();
+    expect(table()['row-selection'].selectedRowKeys).toEqual([]);
+    expect(elements(root, 'button').find((item) => content(item).trim() === '删除')?.props.disabled).toBe(true);
+    expect(elements(root, 'table')).toHaveLength(1);
+  });
   it('列设置恢复时再次过滤无权列，来源标签不可见时不显示关联列', async () => {
     state.denied.add('basicWarehouse.remark').add('customer.code').add('customer.name');
     const { root, table } = await mount(WarehouseList);
@@ -271,6 +359,27 @@ describe('仓库与直属库位', () => {
     await settle();
     await click(modal(), '确定');
     expect(location.updateEmptyBox).toHaveBeenCalledWith(expect.objectContaining({ emptyBox: false }));
+  });
+  it('库位详情取勾选的第二行，保留当前所属仓库', async () => {
+    const list = [page('20').data.list[0], page('21').data.list[0]];
+    location.queryPage.mockResolvedValueOnce({ data: { list, total: 2 } });
+    location.queryDetail.mockResolvedValueOnce({ data: list[1] });
+    const { root, table } = await mount(LocationList, { warehouseId: '2' });
+    table().customRow(list[0]).onClick({ detail: 1 });
+    await settle();
+    table().rowSelection.onChange(['21']);
+    await settle();
+    await click(root, '详情');
+    expect(location.queryDetail).toHaveBeenCalledWith('21');
+  });
+  it('确认中库位版本变化，不用新版本代替原记录提交', async () => {
+    const { root, table } = await mount(LocationList, { warehouseId: '2' });
+    table().rowSelection.onChange(['20']);
+    await settle();
+    await click(root, '批量停用');
+    table()['data-source'][0].version++;
+    await click(elements(root, 'modal').find((item) => item.props.open)!, '确定');
+    expect(location.updateStatus).not.toHaveBeenCalled();
   });
   it('按当前菜单查手册再读详情', async () => {
     const { root } = await mount(WarehouseList);

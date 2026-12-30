@@ -26,42 +26,42 @@
           <a-button
             v-if="user.hasPermission('basic:country:add') && view('name') && edit('parentId')"
             type="primary"
-            :disabled="locked || !list.current"
-            @click="create({ parentId: list.current?.id })"
+            :disabled="locked || !list.single"
+            @click="list.single && create({ parentId: list.single.id })"
           >
             <template #icon><PlusOutlined /></template>新增下级
           </a-button>
           <a-button
             v-if="user.hasPermission('basic:country:update') && edit('parentId')"
-            :disabled="locked || !list.current || String(list.current.id) === '1'"
-            @click="list.open()"
+            :disabled="locked || !list.single || list.single.id === '1'"
+            @click="list.single && list.open(list.single)"
             >调整上级</a-button
           >
           <template v-if="user.hasPermission('basic:country:update') && edit('sortOrder') && view('parentId')">
             <a-button
-              :disabled="locked || !list.single || String(list.single.id) === '1' || !!query.keyword || headerActive"
+              :disabled="locked || !list.single || list.single.id === '1' || !!query.keyword || headerActive"
               @click="perform(list.single, 'up')"
               >上移</a-button
             >
             <a-button
-              :disabled="locked || !list.single || String(list.single.id) === '1' || !!query.keyword || headerActive"
+              :disabled="locked || !list.single || list.single.id === '1' || !!query.keyword || headerActive"
               @click="perform(list.single, 'down')"
               >下移</a-button
             >
           </template>
           <a-button v-if="view('parentId')" @click="toggleTree">{{ expanded ? '全部收起' : '全部展开' }}</a-button>
-          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.single" @click="list.single && (companyTools ? companyTools.detail(list.single.id, () => list.open(list.single)) : list.open(list.single))">详情</a-button>
           <a-button v-if="user.hasPermission('basic:country:export')" :disabled="locked" @click="basicCountryApi.exportRows(appliedQuery())"
             >导出</a-button
           >
           <a-button
             v-if="user.hasPermission('support:dataChangeLog:query')"
-            :disabled="locked || !list.current"
+            :disabled="locked || !list.single"
             @click="
-              list.current &&
+              list.single &&
                 router.push({
                   path: '/support/data-change-log/list',
-                  query: { businessType: String(DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM.BASIC_COUNTRY.value), targetDataId: list.current.id },
+                  query: { businessType: String(DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM.BASIC_COUNTRY.value), targetDataId: list.single.id },
                 })
             "
             >变更记录</a-button

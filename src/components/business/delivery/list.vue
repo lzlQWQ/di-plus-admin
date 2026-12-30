@@ -70,29 +70,29 @@
             <template #icon><PlusOutlined /></template>
             新建
           </a-button>
-          <a-button v-if="can('add')" :disabled="locked || blockCreate || copying || !list.current" @click="copyCurrent">复制新增</a-button>
-          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
+          <a-button v-if="can('add')" :disabled="locked || blockCreate || copying || !list.single" @click="copyCurrent">复制新增</a-button>
+          <a-button :disabled="locked || !list.single" @click="list.single && (companyTools ? companyTools.detail(list.single.id, () => list.open(list.single)) : list.open(list.single))">详情</a-button>
           <a-button
             v-if="resource === 'basicDeliveryAddress' && can('default') && view('defaultFlag') && edit('defaultFlag')"
-            :disabled="locked || !list.current || list.current.disabledFlag"
+            :disabled="locked || !canChangeState('default')"
             @click="changeState('default')"
-          >{{ list.current?.defaultFlag ? '取消默认' : '设为默认' }}</a-button>
+          >{{ list.single?.defaultFlag ? '取消默认' : '设为默认' }}</a-button>
           <template v-if="resource === 'basicFreight'">
-            <a-button v-if="can('approve') && readableTerms" :disabled="locked || !list.current || list.current.approvedFlag || list.current.disabledFlag" @click="changeState('approve')">审核</a-button>
-            <a-button v-if="can('revoke') && readableTerms" :disabled="locked || !list.current?.approvedFlag" @click="changeState('revoke')">撤审</a-button>
-            <a-button v-if="can('match') && readableTerms" :disabled="locked || !list.current" @click="list.current && quote?.showModal(list.current, false)">匹配运价</a-button>
-            <a-button v-if="can('history')" :disabled="locked || !list.current" @click="list.current && quote?.showModal(list.current, true)">历史运价</a-button>
+            <a-button v-if="can('approve') && readableTerms" :disabled="locked || !canChangeState('approve')" @click="changeState('approve')">审核</a-button>
+            <a-button v-if="can('revoke') && readableTerms" :disabled="locked || !canChangeState('revoke')" @click="changeState('revoke')">撤审</a-button>
+            <a-button v-if="can('match') && readableTerms" :disabled="locked || !list.single" @click="list.single && quote?.showModal(list.single, false)">匹配运价</a-button>
+            <a-button v-if="can('history')" :disabled="locked || !list.single" @click="list.single && quote?.showModal(list.single, true)">历史运价</a-button>
           </template>
           <ArchiveImport v-if="resource !== 'basicTrade' && !supplierId && can('import') && (resource !== 'basicFreight' || (view('supplierId') && view('transportId') && user.canViewField('partnerSupplier', 'code')))" :target="resource" :disabled="locked" @success="requestRefresh" />
           <a-button v-if="can('export')" :disabled="locked" @click="exportRows">导出</a-button>
           <a-button
             v-if="user.hasPermission('support:dataChangeLog:query')"
-            :disabled="locked || !list.current"
+            :disabled="locked || !list.single"
             @click="
-              list.current &&
+              list.single &&
                 router.push({
                   path: '/support/data-change-log/list',
-                  query: { businessType: String(definition.businessType), targetDataId: list.current.id },
+                  query: { businessType: String(definition.businessType), targetDataId: list.single.id },
                 })
             "
             >变更记录</a-button
@@ -175,6 +175,7 @@
 </template>
 <script setup lang="ts">
   import { message } from 'ant-design-vue';
+  import { useRecordAction } from '/@/components/business/record-action';
   import FreightQuote from '/@/views/business/basic/freight/components/freight-quote.vue';
   import { basicDeliveryAddressApi } from '/@/api/business/basic/delivery-address/delivery-address-api';
   import { basicFreightApi } from '/@/api/business/basic/freight/freight-api';
@@ -190,7 +191,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { covenantTypes, deliveryArchives, type DeliveryResource, type DeliveryField } from './fields';
   import type { Id } from '/@/types/id';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { isCurrentSession } from '/@/lib/session-response';
   import ArchiveImport from '/@/components/business/product/archive-import.vue';
   import { useRouter } from 'vue-router';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -250,24 +251,45 @@
   const quote = ref<InstanceType<typeof FreightQuote>>();
   const readableTerms = computed(() => (['supplierId', 'transportId', 'currencyId', 'depart', 'destination', 'unit', 'price',
     'minQty', 'maxQty', 'beginDate', 'endDate', 'approvedFlag', 'disabledFlag'] as const).every(view));
-  async function changeState(action: 'approve' | 'revoke' | 'default') {
-    const row = list.current;
-    const session = captureSession();
-    if (!row || locked.value || !(await leave()) || !isCurrentSession(session) || busy.value || list.current?.id !== row.id || !can(action)) return;
-    if (action === 'default' ? !(view('defaultFlag') && edit('defaultFlag')) : !readableTerms.value) return;
-    busy.value = true;
-    try {
-      const input = { id: row.id, version: row.version };
-      if (action === 'default') await basicDeliveryAddressApi.updateDefault(input);
-      else await basicFreightApi[action](input);
-      if (!isCurrentSession(session)) return;
-      message.success('操作成功');
-      await refresh();
-    } catch (error) {
-      if (isCurrentSession(session)) errorReporter.captureError(error);
-    } finally {
-      busy.value = false;
-    }
+  const actionTargets = useRecordAction({ targets: () => list.targets, blocked: () => locked.value || !can('query'), leave });
+  type StateAction = 'approve' | 'revoke' | 'default';
+  function canChangeState(action: StateAction) {
+    const row = list.single;
+    if (!row || !can(action)) return false;
+    if (action === 'default') return props.resource === 'basicDeliveryAddress' && view('defaultFlag') && edit('defaultFlag') &&
+      typeof row.defaultFlag === 'boolean' && row.disabledFlag === false;
+    return props.resource === 'basicFreight' && readableTerms.value &&
+      (action === 'revoke' ? row.approvedFlag === true : row.approvedFlag === false && row.disabledFlag === false);
+  }
+  function changeState(action: StateAction) {
+    const row = list.single;
+    if (!row || !canChangeState(action)) return;
+    const wasDefault = row.defaultFlag;
+    const identity = () => [action === 'default' && view('code') && row.code, view('name') && row.name].filter(Boolean).join(' · ');
+    const label = identity();
+    const request = actionTargets.capture(() => canChangeState(action) && identity() === label &&
+      (action !== 'default' || list.single?.defaultFlag === wasDefault));
+    if (!request) return;
+    const verb = action === 'default' ? (wasDefault ? '取消默认地址' : '设为默认地址') : (action === 'approve' ? '审核运价' : '撤销运价审核');
+    request.confirm({
+      title: '确认' + verb + '？',
+      content: label || '仅处理所选的 1 条记录。',
+      async onOk() {
+        busy.value = true;
+        try {
+          const input = request.items[0];
+          if (action === 'default') await basicDeliveryAddressApi.updateDefault(input);
+          else await basicFreightApi[action](input);
+          if (!isCurrentSession(request.session)) return;
+          message.success('操作成功');
+          await refresh();
+        } catch (error) {
+          if (isCurrentSession(request.session)) errorReporter.captureError(error);
+        } finally {
+          busy.value = false;
+        }
+      },
+    });
   }
   const ownerVisible = computed(
     () =>
@@ -295,13 +317,15 @@
   }
   const copying = ref(false);
   async function copyCurrent() {
-    const source = list.current;
-    if (props.blockCreate || !source || copying.value || locked.value || !can('add') || !ownerVisible.value) return;
-    const session = captureSession();
+    const source = list.single;
+    if (!source || copying.value) return;
+    const action = actionTargets.capture(() => !!list.single && !props.blockCreate && can('add') && ownerVisible.value);
+    if (!action || !(await action.prepare())) return;
     copying.value = true;
     try {
       const { data } = await api.queryDetail(source.id);
-      if (!isCurrentSession(session) || list.current?.id !== source.id || !ownerVisible.value || !can('query')) return;
+      if (!action.valid()) return;
+      if (data.id !== source.id || data.version !== action.items[0].version) return message.warning('来源档案已变化，请刷新后重新选择');
       const input: Partial<CatalogRow> = {};
       for (const { key, linkedId } of fields) {
         if (['code', 'sealFileId'].includes(key) || !view(key) || !user.canEditField(props.resource + 'Create', key)) continue;
@@ -314,7 +338,7 @@
       if (props.blockCreate || (props.supplierId && input.supplierId !== props.supplierId)) return;
       await create(input, true);
     } catch (error) {
-      errorReporter.captureError(error);
+      if (isCurrentSession(action.session)) errorReporter.captureError(error);
     } finally {
       copying.value = false;
     }

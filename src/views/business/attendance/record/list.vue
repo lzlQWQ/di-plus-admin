@@ -36,7 +36,7 @@
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button v-if="can('add')" type="primary" :disabled="locked" @click="create">新建</a-button>
-          <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.single" @click="list.single && list.open(list.single)">详情</a-button>
           <template v-if="!rule && view('status')">
             <a-button
               v-for="action in visibleActions"
@@ -97,7 +97,8 @@
 </template>
 <script setup lang="ts">
   import { computed, ref, watch } from 'vue';
-  import { message, Modal } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
+  import { useRecordAction } from '/@/components/business/record-action';
   import { attendanceApi } from '/@/api/business/attendance/record/record-api';
   import {
     available,
@@ -270,18 +271,23 @@
       return message.warning('缺少类别、名称或员工日期的新增及来源权限');
     await form.value?.showModal();
   }
+  const actionTargets = useRecordAction({
+    targets: () => list.targets,
+    blocked: () => locked.value || !can('query') || !!form.value?.open,
+  });
   function change(action: Action, title: string) {
-    const selection = [...list.targets],
-      session = captureSession();
-    if (!selection.length || busy.value) return;
-    Modal.confirm({
-      title: title + '所选 ' + selection.length + ' 条记录？',
+    const number = view('number') && list.single?.number;
+    const request = actionTargets.capture(() =>
+      !rule && view('status') && (!number || view('number')) && visibleActions.value.some((item) => item.key === action) && enabled(action));
+    if (!request) return;
+    const { items, session } = request;
+    request.confirm({
+      title: title + (number ? '「' + number + '」' : '所选 ' + items.length + ' 条记录') + '？',
       content: '任一记录校验失败将取消整批变更。',
       async onOk() {
-        if (!isCurrentSession(session) || busy.value) return;
         busy.value = true;
         try {
-          await attendanceApi.change(action, selection);
+          await attendanceApi.change(action, list.targets);
           if (isCurrentSession(session)) {
             message.success(title + '成功');
             await refresh();

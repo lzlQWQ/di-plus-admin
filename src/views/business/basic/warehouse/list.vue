@@ -30,16 +30,15 @@
           <div class="table-btn-block">
             <div class="table-operate-block">
               <a-button v-if="can('add')" type="primary" :disabled="locked || !selected || selected.enabled === false" @click="create">新建</a-button>
-              <a-button :disabled="locked || !editableNode" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
+              <a-button :disabled="locked || !editableNode" @click="openDetail">详情</a-button>
               <a-button v-if="can('move') && edit('parentId')" :disabled="locked || !editableNode || !!blocked || partial" @click="move">移动</a-button>
               <a-button v-if="can('up') && edit('sortOrder')" :disabled="locked || !neighbor(-1)" @click="order(-1)">上移</a-button>
               <a-button v-if="can('down') && edit('sortOrder')" :disabled="locked || !neighbor(1)" @click="order(1)">下移</a-button>
               <a-button v-if="can('import')" :disabled="locked" @click="openImport">导入</a-button>
               <a-button v-if="can('export')" v-privilege="'basic:warehouse:export'" :disabled="locked" @click="exportExcel">导出</a-button>
               <a-button v-if="can('delete')" danger :disabled="locked || !editableNode || !!blocked" @click="remove">删除</a-button>
-
-          <CompanyTools :targets="list.targets.some(r => r.root) ? [] : list.targets" ref="companyTools" module="basicWarehouse" :columns="columns" :rows="tree" />
-        </div>
+              <CompanyTools ref="companyTools" :targets="businessTargets" module="basicWarehouse" :columns="columns" :rows="tree" />
+            </div>
             <div class="table-setting-block">
               <TableOperator
                 :key="signature"
@@ -57,6 +56,7 @@
             @query-change="queryTree()"
             :data-source="tree"
             :custom-row="list.customRow"
+            :record-view="list.table.recordView"
             :row-selection="{ ...list.table.rowSelection, getCheckboxProps: (record: Node) => ({ disabled: !!record.root || locked }) }"
             :pagination="false"
             row-key="id"
@@ -82,6 +82,7 @@
             </template>
           </RecordTable>
           <div class="query-table-page">
+            <span>已选 {{ list.selected.length }} 条</span>
             <span>共 {{ matches }} 个仓库</span>
           </div>
         </a-card>
@@ -89,9 +90,9 @@
       <LocationList
         v-if="canLocations"
         class="locations"
-        :warehouse-id="editableNode?.id"
-        :warehouse-label="editableNode && label(editableNode)"
-        :enabled="editableNode?.enabled"
+        :warehouse-id="currentWarehouse?.id"
+        :warehouse-label="currentWarehouse && label(currentWarehouse)"
+        :enabled="currentWarehouse?.enabled"
       />
     </div>
     <WarehouseForm ref="form" :navigation="navigation" :parents="rows" @reload-list="saved" />
@@ -233,21 +234,47 @@
     return roots;
   });
   const matches = computed(() => rows.value.filter((row) => !row.root && row.matched !== false).length);
-  const list = useRecordList<Node>(() => tree.value, {
+  // 树收起后，隐藏的仓库不能继续作为操作或翻页的目标。
+  const visibleNodes = computed(() => {
+    const open = new Set(expanded.value);
+    const nodes: Node[] = [];
+    function collect(branch: Node[]) {
+      for (const row of branch) {
+        const { children, ...item } = row;
+        nodes.push(item);
+        if (children && open.has(row.id)) collect(children);
+      }
+    }
+    collect(tree.value);
+    return nodes;
+  });
+  const list = useRecordList<Node>(() => rows.value, {
     disabled: () => loading.value || saving.value || !!action.value || !!form.value?.saving,
     open: openRecord,
     isOpen: () => !!form.value?.open,
     beforeLeave: async () => !form.value?.open || !!(await form.value.requestClose()),
   });
+  // 展开其他分支时保留仍然可见的勾选，避免工具栏意外退回定位行。
+  const expandedView = Symbol('warehouse');
+  watch(visibleNodes, (nodes) => list.table.recordView(expandedView, nodes), { immediate: true, flush: 'sync' });
   // 根节点可选但不能打开，详情翻页只遍历业务仓。
   const navigation = computed(() => {
-    const records = rows.value.filter((item) => !item.root);
+    const records = visibleNodes.value.filter((item) => !item.root);
     const index = records.findIndex((item) => item.id === list.current?.id);
     const turn = (step: number) => (records[index + step] ? () => void list.open(records[index + step]) : undefined);
     return { position: index < 0 ? undefined : index + 1 + ' / ' + records.length, previous: turn(-1), next: turn(1) };
   });
-  const selected = computed(() => list.current);
+  // 右侧库位始终跟随定位。勾选只决定工具栏目标，不自动切换库位所属仓库。
+  const currentWarehouse = computed(() => list.current?.root ? undefined : list.current);
+  const businessTargets = computed(() => list.targets.some((row) => row.root) ? [] : list.targets);
+  const selected = computed(() => list.single);
   const editableNode = computed(() => (selected.value?.root ? undefined : selected.value));
+  function openDetail() {
+    const row = editableNode.value;
+    if (!row || locked.value || !active()) return;
+    const open = () => list.open(row);
+    return companyTools.value ? companyTools.value.detail(row.id, open) : open();
+  }
   function selectWarehouse(id?: Id) {
     list.locate(id);
   }
@@ -258,7 +285,7 @@
     if (!active() || locked.value || !can('add') || !selected.value || selected.value.enabled === false) return;
     void form.value?.showModal(undefined, selected.value.id);
   }
-  async function queryTree(query = filters.value, locate = selected.value?.id) {
+  async function queryTree(query = filters.value, locate = list.current?.id) {
     if (!active() || saving.value || action.value || form.value?.open) return;
     const current = ++sequence;
     const input = { ...query, extensionFilter: extensionFilter.value };
@@ -340,14 +367,22 @@
     );
   }
   async function move() {
-    const row = editableNode.value;
-    if (!active() || !row || locked.value || partial.value || !can('move') || !edit('parentId') || blocked.value) return;
+    if (!active() || !editableNode.value || locked.value || partial.value || !can('move') || !edit('parentId') || blocked.value) return;
+    const row = { ...editableNode.value };
     loading.value = true;
     try {
       const { data } = await warehouseApi.queryTree({ purpose: 'parent' });
-      if (!active() || selected.value?.id !== row.id || !can('move') || !edit('parentId')) return;
-      const descendants = new Set([row.id]);
-      for (const node of rows.value) if (node.parentId && descendants.has(node.parentId)) descendants.add(node.id);
+      if (!active() || editableNode.value?.id !== row.id || editableNode.value.version !== row.version ||
+          partial.value || !can('move') || !edit('parentId')) return;
+      const descendants = new Set<Id>();
+      function collect(branch: Node[], inside = false) {
+        for (const node of branch) {
+          const excluded = inside || node.id === row.id;
+          if (excluded) descendants.add(node.id);
+          if (node.children) collect(node.children, excluded);
+        }
+      }
+      collect(tree.value);
       options.value = data.filter((r) => !descendants.has(r.id) && r.id !== row.parentId).map((r) => ({ value: r.id, label: label(r) }));
       targetParentId.value = undefined;
       target.value = row;
@@ -360,7 +395,7 @@
   }
   function remove() {
     if (!active() || locked.value || !editableNode.value || !can('delete') || blocked.value) return;
-    target.value = editableNode.value;
+    target.value = { ...editableNode.value };
     action.value = 'delete';
   }
   function cancel() {
@@ -368,10 +403,17 @@
   }
   function confirm() {
     const row = target.value;
-    if (!active() || !action.value || !can(action.value) || !row || row.version == null || row.id !== selected.value?.id) return;
+    if (!active() || !action.value || saving.value) return;
+    if (!can(action.value) || !row || row.version == null || row.id !== editableNode.value?.id ||
+        row.version !== editableNode.value.version || (action.value === 'move' && (partial.value || !edit('parentId')))) {
+      cancel();
+      message.warning('所选仓库、版本或权限已变化，请重新选择');
+      return;
+    }
     const input = { id: row.id, version: row.version };
     if (action.value === 'delete') void execute(() => warehouseApi.delete(input));
-    else if (!partial.value && targetParentId.value && edit('parentId')) void execute(() => warehouseApi.move({ ...input, targetParentId: targetParentId.value! }));
+    else if (targetParentId.value && options.value.some((item) => item.value === targetParentId.value))
+      void execute(() => warehouseApi.move({ ...input, targetParentId: targetParentId.value! }));
   }
   async function execute(send: () => Promise<unknown>) {
     if (saving.value || blocked.value) return;

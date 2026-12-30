@@ -133,14 +133,14 @@
           >
           <a-button :disabled="locked || !list.single" @click="openFromButton">详情</a-button>
           <template v-if="!archiveId">
-          <a-button v-if="canSync" :disabled="locked || !list.current" @click="list.current && promptTargets(list.current.id, true)"
+          <a-button v-if="canSync" :disabled="locked || !list.single" @click="list.single && promptTargets(list.single.id, true)"
             >同步款号</a-button
           >
           <a-button
             v-if="user.hasPermission('support:dataChangeLog:query')"
-            :disabled="locked || !list.current"
+            :disabled="locked || !list.single"
             @click="
-              list.current && router.push({ path: '/support/data-change-log/list', query: { businessType: '201', targetDataId: list.current.id } })
+              list.single && router.push({ path: '/support/data-change-log/list', query: { businessType: '201', targetDataId: list.single.id } })
             "
             >变更记录</a-button
           >
@@ -283,7 +283,7 @@
       destroy-on-close
     >
       <p>
-        <strong>{{ source?.name || source?.code || source?.id }}</strong> · 来源版本 {{ source?.version }}
+        <strong>{{ (view('name') && source?.name) || (view('code') && source?.code) || '所选物料' }}</strong> · 来源版本 {{ source?.version }}
       </p>
       <p>仅更新勾选款号内该面辅料的快照。使用部位、用量数值和备注保留，若工艺单位变化请核对用量。未选款号继续使用原快照。</p>
       <a-checkbox
@@ -298,7 +298,10 @@
         :disabled="working"
         style="display: grid; gap: 10px; max-height: 320px; overflow: auto; margin: 14px 0"
       >
-        <a-checkbox v-for="row in targets" :key="row.id" :value="row.id">{{ [row.code, row.name].filter(Boolean).join(' · ') || row.id }}</a-checkbox>
+        <a-checkbox v-for="(row, index) in targets" :key="row.id" :value="row.id">{{
+          [user.canViewField('productItem', 'code') && row.code, user.canViewField('productItem', 'name') && row.name].filter(Boolean).join(' · ') ||
+          '款号 ' + (index + 1)
+        }}</a-checkbox>
       </a-checkbox-group>
       <a-alert v-if="targets.length > 500" type="info" message="一次最多同步 500 个款号，可在列表再次选择同步款号。" />
       <template #footer
@@ -323,6 +326,7 @@
   import FilterSettings from '/@/components/business/design/filter-settings.vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import { provideDesign } from '/@/components/business/design/page-design';
+  import { useRecordAction } from '/@/components/business/record-action';
   import ArchiveImport from '/@/components/business/product/archive-import.vue';
   import DictLabel from '/@/components/support/dict-label/index.vue';
   import { MATERIAL_UNIT } from '/@/constants/support/dict-const';
@@ -485,10 +489,15 @@
     && (props.accessory
       ? user.hasPermission('material:accessory:merge') && user.hasPermission('material:accessory:disabled')
       : user.hasPermission('material:item:merge') && user.hasPermission('material:item:disabled')));
+  const actionTargets = useRecordAction({ targets: () => list.targets, blocked: () => locked.value || !allowed.value, leave });
   async function openActions(type: 'change' | 'barcodes' | 'merge') {
-    if (locked.value || !(await leave()) || locked.value) return;
+    const action = actionTargets.capture(() => {
+      if (type === 'merge') return canMerge.value && list.selected.length >= 2 && list.selected.length <= 500;
+      if (!list.single) return false;
+      return type === 'change' ? view('changeState') : view('barcodes') && view('colors') && view('specifications');
+    });
+    if (!action || !(await action.prepare())) return;
     const rows = type === 'merge' ? list.selected : list.single ? [list.single] : [];
-    if (!rows.length || (type === 'merge' && (!canMerge.value || rows.length < 2 || rows.length > 500))) return;
     busy.value = true;
     try {
       if (active()) await actions.value?.showModal(type, rows);
@@ -518,34 +527,47 @@
       exporting.value = false;
     }
   }
-  async function openFromButton(){
-    const row=list.single;
-    if(!row||locked.value||!(await leave()))return;
-    await form.value?.showModal(row,{},false,true);
+  async function openFromButton() {
+    const row = list.single;
+    if (!row || locked.value || !(await leave()) || !active() || !allowed.value) return;
+    const target = list.single;
+    if (!target || target.id !== row.id) return;
+    list.locate(target.id);
+    await form.value?.showModal(target, {}, false, true);
   }
   async function copyItem() {
-    const current = list.single;
-    if (!current || !allowCreate.value || locked.value || !(await leave())) return;
+    const copy = actionTargets.capture(() => !!list.single && allowCreate.value);
+    if (!copy || !(await copy.prepare())) return;
+    const [current] = copy.items;
     busy.value = true;
     try {
       const { data } = await materialItemApi.queryDetail(current.id);
       busy.value = false;
-      if (active() && allowCreate.value) await create(data, true);
+      if (!copy.valid()) return;
+      if (data.id !== current.id || data.version !== current.version) return message.warning('来源档案已变化，请刷新后重新选择');
+      await create(data, true);
     } catch (e) {
-      errorReporter.captureError(e);
+      if (active()) errorReporter.captureError(e);
     } finally {
       busy.value = false;
     }
   }
+  let moveSelection: ReturnType<typeof actionTargets.capture>;
   async function startMove() {
-    if (locked.value || !canMove.value || !(await leave())) return;
-    moveRows.value = list.selected.map(keys);
-    if (!moveRows.value.length) return;
+    const selection = actionTargets.capture(() => canMove.value, () => list.selected);
+    if (!selection || !(await selection.prepare())) return;
+    moveSelection = selection;
+    moveRows.value = selection.items;
     destination.value = undefined;
     moving.value = true;
   }
   async function move() {
-    if (working.value || !destination.value || !canMove.value) return;
+    if (!moving.value || working.value || !destination.value || !active()) return;
+    if (!moveSelection?.valid()) {
+      moving.value = false;
+      message.warning('所选物料、版本或权限已变化，请重新选择');
+      return;
+    }
     working.value = true;
     try {
       await materialItemApi.move(destination.value, moveRows.value);
@@ -566,41 +588,67 @@
     await saved(id);
     if (id && updated && active() && canSync.value) await promptTargets(id);
   }
+  let manualSource: ReturnType<typeof actionTargets.capture>;
+  watch(canSync, (allowed) => {
+    if (!allowed) {
+      syncing.value = false;
+      manualSource = undefined;
+      source.value = undefined;
+      selected.value = [];
+      targets.value = [];
+    }
+  });
   async function promptTargets(id: Id, manual = false) {
-    if (!canSync.value || busy.value || !active() || (manual && !(await leave()))) return;
+    if (!canSync.value || busy.value || !active() || !allowed.value || syncing.value) return;
+    const request = manual ? actionTargets.capture(() => canSync.value && list.single?.id === id) : undefined;
+    if (manual && (!request || !(await request.prepare()))) return;
     busy.value = true;
     try {
       const { data } = await materialItemApi.queryDetail(id);
+      if (!active() || !canSync.value || !allowed.value) return;
+      if (data.id !== id || (request && data.version !== request.items[0].version)) {
+        message.warning('来源档案已变化，请刷新后重新选择');
+        return;
+      }
       const response = await materialItemApi.references(id);
-      if (!active() || !canSync.value) return;
+      if (!active() || !canSync.value || !allowed.value) return;
       if (!response.data.length) {
         if (manual) message.info('没有可同步的待更新款号');
         return;
       }
       source.value = data;
+      manualSource = request;
       targets.value = response.data;
       selected.value = [];
       syncing.value = true;
     } catch (e) {
-      errorReporter.captureError(e);
+      if (active()) errorReporter.captureError(e);
     } finally {
       busy.value = false;
     }
   }
   async function sync() {
-    if (!canSync.value || working.value || !source.value || !selected.value.length) return;
+    if (!syncing.value || !active() || !canSync.value || !allowed.value || working.value || !source.value ||
+        !selected.value.length || selected.value.length > 500) return;
+    const rows = targets.value.filter((row) => selected.value.includes(row.id)).map(keys);
+    if (rows.length !== selected.value.length || (manualSource && !manualSource.valid())) {
+      syncing.value = false;
+      message.warning('来源或款号已变化，请重新选择');
+      return;
+    }
     working.value = true;
     try {
-      const rows = targets.value.filter((row) => selected.value.includes(row.id)).map(keys);
       await materialItemApi.sync(source.value.id, source.value.version, rows);
       if (active()) {
         message.success('已同步 ' + rows.length + ' 个款号');
         syncing.value = false;
       }
     } catch (e) {
-      errorReporter.captureError(e);
-      syncing.value = false;
-      message.warning('请重新查询款号快照状态后再操作');
+      if (active()) {
+        errorReporter.captureError(e);
+        syncing.value = false;
+        message.warning('请重新查询款号快照状态后再操作');
+      }
     } finally {
       working.value = false;
     }

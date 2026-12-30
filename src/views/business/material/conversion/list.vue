@@ -34,7 +34,7 @@
             <template #icon><PlusOutlined /></template>
             新建
           </a-button>
-          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.single" @click="list.single && (companyTools ? companyTools.detail(list.single.id, () => list.open(list.single)) : list.open(list.single))">详情</a-button>
           <template v-if="user.hasPermission('material:conversion:move') && user.hasPermission('material:conversion:update') && edit('sortOrder') && view('sortOrder')">
             <a-button :disabled="!canMove || list.single?.sortOrder === 1" @click="perform(list.single, 'up')">上移</a-button>
             <a-button :disabled="!canMove" @click="perform(list.single, 'down')">下移</a-button>
