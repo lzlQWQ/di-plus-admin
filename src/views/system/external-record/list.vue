@@ -1,7 +1,7 @@
 <template>
   <section v-if="allowed" class="external-records">
     <a-spin v-if="loadingModules" tip="正在加载业务模块…" />
-    <a-empty v-else-if="!active" :description="moduleError ? '业务模块加载失败' : '暂无可查询的业务模块'">
+    <a-empty v-else-if="!active" :description="emptyDescription">
       <a-button @click="loadModules">重新加载</a-button>
     </a-empty>
     <template v-else>
@@ -47,7 +47,7 @@
         <div class="table-btn-block">
           <div class="table-operate-block">
             <a-button :disabled="!list.single || loading" @click="list.open(list.single)">详情</a-button>
-            <span class="scope-note">外部记录仅供核对，同步和撤回均不改变本地单据、库存或账务。</span>
+            <span class="scope-note">更正已办记录不改变本地业务单据、库存或账务。</span>
           </div>
           <div class="table-setting-block">
             <TableOperator
@@ -85,19 +85,28 @@
         <div class="query-table-page">
           <span class="record-count">已选 {{ list.selected.length }} 条</span>
           <a-pagination
-            v-model:current="query.pageNum"
-            v-model:page-size="query.pageSize"
+            :current="query.pageNum"
+            :page-size="query.pageSize"
             :page-size-options="PAGE_SIZE_OPTIONS"
             :total="total"
             :show-total="showTableTotal"
             show-size-changer
             show-quick-jumper
             show-less-items
-            @change="load"
+            @change="changePage"
           />
         </div>
       </a-card>
-      <RecordDetail v-if="detailId" :id="detailId" :module="active" :navigation="list.navigation" @close="detailId = undefined" />
+      <RecordDetail
+        v-if="detailId"
+        ref="detail"
+        :id="detailId"
+        :module="active"
+        :navigation="list.navigation"
+        @close="detailId = undefined"
+        @reload-list="refreshAfterSave"
+        @inaccessible="clearInaccessible"
+      />
     </template>
   </section>
   <a-empty v-else description="未获外部已办记录查询权限" />
@@ -136,7 +145,7 @@
     ['appId', '来源应用 ID', 240],
     ['externalId', '外部记录键', 210],
     ['reason', '撤回或恢复原因', 220],
-    ['updateTime', '最近同步时间', 190],
+    ['updateTime', '最近更新时间', 190],
     ['createTime', '首次同步时间', 190],
   ];
   const defaults = computed(() =>
@@ -150,6 +159,14 @@
   const active = shallowRef<ExternalModule>();
   const loadingModules = ref(false);
   const moduleError = ref(false);
+  const inaccessible = ref(false);
+  const emptyDescription = computed(() =>
+    inaccessible.value
+      ? '记录或权限已变化，本窗口的输入已清除。请确认访问权限后重新加载。'
+      : moduleError.value
+      ? '业务模块加载失败'
+      : '暂无可查询的业务模块'
+  );
   const loading = ref(false);
   const pageError = ref(false);
   const query = ref<ExternalRecordQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
@@ -159,10 +176,12 @@
   const rows = shallowRef<ExternalRecord[]>([]);
   const total = ref(0);
   const detailId = ref<Id>();
+  const detail = ref<InstanceType<typeof RecordDetail>>();
   const session = captureSession();
   const list = useRecordList(() => rows.value, {
     disabled: () => !allowed.value || loading.value || !isCurrentSession(session),
     isOpen: () => !!detailId.value,
+    beforeLeave: (next) => !detailId.value || (next.id !== detailId.value && leaveDetail()),
     open: (row) => {
       detailId.value = row.id;
     },
@@ -177,6 +196,13 @@
     total.value = 0;
     pageError.value = false;
   }
+  function clearInaccessible() {
+    ++epoch;
+    clearPage();
+    modules.value = [];
+    active.value = undefined;
+    inaccessible.value = true;
+  }
   async function loadModules() {
     const request = ++epoch;
     clearPage();
@@ -184,6 +210,7 @@
     active.value = undefined;
     columns.value = defaults.value;
     moduleError.value = false;
+    inaccessible.value = false;
     loadingModules.value = current(request);
     if (!loadingModules.value) return;
     try {
@@ -201,26 +228,54 @@
     }
     if (current(request) && active.value) reset();
   }
-  function switchModule(kind: string) {
+  // 保存并退出可能改变筛选结果。等列表刷新后再按主键定位下一条，避免切到旧对象。
+  let pendingRefresh: Promise<void> | undefined;
+  function refreshAfterSave() {
+    pendingRefresh = fetchPage();
+  }
+  async function leaveDetail() {
+    if (!(await detail.value?.requestClose())) return false;
+    await pendingRefresh;
+    return allowed.value && isCurrentSession(session) && !detailId.value;
+  }
+  async function switchModule(kind: string) {
     const next = modules.value.find((item) => item.kind === kind);
     if (!next || active.value === next) return;
+    if (detailId.value && !(await leaveDetail())) return;
+    if (!modules.value.includes(next)) return;
     active.value = next;
     reset();
   }
-  function reset() {
+  async function reset() {
+    if (detailId.value && !(await leaveDetail())) return;
     query.value = { pageNum: 1, pageSize: query.value.pageSize };
-    return load();
+    return fetchPage();
   }
-  function search() {
+  async function search() {
+    if (detailId.value && !(await leaveDetail())) {
+      Object.assign(query.value, appliedHeaders);
+      return;
+    }
     query.value.pageNum = 1;
-    return load();
+    return fetchPage();
+  }
+  async function changePage(pageNum: number, pageSize: number) {
+    if (detailId.value && !(await leaveDetail())) return;
+    Object.assign(query.value, { pageNum, pageSize });
+    return fetchPage();
   }
   async function load() {
+    if (detailId.value && !(await leaveDetail())) return;
+    return fetchPage();
+  }
+  let appliedHeaders: Pick<ExternalRecordQuery, 'headerSort' | 'headerFilters'>;
+  async function fetchPage() {
     if (!active.value || !allowed.value || !isCurrentSession(session)) return;
     const request = ++epoch;
     clearPage();
     loading.value = true;
     const params = query.value;
+    appliedHeaders = { headerSort: params.headerSort, headerFilters: params.headerFilters };
     try {
       const { data } = await externalRecordApi.page(active.value.kind, {
         ...params,
