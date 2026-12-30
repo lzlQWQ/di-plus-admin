@@ -23,7 +23,7 @@
           >
             <template #previewMask>
               <button
-                :ref="element => rememberTrigger(item, element)"
+                :ref="(element: unknown) => rememberTrigger(item, element)"
                 type="button"
                 class="preview-icon"
                 :aria-label="'放大预览' + (item.fileName || label || ('图片 ' + (index + 1)))"
