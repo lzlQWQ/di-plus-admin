@@ -9,7 +9,10 @@ import Pricing from '/@/views/business/material/pricing/form.vue';
 
 const mocks = vi.hoisted(() => ({ create: vi.fn(), detail: vi.fn(), load: vi.fn() }));
 const extraDirty = ref(false);
-vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({
+  message: { warning: vi.fn(), success: vi.fn() },
+  theme: { useToken: () => ({ token: { value: {} } }) },
+}));
 vi.mock('@ant-design/icons-vue', () => ({ CloseOutlined: 'close-icon' }));
 vi.mock('/@/api/business/material/development/development-api', () => ({ developmentApi: { create: mocks.create } }));
 vi.mock('/@/api/business/material/pricing/pricing-api', () => ({ materialPricingApi: { create: mocks.create } }));
@@ -21,7 +24,8 @@ vi.mock('/@/components/business/order/item-picker.vue', () => ({ default: contai
 vi.mock('/@/components/business/partner/reference-select.vue', () => ({ default: container('partner') }));
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('common-select') }));
 vi.mock('/@/api/business/finance/accounting/accounting-api', () => ({ accountingApi: { subjects: async () => ({ data: [] }) } }));
-vi.mock('/@/api/business/finance/finance-api', () => ({ financeApi: vi.fn() }));
+vi.mock('/@/api/business/finance/finance-api', () => ({ expenseImages: [], expenseLinks: [], financeApi: vi.fn() }));
+vi.mock('/@/api/business/cooperation/cooperation-api', () => ({ canView: vi.fn() }));
 vi.mock('/@/api/business/cost/share/share-api', () => ({ costShareApi: {} }));
 vi.mock('/@/api/business/product/label/label-api', () => ({ labelApi: { create: mocks.create, detail: mocks.detail } }));
 vi.mock('/@/api/business/product/size-translate/size-translate-api', () => ({ sizeTranslateApi: {} }));

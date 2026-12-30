@@ -76,14 +76,15 @@
             </a-form-item>
           </template>
           <template v-if="kind === 'voucher'">
-            <a-form-item v-if="generated && view('templateId')" label="制证模板" required>
+            <a-form-item v-if="generated && view('templateId')" label="制证模板" required :extra="mode === 'generate' ? templateIssue : undefined">
               <a-input :value="draft.templateName" readonly
-                ><template #suffix><a-button v-if="mode === 'generate'" size="small" @click="pick('template')">选择</a-button></template></a-input
+                ><template #suffix><a-button v-if="mode === 'generate'" size="small" :disabled="!!templateIssue" @click="pick('template')">选择</a-button></template></a-input
               >
             </a-form-item>
-            <a-form-item v-if="generated && view('sourceId')" :label="sourceNames[draft.sourceType ?? ''] || '来源单据'" required>
+            <a-form-item v-if="generated && view('sourceId')" :label="sourceNames[draft.sourceType ?? ''] || '来源单据'" required
+              :extra="mode === 'generate' && draft.templateId ? originIssue : undefined">
               <a-space wrap>
-                <a-button v-if="mode === 'generate'" :disabled="!draft.templateId" @click="pick('source')">选择原单</a-button>
+                <a-button v-if="mode === 'generate'" :disabled="!draft.templateId || !!originIssue" @click="pick('source')">选择原单</a-button>
                 <span v-if="draft.sourceNumbers?.length">已选 {{ draft.sourceNumbers.length }} 张</span>
               </a-space>
               <div class="source-list">
@@ -181,44 +182,70 @@
     :title="picker === 'source' ? '选择原单' : picker === 'book' ? '选择账套' : '选择制证模板'"
     :busy="searching"
     :dirty="false"
-    @close="picker = undefined"
+    @close="closePicker"
   >
-    <a-form v-if="showPickerNumber" class="query-form" :model="selection" @finish="loadOrigins(1)">
-      <a-space
-        ><a-input v-model:value="selection.keyword" placeholder="输入编号" allow-clear /><a-button
-          html-type="submit"
-          type="primary"
-          :loading="searching"
-          >查询</a-button
-        ></a-space
-      >
+    <a-form class="query-form" layout="inline" :model="selection" @finish="loadOrigins(1)">
+      <a-row class="query-form-row">
+        <a-form-item v-if="showPickerNumber" class="query-form-item" label="编号">
+          <a-input v-model:value="selection.keyword" placeholder="输入编号" aria-label="编号"
+            :maxlength="draft.sourceType === 'costshare' && picker === 'source' ? 64 : 80" :disabled="searching" allow-clear />
+        </a-form-item>
+        <a-form-item v-else class="query-form-item">可在名称列筛选</a-form-item>
+        <a-form-item class="query-form-item">
+          <a-space wrap>
+            <a-button html-type="submit" type="primary" :loading="searching">查询</a-button>
+            <a-button :disabled="searching" @click="resetOrigins">重置</a-button>
+          </a-space>
+        </a-form-item>
+      </a-row>
     </a-form>
+    <a-alert v-if="pickerError" :message="pickerError" type="error" show-icon />
+    <a-alert v-else-if="picker === 'template' && selected.length" type="warning" show-icon
+      :message="'更换模板或改用新版本将清空已选的 ' + selected.length + ' 张原单。'" />
     <div v-if="picker === 'source' && pending.length" class="source-list">
       <a-tag v-for="row in pending" :key="row.id" closable @close.prevent="toggleSource(row)">{{ row.number }}</a-tag>
     </div>
     <RecordTable
+      :key="pickerTable"
       :table-id="pickerTable"
       row-key="id"
       :columns="choices"
       :data-source="origins"
+      :query="selection"
+      :record-view="pickerList.table.recordView"
+      :custom-row="pickerList.customRow"
       :pagination="false"
       :loading="searching"
       size="small"
       bordered
+      @query-change="loadOrigins(1)"
     >
-      <template #bodyCell="{ column, record }"
-        ><a-button v-if="column.dataIndex === 'choose'" size="small" type="link" :disabled="searching" @click="choose(record)">{{
+      <template #bodyCell="{ column, record }">
+        <a-button v-if="column.dataIndex === 'choose'" size="small" type="link" :disabled="searching" @click="choose(record)">{{
           picker !== 'source' ? '选用' : isPicked(record) ? '移除' : '选入'
-        }}</a-button></template
-      >
+        }}</a-button>
+        <template v-else-if="column.dataIndex === 'amount'">{{ record.amount == null ? '—' : displayDecimal(record.amount) }}</template>
+      </template>
     </RecordTable>
     <div class="query-table-page">
-      <a-pagination :current="selection.pageNum" :total="selection.total" :page-size="PAGE_SIZE" :show-size-changer="false" @change="loadOrigins" />
+      <span v-if="picker === 'source'" class="record-count">已选 {{ pending.length }} 张</span>
+      <a-pagination
+        :current="selection.pageNum"
+        :total="selection.total"
+        :page-size="selection.pageSize"
+        :disabled="searching"
+        show-less-items
+        show-size-changer
+        show-quick-jumper
+        :page-size-options="PAGE_SIZE_OPTIONS"
+        :show-total="showTableTotal"
+        @change="changeOriginPage"
+      />
     </div>
     <template #footer>
       <a-space wrap>
-        <a-button @click="picker = undefined">取消</a-button>
-        <a-button v-if="picker === 'source'" type="primary" :disabled="searching || !pending.length" @click="confirmSources">
+        <a-button @click="closePicker">取消</a-button>
+        <a-button v-if="picker === 'source'" type="primary" :disabled="searching || !!pickerError || !pending.length || !!originIssue" @click="confirmSources">
           确定选入 {{ pending.length }} 张
         </a-button>
         <span v-if="picker === 'source' && pending.length">业务日期 {{ pending[0].date }}</span>
@@ -229,13 +256,14 @@
 
 <script setup lang="ts">
   import { treeScrollProps } from '/@/utils/tree-select';
-  import { computed, ref, reactive, watch } from 'vue';
+  import { computed, ref, reactive, watch, onScopeDispose } from 'vue';
   import { message } from 'ant-design-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import { useRecordList, type RecordNavigation } from '/@/components/framework/record-list';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import RowSettings from '/@/components/business/design/row-settings.vue';
@@ -243,7 +271,7 @@
   import { useInlineFields } from '/@/components/business/design/inline';
   import { useRowColumns, provideRowSheet } from '/@/components/business/design/row-columns';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
-  import { PAGE_SIZE } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { displayDecimal } from '/@/lib/decimal';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -266,6 +294,7 @@
     type Subject,
   } from '/@/api/business/finance/accounting/accounting-model';
   import { financeApi, type Kind as FinanceKind } from '/@/api/business/finance/finance-api';
+  import { useFinanceAccess } from '/@/api/business/finance/finance-model';
   import { costShareApi } from '/@/api/business/cost/share/share-api';
   import type { Id } from '/@/types/id';
   const { kind } = defineProps<{ kind: Kind; navigation?: RecordNavigation }>();
@@ -321,9 +350,13 @@
     ...dynamic.columns('lines'),
     ...(canAppend.value ? [{ dataIndex: 'operations', title: '操作', width: 128 }] : []),
   ]);
-  const picker = ref<'book' | 'template' | 'source'>(),
+  type Picker = 'book' | 'template' | 'source';
+  const picker = ref<Picker>(),
     searching = ref(false),
-    selection = reactive({ pageNum: 1, keyword: '', total: 0 }),
+    pickerError = ref(''),
+    selection = reactive<HeaderQuery & { pageNum: number; pageSize: number; keyword: string; total: number }>({
+      pageNum: 1, pageSize: PAGE_SIZE, keyword: '', total: 0,
+    }),
     origins = ref<Origin[]>([]),
     pending = ref<Origin[]>([]),
     selected = ref<Origin[]>([]);
@@ -334,21 +367,43 @@
       ? TABLE_ID_CONST.BUSINESS.ACCOUNTING_TEMPLATE_PICKER
       : TABLE_ID_CONST.BUSINESS.ACCOUNTING_SOURCE_PICKER
   );
-  const showPickerNumber = computed(() => picker.value !== 'book' || user.canViewField('financeBook', 'number'));
-  const choices = computed(() =>
-    [
-      ...(showPickerNumber.value ? [['number', '编号']] : []),
-      ...(picker.value === 'source'
-        ? [
-            ['date', '日期'],
-            ['amount', '本币金额'],
-          ]
-        : [['name', '名称']]),
-      ['choose', '操作'],
-    ].map(([dataIndex, title]) => ({ dataIndex, title }))
-  );
+  const templateIssue = computed(() => {
+    if (!write('templateId') || !view('sourceType') || !view('amount')) return '请核对模板选择权及来源类型、本币合计查看权。';
+    if (!user.hasPermission('finance:template:query') || !['name', 'sourceType', 'status'].every(key => user.canViewField('financeTemplate', key))) {
+      return '选择模板需要模板查询权及名称、来源类型和状态查看权。';
+    }
+    return '';
+  });
+  const originIssue = computed(() => {
+    const source = draft.value.sourceType;
+    if (templateIssue.value || !write('sourceId') || !draft.value.templateId || !source || !Object.hasOwn(sourceNames, source)) {
+      return '请核对模板及来源单据权限。';
+    }
+    if (source === 'costshare') {
+      return user.hasPermission('cost:share:query') && user.hasPermission('cost:share:voucher') &&
+        ['number', 'date', 'status', 'amount', 'expense', 'adjustment', 'projects', 'byQuantity'].every(key => user.canViewField('costShare', key))
+        ? '' : '请核对成本分摊的查询、制证和分摊资料查看权。';
+    }
+    const { view: sourceView } = useFinanceAccess(source as FinanceKind);
+    return ['number', 'date', 'status', 'baseAmount'].every(key => sourceView(key))
+      ? '' : '请核对原单查询权及编号、日期、状态和本币金额查看权。';
+  });
+  const pickerList = useRecordList(() => origins.value, {
+    disabled: () => searching.value || busy.value || !picker.value,
+    open: choose,
+  });
+  const showPickerNumber = computed(() => picker.value === 'source' || !!picker.value && user.canViewField(pages[picker.value].resource, 'number'));
+  const choices = computed(() => [
+    ...(showPickerNumber.value ? [{ dataIndex: 'number', title: '编号', width: 210, configurable: picker.value !== 'source' }] : []),
+    ...(picker.value === 'source' ? [
+      { dataIndex: 'date', title: '日期', width: 140 },
+      { dataIndex: 'amount', title: '本币金额', width: 176, align: 'right' },
+    ] : [{ dataIndex: 'name', title: '名称', width: 230, configurable: false }]),
+    { dataIndex: 'choose', title: '操作', width: 76, fixed: 'right', headerQuery: false },
+  ]);
   let session = captureSession(),
     epoch = 0,
+    originEpoch = 0,
     sequence = 0;
   function rowKey(row: Line) {
     return row.id ?? row.key!;
@@ -367,80 +422,130 @@
   function remove(row: Line) {
     draft.value.lines = draft.value.lines?.filter((item) => rowKey(item) !== rowKey(row));
   }
-  function pick(type: typeof picker.value) {
-    if (searching.value || busy.value || !isCurrentSession(session) || (type === 'book' && !canPickBook.value)) return;
+  function canPick(type: Picker) {
+    if (!visible.value || busy.value || !isCurrentSession(session)) return false;
+    if (type === 'book') return canPickBook.value;
+    return mode.value === 'generate' && !(type === 'source' ? originIssue.value : templateIssue.value);
+  }
+  function closePicker() {
+    originEpoch++;
+    searching.value = false;
+    picker.value = undefined;
+    pending.value = [];
+    origins.value = [];
+    pickerError.value = '';
+    pickerList.locate(undefined);
+  }
+  onScopeDispose(() => { originEpoch++; });
+  function pick(type: Picker) {
+    if (picker.value || !canPick(type)) return;
     pending.value = type === 'source' ? [...selected.value] : [];
     picker.value = type;
-    selection.keyword = '';
-    origins.value = [];
+    selection.pageSize = PAGE_SIZE;
+    resetOrigins();
+  }
+  function resetOrigins() {
+    Object.assign(selection, { keyword: '', headerFilters: undefined, headerSort: undefined, total: 0 });
     void loadOrigins(1);
   }
-  async function loadOrigins(n: number) {
-    const token = epoch,
-      type = picker.value;
-    if (!type || searching.value || !isCurrentSession(session) || (type === 'book' && !canPickBook.value)) return;
+  function changeOriginPage(n: number, size: number) {
+    const page = selection.pageSize === size ? n : 1;
+    selection.pageSize = size;
+    void loadOrigins(page);
+  }
+  async function loadOrigins(n: number): Promise<void> {
+    const type = picker.value;
+    if (!type || !canPick(type)) return;
+    const token = ++originEpoch;
+    const source = draft.value.sourceType;
+    const active = () => token === originEpoch && picker.value === type && canPick(type) && (type !== 'source' || draft.value.sourceType === source);
+    // 制证界面共用“本币金额”列。往来原单按 baseAmount 授权，成本分摊按 amount 授权。
+    const field = (key: string) => type === 'source' && source !== 'costshare' && key === 'amount' ? 'baseAmount' : key;
+    const { headerFilters, headerSort, pageSize } = selection;
+    const params = {
+      pageNum: n,
+      pageSize,
+      headerFilters: headerFilters?.map(item => ({ ...item, field: field(item.field) })),
+      headerSort: headerSort && { ...headerSort, field: field(headerSort.field) },
+    };
+    const keyword = showPickerNumber.value ? selection.keyword.trim() : undefined;
     searching.value = true;
-    const params = { pageNum: n, pageSize: PAGE_SIZE, keyword: showPickerNumber.value ? selection.keyword : undefined };
+    pickerError.value = '';
+    selection.pageNum = n;
+    origins.value = [];
+    pickerList.locate(undefined);
     try {
-      const source = draft.value.sourceType;
-      if (type === 'source' && (!source || !sourceNames[source])) return;
       const { data } =
         type !== 'source'
-          ? await api.page(type, { ...params, status: 'ENABLED' })
+          ? await api.page(type, { ...params, keyword, status: 'ENABLED' })
           : source === 'costshare'
-          ? await costShareApi.page({ pageNum: n, pageSize: PAGE_SIZE, number: selection.keyword, status: 'POSTED' })
-          : await financeApi(source as FinanceKind).page({ ...params, status: 'POSTED' });
-      if (token !== epoch || !isCurrentSession(session) || picker.value !== type || (type === 'book' && !canPickBook.value)) return;
-      selection.pageNum = n;
+          ? await costShareApi.page({ ...params, number: keyword, status: 'POSTED' })
+          : await financeApi(source as FinanceKind).page({ ...params, keyword, status: 'POSTED' });
+      if (!active()) return;
       selection.total = Number(data.total);
+      const last = Math.max(1, Math.ceil(selection.total / pageSize));
+      if (n > last) return loadOrigins(last);
       origins.value = (data.list ?? []).flatMap((r) =>
-        r.id && r.version != null && (type === 'book' ? 'name' in r && r.name : r.number)
+        r.id && r.version != null && (type === 'source' ? r.number : 'name' in r && r.name)
           ? [
               {
                 id: r.id,
                 version: r.version,
-                number: r.number,
+                number: showPickerNumber.value ? r.number : undefined,
                 name: 'name' in r ? r.name : undefined,
                 date: 'date' in r ? r.date ?? undefined : undefined,
-                amount: 'baseAmount' in r ? r.baseAmount : 'amount' in r ? r.amount : undefined,
+                amount: type !== 'source' ? undefined : source === 'costshare'
+                  ? 'amount' in r ? r.amount : undefined
+                  : 'baseAmount' in r ? r.baseAmount : undefined,
                 sourceType: 'sourceType' in r ? r.sourceType : undefined,
               },
             ]
           : []
       );
     } catch (e) {
-      if (token !== epoch || !isCurrentSession(session) || picker.value !== type) return;
+      if (!active()) return;
       origins.value = [];
+      selection.total = 0;
+      pickerError.value = '读取失败，请重新查询或重置筛选条件。';
       errorReporter.captureError(e);
     } finally {
-      if (token === epoch) searching.value = false;
+      if (token === originEpoch) searching.value = false;
     }
   }
   function isPicked(row: Origin) {
     return pending.value.some((item) => item.id === row.id);
   }
   function toggleSource(row: Origin) {
+    if (picker.value !== 'source' || !canPick('source')) return;
     const index = pending.value.findIndex((item) => item.id === row.id);
     if (index >= 0) {
       pending.value.splice(index, 1);
       return;
     }
     const issue = sourceIssue(pending.value, row);
-    if (issue) return message.warning(issue);
+    if (issue) {
+      message.warning(issue);
+      return;
+    }
     pending.value.push(row);
   }
   function confirmSources() {
-    if (picker.value !== 'source' || searching.value || !pending.value.length || !isCurrentSession(session)) return;
+    if (picker.value !== 'source' || searching.value || pickerError.value || !pending.value.length || !canPick('source')) return;
     selected.value = [...pending.value];
     draft.value.sourceNumbers = selected.value.map((item) => item.number!);
-    picker.value = undefined;
+    closePicker();
   }
   function choose(row: Origin) {
-    if (!isCurrentSession(session) || busy.value || searching.value || !origins.value.includes(row)) return;
-    if (picker.value === 'book' && canPickBook.value) Object.assign(draft.value, { bookId: row.id, bookName: row.name });
+    if (!picker.value || !canPick(picker.value) || searching.value || !origins.value.includes(row)) return;
+    if (picker.value === 'book') Object.assign(draft.value, { bookId: row.id, bookName: row.name });
     if (picker.value === 'template') {
-      if (!row.sourceType || !sourceNames[row.sourceType]) {
+      if (!row.sourceType || !Object.hasOwn(sourceNames, row.sourceType)) {
         message.warning('请核对模板来源类型及其查看权限');
+        return;
+      }
+      // 重选同版模板无需重新挑选跨页原单。
+      if (draft.value.templateId === row.id && draft.value.templateVersion === row.version && draft.value.sourceType === row.sourceType) {
+        closePicker();
         return;
       }
       selected.value = [];
@@ -456,22 +561,19 @@
       });
     }
     if (picker.value === 'source') return toggleSource(row);
-    picker.value = undefined;
+    closePicker();
   }
   function close() {
     epoch++;
     visible.value = false;
     opening.value = false;
     busy.value = false;
-    searching.value = false;
-    picker.value = undefined;
+    closePicker();
     draft.value = {};
     initial.value = '';
     original.value = undefined;
     subjects.value = [];
-    pending.value = [];
     selected.value = [];
-    origins.value = [];
   }
   async function requestClose() {
     return !visible.value || !!(await panel.value?.requestClose());

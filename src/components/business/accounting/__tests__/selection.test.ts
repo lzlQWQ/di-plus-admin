@@ -1,20 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, reactive } from 'vue';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
+import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
 import Form from '../form.vue';
 
-const api = vi.hoisted(() => ({ detail: vi.fn(), page: vi.fn(), subjects: vi.fn(), save: vi.fn() }));
+const api = vi.hoisted(() => ({
+  detail: vi.fn(), page: vi.fn(), subjects: vi.fn(), save: vi.fn(), finance: vi.fn(), cost: vi.fn(), error: vi.fn(),
+}));
 const access = reactive({ version: 0, denied: new Set<string>() });
 // 这里用内存渲染器核对按钮和提交数据，折叠指令的 DOM 操作由浏览器验证。
 vi.mock('vue', async (load) => ({ ...(await load<typeof import('vue')>()), vShow: {} }));
 vi.mock('/@/api/business/finance/accounting/accounting-api', () => ({ accountingApi: api }));
-vi.mock('/@/api/business/finance/finance-api', () => ({ financeApi: vi.fn() }));
-vi.mock('/@/api/business/cost/share/share-api', () => ({ costShareApi: {} }));
+vi.mock('/@/api/business/finance/finance-api', () => ({
+  expenseImages: [], expenseLinks: [], financeApi: () => ({ page: api.finance }),
+}));
+vi.mock('/@/api/business/cooperation/cooperation-api', () => ({ canView: vi.fn() }));
+vi.mock('/@/api/business/cost/share/share-api', () => ({ costShareApi: { page: api.cost } }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
-vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
-vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn() } }));
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: api.error } }));
+vi.mock('ant-design-vue', () => ({
+  message: { warning: vi.fn(), success: vi.fn() },
+  theme: { useToken: () => ({ token: { value: {} } }) },
+}));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
+    permissionsReady: true,
     get permissionVersion() {
       return access.version;
     },
@@ -42,14 +52,7 @@ vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: () => nu
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: container('decimal') }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => import('/@/views/system/__tests__/record-panel-stub'));
 vi.mock('/@/components/framework/record-panel/record-section.vue', () => ({ default: container('section') }));
-vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
-  default: defineComponent({
-    setup(_, { slots, attrs }) {
-      return () => h('table', {}, (attrs['data-source'] as object[]).flatMap((record) =>
-        (attrs.columns as object[]).map((column) => slots.bodyCell?.({ column, record }))));
-    },
-  }),
-}));
+vi.mock('/@/components/framework/record-list/record-header.vue', () => ({ default: container('header') }));
 
 const voucher = {
   id: '9007199254740993123', version: 0, status: 'DRAFT', bookLocked: false, bookId: '11', bookName: '甲账套',
@@ -57,35 +60,246 @@ const voucher = {
   lines: [{ id: '21', subjectId: '5', debit: '45.20', memo: '原借方' }, { id: '22', subjectId: '7', credit: '45.20' }],
 };
 const target = { id: '9007199254740993124', version: 0, name: '乙账套', number: 'BK-02' };
+const template = { id: '9007199254740993125', version: 2, name: '收款模板', number: 'TMP-01', sourceType: 'receipt' };
+const source = { id: '9007199254740993126', version: 9, number: 'RE-01', date: '2026-12-30', baseAmount: '213.10' };
+const another = { ...source, id: '9007199254740993127', number: 'RE-财务' };
 function mount() {
   const root = node('root');
   const app = renderer.createApp(Form, { kind: 'voucher' });
   for (const tag of [
     'a-form', 'a-form-item', 'a-button', 'a-spin', 'a-space', 'a-tag', 'a-tree-select', 'a-date-picker', 'a-pagination', 'a-typography-text',
-    'a-select-option', 'a-select', 'a-alert',
+    'a-select-option', 'a-select', 'a-alert', 'a-row',
   ]) {
     app.component(tag, container(tag));
   }
   app.component('a-input', defineComponent({
     setup: (_, { attrs, slots }) => () => h('input', attrs, [slots.suffix?.()]),
   }));
+  // 仅替换 Ant 外壳，表头过滤、排序和服务端模式沿用真实 RecordTable。
+  app.component('a-table', defineComponent({
+    inheritAttrs: false,
+    setup(_, { slots, attrs }) {
+      return () => {
+        const columns = attrs.columns as object[];
+        return h('table', attrs, [
+          ...columns.map(column => slots.headerCell?.({ column })),
+          ...(attrs.dataSource as object[]).flatMap(record => columns.map(column => slots.bodyCell?.({ column, record }))),
+        ]);
+      };
+    },
+  }));
   const editor = app.mount(root) as InstanceType<typeof Form>;
   cleanups.push(() => app.unmount());
   const panel = () => all(root).find((el) => el.type === 'record-panel')?.props;
   const book = () => all(root).find((el) => el.props.label === '账套');
-  return { editor, root, panel, book };
+  const picker = () => all(root).filter(el => el.type === 'record-panel')[1];
+  const find = (type: string) => all(picker()).find(el => el.type === type)!.props;
+  const header = (field: string) => all(picker()).find(el => el.type === 'header' && el.props.field === field)?.props;
+  return { editor, root, panel, book, picker, find, header };
 }
 const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
 beforeEach(() => {
+  vi.clearAllMocks();
   access.denied.clear();
   api.detail.mockResolvedValue({ data: voucher });
   api.page.mockResolvedValue({ data: { list: [target], total: 1 } });
   api.subjects.mockResolvedValue({ data: [] });
+  api.finance.mockResolvedValue({ data: { list: [source], total: PAGE_SIZE + 1 } });
+  api.cost.mockResolvedValue({ data: { list: [{ ...source, amount: '215.45' }], total: PAGE_SIZE + 1 } });
   api.save.mockResolvedValue({ data: voucher.id });
 });
 
+async function generate(sourceType = 'receipt') {
+  const page = mount();
+  api.page.mockResolvedValueOnce({ data: { list: [{ ...template, sourceType }], total: 1 } });
+  await page.editor.showModal('generate');
+  await settle();
+  await click(page.root, '选择');
+  await click(page.picker(), '选用');
+  return page;
+}
+
 describe('凭证详情与账套选择', () => {
+  it('账套跨页查名称、排编号，快速条件取交集，重置不改凭证草稿', async () => {
+    const { editor, root, panel, picker, find, header } = mount();
+    api.page.mockResolvedValue({ data: { list: [target], total: PAGE_SIZE + 3 } });
+    await editor.showModal('update', voucher.id);
+    await settle();
+    await click(root, '选择');
+    expect(header('choose')).toBeUndefined();
+    find('a-pagination').onChange(2, PAGE_SIZE);
+    await settle();
+    expect(api.page).toHaveBeenLastCalledWith('book', expect.objectContaining({ pageNum: 2 }));
+    find('input')['onUpdate:value'](' BK ');
+    header('name')!.onFilter('乙账套');
+    await settle();
+    expect(api.page).toHaveBeenLastCalledWith('book', expect.objectContaining({
+      pageNum: 1, keyword: 'BK', status: 'ENABLED', headerFilters: [{ field: 'name', value: '乙账套' }],
+    }));
+    header('number')!.onSort();
+    await settle();
+    expect(api.page).toHaveBeenLastCalledWith('book', expect.objectContaining({
+      headerSort: { field: 'number', asc: true }, headerFilters: [{ field: 'name', value: '乙账套' }],
+    }));
+    expect(find('a-pagination').total).toBe(PAGE_SIZE + 3);
+    const changed = Number(PAGE_SIZE_OPTIONS.find(size => Number(size) !== PAGE_SIZE));
+    find('a-pagination').onChange(2, changed);
+    await settle();
+    expect(api.page).toHaveBeenLastCalledWith('book', expect.objectContaining({ pageNum: 1, pageSize: changed }));
+    await click(picker(), '重置');
+    expect(api.page).toHaveBeenLastCalledWith('book', expect.objectContaining({
+      pageNum: 1, headerSort: undefined, headerFilters: undefined, keyword: '',
+    }));
+    await click(picker(), '取消');
+    expect(panel()!.draft.bookId).toBe('11');
+    expect(panel()!.dirty).toBe(false);
+  });
+  it.each(['book', 'template'])('隐藏编号后仍能按名称查排并双击选用 %s', async (kind) => {
+    const { editor, root, panel, find, header } = mount();
+    const book = kind === 'book';
+    access.denied.add((book ? 'financeBook' : 'financeTemplate') + '.number');
+    const row = { ...(book ? target : template), number: undefined };
+    api.page.mockResolvedValue({ data: { list: [row], total: 1 } });
+    if (book) await editor.showModal('update', voucher.id);
+    else await editor.showModal('generate');
+    await settle();
+    await click(root, '选择');
+    expect(header('number')).toBeUndefined();
+    expect(header('choose')).toBeUndefined();
+    header('name')!.onSort();
+    await settle();
+    expect(api.page).toHaveBeenLastCalledWith(kind, expect.objectContaining({
+      keyword: undefined, status: 'ENABLED', headerSort: { field: 'name', asc: true },
+    }));
+    const table = find('table');
+    const custom = table['custom-row'] ?? table.customRow;
+    custom(table.dataSource[0]).onDblclick({ target: null });
+    await settle();
+    expect(panel()!.draft[book ? 'bookId' : 'templateId']).toEqual(row.id);
+  });
+  it('原单金额按往来口径查询，翻页与重置保留明确选入的跨页原单，确认后按版本生成', async () => {
+    const { root, picker, find, header, panel } = await generate();
+    await click(root, '选择原单');
+    await click(picker(), '选入');
+    api.finance.mockResolvedValue({ data: { list: [another], total: PAGE_SIZE + 1 } });
+    find('a-pagination').onChange(2, PAGE_SIZE);
+    await settle();
+    expect(api.finance).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 2, status: 'POSTED' }));
+    find('input')['onUpdate:value']('RE-');
+    header('amount')!.onFilter('213.1');
+    await settle();
+    header('date')!.onSort();
+    await settle();
+    expect(api.finance).toHaveBeenLastCalledWith(expect.objectContaining({
+      keyword: 'RE-', pageNum: 1, status: 'POSTED',
+      headerFilters: [{ field: 'baseAmount', value: '213.1' }], headerSort: { field: 'date', asc: true },
+    }));
+    expect(api.cost).not.toHaveBeenCalled();
+    header('amount')!.onSort();
+    await settle();
+    expect(api.finance).toHaveBeenLastCalledWith(expect.objectContaining({ headerSort: { field: 'baseAmount', asc: true } }));
+    await click(picker(), '选入');
+    await click(picker(), '重置');
+    expect(panel()!.draft.sourceNumbers).toBeUndefined();
+    await click(picker(), '确定选入 2 张');
+    expect(panel()!.draft.sourceNumbers).toEqual([source.number, another.number]);
+    await click(root, '生成草稿');
+    expect(api.save).toHaveBeenCalledWith('voucher', 'generate', expect.objectContaining({
+      templateId: template.id, templateVersion: template.version,
+      sources: [{ id: source.id, version: source.version }, { id: another.id, version: another.version }],
+    }));
+  });
+  it('分摊单按授权额和分摊单号查排，不向往来接口发送条件或回退使用其他金额', async () => {
+    const { root, picker, find, header, panel } = await generate('costshare');
+    api.cost.mockResolvedValue({ data: { list: [{ ...source, amount: undefined }], total: 1 } });
+    await click(root, '选择原单');
+    find('input')['onUpdate:value']('CT');
+    header('amount')!.onSort();
+    await settle();
+    header('amount')!.onFilter('7');
+    await settle();
+    expect(api.cost).toHaveBeenLastCalledWith({
+      number: 'CT', pageNum: 1, pageSize: PAGE_SIZE, status: 'POSTED',
+      headerFilters: [{ field: 'amount', value: '7' }], headerSort: { field: 'amount', asc: true },
+    });
+    expect(api.finance).not.toHaveBeenCalled();
+    expect(find('table').dataSource[0].amount).toBeUndefined();
+    await click(picker(), '选入');
+    await click(picker(), '取消');
+    expect(panel()!.draft.sourceNumbers).toBeUndefined();
+    await click(root, '选择原单');
+    expect(api.cost).toHaveBeenLastCalledWith(expect.objectContaining({ headerFilters: undefined, headerSort: undefined, number: '' }));
+    expect(content(picker())).toContain('确定选入 0 张');
+  });
+  it('重选同版模板保留原单，换版提示并清理旧来源，取消选用不损坏草稿', async () => {
+    const { root, picker, find, panel } = await generate();
+    await click(root, '选择原单');
+    await click(picker(), '选入');
+    await click(picker(), '确定选入 1 张');
+    api.page.mockResolvedValueOnce({ data: { list: [template], total: 1 } });
+    await click(root, '选择');
+    await click(picker(), '选用');
+    expect(panel()!.draft.sourceNumbers).toEqual([source.number]);
+    api.page.mockResolvedValue({ data: { list: [{ ...template, version: template.version + 1 }], total: 1 } });
+    await click(root, '选择');
+    expect(find('a-alert').message).toContain('1 张原单');
+    await click(picker(), '取消');
+    expect(panel()!.draft.sourceNumbers).toEqual([source.number]);
+    await click(root, '选择');
+    await click(picker(), '选用');
+    expect(panel()!.draft.sourceNumbers).toBeUndefined();
+    expect(panel()!.draft.templateVersion).toBe(template.version + 1);
+  });
+  it('末页数据减少后回到最后一个有效页，旧页结果不可再操作', async () => {
+    const { root, find, picker } = await generate();
+    await click(root, '选择原单');
+    const previous = all(picker()).find(el => el.type === 'a-button' && content(el) === '选入')!.props.onClick;
+    api.finance.mockResolvedValueOnce({ data: { list: [], total: 1 } })
+      .mockResolvedValueOnce({ data: { list: [another], total: 1 } });
+    find('a-pagination').onChange(2, PAGE_SIZE);
+    await settle();
+    expect(api.finance).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 1 }));
+    expect(find('table').dataSource[0].number).toBe(another.number);
+    previous();
+    await settle();
+    expect(content(picker())).toContain('确定选入 0 张');
+  });
+  it('请求取消后重开，旧记录不能覆盖当前项，查询失败清旧页及总数', async () => {
+    const { editor, root, picker, find, header } = mount();
+    let release!: (result: unknown) => void;
+    api.page.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    await editor.showModal('update', voucher.id);
+    await settle();
+    await click(root, '选择');
+    await click(picker(), '取消');
+    await click(root, '选择');
+    release({ data: { list: [{ ...target, name: '旧内容' }], total: 6 } });
+    await settle();
+    expect(find('table').dataSource[0].name).toBe(target.name);
+    expect(find('a-pagination').total).toBe(1);
+    api.page.mockRejectedValueOnce(new Error('读取失败'));
+    header('number')!.onSort();
+    await settle();
+    expect(find('table').dataSource).toEqual([]);
+    expect(find('a-pagination').total).toBe(0);
+    expect(find('a-alert').message).toContain('读取失败');
+    await click(picker(), '重置');
+    expect(find('table').dataSource[0].name).toBe(target.name);
+  });
+  it.each([
+    ['receipt', 'financeReceipt.exchangeRate'], ['receipt', 'finance:receipt:query'], ['receipt', 'financeReceipt.baseAmount'],
+    ['costshare', 'costShare.adjustment'], ['costshare', 'cost:share:voucher'],
+  ])('来源 %s 缺少 %s 时不发出可用于反推权限的查排请求', async (kind, missing) => {
+    access.denied.add(missing);
+    const { root } = await generate(kind);
+    const sourceButton = all(root).find(el => el.props.onClick && content(el) === '选择原单')!;
+    expect(sourceButton.props.disabled).toBe(true);
+    sourceButton.props.onClick();
+    await settle();
+    expect(api.finance).not.toHaveBeenCalled();
+    expect(api.cost).not.toHaveBeenCalled();
+  });
   it('加载期间只显示进度，失败关闭后可重开，权限变化时丢弃迟到详情', async () => {
     const { editor, root, panel } = mount();
     let fail!: () => void;
