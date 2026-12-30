@@ -88,6 +88,7 @@
         <template #bodyCell="{ column, text, record }">
           <a v-if="column.dataIndex === 'number' && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
           <a-tag v-else-if="column.dataIndex === 'status'" :color="colors[text]">{{ text }}</a-tag>
+          <span v-else-if="record.itemized && ['price', 'declarePrice'].includes(column.dataIndex)">分行计价</span>
           <span v-else-if="numeric.has(column.dataIndex) || ['volume', 'totalVolume', 'allocationTotal'].includes(column.dataIndex)">{{
             displayDecimal(text)
           }}</span>
@@ -185,7 +186,7 @@
   const headers = new Set(['number', 'kind', 'status', 'remark', 'createTime', 'updateTime']);
   const base = computed(() =>
     Object.keys(labels)
-      .filter((key) => !key.endsWith('Id') && !['attachments', 'allocations', 'invoiceLines'].includes(key) && view(key))
+      .filter((key) => !key.endsWith('Id') && !['attachments', 'allocations', 'invoiceLines', 'invoiceItems'].includes(key) && view(key))
       .map((key) => ({
         title: labels[key],
         dataIndex: key,

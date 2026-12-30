@@ -739,5 +739,6 @@ export const TABLE_ID_CONST = {
     ITEM_SIZE_GROUP_SWITCH: 31982, // 款号换组来源核对
     SAMPLE_BATCH_VARIANTS: 31983, // 同款批量报价色码选择
     DISPATCH_TICKET_PROCESSES: 31984, // 扫码派工选择本制单工序
+    TRADE_INVOICE_ITEMS: 31985, // 出口合票逐行来源与申报金额
   },
 };

@@ -35,7 +35,15 @@ export const tradeFeeApi = {
   download: (fileId: Id, documentId?: Id) => getDownload(`/admin/finance/tradefee/attachments/files/${fileId}`, { documentId, download: true }),
   page: (params: FeeQuery) => data<{ list: FeeRow[]; total: number }>(getRequest('/admin/finance/tradefee/page', params)),
   detail: (id: Id) => data<FeeRow>(getRequest(`/admin/finance/tradefee/${id}`)),
-  sources: (kind: string, keyword: string) => data<FeeSource[]>(getRequest('/admin/finance/tradefee/sources', { kind, keyword })),
+  sources: (kind: string, keyword: string, itemized = false, sourceLineIds?: Id[]) =>
+    data<FeeSource[]>(
+      getRequest('/admin/finance/tradefee/sources', {
+        kind,
+        keyword,
+        ...(itemized ? { itemized: true } : {}),
+        ...(itemized && sourceLineIds?.length ? { sourceLineIds: sourceLineIds.join(',') } : {}),
+      })
+    ),
   history: (id: Id) => data<{ operation: string; occurTime: string }[]>(getRequest(`/admin/finance/tradefee/${id}/history`)),
   save: (body: FeePatch) => data<Id>(body.id ? putRequest('/admin/finance/tradefee', body) : postRequest('/admin/finance/tradefee', body)),
   review: (action: Review, body: FeeReview) => data<Id>(reviews[action](body)),

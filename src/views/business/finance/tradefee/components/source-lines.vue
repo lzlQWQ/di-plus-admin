@@ -1,22 +1,40 @@
 <template>
-  <RecordSection child :title="invoice ? '合票货品' : '分摊批次'" :data-change-field="invoice ? 'invoiceLines' : 'allocations'">
+  <RecordSection
+    child
+    :title="itemized ? labels.invoiceItems : invoice ? '合票货品' : '分摊批次'"
+    :data-change-field="itemized ? 'invoiceItems' : invoice ? 'invoiceLines' : 'allocations'"
+  >
     <template #meta>
       <span role="status">{{
         visible.length === rows.length ? '共 ' + rows.length + ' 行' : '显示 ' + visible.length + ' / ' + rows.length + ' 行'
       }}</span>
       <span v-if="invoice && rows.length">合计数量 {{ displayDecimal(combinedQuantity(rows)) }} {{ showUnit ? rows[0].unit : '' }}</span>
       <span v-else-if="rows.length">{{ volumeSummary }}</span>
+      <template v-if="itemized && rows.length">
+        <span class="customer">{{ rows[0].customerName }} · {{ rows[0].currencyCode }}</span>
+        <span class="total">合计金额 {{ itemized.total ?? '—' }}</span>
+        <span v-if="itemized.differences">价差 {{ itemized.differences }} 行</span>
+      </template>
     </template>
     <RecordTable
       ref="table"
-      :table-id="invoice ? TABLE_ID_CONST.BUSINESS.TRADE_FEE_INVOICE_LINES : TABLE_ID_CONST.BUSINESS.TRADE_FEE_ALLOCATIONS"
+      :table-id="
+        itemized
+          ? TABLE_ID_CONST.BUSINESS.TRADE_INVOICE_ITEMS
+          : invoice
+          ? TABLE_ID_CONST.BUSINESS.TRADE_FEE_INVOICE_LINES
+          : TABLE_ID_CONST.BUSINESS.TRADE_FEE_ALLOCATIONS
+      "
       :row-key="keyOf"
       :data-source="rows"
       :columns="columns"
       :row-selection="readonly ? undefined : selection"
       :pagination="false"
       :scroll="{ x: 'max-content', y: 'clamp(196px, 38dvh, 420px)' }"
-      :empty-hint="invoice ? '可一次勾选同一张出库单的多条货品' : '可一次勾选多个入库批次，再填写体积'"
+      :empty-hint="
+        itemized ? '可跨出库单勾选同客户、同币种、同单位的货品' : invoice ? '可一次勾选同一张出库单的多条货品' : '可一次勾选多个入库批次，再填写体积'
+      "
+      :pin-leading="['seq', 'sourceNumber']"
       size="small"
       bordered
       class="source-lines"
@@ -37,6 +55,29 @@
         <template v-if="column.dataIndex === 'seq'">{{ positions.get(keyOf(record)) }}</template>
         <template v-else-if="column.dataIndex === 'price' || column.dataIndex === 'quantity'">{{ displayDecimal(text) }}</template>
         <template v-else-if="column.dataIndex === 'allocation'">{{ displayDecimal(shares.get(record.sourceId)) }}</template>
+        <template v-else-if="itemized && column.dataIndex === 'amount'">{{ itemized.amounts.get(record.sourceLineId) ?? '—' }}</template>
+        <div v-else-if="itemized && column.dataIndex === 'declarePrice'" data-field="declarePrice">
+          <DecimalNumber
+            :value="record.declarePrice"
+            :disabled="!editPrice || busy"
+            :min="0"
+            :controls="false"
+            :aria-label="record.sourceNumber + ' 申报价'"
+            style="width: 100%"
+            @update:value="edit(record, 'declarePrice', $event)"
+          />
+        </div>
+        <div v-else-if="itemized && showRemark && column.dataIndex === 'remark'" data-field="remark">
+          <a-textarea
+            :value="record.remark"
+            :disabled="!editRemark || busy"
+            :maxlength="500"
+            :auto-size="{ minRows: 1, maxRows: 4 }"
+            :placeholder="different(record) ? '核价前请说明价差' : ''"
+            :aria-label="record.sourceNumber + ' 差异说明'"
+            @update:value="edit(record, 'remark', $event)"
+          />
+        </div>
         <DecimalNumber
           v-else-if="column.dataIndex === 'volume'"
           :value="record.volume"
@@ -52,7 +93,14 @@
         />
       </template>
     </RecordTable>
-    <div v-if="!readonly" class="note">
+    <div v-if="invoice && !readonly && rows.length && invoiceQuantityIssue(rows)" class="note" role="status">{{ invoiceQuantityIssue(rows) }}</div>
+    <div v-if="itemized" class="note">
+      <span v-if="visible.length < rows.length">合计和保存范围包含筛选隐藏的明细。</span>
+      <span v-if="!readonly">选 2 至 50 行。</span>各行按数量乘申报价四舍五入到分后合计。
+      <span v-if="itemized.invalid">{{ itemized.invalid.message }}</span>
+      <span v-else-if="itemized.missing">{{ itemized.missing.message }}</span>
+    </div>
+    <div v-else-if="!readonly" class="note">
       {{ invoice ? '同一出库单选 2 至 50 行，单位和出库价须一致。' : '选 2 至 50 批，按各批体积生成独立费用单。试算覆盖全部批次。' }}
     </div>
   </RecordSection>
@@ -62,19 +110,36 @@
   import Decimal from 'decimal.js';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import type { Id } from '/@/types/id';
-  import { combinedQuantity, labels, type FeeSource } from '/@/api/business/finance/tradefee/tradefee-model';
-  import { displayDecimal } from '/@/lib/decimal';
+  import { combinedQuantity, labels, type InvoiceItem } from '/@/api/business/finance/tradefee/tradefee-model';
+  import { compareNumber, displayDecimal } from '/@/lib/decimal';
+  import type { previewInvoice } from '/@/views/business/finance/tradefee/components/invoice-items';
   import { detailHeader } from '/@/components/business/design/detail-page';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import { sourceKey, sourceLimit } from '/@/views/business/finance/tradefee/components/source-selection';
+  import { invoiceQuantityIssue, sourceKey, sourceLimit } from '/@/views/business/finance/tradefee/components/source-selection';
 
-  type Line = FeeSource & { volume?: string };
-  const props = defineProps<{ rows: Line[]; invoice: boolean; readonly: boolean; busy: boolean; showUnit: boolean; shares: Map<Id, string> }>();
-  const emit = defineEmits<{ add: []; remove: [rows: Line[]]; volume: [row: Line, value?: string] }>();
+  type Line = InvoiceItem & { volume?: string };
+  const props = defineProps<{
+    rows: Line[];
+    invoice: boolean;
+    readonly: boolean;
+    busy: boolean;
+    showUnit: boolean;
+    shares: Map<Id, string>;
+    itemized?: ReturnType<typeof previewInvoice>;
+    editPrice?: boolean;
+    editRemark?: boolean;
+    showRemark?: boolean;
+  }>();
+  const emit = defineEmits<{
+    add: [];
+    remove: [rows: Line[]];
+    volume: [row: Line, value?: string];
+    edit: [row: Line, key: 'declarePrice' | 'remark', value?: string];
+  }>();
   const keyOf = (row: Line) => sourceKey(row, props.invoice);
-  const table = ref<{ reset(): void; hasQuery: boolean }>();
+  const table = ref<{ reset(): void; hasQuery: boolean; focusRow(key: Id, field: string, focus?: boolean): Promise<boolean> }>();
   const visible = shallowRef<readonly Line[]>([]);
   const checked = ref<Id[]>([]);
   const positions = computed(() => new Map(props.rows.map((row, index) => [keyOf(row), index + 1])));
@@ -95,15 +160,41 @@
     if (props.invoice || props.busy || props.readonly || !props.rows.includes(row)) return;
     emit('volume', row, value ?? undefined);
   }
+  const different = (row: Line) => !!row.declarePrice && compareNumber(row.declarePrice, row.price) !== 0;
+  function edit(row: Line, key: 'declarePrice' | 'remark', value: string | null) {
+    if (!props.itemized || props.busy || !props.rows.includes(row)) return;
+    if (key === 'declarePrice' ? !props.editPrice : !props.editRemark || !props.showRemark) return;
+    emit('edit', row, key, value ?? undefined);
+  }
   const columns = computed(() => [
     { title: '行号', dataIndex: 'seq', width: 54, align: 'center', headerQuery: false },
-    { title: labels.sourceNumber, dataIndex: 'sourceNumber', width: 188, configurable: false },
-    { title: props.invoice ? '货品' : '入库批次', dataIndex: 'goods', width: props.invoice ? 198 : 150 },
-    { title: labels.quantity, dataIndex: 'quantity', width: 126, align: 'right', ...detailHeader<Line>(true, (row) => row.quantity) },
+    { title: labels.sourceNumber, dataIndex: 'sourceNumber', width: 184, configurable: false },
+    { title: props.invoice ? '货品' : '入库批次', dataIndex: 'goods', width: props.invoice ? 184 : 150 },
+    { title: labels.quantity, dataIndex: 'quantity', width: 118, align: 'right', ...detailHeader<Line>(true, (row) => row.quantity) },
     ...(props.invoice
       ? [
-          ...(props.showUnit ? [{ title: '单位', dataIndex: 'unit', width: 96 }] : []),
+          ...(props.showUnit && !props.itemized ? [{ title: '单位', dataIndex: 'unit', width: 88 }] : []),
           { title: labels.price, dataIndex: 'price', width: 116, align: 'right', ...detailHeader<Line>(true, (row) => row.price) },
+          ...(props.itemized
+            ? [
+                {
+                  title: '申报价 *',
+                  dataIndex: 'declarePrice',
+                  width: 158,
+                  configurable: false,
+                  align: 'right',
+                  ...detailHeader<Line>(true, (row) => row.declarePrice),
+                },
+                {
+                  title: '行金额',
+                  dataIndex: 'amount',
+                  width: 136,
+                  align: 'right',
+                  ...detailHeader<Line>(true, (row) => props.itemized?.amounts.get(row.sourceLineId!)),
+                },
+                ...(props.showRemark ? [{ title: '差异说明', dataIndex: 'remark', width: 220, configurable: false }] : []),
+              ]
+            : []),
         ]
       : [
           {
@@ -151,6 +242,11 @@
     checked.value = [];
     snapshot.value = undefined;
   }
+  const hidden = computed(() => visible.value.length < props.rows.length);
+  function locate(row: Line, field: string) {
+    reset();
+    void table.value?.focusRow(keyOf(row), field, field === 'declarePrice' ? props.editPrice : props.editRemark);
+  }
   watch(
     () => props.rows.length,
     (count, previous) => {
@@ -158,7 +254,7 @@
     }
   );
   watch(() => props.readonly, reset);
-  defineExpose({ reset });
+  defineExpose({ reset, hidden, locate });
 </script>
 <style scoped>
   .note {
@@ -172,5 +268,14 @@
   }
   .source-lines :deep(.ant-input-number-input) {
     text-align: right;
+  }
+  .customer {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .total {
+    font-weight: 600;
+    color: var(--di-text);
+    font-variant-numeric: tabular-nums;
   }
 </style>

@@ -2,13 +2,13 @@
   <a-modal
     :open="true"
     :title="invoice ? '待开票出库货品' : workshop ? '已确认或已出结果的车间检验' : '已过账采购入库批次'"
-    :width="batch ? 1000 : 880"
+    :width="itemized ? 1280 : batch ? 1000 : 880"
     centered
     :body-style="{ maxHeight: 'calc(100dvh - 168px)', overflow: 'auto' }"
     :mask-closable="!selected.length"
     @cancel="cancel"
   >
-    <div class="trade-picker">
+    <div ref="picker" class="trade-picker" tabindex="-1">
       <form v-if="!reviewing" class="source-query" @submit.prevent="lookup()">
         <a-radio-group v-if="workshop" v-model:value="status" button-style="solid" aria-label="检验状态" @change="lookup()">
           <a-radio-button value="CONFIRMED">已确认</a-radio-button>
@@ -43,6 +43,7 @@
             </a-button>
             <a-button v-if="selected.length" :disabled="loading" @click="clear">清空本次选择</a-button>
             <span v-if="existing?.length">草稿已有 {{ existing.length }} 行</span>
+            <span v-if="itemized && combined.length" class="customer">{{ combined[0].customerName }} · {{ combined[0].currencyCode }}</span>
             <span v-if="invoice && selected.length">本次合计 {{ displayDecimal(combinedQuantity(selected)) }} {{ selected[0].unit }}</span>
           </template>
           <a-button v-if="table?.hasQuery" @click="clearQuery">清除表头筛选与排序</a-button>
@@ -83,6 +84,7 @@
           candidates.length === 100 ? '仅显示前 100 行，请按单号缩小范围。' : '当前候选 ' + visible.length + ' 行。'
         }}</span>
         <span v-if="hidden">有 {{ hidden }} 行已选来源不在当前结果中，带入前请核对全部已选。</span>
+        <span v-else-if="itemized">可跨出库单勾选同客户、同币种、同单位的货品。最多再选 {{ remaining }} 行。</span>
         <span v-else-if="batch"
           >{{ invoice ? '可合票同一出库单、同单位且同价的货品行。' : '可一次选择多个入库批次。' }}最多再选 {{ remaining }} 行。</span
         >
@@ -117,14 +119,17 @@
   import { combinedQuantity, labels, type FeeSource } from '/@/api/business/finance/tradefee/tradefee-model';
   import { workshopApi } from '/@/api/business/quality/workshop/workshop-api';
   import type { Query } from '/@/api/business/quality/workshop/workshop-model';
-  import { batchIssue, sourceIssue, sourceKey, sourceLimit } from '/@/views/business/finance/tradefee/components/source-selection';
+  import { batchIssue, sameSource, sourceIssue, sourceKey, sourceLimit } from '/@/views/business/finance/tradefee/components/source-selection';
 
-  const props = defineProps<{ kind: string; existing?: FeeSource[]; showUnit: boolean }>();
+  const props = defineProps<{ kind: string; existing?: FeeSource[]; showUnit: boolean; itemized?: boolean }>();
   const emit = defineEmits<{ cancel: []; choose: [rows: FeeSource[]] }>();
   const session = captureSession();
   const batch = computed(() => props.existing !== undefined);
   const invoice = computed(() => props.kind === '出口发票');
   const workshop = computed(() => props.kind === '费用申请');
+  // 停靠面板内弹窗首次展开时焦点有时落在 body。让 Esc 先关闭本层，不唤起手机软键盘。
+  const picker = ref<HTMLElement>();
+  watch(picker, (el) => el?.focus?.({ preventScroll: true }), { flush: 'post' });
   const term = ref('');
   const status = ref('CONFIRMED');
   const query = reactive<Query>({ pageNum: 1, pageSize: PAGE_SIZE });
@@ -150,14 +155,22 @@
   const list = useRecordList<FeeSource>(() => visible.value, { key: keyOf, open: toggle, disabled: () => loading.value || !current() });
   const single = computed(() => (list.current && !reason(list.current) ? list.current : undefined));
   const columns = computed(() => [
-    { dataIndex: 'sourceNumber', title: workshop.value ? '检验单号' : labels.sourceNumber, width: 200, configurable: !workshop.value },
-    ...(!workshop.value ? [{ dataIndex: 'goods', title: labels.goods, width: 222, configurable: false }] : []),
-    { dataIndex: 'quantity', title: labels.quantity, width: 130, align: 'right', ...detailHeader<FeeSource>(true, (row) => row.quantity) },
-    ...(invoice.value && props.showUnit ? [{ dataIndex: 'unit', title: '单位', width: 96 }] : []),
+    { dataIndex: 'sourceNumber', title: workshop.value ? '检验单号' : labels.sourceNumber, width: 192, configurable: !workshop.value },
+    ...(props.itemized
+      ? [
+          { dataIndex: 'customerName', title: '客户', width: 166, configurable: false },
+          { dataIndex: 'currencyCode', title: '币种', width: 94, configurable: false },
+        ]
+      : []),
+    ...(!workshop.value ? [{ dataIndex: 'goods', title: labels.goods, width: 208, configurable: false }] : []),
+    { dataIndex: 'quantity', title: labels.quantity, width: 120, align: 'right', ...detailHeader<FeeSource>(true, (row) => row.quantity) },
+    ...(invoice.value && props.showUnit ? [{ dataIndex: 'unit', title: '单位', width: 88 }] : []),
     ...(invoice.value
       ? [{ dataIndex: 'price', title: labels.price, width: 120, align: 'right', ...detailHeader<FeeSource>(true, (row) => row.price) }]
       : []),
-    ...(batch.value ? [{ dataIndex: 'choice', title: '可选状态', width: 136, headerQuery: false }] : []),
+    ...(batch.value || (invoice.value && candidates.value.some((row) => sourceIssue(row, true)))
+      ? [{ dataIndex: 'choice', title: '可选状态', width: 136, headerQuery: false }]
+      : []),
   ]);
 
   function syncRows(rows: readonly FeeSource[]) {
@@ -165,7 +178,7 @@
   }
   function reason(row: FeeSource) {
     if (batch.value && picked.value.has(keyOf(row))) return '';
-    return sourceIssue(row, invoice.value, batch.value ? combined.value : undefined);
+    return sourceIssue(row, invoice.value, batch.value ? combined.value : undefined, props.itemized);
   }
   function candidate(row: FeeSource) {
     return current() && !loading.value && visible.value.includes(row);
@@ -179,7 +192,7 @@
     else replace([...selected.value, row]);
   }
   function replace(rows: FeeSource[]) {
-    const issue = batchIssue([...(props.existing ?? []), ...rows], invoice.value);
+    const issue = batchIssue([...(props.existing ?? []), ...rows], invoice.value, props.itemized);
     if (issue) return message.warning(issue);
     const retained = new Set(rows.map(keyOf));
     for (const key of selectedFrom.keys()) if (!retained.has(key)) selectedFrom.delete(key);
@@ -208,8 +221,8 @@
       // 选择框只修改这一屏的候选。跨查询保留的来源可在已选清单取消，带入前必须逐一可见。
       const keep = selected.value.filter((row) => !visibleKeys.value.has(keyOf(row)) || wanted.has(keyOf(row)));
       const fresh = choices.filter((row) => !picked.value.has(keyOf(row)));
-      if (invoice.value && fresh.length > 1 && fresh.length <= sourceLimit && !combined.value.length && batchIssue(fresh, true)) {
-        message.warning('请先勾选一行，再全选同单、同单位、同价的货品行');
+      if (invoice.value && fresh.length > 1 && fresh.length <= sourceLimit && !combined.value.length && batchIssue(fresh, true, props.itemized)) {
+        message.warning(props.itemized ? '请先勾选一行，再全选同客户、同币种、同单位的货品行' : '请先勾选一行，再全选同单、同单位、同价的货品行');
         return;
       }
       replace([...keep, ...fresh]);
@@ -230,16 +243,61 @@
     active = false;
     emit('choose', rows);
   }
-  function apply() {
+  async function apply() {
     if (!current() || loading.value || failed.value) return;
     if (!batch.value) {
       if (single.value && candidate(single.value)) finish([single.value]);
       return;
     }
     if (hidden.value) return review(true);
-    const issue = batchIssue(combined.value, invoice.value);
+    const issue = batchIssue(combined.value, invoice.value, props.itemized);
     if (issue) return message.warning(issue);
+    if (props.itemized && !(await recheck())) return;
     finish(selected.value);
+  }
+  async function recheck() {
+    // 跨关键词暂存的行可能在别处被开票。带入前一次复核整张草稿，不以候选覆盖用户已改的申报价和说明。
+    const token = ++generation;
+    const rows = combined.value;
+    loading.value = true;
+    try {
+      const fresh = await tradeFeeApi.sources(props.kind, '', true, rows.map(keyOf));
+      if (!current() || token !== generation) return false;
+      const latest = new Map(fresh.map((row) => [keyOf(row), row]));
+      const valid = (row: FeeSource) => {
+        const now = latest.get(keyOf(row));
+        return !!now && sameSource(row, now, true);
+      };
+      const index = rows.findIndex((row) => !valid(row));
+      if (index < 0) return true;
+      const stale = new Set(rows.filter((row) => !valid(row)).map(keyOf));
+      candidates.value = candidates.value.filter((row) => !stale.has(keyOf(row)));
+      replace(selected.value.filter(valid));
+      if (!selected.value.length) {
+        reviewing.value = false;
+        table.value?.reset();
+      }
+      message.warning(
+        index < (props.existing?.length ?? 0)
+          ? '草稿第 ' + (index + 1) + ' 行已变化或不可用，请取消选择并核对原明细'
+          : '部分来源已变化或不可用，已取消对应勾选，请重新核对'
+      );
+      return false;
+    } catch (error) {
+      if (current() && token === generation) {
+        if ((error as { response?: { status?: number } }).response?.status === 403) {
+          selected.value = candidates.value = [];
+          selectedFrom.clear();
+          reviewing.value = false;
+          failed.value = true;
+        }
+        message.warning('来源复核失败，尚未带入，请重新查询');
+        errorReporter.captureError(error);
+      }
+      return false;
+    } finally {
+      if (current() && token === generation) loading.value = false;
+    }
   }
   function cancel() {
     active = false;
@@ -303,20 +361,16 @@
           }));
         return;
       }
-      const data = await tradeFeeApi.sources(props.kind, query.keyword ?? '');
+      const data = props.itemized
+        ? await tradeFeeApi.sources(props.kind, query.keyword ?? '', true)
+        : await tradeFeeApi.sources(props.kind, query.keyword ?? '');
       if (!current() || token !== generation) return;
       const latest = new Map(data.map((row) => [keyOf(row), row]));
       const keep = selected.value.filter((row) => {
         const next = latest.get(keyOf(row));
         // 其他关键词不一定命中这行。同一查询刷新后已不再返回的记录不能沿用旧快照。
         if (!next) return selectedFrom.get(keyOf(row)) !== (query.keyword ?? '');
-        return (
-          next.sourceVersion === row.sourceVersion &&
-          next.sourceId === row.sourceId &&
-          next.unit === row.unit &&
-          displayDecimal(next.quantity) === displayDecimal(row.quantity) &&
-          displayDecimal(next.price) === displayDecimal(row.price)
-        );
+        return sameSource(row, next, !!props.itemized);
       });
       if (keep.length !== selected.value.length) {
         replace(keep);
@@ -354,6 +408,13 @@
   .source-query,
   .source-hint {
     min-width: 0;
+  }
+  .trade-picker:focus {
+    outline: none;
+  }
+  .customer {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .source-query,
   .source-hint {

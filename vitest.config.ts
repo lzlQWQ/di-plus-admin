@@ -47,6 +47,7 @@ export default defineConfig({
         '**/size-group-browser.test.ts',
         '**/item-technical.test.ts',
         '**/trade-source.test.ts',
+        '**/trade-invoice-items.test.ts',
         '**/material-detail-grid.test.ts',
         '**/demand-grid.test.ts',
         '**/group-dispatch.test.ts',

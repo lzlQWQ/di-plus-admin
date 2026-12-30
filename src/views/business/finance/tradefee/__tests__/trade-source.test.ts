@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   warning: vi.fn(),
   success: vi.fn(),
   save: vi.fn(),
+  review: vi.fn(),
   detail: vi.fn(),
   error: vi.fn(),
 }));
@@ -84,13 +85,16 @@ beforeEach(() => {
 });
 afterEach(() => unmount?.());
 
-async function mount(opts: { form?: boolean; id?: string; kind?: string; single?: boolean; existing?: FeeSource[]; settings?: boolean } = {}) {
+async function mount(
+  opts: { form?: boolean; id?: string; kind?: string; single?: boolean; existing?: FeeSource[]; settings?: boolean; itemized?: boolean } = {}
+) {
   const choose = vi.fn(),
     cancel = vi.fn();
   const root = node('root');
   const props = {
     kind: opts.kind ?? invoice,
     showUnit: true,
+    itemized: opts.itemized,
     existing: opts.single ? undefined : opts.existing ?? [],
     onChoose: choose,
     onCancel: cancel,
@@ -136,7 +140,10 @@ async function mount(opts: { form?: boolean; id?: string; kind?: string; single?
           return h('table', attrs, [
             ...cols.flatMap((column) => slots.headerCell?.({ column }) ?? []),
             ...(attrs.dataSource as Record<string, unknown>[]).map((record) =>
-              h('tr', cols.map((column) => h('td', slots.bodyCell?.({ column, record, text: record[column.dataIndex] }) ?? [])))
+              h(
+                'tr',
+                cols.map((column) => h('td', slots.bodyCell?.({ column, record, text: record[column.dataIndex] }) ?? []))
+              )
             ),
           ]);
         },
@@ -167,8 +174,8 @@ async function mount(opts: { form?: boolean; id?: string; kind?: string; single?
     last('form').onSubmit({ preventDefault() {} });
     await settle();
   };
-  const mode = async () => {
-    last('radio-group').onChange();
+  const mode = async (value = last('radio-group').value === 'merged' ? 'single' : 'merged') => {
+    last('radio-group').onChange({ target: { value } });
     await settle();
   };
   const draft = () => last('panel').draft;
@@ -460,5 +467,251 @@ describe('整单来源、合票和分摊明细', () => {
     expect(nodes('modal')).toHaveLength(0);
     expect(last('panel').open).toBe(false);
     expect(api.save).not.toHaveBeenCalled();
+  });
+});
+
+describe('分行计价整单交互', () => {
+  const items = sources.map((row, i) => ({
+    ...row,
+    sourceId: '900719925474099' + (i + 1),
+    sourceVersion: i,
+    quantity: '1',
+    price: String(12 + i),
+    customerName: '示例客户',
+    customerId: '9007199254740997',
+    currencyCode: 'CNY',
+  }));
+  const saved = {
+    id: '17',
+    version: 9,
+    kind: invoice,
+    status: '草稿',
+    itemized: true,
+    verified: false,
+    invoiceItems: items.map((row) => ({ ...row, declarePrice: row.price, amount: row.price })),
+  };
+  beforeEach(() => {
+    api.sources.mockResolvedValue(items);
+    api.detail.mockResolvedValue(saved);
+  });
+  it('跨单异价带入后可在整表编辑，补行、取消切换均保留手改，隐藏行先复核再保存', async () => {
+    const { root, mode, pick, draft, nodes, header, rows } = await mount({ form: true });
+    await mode('itemized');
+    await click(root, '添加出库货品');
+    expect(api.sources).toHaveBeenCalledWith(invoice, '', true);
+    await pick(0, 1);
+    await click(root, '带入已选（2）');
+    expect(api.sources).toHaveBeenLastCalledWith(
+      invoice,
+      '',
+      true,
+      items.slice(0, 2).map((row) => row.sourceLineId)
+    );
+    expect(draft().invoiceItems).toHaveLength(2);
+    expect(content(root)).toContain('合计金额 25.00');
+    const price = nodes('input-number').find((n) => n.props['aria-label'] === '出库#1 申报价')!;
+    const reason = nodes('textarea').find((n) => n.props['aria-label'] === '出库#1 差异说明')!;
+    price.props['onUpdate:value']('30.228');
+    reason.props['onUpdate:value']('合同变更');
+    await settle();
+    await click(root, '添加出库货品');
+    await pick(2);
+    await click(root, '带入已选（1）');
+    expect(api.sources).toHaveBeenLastCalledWith(
+      invoice,
+      '',
+      true,
+      items.map((row) => row.sourceLineId)
+    );
+    await mode('single');
+    expect(content(root)).toContain('切换后会清除');
+    await click(nodes('modal')[0], '取消');
+    expect(content(root)).toContain('合计金额 57.23');
+    header('goods').onFilter('货品3');
+    await settle();
+    expect(rows()).toHaveLength(1);
+    await click(root, '保存');
+    expect(api.save).not.toHaveBeenCalled();
+    expect(rows()).toHaveLength(3);
+    await click(root, '保存');
+    const keys = items.map(({ sourceId, sourceLineId, sourceVersion, currencyCode }) => ({ sourceId, sourceLineId, sourceVersion, currencyCode }));
+    expect(api.save).toHaveBeenCalledWith({
+      kind: invoice,
+      invoiceItems: [{ ...keys[0], declarePrice: '30.228', remark: '合同变更' }, keys[1], keys[2]],
+    });
+  });
+  it('带入前重新核对占用，失效选择自动取消，仍有效的勾选保留', async () => {
+    const { root, pick, selection, choose } = await mount({ itemized: true });
+    await pick(0, 1);
+    api.sources.mockResolvedValueOnce([items[0]]);
+    await click(root, '带入已选（2）');
+    expect(choose).not.toHaveBeenCalled();
+    expect(selection().selectedRowKeys).toEqual([items[0].sourceLineId]);
+    await click(root, '带入已选（1）');
+    expect(choose).toHaveBeenCalledWith([items[0]]);
+  });
+  it('已在草稿的来源被其他票占用时拒绝增补，不能覆盖原行', async () => {
+    const { root, pick, choose } = await mount({ itemized: true, existing: [items[0]] });
+    await pick(1);
+    api.sources.mockResolvedValueOnce([items[1]]);
+    await click(root, '带入已选（1）');
+    expect(choose).not.toHaveBeenCalled();
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('草稿第 1 行'));
+  });
+  it('复核中双击不能重复带入，取消后忽略迟到的成功响应', async () => {
+    let done!: (rows: FeeSource[]) => void;
+    const { root, pick, choose, cancel } = await mount({ itemized: true });
+    await pick(0, 1);
+    api.sources.mockReturnValueOnce(
+      new Promise<FeeSource[]>((resolve) => {
+        done = resolve;
+      })
+    );
+    const ok = all(root).find((n) => n.props.onClick && content(n).trim() === '带入已选（2）')!.props.onClick;
+    const first = ok();
+    await ok();
+    expect(api.sources).toHaveBeenCalledTimes(2);
+    await click(root, '取消');
+    done(items);
+    await first;
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(choose).not.toHaveBeenCalled();
+  });
+  it('复核拒绝授权清空选择，币种权限撤销关闭候选、阻断提交', async () => {
+    const { root, mode, pick, nodes, draft } = await mount({ form: true });
+    await mode('itemized');
+    await click(root, '添加出库货品');
+    await pick(0, 1);
+    api.sources.mockRejectedValueOnce({ response: { status: 403 } });
+    await click(root, '带入已选（2）');
+    expect(content(root)).toContain('查看已选（0）');
+    auth.denied.add('basicCurrency.standardId');
+    await settle();
+    expect(nodes('modal')).toHaveLength(0);
+    expect(draft().invoiceItems).toEqual([]);
+    const save = nodes('button').find((item) => content(item).trim() === '保存')!;
+    expect(save.props.disabled).toBe(true);
+    await save.props.onClick();
+    expect(api.save).not.toHaveBeenCalled();
+  });
+  it('缺少日期、币种或客户授权不能进入分行模式，原同价方式仍可用', async () => {
+    auth.denied.add('stockSale.date');
+    auth.denied.add('basic:currency:query');
+    const { mode, draft } = await mount({ form: true });
+    await mode('itemized');
+    expect(draft().itemized).toBeUndefined();
+    await mode('merged');
+    expect(draft().invoiceLines).toEqual([]);
+  });
+  it('已保存分行票禁止增删来源，局部修改不污染原票，保存只提交本行差异', async () => {
+    const { root, nodes, selection } = await mount({ form: true, id: '17' });
+    expect(selection()).toBeUndefined();
+    expect(content(root)).not.toContain('添加出库货品');
+    const edits = nodes('input-number').filter((n) => n.props['aria-label']?.includes('申报价'));
+    expect(edits).toHaveLength(3);
+    edits[1].props['onUpdate:value']('18');
+    await settle();
+    expect(saved.invoiceItems[1].declarePrice).toBe('13');
+    expect(content(root)).toContain('保存后待核价');
+    await click(root, '保存');
+    expect(api.save).toHaveBeenCalledWith({ id: '17', version: 9, invoiceItems: [{ sourceLineId: items[1].sourceLineId, declarePrice: '18' }] });
+  });
+  it('缺用户可读明细不能退回统一价、增删或执行核价', async () => {
+    api.detail.mockResolvedValueOnce({ ...saved, invoiceItems: undefined });
+    const { root, nodes } = await mount({ form: true, id: '17' });
+    expect(content(root)).not.toContain('保存');
+    expect(content(root)).not.toContain('核价');
+    expect(nodes('table')).toHaveLength(0);
+    expect(nodes('alert').some((node) => node.props.message?.includes('完整的分行计价'))).toBe(true);
+  });
+  it('授权撤销后不可静默丢掉已经输入的行价，失去明细查看权则关闭操作', async () => {
+    const { root, nodes } = await mount({ form: true, id: '17' });
+    const price = nodes('input-number').find((n) => n.props['aria-label']?.includes('申报价'))!;
+    price.props['onUpdate:value']('28');
+    auth.denied.add('finance:tradefee:refresh');
+    await settle();
+    await click(root, '保存');
+    expect(api.save).not.toHaveBeenCalled();
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('申报价权限'));
+    auth.denied.add('financeTradeFee.amount');
+    await settle();
+    expect(nodes('table')).toHaveLength(0);
+    expect(content(root)).not.toContain('保存');
+  });
+  it('核价逐行要求价差说明，票头事由不替代。允许无改价权者按权限仅补行说明', async () => {
+    api.detail.mockResolvedValueOnce({
+      ...saved,
+      remark: '通用事由',
+      invoiceItems: saved.invoiceItems.map((r, i) => (i === 1 ? { ...r, declarePrice: '18', amount: '18' } : r)),
+    });
+    auth.denied.add('finance:tradefee:refresh');
+    const { root, nodes } = await mount({ form: true, id: '17' });
+    await click(root, '核价');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('第 2 行'));
+    expect(nodes('modal')).toHaveLength(0);
+    expect(api.review).not.toHaveBeenCalled();
+    expect(nodes('input-number').find((n) => n.props['aria-label'] === '出库#2 申报价')!.props.disabled).toBe(true);
+    nodes('textarea')
+      .find((n) => n.props['aria-label'] === '出库#2 差异说明')!
+      .props['onUpdate:value']('已对账');
+    await settle();
+    await click(root, '保存');
+    expect(api.save).toHaveBeenCalledWith({ id: '17', version: 9, invoiceItems: [{ sourceLineId: items[1].sourceLineId, remark: '已对账' }] });
+  });
+  it('修改申报前明确告知覆盖所有手改，操作继续沿用整票版本', async () => {
+    const { root } = await mount({ form: true, id: '17' });
+    await click(root, '刷新申报价');
+    expect(content(root)).toContain('覆盖全部货品行');
+    await click(root, '确定');
+    expect(api.review).toHaveBeenCalledWith('refresh', { id: '17', version: 9 });
+  });
+  it('来源原价有十位小数时仍可回读、作废，不在控件失焦时强制改成六位', async () => {
+    const price = '1.1234567891';
+    api.detail.mockResolvedValueOnce({
+      ...saved,
+      invoiceItems: [{ ...saved.invoiceItems[0], price, declarePrice: price, amount: '1.12' }, saved.invoiceItems[1]],
+    });
+    const { root, nodes } = await mount({ form: true, id: '17' });
+    const priceBox = nodes('input-number').find((row) => row.props['aria-label'] === '出库#1 申报价')!;
+    expect(priceBox.props.value).toBe(price);
+    expect(priceBox.props.precision).toBeUndefined();
+    await click(root, '作废');
+    await click(root, '确定');
+    expect(api.review).toHaveBeenCalledWith('void', { id: '17', version: 9 });
+  });
+  it.each([{ code: 30004 }, { code: 'ECONNABORTED' }])('提交结果未明保留整表和手改以供核对，禁止再次触发保存 %o', async (error) => {
+    api.save.mockRejectedValueOnce(error);
+    const { root, nodes, last, draft, mode, pick } = await mount({ form: true });
+    await mode('itemized');
+    await click(root, '添加出库货品');
+    await pick(0, 1);
+    await click(root, '带入已选（2）');
+    const price = nodes('input-number').find((row) => row.props['aria-label'] === '出库#1 申报价')!;
+    const edit = price.props['onUpdate:value'];
+    edit('30');
+    await settle();
+    const button = () => nodes('button').find((row) => content(row).trim() === '保存')!;
+    const save = button().props.onClick;
+    await click(root, '保存');
+    expect(last('panel').open).toBe(true);
+    expect(nodes('alert').some((n) => n.props.message.includes('提交结果未明'))).toBe(true);
+    expect(button().props.disabled).toBe(true);
+    expect(nodes('input-number').find((row) => row.props['aria-label'] === '出库#1 申报价')!.props.disabled).toBe(true);
+    edit('55');
+    await save();
+    expect(draft().invoiceItems).toHaveLength(2);
+    expect(draft().invoiceItems[0].declarePrice).toBe('30');
+    expect(api.save).toHaveBeenCalledTimes(1);
+  });
+  it('明确授权冲突关闭窗口、清空敏感内容，不继续展示旧权限数据', async () => {
+    api.save.mockRejectedValueOnce({ response: { data: { code: 30038 } } });
+    const { root, nodes, last, draft } = await mount({ form: true, id: '17' });
+    nodes('textarea')
+      .find((n) => n.props['aria-label'] === '出库#2 差异说明')!
+      .props['onUpdate:value']('新说明');
+    await settle();
+    await click(root, '保存');
+    expect(last('panel').open).toBe(false);
+    expect(draft().invoiceItems).toBeUndefined();
   });
 });
