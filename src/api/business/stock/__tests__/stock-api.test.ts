@@ -52,12 +52,13 @@ describe('库存单据 API 与 Excel', () => {
       'FINISHED', 'SUMMARY', 'REPORT', 'WARNING', 'EVENTS', 'SUMMARY_LOTS', 'REPORT_LOTS', 'WARNING_LOTS',
       'MONTH', 'MATERIAL_MONTH', 'WARNING_PURCHASE', 'TOOL', 'CONSUME', 'TOOL_LOTS', 'CONSUME_LOTS', 'INCOMING',
       'PACKING', 'PACKING_LABELS', 'PACKING_CODES', 'TRANSPORT', 'TRANSPORT_LINES', 'TRANSPORT_SOURCE', 'TRANSPORT_SELECTED',
-      'MOVEMENT', 'BATCH_NOTE',
+      'MOVEMENT', 'BATCH_NOTE', 'RECEIPT_CARTON_PREVIEW',
     ];
     expect(ids.map(([key]) => key).sort()).toEqual([...documents, ...reports].map(key => 'STOCK_' + key.toUpperCase()).sort());
     expect(ids).toContainEqual(['STOCK_WARNING_PURCHASE', 31050]);
     expect(ids).toContainEqual(['STOCK_MONTH', 30741]);
     expect(ids).toContainEqual(['STOCK_MATERIAL_MONTH', 30977]);
+    expect(ids).toContainEqual(['STOCK_RECEIPT_CARTON_PREVIEW', 31991]);
     for (const [, id] of ids) expect(Object.values(TABLE_ID_CONST.BUSINESS).filter((x) => x === id)).toHaveLength(1);
     expect([...kinds].sort()).toEqual(documents.sort());
     expect(new Set(kinds.map(kind => configs[kind].tableId)).size).toBe(kinds.length);
@@ -125,6 +126,49 @@ describe('库存单据 API 与 Excel', () => {
 });
 
 describe('库存单据业务授权', () => {
+  it('同一入库草稿有无凭图时，凭图审核和上传授权分别生效', () => {
+    const draft = { id: '8', version: 4, status: 'DRAFT' };
+    const withImage = { ...draft, receiptImage: '88' };
+    expect(allowed('selfin', withImage, 'approve')).toBe(true);
+    for (const denied of ['stock:selfin:proofApprove', 'stockSelfin.receiptImage']) {
+      user.denied.add(denied);
+      expect(allowed('selfin', withImage, 'approve')).toBe(false);
+      expect(allowed('selfin', draft, 'approve')).toBe(true);
+      expect(canView('selfin', 'receiptImage')).toBe(denied !== 'stockSelfin.receiptImage');
+      user.denied.delete(denied);
+      expect(allowed('selfin', withImage, 'approve')).toBe(true);
+    }
+    user.denied.add('support:file:upload');
+    expect(allowed('selfin', withImage, 'approve')).toBe(true);
+    user.denied.add('stock:selfin:approve');
+    expect(allowed('selfin', withImage, 'approve')).toBe(false);
+    expect(allowed('selfin', draft, 'approve')).toBe(false);
+  });
+
+  it.each(['product:barcode:query', 'productBarcode.itemId', 'productBarcode.itemColorId', 'productBarcode.itemSizeId', 'productItem.skus'])(
+    '仅撤 %s 后不解析原 SKU 和候选 SKU 的引用，恢复后再次读取',
+    async (denied) => {
+      const { stockChoice } = await import('/@/components/business/stock/stock-references');
+      const line = { id: '9', progressId: '10', styleId: '11', skuId: '12', color: '红', size: 'M' };
+      const choice = { value: '13', label: 'DEMO-SKU' };
+      const selected = () => stockChoice('selfin', 'skuId', line);
+      const proposed = () => stockChoice('selfin', 'skuId', line, choice);
+      expect(selected()).toMatchObject({ source: 'productBarcode', id: '12' });
+      expect(proposed()).toMatchObject({ source: 'productBarcode', id: '13' });
+      user.denied.add(denied);
+      expect(canView('selfin', 'progressId', line)).toBe(true);
+      expect(canView('selfin', 'skuId', line)).toBe(false);
+      expect(canWrite('selfin', 'skuId', true, line)).toBe(false);
+      expect(selected()).toBeUndefined();
+      expect(proposed()).toBeUndefined();
+      expect(stockChoice('selfin', 'progressId', line)).toMatchObject({ source: 'supplyProgress', id: '10' });
+      user.denied.delete(denied);
+      expect(selected()).toMatchObject({ id: '12' });
+      expect(proposed()).toMatchObject({ id: '13' });
+      expect(line.skuId).toBe('12');
+    }
+  );
+
   it('子款报工带入唯一规格和只读标记，制单或规格撤权后不再带入，保存只传可写字段', () => {
     const choice = {
       value: '48',

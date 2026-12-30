@@ -1,3 +1,4 @@
+import { RecordTable } from '/@/test-utils/reference-layout';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { defineComponent, h, reactive, ref } from 'vue';
 import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
@@ -7,9 +8,9 @@ import { stockReportApi, type ReportKind, type ReportFilters } from '/@/api/busi
 import { warningPurchaseApi, type WarningPurchase } from '/@/api/business/stock/warning-purchase-api';
 import { canCreateWarning, warningLine } from '../../warning-purchase';
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), download: vi.fn(), navigate: vi.fn(), denied: new Set<string>() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), download: vi.fn(), navigate: vi.fn(), denied: new Set<string>(), dynamic: new Set<string>() }));
 const purchase = vi.hoisted(() => ({ start: vi.fn(), post: vi.fn() }));
-vi.mock('/@/lib/axios', () => ({ getRequest: mocks.get, getDownload: mocks.download, postRequest: purchase.post }));
+vi.mock('/@/lib/axios', () => ({ getRequest: mocks.get, putRequest: mocks.put, getDownload: mocks.download, postRequest: purchase.post }));
 vi.mock('/@/components/business/order/form.vue', () => ({
   default: defineComponent({
     setup(_, context) {
@@ -21,7 +22,10 @@ vi.mock('/@/components/business/order/form.vue', () => ({
           purchase.start(...args);
         },
       });
-      return () => (open.value ? h('button', { onClick: () => (open.value = false) }, '关闭采购') : null);
+      return () => (open.value ? h('div', [
+        h('button', { onClick: () => context.emit('saved') }, '保存采购'),
+        h('button', { onClick: () => (open.value = false) }, '关闭采购'),
+      ]) : null);
     },
   }),
 }));
@@ -31,12 +35,13 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.navigate }) }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
+    dynamicResources: mocks.dynamic,
     hasPermission: (key: string) => !mocks.denied.has(key),
     canViewField: (resource: string, field: string) => !mocks.denied.has(resource + '.' + field),
     canEditField: (resource: string, field: string) => !mocks.denied.has(resource + '.' + field),
   }),
 }));
-vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: ref({}) }) } }));
+vi.mock('ant-design-vue', () => ({ message: { success: vi.fn() }, theme: { useToken: () => ({ token: ref({}) }) } }));
 vi.mock('@ant-design/icons-vue', () => ({
   DownOutlined: () => null,
   UpOutlined: () => null,
@@ -50,7 +55,7 @@ const tableColumnApi = vi.hoisted(() => ({ queryColumns: vi.fn() }));
 vi.mock('/@/api/support/table-column-api', () => ({ tableColumnApi }));
 vi.mock('/@/store/modules/system/app-config', () => ({ useAppConfigStore: () => ({}) }));
 vi.mock('/@/components/support/table-operator/table-column-modal.vue', () => ({ default: container('column-modal') }));
-vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: RecordTable }));
 vi.mock('/@/components/business/report-note/index.vue', () => ({ default: container('report-note') }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
@@ -119,13 +124,55 @@ async function mount(kind: ReportKind) {
 }
 beforeEach(() => {
   mocks.denied.clear();
+  mocks.dynamic.clear();
+  mocks.put.mockReset();
   tableColumnApi.queryColumns.mockReset().mockResolvedValue({ data: '' });
   mocks.get
     .mockReset()
     .mockImplementation(async (url: string, params: { groupKey?: string }) => data(url.includes('finished') || params.groupKey ? lotId : groupKey));
 });
 afterEach(() => cleanup?.());
+function referenced(id?: string) {
+  return { data: { columns: [{ code: 'ext_210', label: '来源备注' }],
+    rows: id ? [{ id, values: { ext_210: '备注' + id } }] : [] } };
+}
+
 describe('成品库存款色与批次', () => {
+  it('默认第一屏可核对实存、占用和可用，撤销任一字段权只移除相应列', () => {
+    const columns = columnsFor('finished', 'main', enabled);
+    expect(columns.slice(0, 7).map(c => c.dataIndex)).toEqual(['batch', 'warehouseName', 'itemCode', 'itemName', 'balance', 'reserved', 'available']);
+    expect(columns.slice(0, 7).reduce((sum, c) => sum + c.width, 0)).toBeLessThanOrEqual(1060);
+    expect(columnsFor('finished', 'main', key => key !== 'reserved')).toEqual(columns.filter(c => c.dataIndex !== 'reserved'));
+  });
+  it('改批后保持原窗口和选中批次，再次改批用回读的修订号和事件标记', async () => {
+    const row = { id: lotId, batch: 'A1', warehouseName: '成品仓', itemCode: 'X1', balance: '10', reserved: '0', available: '10' };
+    const base = { id: lotId, batch: 'A1', eventMark: '2', revision: '0', balance: '10' };
+    const next = { ...base, eventMark: '9', revision: '5', batch: 'B2' };
+    mocks.get.mockResolvedValueOnce({ data: { list: [row], total: 1 } });
+    const { root, find } = await mount('finished');
+    find('table').rowSelection.onChange([lotId]);
+    await settle();
+    mocks.get.mockResolvedValueOnce({ data: [base] });
+    await click(root, '批量改批');
+    const input = () => all(root).find(el => el.type === 'input' && el.props.maxlength === 200)!.props;
+    const update = async (batch: string, snapshot: typeof base) => {
+      input()['onUpdate:value'](batch);
+      await settle();
+      mocks.put.mockResolvedValueOnce({ data: '变更记录编号' });
+      mocks.get.mockResolvedValueOnce({ data: [snapshot] }).mockResolvedValueOnce({ data: { list: [{ ...row, batch }], total: 1 } });
+      await click(root, '确认改批');
+      await settle();
+      expect(find('panel').open).toBe(true);
+      expect(input().value).toBe(batch);
+      expect(find('table').rowSelection.selectedRowKeys).toEqual([lotId]);
+      expect(all(root).find(n => n.type === 'button' && content(n).trim() === '确认改批')?.props.disabled).toBe(true);
+    };
+    await update('B2', next);
+    await update('C3', { ...next, revision: '8', batch: 'C3' });
+    expect(mocks.put).toHaveBeenLastCalledWith('/admin/stock/finished/batches', {
+      lots: [{ id: lotId, batch: 'B2', eventMark: '9', revision: '5' }], newBatch: 'C3',
+    });
+  });
   it('沿用台账条件取款色，批次下钻传递当前可见分组键', async () => {
     const { root, detail } = await mount('finished');
     mocks.get.mockResolvedValueOnce(data(groupKey));
@@ -187,6 +234,61 @@ describe('库存预警转采购', () => {
     await settle();
     return view;
   }
+  it('预警单行按物料与历史采购主键显示，只保留删除单的历史文本', async () => {
+    mocks.dynamic.add('materialItem').add('fabricPurchase');
+    const { root, find } = await select();
+    const removed = { id: '57', orderNo: 'CG002', status: 'DELETED', quantity: '4' };
+    const current = { ...source, purchaseHistory: [...source.purchaseHistory, removed] };
+    mocks.get.mockResolvedValueOnce({ data: current }).mockImplementation(async (_url, params) => referenced(params.ids));
+    await click(root, '预警转采购');
+    await vi.waitFor(() => expect(content(root)).toContain('备注' + lotId));
+    expect(mocks.get).toHaveBeenCalledWith('/admin/pageFields/materialItem/references', { view: 'detail', ids: lotId });
+    expect(mocks.get).toHaveBeenCalledWith('/admin/pageFields/fabricPurchase/references', { view: 'detail', ids: warehouseId });
+    const column = find('table').columns.find((c: { reference?: boolean }) => c.reference);
+    expect(column.companyDisplay(current.purchaseHistory[0])).toBe('备注' + warehouseId);
+    expect(column.companyDisplay(removed)).toBe('—');
+    expect(find('table')['data-source']).toEqual(current.purchaseHistory);
+    expect(warningLine(current)).not.toHaveProperty('ext_210');
+  });
+  it('合并辅料预警按物料键批读并随当前行切换采购来源，历史单号不作主键', async () => {
+    mocks.dynamic.add('materialAccessory').add('accessoryPurchase').add('materialItem').add('fabricPurchase');
+    const first = { ...source, category: '辅料' as const, itemId: '61' };
+    const next = { ...first, id: lotId, itemId: '62', purchaseHistory: [{ id: '73', orderNo: 'CG001', status: 'DRAFT', quantity: '3' }] };
+    mocks.get.mockResolvedValueOnce({ data: { list: [first, next], total: 2 } });
+    const { root, find } = await mount('warning');
+    find('table').rowSelection.onChange([groupKey, lotId]);
+    await settle();
+    mocks.get.mockResolvedValueOnce({ data: first }).mockResolvedValueOnce({ data: next }).mockImplementation(async (url, params) =>
+      url.includes('materialAccessory') ? { data: {
+        columns: [{ code: 'ext_210', label: '来源备注' }],
+        rows: [first, next].map(row => ({ id: row.itemId, values: { ext_210: '辅料' + row.itemId } })),
+      } } : referenced(params.ids)
+    );
+    await click(root, '预警转采购');
+    await vi.waitFor(() => expect(mocks.get).toHaveBeenCalledWith('/admin/pageFields/materialAccessory/references', { view: 'detail', ids: '61,62' }));
+    await settle();
+    const column = find('table').columns.find((c: { reference?: boolean }) => c.reference);
+    expect([first, next].map(row => column.companyDisplay(row))).toEqual(['辅料61', '辅料62']);
+    expect(find('table')['data-source']).toEqual([first, next]);
+    find('table').onRowsChange([next]);
+    await vi.waitFor(() => expect(mocks.get).toHaveBeenCalledWith('/admin/pageFields/accessoryPurchase/references', { view: 'detail', ids: '73' }));
+    expect(mocks.get.mock.calls.some(([url]) => /pageFields.(materialItem|fabricPurchase)/.test(url))).toBe(false);
+  });
+
+  it('采购单保存后重算额度和采购历史，额度用完仍保留打开的订单', async () => {
+    const { root, find } = await select();
+    const updated = { ...source, suggestedQuantity: '0', purchaseHistory: [{ ...source.purchaseHistory[0], orderNo: 'CG009' }] };
+    mocks.get.mockResolvedValueOnce({ data: source }).mockResolvedValueOnce({ data: updated });
+    await click(root, '预警转采购');
+    await vi.waitFor(() => expect(all(root).find(n => n.type === 'button' && content(n).trim() === '新建面料采购单')?.props.disabled).toBe(false));
+    await click(root, '新建面料采购单');
+    await click(root, '保存采购');
+    await settle();
+    expect(find('table')['data-source']).toEqual(updated.purchaseHistory);
+    expect(content(root)).toContain('关闭采购');
+    expect(content(root)).not.toContain('新建面料采购单');
+    expect(mocks.get).toHaveBeenCalledTimes(3);
+  });
   it('禁止勾选成品，打开采购后重新测算，额度用完只读历史', async () => {
     const { root, find } = await select();
     const choose = async (ids: string[]) => {
@@ -372,6 +474,45 @@ describe('库存预警转采购', () => {
   });
 });
 describe('库存报表按仓库和字段授权', () => {
+  it('成品使用真实仓库、货位及制单键，商品扩展沿用服务端授权值，下钻不会按分组键重新取商品', async () => {
+    mocks.dynamic.add('basicWarehouse').add('basicLocation').add('mpsOrder').add('productItem');
+    const row = { id: lotId, category: '成品', itemCode: '001', itemName: '成衣', warehouseName: '仓', warehouseId,
+      binId: '92', binName: '库位', mpsId: '93', mpsNo: '制单一', extensions: { productItem_ext_3: '现有款号资料' } };
+    mocks.get.mockImplementation(async (url: string, params: { ids?: string }) => {
+      if (url.endsWith('/references')) return referenced(params.ids);
+      if (url.endsWith('/events')) return { data: { list: [], total: 0 } };
+      return { data: { list: [row], total: 1, extensionColumns: [{ key: 'productItem_ext_3', title: '款号档案' }] } };
+    });
+    const { root, find, detail } = await mount('finished');
+    const refs = () => find('table').columns.filter((c: { reference?: boolean }) => c.reference);
+    await vi.waitFor(() => expect(refs()).toHaveLength(3));
+    expect(refs().map((c: { companyDisplay(r: object): string }) => c.companyDisplay(row))).toEqual(['备注' + warehouseId, '备注92', '备注93']);
+    expect(find('table')['data-source'][0]).not.toHaveProperty('reference');
+    await detail(0);
+    await vi.waitFor(() => expect(content(root)).toContain('备注93'));
+    expect(content(root)).toContain('现有款号资料');
+    expect(mocks.get).toHaveBeenCalledWith('/admin/pageFields/basicLocation/references', { view: 'detail', ids: '92' });
+    expect(mocks.get).toHaveBeenCalledWith('/admin/pageFields/basicWarehouse/references', { view: 'list', ids: warehouseId });
+    expect(mocks.get.mock.calls.some(([url]) => url.includes('/productItem/references'))).toBe(false);
+  });
+  it.each(['stockSafety.number', 'stockWarning.lowerQuantity', 'stockWarning.category', ''])('预警单字段按原权限和真实单头键读取 %s', async denied => {
+    mocks.dynamic.add('stockSafety');
+    if (denied) mocks.denied.add(denied);
+    const row = { id: groupKey, warehouseName: '仓', category: '面料', itemCode: '001', itemName: '面料', lowerQuantity: '3', safetyId: '50' };
+    mocks.get.mockImplementation(async (url: string, params: { ids?: string }) => url.endsWith('/references')
+      ? referenced(params.ids) : { data: { list: [row, { ...row, id: lotId, safetyId: undefined }], total: 2 } });
+    const { find } = await mount('warning');
+    const source = () => find('table').columns.find((c: { reference?: boolean }) => c.reference);
+    await settle();
+    if (denied) {
+      expect(source()).toBeUndefined();
+      expect(mocks.get.mock.calls.some(([url]) => url.endsWith('/references'))).toBe(false);
+    } else {
+      await vi.waitFor(() => expect(source()?.companyDisplay(row)).toBe('备注50'));
+      expect(mocks.get).toHaveBeenCalledWith('/admin/pageFields/stockSafety/references', { view: 'list', ids: '50' });
+      expect(source().companyDisplay({ ...row, safetyId: undefined })).toBe('—');
+    }
+  });
   it.each(['先读取列设置', '后读取列设置'])('成品库存%s时，档案和备注分批加载只读一次设置，撤权后不恢复隐藏数据', async (order) => {
     const key = 'productItem_ext_101';
     const saved = { data: JSON.stringify([

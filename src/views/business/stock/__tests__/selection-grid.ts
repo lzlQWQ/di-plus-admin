@@ -44,7 +44,7 @@ vi.mock('/@/components/business/design/inline', () => ({
 }));
 vi.mock('/@/components/business/design/value-rule', () => ({ mainViolation: () => undefined }));
 vi.mock('/@/components/business/design/row-columns', () => ({
-  provideRowSheet: vi.fn(), useRowColumns: () => ({ columns: () => [], fields: () => [], missing: vi.fn(), patch: vi.fn() }),
+  provideRowSheet: vi.fn(), useRowColumns: () => ({ columns: () => [], fields: () => [], missing: vi.fn(), patch: vi.fn(), prepare: vi.fn() }),
 }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: () => null }));

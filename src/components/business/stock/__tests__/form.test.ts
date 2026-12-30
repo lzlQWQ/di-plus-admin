@@ -5,11 +5,12 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, node, renderer, settle, click, container, content } from '/@/test-utils/renderer';
-import { choices, difference, numberIssue, total, amount, exceeds, quotaTakes } from '../components/detail-lines';
+import { choices, difference, numberIssue, total, amount, exceeds, quotaTakes, salesReference, stockVariants } from '../components/detail-lines';
 import Form from '/@/components/business/stock/form.vue';
 import SaleQuote from '../components/sale-quote.vue';
 import CountPicker from '../components/count-picker.vue';
 import SalesQuotaGrid from '/@/components/business/stock/components/sales-quota-grid.vue';
+import ReceiptCartons from '/@/components/business/stock/components/receipt-cartons.vue';
 import { outstanding, selectedQuotas } from '/@/components/business/stock/components/sales-quotas';
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { configs, type Kind } from '/@/api/business/stock/stock-api';
@@ -23,6 +24,8 @@ const api = vi.hoisted(() => ({
   recommend: vi.fn(),
   settings: vi.fn(),
   tableReset: vi.fn(),
+  resetChanges: vi.fn(),
+  restore: vi.fn(),
   filtered: false,
   denied: new Set<string>(),
 }));
@@ -84,10 +87,10 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
 }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
-    setup:
-      (_, { attrs, slots }) =>
-      () =>
-        h('panel', attrs, attrs.open ? [slots.default?.(), slots.footer?.({ close: vi.fn() })] : []),
+    setup(_, { attrs, slots, expose }) {
+      expose({ resetChanges: api.resetChanges, captureScroll: () => api.restore });
+      return () => h('panel', attrs, attrs.open ? [slots.default?.(), slots.footer?.({ close: vi.fn() })] : []);
+    },
   }),
 }));
 vi.mock('/@/components/business/stock/components/entry-field.vue', () => ({
@@ -149,6 +152,7 @@ renderVue(Form, '../form.vue');
 renderVue(SaleQuote, '../components/sale-quote.vue');
 renderVue(CountPicker, '../components/count-picker.vue');
 renderVue(SalesQuotaGrid, '../components/sales-quota-grid.vue');
+renderVue(ReceiptCartons, '../components/receipt-cartons.vue');
 
 const cleanups: (() => void)[] = [];
 function mount(kind: Kind) {
@@ -158,6 +162,7 @@ function mount(kind: Kind) {
   app.component('a-alert', container('alert'));
   for (const tag of [
     'a-button',
+    'a-spin',
     'a-checkbox',
     'a-space',
     'a-tag',
@@ -248,6 +253,161 @@ async function pick(root: ReturnType<typeof node>, items: object[], button?: str
   await settle();
 }
 describe('库存单据', () => {
+  // 复用该文件的内存渲染器和假上传组件，示例路径不会访问真实图片。
+  it.each([
+    { denied: '', upload: true, image: true },
+    { denied: 'support:file:upload', upload: false, image: true },
+    { denied: 'stock:selfin:update', upload: false, image: true },
+    { denied: 'stock:selfin:proofApprove', upload: true, image: true },
+    { denied: 'stockSelfin.receiptImage', upload: false, image: false },
+  ])('成品入库已有凭图，单独移除 $denied 后重新打开原单', async ({ denied, upload, image }) => {
+    const receipt = {
+      id: '879', version: 4, number: 'RK-DEMO', status: 'DRAFT', warehouseId: '33',
+      warehouseName: '演示成品仓', date: '2026-12-30', receiptImage: '88', receiptPreview: '/demo-inert/preview.png',
+      lines: [{ id: '11', progressId: '12', progressName: 'PG-DEMO', styleId: '13', styleName: 'DEMO-STYLE', quantity: '8', unit: '件' }],
+    };
+    if (denied) api.denied.add(denied);
+    // 故意保留带有历史信息的旧对象，不能只依赖服务端裁剪。
+    api.getRequest.mockResolvedValueOnce({ data: receipt });
+    const { editor, root } = mount('selfin');
+    await editor.open({ id: receipt.id });
+    await settle();
+    expect(editor.visible).toBe(true);
+    const controls = all(root).filter((el) => el.type === 'proof-upload');
+    const formItems = all(root).filter((el) => el.type === 'a-form-item' && el.props.label === '入库凭图');
+    expect(controls).toHaveLength(image ? 1 : 0);
+    expect(formItems).toHaveLength(image ? 1 : 0);
+    if (image) {
+      const props = controls[0]!.props;
+      expect(props['show-upload-btn']).toBe(upload);
+      expect(props['default-file-list']).toEqual([expect.objectContaining({
+        id: '88', fileName: '入库凭图', fileUrl: '/demo-inert/preview.png',
+      })]);
+    } else {
+      expect(content(root)).not.toContain('入库凭图');
+      expect(content(root)).not.toContain('/demo-inert/preview.png');
+    }
+    expect(api.getRequest.mock.calls.some((call) => /\/(?:files?|upload)\//.test(String(call[0])))).toBe(false);
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(api.putRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(['product:barcode:query', 'productItem.skus', 'productBarcode.itemColorId', 'stockSelfin.skuId'])(
+    '成品入库仅缺 %s，禁止发起新单报工和规格候选查询',
+    async (denied) => {
+      api.denied.add(denied);
+      const { editor, root } = mount('selfin');
+      await editor.open();
+      await settle();
+      expect(editor.visible).toBe(false);
+      expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('新建缺少字段权限'));
+      expect(api.recommend).not.toHaveBeenCalled();
+      expect(api.getRequest).not.toHaveBeenCalled();
+      expect(all(root).some((el) => el.type === 'picker')).toBe(false);
+      expect(api.postRequest).not.toHaveBeenCalled();
+      expect(api.putRequest).not.toHaveBeenCalled();
+    }
+  );
+
+  it('销售出库显示完整来源单号和行号，颜色尺码按可见规格去重，保留品牌与 PO', () => {
+    const label = 'SO2612301406577823 · 第 12 行 · 款号甲 · 门店乙';
+    expect(salesReference(label)).toBe('SO2612301406577823\n第 12 行');
+    expect(salesReference('其他来源')).toBe('其他来源');
+    const line = { skuId: '21', skuName: '品牌甲 · 藏青 · S', color: '藏青', size: 'S', po: 'ABC' };
+    const labels = { color: '颜色', size: '尺码', po: 'PO' };
+    expect(stockVariants(line, () => true, labels)).toBe('品牌甲 · 藏青 · S · PO ABC');
+    expect(stockVariants(line, (key) => !['po', 'skuId'].includes(key), labels)).toBe('颜色 藏青 · 尺码 S');
+    expect(stockVariants({ ...line, skuName: undefined }, () => true, labels)).toBe('PO ABC · 颜色 藏青 · 尺码 S');
+  });
+  it('复制成品入库重选报工后按新主键回读，二次保存沿用新版本和明细主键', async () => {
+    const { editor, root, panel } = mount('selfin');
+    const id = '900719925474099305';
+    const line = { id: '998', progressId: item.value, styleId: '30', skuId: '911', quantity: '4', binId: '11' };
+    const saved = { id, version: 3, status: 'DRAFT', date: '2026-12-30', number: 'RK001', warehouseId: '33', lines: [line] };
+    api.getRequest.mockResolvedValueOnce({ data: { ...saved, id: '22', status: 'POSTED' } });
+    await editor.open({ id: '22', copy: true });
+    await settle();
+    await pick(root, [{ value: item.value, label: 'JG-021', styleId: '30', styleName: '工作服', color: '红', unit: '件', take: '4' }]);
+    field(root, 'binId').onChange('11', { label: 'A01' });
+    field(root, 'skuId').onChange('911', { label: '品牌甲 / 红' });
+    await settle();
+    const table = all(root).find((el) => el.type === 'table')!.props;
+    (table.rowSelection ?? table['row-selection']).onChange([(table.rowKey ?? table['row-key'])(panel().draft.lines[0])]);
+    api.postRequest.mockResolvedValueOnce({ data: id });
+    api.getRequest.mockResolvedValueOnce({ data: saved });
+    await click(root, '保存草稿');
+    expect(editor.visible).toBe(true);
+    expect(panel().title).toContain('RK001');
+    expect(panel().draft).toMatchObject(saved);
+    expect(panel().dirty).toBe(false);
+    expect(api.settings).toHaveBeenLastCalledWith(id, 3, false, undefined, undefined, true);
+    const refreshed = all(root).find((el) => el.type === 'table')!.props;
+    expect((refreshed.rowSelection ?? refreshed['row-selection']).selectedRowKeys).toEqual(['998']);
+    field(root, 'quantity').onChange('3');
+    await settle();
+    api.putRequest.mockResolvedValueOnce({ data: id });
+    api.getRequest.mockResolvedValueOnce({ data: { ...saved, version: 4, lines: [{ ...line, quantity: '3' }] } });
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/stock/selfin', { id, version: 3, lines: [{ id: '998', quantity: '3' }] }, undefined);
+    expect(panel().draft.version).toBe(4);
+    expect(panel().dirty).toBe(false);
+    expect(api.restore).toHaveBeenCalledTimes(2);
+    expect(api.resetChanges).toHaveBeenCalledTimes(2);
+  });
+  it('成品入库保存后读取失败，保留遮挡并仅重读同一单据，恢复后沿用新版本', async () => {
+    const { editor, root, panel } = mount('selfin');
+    const id = '900719925474099305';
+    const line = { id: '998', progressId: item.value, styleId: '30', skuId: '911', quantity: '4', binId: '11' };
+    const saved = { id, version: 3, status: 'DRAFT', date: '2026-12-30', number: 'RK001', warehouseId: '33', lines: [line] };
+    api.getRequest.mockResolvedValueOnce({ data: saved });
+    await editor.open({ id });
+    await settle();
+    field(root, 'quantity').onChange('3');
+    await settle();
+    api.putRequest.mockResolvedValueOnce({ data: id });
+    api.getRequest.mockRejectedValueOnce(new Error('detail'));
+    await click(root, '保存草稿');
+    expect(panel().title).toContain('核对保存结果');
+    expect(content(root)).not.toContain('保存草稿');
+    api.getRequest.mockResolvedValueOnce({ data: { ...saved, version: 4, lines: [{ ...line, quantity: '3' }] } });
+    await click(root, '重试读取');
+    expect(editor.visible).toBe(true);
+    expect(panel().draft).toMatchObject({ id, version: 4 });
+    expect(panel().dirty).toBe(false);
+    expect(content(root)).not.toContain('重试读取');
+    expect(api.putRequest).toHaveBeenCalledOnce();
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(api.settings).toHaveBeenLastCalledWith(id, 4, false, undefined, undefined, true);
+  });
+  it.each(['未返回编号', '读取失败', '版本未更新', '返回其他单据', '扩展读取失败'])('%s时提示已保存，禁止重复发送和使用旧版本', async (reason) => {
+    const { editor, root, panel } = mount('sale');
+    const data = { id: '22', version: 2, status: 'DRAFT', date: '2026-12-18', customerId: '3', warehouseId: '33',
+      lines: [{ id: '9', lotId: '45', quantity: '2' }] };
+    api.getRequest.mockResolvedValueOnce({ data });
+    await editor.open({ id: data.id });
+    await settle();
+    field(root, 'quantity').onChange('3');
+    await settle();
+    api.putRequest.mockResolvedValueOnce({ data: reason === '未返回编号' ? undefined : data.id });
+    if (reason === '读取失败') api.getRequest.mockRejectedValueOnce(new Error('无法访问'));
+    else if (reason !== '未返回编号') api.getRequest.mockResolvedValueOnce({
+      data: { ...data, version: reason === '版本未更新' ? 2 : 3, id: reason === '返回其他单据' ? '101' : data.id },
+    });
+    if (reason === '扩展读取失败') api.settings.mockRejectedValueOnce(new Error('未能加载'));
+    const save = all(root).find(el => el.props.onClick && content(el).trim() === '保存草稿')!.props.onClick;
+    await save();
+    await settle();
+    expect(editor.visible).toBe(true);
+    expect(panel().title).toContain('核对保存结果');
+    if (reason === '未返回编号') expect(content(root)).not.toContain('重试读取');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('已保存'));
+    expect(all(root).some(el => el.type === 'field')).toBe(false);
+    await save();
+    expect(api.putRequest).toHaveBeenCalledOnce();
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(api.resetChanges).not.toHaveBeenCalled();
+  });
   it('销售出库草稿可选传一张出库凭图，撤回上传权限后不再展示上传入口', async () => {
     const { editor, root } = mount('sale');
     await editor.open();
@@ -605,6 +765,9 @@ describe('库存单据', () => {
     const checkbox = all(root).find((el) => el.type === 'a-checkbox' && content(el).includes('批量发码'))!;
     checkbox.props['onUpdate:checked'](true);
     await settle();
+    api.postRequest.mockResolvedValueOnce({ data: '843' });
+    api.getRequest.mockResolvedValueOnce({ data: { id: '843', version: 1, status: 'DRAFT', frameCode: '0009',
+      lines: [{ id: '844', lotId: item.value, quantity: '2.7', barcode: 'R-009' }] } });
     await click(root, '保存草稿');
     expect(api.warning).not.toHaveBeenCalled();
     expect(api.postRequest.mock.calls[0][1]).toMatchObject({
@@ -622,7 +785,7 @@ describe('库存单据', () => {
     expect(api.postRequest).not.toHaveBeenCalled();
   });
   it.each(kinds)('%s 新增只提交授权的业务数据，批次快照只向盘点提交', async (kind) => {
-    const { root, panel } = await create(kind);
+    const { root, panel, editor } = await create(kind);
     const values: Record<string, string> = { reason: '复核', customerId: '2', factoryId: '75', targetWarehouseId: '34' };
     for (const key of configs[kind].headers) if (values[key]) field(root, key).onChange(values[key]);
     await settle();
@@ -658,9 +821,19 @@ describe('库存单据', () => {
     }
     await settle();
     expect(panel().draft.lines[0].quantity).toBe(quantity);
+    const saved = { ...panel().draft, id: '900719925474099305', version: 1, number: 'RK0001', status: 'DRAFT',
+      lines: [{ ...panel().draft.lines[0], id: '901' }] };
+    api.postRequest.mockResolvedValueOnce({ data: saved.id });
+    api.getRequest.mockResolvedValueOnce({ data: saved });
     await click(root, '保存草稿');
     expect(api.warning).not.toHaveBeenCalled();
     expect(api.postRequest.mock.calls[0][1].lines).toEqual([patch]);
+    expect(api.getRequest).toHaveBeenLastCalledWith('/admin/stock/' + kind + '/' + saved.id);
+    expect(api.settings).toHaveBeenLastCalledWith(saved.id, 1, false, undefined, undefined, true);
+    expect(editor.visible).toBe(true);
+    expect(panel().draft).toMatchObject({ id: saved.id, version: 1, lines: [{ id: '901' }] });
+    expect(panel().dirty).toBe(false);
+    expect(api.resetChanges).toHaveBeenCalledOnce();
   });
   it('盘点清单从单行扫码自动切换，整批取回，已选或无效批次不部分追加', async () => {
     const { root, panel } = await create('count');
@@ -917,6 +1090,195 @@ describe('库存单据', () => {
     expect(exceeds({ ...current, take: '0.9000000001' })).toBe(true);
     expect(choices('count', [item], [row], [], () => true)).toEqual([]);
     expect(choices('otherout', [item], [row], [], () => false)[0].available).toBeUndefined();
+  });
+  async function receiptGrid(root: ReturnType<typeof node>, indices: number[]) {
+    const main = all(root).find((el) => el.type === 'table' &&
+      (el.props.tableId ?? el.props['table-id']) === TABLE_ID_CONST.STOCK_LINES.selfin)!.props;
+    const source = main.dataSource ?? main['data-source'];
+    (main.rowSelection ?? main['row-selection']).onChange(indices.map((index) => (main.rowKey ?? main['row-key'])(source[index])));
+    await settle();
+    await click(root, '按箱试算');
+    const modal = () => all(root).find((el) => el.type === 'modal' && el.props.title === '按箱试算入库件数')!;
+    const edit = async (name: string, value: string | null) => {
+      const control = all(modal()).find((el) => el.type === 'quantity' && el.props['aria-label'] === name)!;
+      control.props['onUpdate:value'](value);
+      await settle();
+    };
+    const apply = () => all(modal()).find((el) => el.type === 'a-button' && el.props.type === 'primary')!;
+    return { modal, edit, apply };
+  }
+  it('按箱试算保留同报工的原行和拆行，按稳定键回填，整单保存只传业务字段', async () => {
+    const { root, panel } = await create('selfin');
+    await pick(root, [
+      { value: item.value, label: 'JG-021', styleId: '30', styleName: '工作服', color: '红', size: 'M', unit: '件', take: '4', sourceLimit: '13' },
+      { value: '889', label: 'JG-022', styleId: '30', styleName: '工作服', color: '红', size: 'L', take: '2', unit: '件' },
+    ]);
+    const lines = panel().draft.lines;
+    Object.assign(lines[0], { binId: '11', binName: 'A01', skuId: '911', batch: 'B-001', rollCount: '7' });
+    Object.assign(lines[1], { binId: '13', skuId: '912', batch: 'B-003' });
+    const main = all(root).find((e) => e.type === 'table')!.props;
+    (main.rowSelection ?? main['row-selection']).onChange([(main.rowKey ?? main['row-key'])(lines[0])]);
+    await settle();
+    await click(root, '同报工拆行');
+    expect(lines[2].rollCount).toBeUndefined();
+    Object.assign(lines[2], { binId: '12', binName: 'A02', batch: 'B-002', quantity: '1' });
+    const { modal, edit, apply } = await receiptGrid(root, [2, 0]);
+    expect(content(modal())).toContain('B-001');
+    expect(content(modal())).not.toContain('B-003');
+    await edit('第 1 行箱数', '2');
+    await edit('统一箱数', '3');
+    await click(modal(), '填入空白箱数（1）');
+    await edit('第 1 行每箱件数', '2.5');
+    await edit('第 3 行每箱件数', '3');
+    expect(apply().props.disabled).toBe(true);
+    await edit('第 1 行每箱件数', '3');
+    expect(content(modal())).toContain('同报工合计超参考量 2 件');
+    await edit('第 1 行每箱件数', '2');
+    expect(content(modal())).not.toContain('超参考量');
+    expect(lines.map((r: { quantity: string }) => r.quantity)).toEqual(['4', '2', '1']);
+    expect(api.postRequest).not.toHaveBeenCalled();
+    await click(modal(), '确认替换 1 行件数');
+    expect(lines.map((r: { quantity: string }) => r.quantity)).toEqual(['4', '2', '9']);
+    expect(lines[0]).toMatchObject({ rollCount: '7', batch: 'B-001', binId: '11', skuId: '911' });
+    expect(lines[2]).toMatchObject({ batch: 'B-002', binId: '12', skuId: '911' });
+    expect(api.postRequest).not.toHaveBeenCalled();
+    await click(root, '保存草稿');
+    const sent = api.postRequest.mock.calls[0][1].lines;
+    expect(sent).toEqual([
+      { progressId: item.value, skuId: '911', quantity: '4', binId: '11', batch: 'B-001', rollCount: '7' },
+      { progressId: '889', skuId: '912', quantity: '2', binId: '13', batch: 'B-003' },
+      { progressId: item.value, skuId: '911', quantity: '9', binId: '12', batch: 'B-002' },
+    ]);
+  });
+  it('草稿改量只提交变化的件数，原货位、批号、实收匹数及未勾选行不重写', async () => {
+    const { root, panel, editor } = mount('selfin');
+    api.getRequest.mockResolvedValueOnce({ data: {
+      id: '888', version: 4, status: 'DRAFT', date: '2026-12-29', warehouseId: '12',
+      lines: [
+        { id: '500', progressId: '200', progressName: 'JG-1', skuId: '3', batch: 'AA', quantity: '2' },
+        { id: '501', progressId: '200', progressName: 'JG-1', skuId: '3', batch: 'AB', binId: '7', rollCount: '2', quantity: '3' },
+      ],
+    } });
+    await editor.open({ id: '888' });
+    await settle();
+    const { modal, edit } = await receiptGrid(root, [1]);
+    await edit('第 2 行箱数', '2');
+    await edit('第 2 行每箱件数', '3');
+    await click(modal(), '确认替换 1 行件数');
+    expect(panel().draft.lines[1]).toMatchObject({ id: '501', batch: 'AB', binId: '7', rollCount: '2', quantity: '6' });
+    await click(root, '保存草稿');
+    expect(api.putRequest.mock.calls[0][1].lines).toEqual([{ id: '500' }, { id: '501', quantity: '6' }]);
+  });
+  it('已有入库单按箱试算保留未勾选行，取消、变更批号及撤权后都不写入', async () => {
+    const { root, panel, editor } = mount('selfin');
+    api.getRequest.mockResolvedValueOnce({ data: {
+      id: '888', version: 4, status: 'DRAFT', date: '2026-12-29', warehouseId: '12',
+      lines: [
+        { id: '500', progressId: '200', progressName: 'JG-1', skuId: '3', batch: 'AA', quantity: '2' },
+        { id: '501', progressId: '200', progressName: 'JG-1', skuId: '3', batch: 'AB', quantity: '3' },
+      ],
+    } });
+    await editor.open({ id: '888' });
+    await settle();
+    const lines = panel().draft.lines;
+    for (const action of ['cancel', 'stale', 'revoke']) {
+      const { modal, edit } = await receiptGrid(root, [1]);
+      expect(content(modal())).not.toContain('参考量');
+      await edit('第 2 行箱数', '5');
+      await edit('第 2 行每箱件数', '2');
+      if (action === 'cancel') await click(modal(), '取消');
+      else {
+        if (action === 'stale') lines[1].batch = 'AC';
+        if (action === 'revoke') api.denied.add('stockSelfin.quantity');
+        await click(modal(), '确认替换 1 行件数');
+        expect(api.warning).toHaveBeenCalledWith('明细、勾选或权限已变化，请重新选择后试算');
+      }
+      expect(lines.map((r: { quantity: string }) => r.quantity)).toEqual(['2', '3']);
+      expect(api.putRequest).not.toHaveBeenCalled();
+    }
+  });
+  it('入库试算沿用新建和编辑权限，参考量按最近一次授权总额计算，未选行只计一次', async () => {
+    const { root, panel } = await create('selfin');
+    const first = { value: item.value, label: 'JG-01', styleId: '41', size: 'M', take: '4', available: '10' };
+    await pick(root, [first]);
+    const selected = choices('selfin', [first], panel().draft.lines, [], () => true)[0];
+    expect(selected).toMatchObject({ available: '6', sourceLimit: '10' });
+    await pick(root, [{ ...selected, take: '1' }]);
+    const grid = await receiptGrid(root, [1]);
+    await grid.edit('第 2 行箱数', '2');
+    await grid.edit('第 2 行每箱件数', '4');
+    expect(content(grid.modal())).toContain('未选行已填 4 件');
+    expect(content(grid.modal())).toContain('同报工合计超参考量 2 件');
+    await grid.edit('第 2 行每箱件数', '3');
+    expect(content(grid.modal())).not.toContain('超参考量');
+    await click(grid.modal(), '确认替换 1 行件数');
+    expect(panel().draft.lines.map((line: { quantity: string }) => line.quantity)).toEqual(['4', '6']);
+    expect(choices('selfin', [first], [], [], (key) => key !== 'available')[0].sourceLimit).toBeUndefined();
+    api.denied.add('stockSelfinCreate.quantity');
+    const denied = mount('selfin');
+    await denied.editor.open();
+    await settle();
+    expect(content(denied.root)).not.toContain('按箱试算');
+  });
+  it('本单筛选拒绝迟到勾选，试算中筛掉原行时禁止应用', async () => {
+    api.filtered = true;
+    const { root, panel } = await create('selfin');
+    await pick(root, [
+      { value: '281', label: 'JG-01', styleId: '41', take: '4' },
+      { value: '282', label: 'JG-02', styleId: '41', take: '2' },
+    ]);
+    const lines = panel().draft.lines;
+    const main = all(root).find((el) => el.type === 'table')!.props;
+    const key = main.rowKey ?? main['row-key'];
+    main.onLocalRows([lines[1]]);
+    (main.rowSelection ?? main['row-selection']).onChange([key(lines[0]), key(lines[1])]);
+    await settle();
+    const open = all(root).find((el) => el.type === 'a-button' && content(el) === '按箱试算')!;
+    expect(open.props.disabled).toBe(true);
+    open.props.onClick();
+    await settle();
+    expect(all(root).some((el) => el.type === 'modal')).toBe(false);
+    main.onLocalRows(lines);
+    const { modal, edit, apply } = await receiptGrid(root, [1, 0]);
+    await edit('第 1 行箱数', '2');
+    await edit('第 2 行箱数', '2');
+    await edit('第 1 行每箱件数', '3');
+    await edit('第 2 行每箱件数', '3');
+    const grid = all(modal()).find((el) => el.type === 'table')!.props;
+    const rows = grid.dataSource ?? grid['data-source'];
+    grid.onLocalRows([rows[0]]);
+    await settle();
+    expect(apply().props.disabled).toBe(true);
+    apply().props.onClick();
+    await settle();
+    expect(lines.map((r: { quantity: string }) => r.quantity)).toEqual(['4', '2']);
+    grid.onLocalRows([rows[1], rows[0]]);
+    await settle();
+    await click(modal(), '确认替换 2 行件数');
+    expect(lines.map((r: { quantity: string }) => r.quantity)).toEqual(['6', '6']);
+  });
+  it('隐藏报工参考量及批号时不显示原值，已过账或没有转单权限时无试算入口', async () => {
+    api.denied.add('stockSelfin.available');
+    api.denied.add('stockSelfin.batch');
+    api.denied.add('stockSelfin.totalQuantity');
+    const { root, panel } = await create('selfin');
+    await pick(root, [{ value: '283', label: 'JG-01', styleId: '41', take: '4', sourceLimit: '21' }]);
+    panel().draft.lines[0].batch = '不可见批号';
+    const { modal, edit } = await receiptGrid(root, [0]);
+    await edit('第 1 行箱数', '3');
+    await edit('第 1 行每箱件数', '3');
+    expect(content(modal())).not.toMatch(/参考量|不可见批号|已选合计/);
+    await click(modal(), '取消');
+    for (const status of ['POSTED', 'DRAFT']) {
+      if (status === 'DRAFT') api.denied.add('stock:selfin:transfer');
+      const locked = mount('selfin');
+      api.getRequest.mockResolvedValueOnce({ data: {
+        id: '889', version: 5, status, warehouseId: '12', lines: [{ id: '211', progressId: '283', quantity: '5' }],
+      } });
+      await locked.editor.open({ id: '889' });
+      await settle();
+      expect(content(locked.root)).not.toContain('按箱试算');
+    }
   });
   it('报工候选已排除原草稿，只扣当前拆行，不混用库存批次主键', () => {
     const row = { progressId: item.value, quantity: '3.01' };

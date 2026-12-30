@@ -1,3 +1,4 @@
+import { TableOperator } from '/@/test-utils/reference-layout';
 import { defineComponent, h } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
@@ -7,13 +8,13 @@ import { allowed } from '/@/api/business/stock/stock-api';
 import { canCreateStock } from '/@/components/business/stock/document-permissions';
 import FinishedLots from '../components/finished-lots.vue';
 
-const access = vi.hoisted(() => ({ denied: new Set<string>(), current: true, get: vi.fn(), put: vi.fn(), post: vi.fn(), error: vi.fn() }));
+const access = vi.hoisted(() => ({ denied: new Set<string>(), sources: new Set<string>(), current: true, get: vi.fn(), put: vi.fn(), post: vi.fn(), error: vi.fn() }));
 vi.mock('/@/lib/axios', () => ({ getRequest: access.get, putRequest: access.put, postRequest: access.post }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => access.current }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: access.error } }));
 vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: { value: {} } }) }, message: {}, Modal: {} }));
 vi.mock('/@/components/framework/record-list/record-header.vue', () => ({ default: container('header') }));
-vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: TableOperator }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
     setup: (_, { slots, attrs }) => () => h('panel', {}, [...(slots.default?.() ?? []), ...(slots.footer?.({ close: attrs.onClose }) ?? [])]),
@@ -22,6 +23,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
+    dynamicResources: access.sources,
     hasPermission: (key: string) => !access.denied.has(key),
     canViewField: (resource: string, key: string) => !access.denied.has(resource + '.' + key),
     canEditField: (resource: string, key: string) => !access.denied.has(resource + '.' + key),
@@ -84,6 +86,7 @@ describe('成品台账款色和批次弹层', () => {
   let close: () => void;
   beforeEach(() => {
     access.denied.clear();
+    access.sources.clear();
     access.current = true;
     access.get.mockReset().mockResolvedValue(result());
   });
@@ -245,5 +248,48 @@ describe('成品台账款色和批次弹层', () => {
     expect(access.get).toHaveBeenCalledTimes(1);
     expect(content(root)).toContain('已过账');
     expect(content(root)).not.toContain('草稿');
+  });
+
+  it('沿用款色和批次授权档案列，拒绝错误类别和缺权字段，不以分组键或规格键请求原档', async () => {
+    access.sources.add('productItem');
+    access.denied.add('productItem.ext_8');
+    const extensionColumns = ['productItem_ext_7', 'productItem_ext_8', 'materialItem_ext_7'].map(key =>
+      ({ key, title: '来源', searchable: true, numeric: false }));
+    const extensions = { productItem_ext_7: '可见的成品资料', productItem_ext_8: '隐藏列', materialItem_ext_7: '错误类别' };
+    access.get.mockResolvedValue({ data: { list: [{ ...row, extensions, skuId: '81' }], total: 1, extensionColumns } });
+    const { root, drill, find } = mount();
+    await click(root, 'SKC 看板');
+    expect(content(root)).toContain('可见的成品资料');
+    expect(content(root)).not.toContain('隐藏列');
+    expect(content(root)).not.toContain('错误类别');
+    await drill();
+    expect(content(root)).toContain('可见的成品资料');
+    expect(find('header').find(h => h.props.field === 'productItem_ext_7')?.props.resizeOnly).toBe(true);
+    expect(access.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('追溯按来源模块与单据主键分离同号记录，不读改批流水、缺少原单键或无单号的记录', async () => {
+    access.sources.add('stockAdjust');
+    access.sources.add('stockSale');
+    const assigned = { sourceNumber: '测试', sourceKind: '库存调整', referenceModule: 'stockAdjust', documentId: '800' };
+    access.get.mockResolvedValueOnce({ data: [
+      { ...assigned, id: '70' },
+      { ...assigned, id: '71', sourceKind: '销售出库', referenceModule: 'stockSale' },
+      { ...assigned, id: '72', sourceNumber: undefined, documentId: '801' },
+      { ...assigned, id: '73', documentId: undefined },
+      { id: '74', sourceKind: '改批', oldBatch: '原批号' },
+    ] });
+    access.get.mockImplementation(async (url: string) => ({
+      data: { columns: [{ code: 'ext_9', label: '标记' }], rows: [{ id: '800', values: { ext_9: url.split('/')[3] + '来源值' } }] },
+    }));
+    const { root } = mount();
+    await click(root, '占用与追溯');
+    await settle();
+    expect(access.get).toHaveBeenCalledTimes(3);
+    for (const source of ['stockAdjust', 'stockSale']) {
+      expect(access.get).toHaveBeenCalledWith('/admin/pageFields/' + source + '/references', { ids: '800', view: 'list' });
+      expect(content(root).split(source + '来源值')).toHaveLength(2);
+    }
+    expect(content(root)).toContain('原批号');
   });
 });

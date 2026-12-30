@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   sources: vi.fn(), page: vi.fn(), detail: vi.fn(), save: vi.fn(), ticket: vi.fn(),
 }));
 vi.mock('/@/api/business/stock/transport/transport-api', () => ({ transportApi: api }));
+vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn() }));
 vi.mock('/@/components/support/file-upload/index.vue', () => ({ default: () => null }));
 vi.mock('/@/components/support/file-preview/index.vue', () => ({ default: () => null }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: () => null }));
@@ -32,7 +33,9 @@ vi.mock('@ant-design/icons-vue', () => ({ PlusOutlined: () => null, SearchOutlin
 
 const first = { value: '90071992547409921', label: '采购-A', available: '999999999999.123456' };
 const second = { value: '90071992547409922', label: '采购-B', available: '0.000001' };
-const third = { value: '90071992547409923', label: '采购-C', available: '10.000000' };
+const third = {
+  value: '90071992547409923', label: '采购-C', available: '10.000000', sourceParentKind: 'fabricPurchase', sourceParentId: '90071992547409888',
+};
 const context = { kind: 'AIR', type: 'PURCHASE' };
 const prior = {
   id: '123', sourceType: 'PURCHASE', sourceId: first.value, sourceLabel: first.label, quantity: '9.2',
@@ -47,6 +50,7 @@ const saved = {
 beforeEach(() => {
   api.sources.mockReset().mockResolvedValue({ data: [first, second, third] });
   api.page.mockReset();
+  api.save.mockReset();
   api.detail.mockReset().mockResolvedValue({ data: saved });
 });
 async function browser(options: Record<string, unknown> = {}) {
@@ -173,6 +177,15 @@ describe('预约与装运来源', () => {
     expect(cancel).toHaveBeenCalledOnce();
   });
 
+  it('同名同量的来源归属变更后不可沿用旧引用', async () => {
+    const { check, table, search, button } = await browser();
+    await check([third.value]);
+    api.sources.mockResolvedValueOnce({ data: [{ ...third, sourceParentId: '90071992547409889' }] });
+    await search('采购-C');
+    expect(table().rowSelection.selectedRowKeys).toEqual([]);
+    expect(button('核对已选（0）')?.disabled).toBe(true);
+  });
+
   it('查询失败保留已选但暂停带入，重试成功后才能继续核对', async () => {
     const { root, search, check, button, add } = await browser();
     await check([first.value]);
@@ -206,12 +219,28 @@ describe('预约与装运来源', () => {
     await click(root, '确认带入（2）');
     const rows = table().dataSource;
     expect(rows[1]).toMatchObject(prior);
-    expect(rows[2]).toMatchObject({ sourceId: third.value, quantity: third.available });
+    expect(rows[2]).toMatchObject({
+      sourceId: third.value, quantity: third.available, sourceParentKind: third.sourceParentKind, sourceParentId: third.sourceParentId,
+    });
     expect(api.save).not.toHaveBeenCalled();
+    await check([rows[2].rowKey]);
+    api.save.mockResolvedValueOnce({ data: saved.id });
+    api.detail.mockResolvedValueOnce({ data: { ...saved, version: 7, lines: [...saved.lines, {
+      id: '125', sourceType: 'PURCHASE', sourceId: third.value, sourceLabel: third.label, quantity: third.available,
+    }] } });
     await click(root, '保存草稿');
     expect(api.save.mock.calls[0][0]).toEqual({
       id: '8', version: 3, lines: [{ id: '124' }, { id: '123' }, { sourceType: 'PURCHASE', sourceId: third.value, quantity: third.available }],
     });
+    expect(find('panel')[0].props.dirty).toBe(false);
+    expect(table().rowSelection.selectedRowKeys).toEqual(['125']);
+    expect(table().dataSource[2].id).toBe('125');
+    await click(root, '移除所选');
+    api.save.mockResolvedValueOnce({ data: saved.id });
+    api.detail.mockResolvedValueOnce({ data: { ...saved, version: 8 } });
+    await click(root, '保存草稿');
+    expect(api.save.mock.calls[1][0]).toMatchObject({ id: '8', version: 7, lines: [{ id: '123' }, { id: '124' }] });
+    expect(find('panel')[0].props.dirty).toBe(false);
   });
 
   it('缺少装运数量编辑权时无选货和移除入口，不能发起来源请求', async () => {

@@ -4,15 +4,17 @@ import { all, click, container, content, node, renderer, settle } from '/@/test-
 import { PAGE_SIZE } from '/@/constants/common-const';
 import CountPicker from '../components/count-picker.vue';
 import LotPicker from '../components/lot-picker.vue';
+import { previewLabels, rollLabels } from '../roll-label';
 
 const api = vi.hoisted(() => ({
-  getRequest: vi.fn(), warning: vi.fn(), denied: new Set<string>(), current: true,
+  getRequest: vi.fn(), warning: vi.fn(), denied: new Set<string>(), sources: new Set<string>(), current: true,
 }));
 vi.mock('/@/lib/axios', () => api);
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => api.current }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
+    dynamicResources: api.sources,
     hasPermission: (permission: string) => !api.denied.has(permission),
     canViewField: (resource: string, key: string) => !api.denied.has(resource + '.' + key),
   }),
@@ -37,6 +39,7 @@ beforeEach(() => {
   api.warning.mockClear();
   api.current = true;
   api.denied.clear();
+  api.sources.clear();
 });
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
 
@@ -256,5 +259,87 @@ describe('选批快填与跨单核对', () => {
     await check(b.value);
     await click(root, '带入所选（1）');
     expect(onAppend.mock.calls[0][0]).toMatchObject([{ value: b.value, take: b.available }]);
+  });
+});
+
+describe('库存候选只读引用', () => {
+  function references(...sources: string[]) {
+    sources.forEach(source => api.sources.add(source));
+    api.getRequest.mockImplementation(async (url: string, params: { ids?: string }) => ({
+      data: {
+        columns: [{ code: 'ext_9', label: '归属' }],
+        rows: (params.ids?.split(',') ?? []).map(id => ({ id, values: { ext_9: url.split('/')[3] + '-' + id } })),
+      },
+    }));
+    return () => api.getRequest.mock.calls.filter(([url]) => String(url).endsWith('/references'));
+  }
+
+  it('建盘按当前页实际物料类别批读，重复料号去重，未知类别不串档，带入不含只读值', async () => {
+    const reads = references('materialItem', 'materialAccessory', 'basicLocation');
+    const page = Array.from({ length: PAGE_SIZE }, (_, index) => ({
+      ...first, value: String(index + 1), materialType: index === 1 ? 'accessory' : index === 2 ? undefined : 'fabric',
+      materialId: index === 2 ? '998' : '77',
+    }));
+    const { root, check, find, onAppend } = await collection([...page, { ...second, materialType: 'fabric', materialId: '99' }]);
+    await settle();
+    expect(reads()).toHaveLength(3);
+    for (const source of ['materialItem', 'materialAccessory']) {
+      expect(reads()).toContainEqual(['/admin/pageFields/' + source + '/references', { ids: '77', view: 'list' }]);
+      expect(content(root)).toContain(source + '-77');
+    }
+    expect(content(root)).toContain('basicLocation-73');
+    const linked = find('header').filter(item => String(item.props.field).startsWith('reference.'));
+    expect(linked).toHaveLength(3);
+    expect(linked.every(item => item.props.resizeOnly)).toBe(true);
+    expect(content(root)).not.toContain('-998');
+    await check('1');
+    find('a-pagination')[0].props.onChange(2, PAGE_SIZE);
+    await settle();
+    expect(content(root)).toContain('materialItem-99');
+    expect(content(root)).not.toContain('materialItem-77');
+    await click(root, '带入所选（1）');
+    expect(onAppend).toHaveBeenCalledWith([page[0]]);
+  });
+
+  it('未授权货位或辅料维度时只取面料，不以批次或名称猜测缺失的关联', async () => {
+    const reads = references('materialItem', 'materialAccessory', 'basicLocation');
+    api.denied.add('stockCount.binId');
+    api.denied.add('stock:count:accessory');
+    const { root } = await lots([
+      { ...first, materialType: 'fabric' },
+      { ...second, materialId: '88', materialType: 'accessory' },
+      { ...third, materialId: undefined, materialType: 'fabric' },
+    ]);
+    await settle();
+    expect(reads()).toEqual([['/admin/pageFields/materialItem/references', { ids: '77', view: 'list' }]]);
+    expect(content(root)).toContain('materialItem-77');
+  });
+
+  it('配货行使用原单和制单头键，不使用候选行号和制单行号，报工候选使用实际报工键', async () => {
+    const reads = references('stockAllocate', 'mpsOrder', 'supplyProgress');
+    const row = {
+      value: '998', label: '原配货单', sourceDocumentId: '123', sourceLineName: 'PH001#12',
+      mpsLineId: '99', mpsId: '321', mpsLineName: '制单', styleId: '98', styleName: '外套', available: '2',
+    };
+    const sale = await lots([row, { ...row, value: '999', sourceDocumentId: undefined, mpsId: undefined }],
+      { kind: 'sale', sourceLine: true, partyId: '88' });
+    await settle();
+    expect(reads()).toHaveLength(2);
+    expect(content(sale.root)).toContain('stockAllocate-123');
+    expect(content(sale.root)).toContain('mpsOrder-321');
+    const self = await lots([{ value: '1234', label: '报工单', styleId: '98', styleName: '外套', available: '2' }], { kind: 'selfin' });
+    await settle();
+    expect(reads()).toHaveLength(3);
+    expect(content(self.root)).toContain('supplyProgress-1234');
+  });
+
+  it('卷标预览仅挂接可见的面料主键，纸面对象不含主键、明细或动态值', () => {
+    const current = { id: '61', version: 2, status: 'POSTED' };
+    const line = { barcode: '000001', materialId: '71', materialType: 'fabric', materialName: '色布', rowExtensions: {} };
+    const detail = { ...current, lines: [line, { ...line, barcode: '000002', materialType: 'accessory' }] };
+    expect(previewLabels(detail, current).map(card => card.materialId)).toEqual(['71', undefined]);
+    expect(rollLabels(detail, current)[0]).toEqual({ code: '000001', material: '色布', description: '', quantity: '' });
+    api.denied.add('stockRoll.materialId');
+    expect(previewLabels(detail, current).every(card => !card.materialId)).toBe(true);
   });
 });

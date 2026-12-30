@@ -1,9 +1,5 @@
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
-import { defineComponent, h, ref, ssrContextKey } from 'vue';
-import * as VueRuntime from 'vue';
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { defineComponent, h, ref } from 'vue';
 import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
 import List from '/@/components/business/stock/list.vue';
 
@@ -11,7 +7,7 @@ import { canCreateStock, canQuoteSale, canScanStock, transferIssue, transferTarg
 import { rollLabels } from '../roll-label';
 import { stockApi, type Kind } from '/@/api/business/stock/stock-api';
 
-const mocks = vi.hoisted(() => ({ page: vi.fn(), post: vi.fn(), open: vi.fn(), denied: new Set<string>() }));
+const mocks = vi.hoisted(() => ({ page: vi.fn(), post: vi.fn(), open: vi.fn(), denied: new Set<string>(), searchable: false }));
 vi.mock('/@/lib/axios', () => ({ getRequest: mocks.page, postRequest: mocks.post, putRequest: vi.fn() }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/store/modules/system/user', () => ({
@@ -35,7 +31,7 @@ vi.mock('@ant-design/icons-vue', () => ({
   PlusOutlined: () => null,
 }));
 vi.mock('/@/components/business/design/page-design', () => ({
-  provideDesign: () => ({ searchable: ref([]), activeCount: ref(0), filters: ref({}), schema: ref() }),
+  provideDesign: () => ({ searchable: ref(mocks.searchable ? [{ field: { code: 'ext_1' } }] : []), activeCount: ref(0), filters: ref({}), schema: ref() }),
 }));
 vi.mock('/@/components/business/design/filter-settings.vue', () => ({ default: container('defaults') }));
 vi.mock('/@/components/business/design/filter-pins.vue', () => ({ default: () => null }));
@@ -62,26 +58,11 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
 
 vi.mock('/@/components/business/stock/components/roll-labels.vue', () => ({ default: container('print') }));
-const component = List as unknown as Record<string, unknown>;
-if (!component.render && component.ssrRender) {
-  const filename = fileURLToPath(new URL('../list.vue', import.meta.url));
-  const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
-  const { bindings } = compileScript(descriptor, { id: filename });
-  const rendered = compileTemplate({
-    source: descriptor.template!.content,
-    filename,
-    id: filename,
-    ssr: false,
-    compilerOptions: { mode: 'function', bindingMetadata: bindings },
-  });
-  component.render = new Function('Vue', rendered.code)({ ...VueRuntime, vShow: {} });
-}
 const approved = { id: '9007199254740993123', number: 'X-002', version: 0, status: 'APPROVED' };
 const data = (number: string) => ({ data: { list: [{ ...approved, number }], total: 100 } });
 let cleanup: (() => void) | undefined;
 async function mount(kind: Kind = 'transfer') {
   const app = renderer.createApp(List, { kind });
-  app.provide(ssrContextKey, { modules: new Set() });
   for (const name of [
     'form',
     'form-item',
@@ -92,6 +73,13 @@ async function mount(kind: Kind = 'transfer') {
     'row',
     'space',
     'range-picker',
+    'dropdown',
+    'menu',
+    'menu-item',
+    'input-number',
+    'checkbox',
+    'select',
+    'popconfirm',
     'input',
     'button',
     'list',
@@ -108,6 +96,7 @@ async function mount(kind: Kind = 'transfer') {
   return { root, find: (name: string) => all(root).find((el) => el.type === name)!.props };
 }
 beforeEach(() => {
+  mocks.searchable = false;
   mocks.denied.clear();
   mocks.page.mockReset().mockResolvedValue(data(approved.number));
   mocks.open.mockClear();
@@ -115,6 +104,20 @@ beforeEach(() => {
 });
 afterEach(() => cleanup?.());
 describe('库存列表交互', () => {
+  it('动态筛选按原生 v-show 切换显隐，同一筛选组件保留在列表中', async () => {
+    mocks.searchable = true;
+    const { root } = await mount();
+    const filters = () => all(root).find(item => item.type === 'filters')!;
+    const original = filters();
+    expect(original.style?.display).toBe('none');
+    await click(root, '动态筛选');
+    expect(filters()).toBe(original);
+    expect(filters().style?.display).toBe('');
+    await click(root, '动态筛选');
+    expect(filters()).toBe(original);
+    expect(filters().style?.display).toBe('none');
+  });
+
   it.each([
     ['DRAFT', 'approve', '审核'],
     ['APPROVED', 'post', '过账'],

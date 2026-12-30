@@ -1,3 +1,4 @@
+import { TableOperator } from '/@/test-utils/reference-layout';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
 import dayjs from 'dayjs';
@@ -11,7 +12,7 @@ import StockDeliveryMonthList from '/@/views/business/stock/delivery-month/list.
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), download: vi.fn(), confirm: vi.fn(), destroy: vi.fn(), success: vi.fn(),
-  denied: new Set<string>(), current: true,
+  denied: new Set<string>(), dynamic: new Set<string>(), current: true,
 }));
 vi.mock('/@/lib/axios', () => ({ getRequest: mocks.get, postRequest: mocks.post, getDownload: mocks.download }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => mocks.current }));
@@ -19,6 +20,7 @@ vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn()
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
+    dynamicResources: mocks.dynamic,
     hasPermission: (key: string) => !mocks.denied.has(key),
     canViewField: (resource: string, field: string) => !mocks.denied.has(resource + '.' + field),
   }),
@@ -30,7 +32,7 @@ vi.mock('@ant-design/icons-vue', () => ({
   SearchOutlined: () => null, ReloadOutlined: () => null, DownloadOutlined: () => null, UpOutlined: () => null, DownOutlined: () => null,
 }));
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('warehouse') }));
-vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: TableOperator }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
     inheritAttrs: false,
@@ -73,6 +75,7 @@ async function mount(kind: 'finished' | 'material' = 'finished') {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.denied.clear();
+  mocks.dynamic.clear();
   mocks.current = true;
   mocks.confirm.mockImplementation(() => ({ destroy: mocks.destroy }));
   mocks.get.mockResolvedValue(response());
@@ -82,6 +85,34 @@ afterEach(() => cleanup?.());
 
 describe.each(['finished', 'material'] as const)('月结关期 %s', (kind) => {
   const prefix = kind === 'material' ? '/admin/stock/material-month' : api;
+  it('按原仓库货位授权区分月报列表与批次预览，原键不随月结动作改变', async () => {
+    mocks.dynamic.add('basicWarehouse').add('basicLocation');
+    const { query, find, root } = await mount(kind);
+    const row = { ...lot, warehouseId, warehouseName: '成品一仓', binId: '81', binName: 'A01' };
+    mocks.get.mockImplementation(async (url: string, params: { ids?: string; view?: string }) => url.endsWith('/references')
+      ? { data: { columns: [{ code: 'ext_71', label: '库管' }], rows: [{ id: params.ids, values: { ext_71: params.view + '-' + params.ids } }] } }
+      : response({ list: [row] }));
+    await query();
+    const refs = () => find('table').columns.filter((c: { reference?: boolean }) => c.reference);
+    await vi.waitFor(() => expect(refs()).toHaveLength(2));
+    expect(refs().map((c: { companyDisplay(r: object): string }) => c.companyDisplay(find('table')['data-source'][0])))
+      .toEqual(['list-' + warehouseId, 'list-81']);
+    expect(mocks.get).toHaveBeenCalledWith('/admin/pageFields/basicLocation/references', { view: 'list', ids: '81' });
+    find('table').customRow(find('table')['data-source'][0]).onKeydown({ key: 'Enter', preventDefault: vi.fn() });
+    await vi.waitFor(() => expect(content(root)).toContain('detail-81'));
+    expect(mocks.get).toHaveBeenCalledWith('/admin/pageFields/basicWarehouse/references', { view: 'detail', ids: warehouseId });
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+  it('原货位字段不可见时忽略返回的货位键并阻止读取扩展', async () => {
+    mocks.dynamic.add('basicLocation');
+    mocks.denied.add(kind === 'material' ? 'stockMaterialMonth.binName' : 'stockMonth.binName');
+    const { query, find } = await mount(kind);
+    const row = { ...lot, binId: '81', binName: 'A01' };
+    mocks.get.mockResolvedValueOnce(response({ list: [row] }));
+    await query();
+    expect(find('table')['data-source'][0]).not.toHaveProperty('binId');
+    expect(mocks.get.mock.calls.some(([url]) => url.endsWith('/references'))).toBe(false);
+  });
   it('期初与期末均可见时才可查询异常，锁月权限撤销后隐藏相关动作', async () => {
     mocks.denied.add(kind === 'finished' ? 'stockMonth.locked' : 'stockMaterialMonth.locked');
     const { query, find, button } = await mount(kind);
