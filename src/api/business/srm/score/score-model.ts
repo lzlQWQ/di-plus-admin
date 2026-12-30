@@ -93,6 +93,8 @@ export interface Application extends Result {
   currentVersion?: number;
   needConfirm?: boolean;
   canApprove?: boolean;
+  /** 仅评分申请详情返回，可退回或驳回，不代表可批准。 */
+  canReturnOrReject?: boolean;
   canWithdraw?: boolean;
   canReassign?: boolean;
   extensions?: Values;

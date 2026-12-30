@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, h } from 'vue';
+import { defineComponent, h, reactive } from 'vue';
 import { all, click, content, container, node, renderer, settle } from '/@/test-utils/renderer';
 import ScoreForm from '/@/views/business/srm/score/form.vue';
 
@@ -12,7 +12,7 @@ const api = vi.hoisted(() => ({
   withdraw: vi.fn(),
   reassign: vi.fn(),
 }));
-const denied = new Set<string>();
+const denied = reactive(new Set<string>());
 vi.mock('/@/api/business/srm/score/score-api', () => ({ scoreApi: api }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
@@ -98,6 +98,7 @@ beforeEach(() => {
       id: '8',
       version: 2,
       canApprove: true,
+      canReturnOrReject: true,
       status: 'PENDING',
       needConfirm: true,
       currentVersion: 9,
@@ -114,6 +115,55 @@ afterEach(() => {
 });
 
 describe('评分面板', () => {
+  it.each([
+    ['退回', 'RETURNED', true],
+    ['驳回', 'REJECTED', false],
+  ] as const)('失效组合的原审批人按服务端能力%s，不能批准或确认分数', async (buttonName, decision, embedded) => {
+    api.application.mockResolvedValueOnce({
+      data: { id: '8', version: 2, canApprove: false, canReturnOrReject: true, needConfirm: true, currentVersion: 9, status: 'PENDING' },
+    });
+    const { root, form, button } = mount(embedded);
+    await form.showApplication('8');
+    await settle();
+    expect(button('批准')).toBeUndefined();
+    expect(all(root).some((item) => item.type === 'alert' && item.props.message?.includes('仍可退回或驳回'))).toBe(true);
+    expect(all(root).some((item) => item.type === 'alert' && item.props.message?.includes('再批准'))).toBe(false);
+    all(root).find((item) => item.type === 'textarea')!.props['onUpdate:value']('请补充依据');
+    api.approve.mockResolvedValueOnce({ data: decision });
+    await click(root, buttonName);
+    expect(button('确定')?.props.disabled).toBe(false);
+    await click(root, '确定');
+    expect(api.approve).toHaveBeenCalledExactlyOnceWith({ id: '8', version: 2, opinion: '请补充依据', decision, confirmVersion: 9 });
+  });
+  it.each(['srm:score:approve', 'srmScore.opinion'])('退回确认时撤销 %s，即使另有撤回权仍不允许提交', async (key) => {
+    api.application.mockResolvedValueOnce({
+      data: { id: '8', version: 2, canApprove: false, canReturnOrReject: true, canWithdraw: true, status: 'PENDING' },
+    });
+    const { root, form, button } = mount(true);
+    await form.showApplication('8');
+    await settle();
+    all(root).find((item) => item.type === 'textarea')!.props['onUpdate:value']('核对资料');
+    await click(root, '退回');
+    const confirm = button('确定')!.props.onClick;
+    denied.add(key);
+    await settle();
+    expect(button('退回')).toBeUndefined();
+    expect(button('驳回')).toBeUndefined();
+    expect(button('确定')?.props.disabled).toBe(true);
+    await confirm();
+    expect(api.approve).not.toHaveBeenCalled();
+    expect(api.withdraw).not.toHaveBeenCalled();
+  });
+  it('缺少原节点资格时不能把发起人撤回权当作退回权', async () => {
+    api.application.mockResolvedValueOnce({
+      data: { id: '8', version: 2, canApprove: false, canReturnOrReject: false, canWithdraw: true, status: 'PENDING' },
+    });
+    const { form, button } = mount();
+    await form.showApplication('8');
+    await settle();
+    expect(button('撤回')).toBeDefined();
+    for (const name of ['退回', '驳回', '批准']) expect(button(name)).toBeUndefined();
+  });
   it('供货受限时禁止发起评分及批准，原节点仍能按权限驳回', async () => {
     const { form, root, button } = mount(true);
     await form.showModal('7', 'DEV');

@@ -157,7 +157,7 @@
                     >{{ field.label }} <b>{{ field.before }}</b></span
                   >
                 </div>
-                <template v-if="application?.needConfirm">
+                <template v-if="application?.needConfirm && canApprove && !supplyBlocked">
                   <a-alert type="warning" message="另一中心已更新，请核对最新试算后再批准。" show-icon />
                   <div class="facts">
                     <span v-for="field in differences" :key="field.label"
@@ -196,6 +196,12 @@
         </a-tabs>
       </a-card>
       <a-card v-if="application && !restartStatus && view('opinion') && (application.opinion || canAct)" size="small" :bordered="false">
+        <a-alert
+          v-if="canAct && editOpinion && canReturnOrReject && !canApprove"
+          type="info"
+          show-icon
+          message="当前申请不能批准，仍可退回或驳回。已生效的评分保持不变。"
+        />
         <label v-if="canAct" data-change-field="opinion"
           >办理意见
           <a-textarea
@@ -224,13 +230,11 @@
         <template v-if="canAct && editOpinion">
           <a-button v-if="canWithdraw" danger :disabled="busy" @click="ask('WITHDRAWN')">撤回</a-button>
           <a-button v-if="canReassign" :disabled="busy" @click="ask('REASSIGN')">改派审批人</a-button>
-          <template v-if="canApprove">
+          <template v-if="canReturnOrReject">
             <a-button :disabled="busy" @click="ask('RETURNED')">退回</a-button>
             <a-button danger :disabled="busy" @click="ask('REJECTED')">驳回</a-button>
-            <a-button type="primary" :disabled="busy || !canConfirm" :title="approvalIssue" @click="ask('APPROVED')"
-              >批准</a-button
-            >
           </template>
+          <a-button v-if="canApprove" type="primary" :disabled="busy || !canConfirm" :title="approvalIssue" @click="ask('APPROVED')">批准</a-button>
         </template>
       </a-space>
     </template>
@@ -244,7 +248,7 @@
       <a-checkbox v-model:checked="confirmed" :disabled="busy">我已核对试算差异</a-checkbox>
     </template>
     <p v-else-if="decision === 'REASSIGN'">将待审申请改派给本评分中心当前指定的审批人，并记录本次改派原因。</p>
-    <p v-else-if="decision === 'RETURNED'">退回后保留本次申请和修改意见，评分人可重新发起。当前生效评分不变。</p>
+    <p v-else-if="decision === 'RETURNED'">退回后保留本次申请和修改意见，满足评分条件后可重新发起。当前生效评分不变。</p>
     <p v-else-if="decision === 'REJECTED' || decision === 'WITHDRAWN'">本次申请将结束，当前生效评分不变。</p>
     <p v-else-if="decision === 'APPROVED'">批准后，本中心分值将生效，并重新计算综合分和等级。</p>
     <p v-else>确认后将记录本次办理意见。</p>
@@ -252,7 +256,7 @@
       <div style="text-align: left">
         <a-space>
           <a-button :disabled="busy" @click="decision = undefined">取消</a-button>
-          <a-button type="primary" :disabled="(decision === 'APPROVED' && !canConfirm) || (needsCheck && !confirmed)" :loading="saving" @click="decide">确定</a-button>
+          <a-button type="primary" :disabled="!decision || !mayDecide(decision) || (needsCheck && !confirmed)" :loading="saving" @click="decide">确定</a-button>
         </a-space>
       </div>
     </template>
@@ -414,7 +418,8 @@
   }));
   const dirty = computed(() => !!panel.value?.dirty);
   const editOpinion = computed(() => view('opinion') && user.canEditField('srmScore', 'opinion'));
-  const canApprove = computed(() => can('approve') && !!application.value?.canApprove);
+  const canApprove = computed(() => can('approve') && application.value?.canApprove === true);
+  const canReturnOrReject = computed(() => can('approve') && application.value?.canReturnOrReject === true);
   const approvalIssue = computed(() => {
     if (props.supplyBlocked) return '当前供方暂不能批准评分，请核对供货资格';
     return ['items', 'code', 'score', 'oldScore', 'devScore', 'supplyScore', 'totalScore', 'effectiveGrade', 'ruleId', 'center'].every(view)
@@ -423,7 +428,9 @@
   const canConfirm = computed(() => !approvalIssue.value);
   const canWithdraw = computed(() => can('withdraw') && !!application.value?.canWithdraw);
   const canReassign = computed(() => can('reassign') && !!application.value?.canReassign);
-  const canAct = computed(() => can('query') && !blocked.value && (canApprove.value || canWithdraw.value || canReassign.value));
+  const canAct = computed(() =>
+    can('query') && !blocked.value && (canApprove.value || canReturnOrReject.value || canWithdraw.value || canReassign.value)
+  );
   const confirming = computed(() => !!decision.value);
   const needsCheck = computed(() => decision.value === 'APPROVED' && !!application.value?.needConfirm);
   const actions = { APPROVED: '批准', REJECTED: '驳回', RETURNED: '退回', WITHDRAWN: '撤回', REASSIGN: '改派' };
@@ -636,9 +643,15 @@
     }
   }
   const estimateBlock = ref<HTMLElement>();
+  function mayDecide(action: Action) {
+    if (!canAct.value || !editOpinion.value) return false;
+    if (action === 'WITHDRAWN') return canWithdraw.value;
+    if (action === 'REASSIGN') return canReassign.value;
+    if (action === 'APPROVED') return canApprove.value && canConfirm.value;
+    return (action === 'RETURNED' || action === 'REJECTED') && canReturnOrReject.value;
+  }
   function ask(action: Action) {
-    if (!canAct.value || !editOpinion.value || busy.value) return;
-    if (action === 'APPROVED' && !canConfirm.value) return;
+    if (busy.value || !mayDecide(action)) return;
     if (!opinion.value.trim()) {
       locateIssue('[data-change-field="opinion"] textarea');
       message.warning('请填写办理意见');
@@ -652,7 +665,7 @@
     await save('submit');
   }
   async function decide() {
-    if (!decision.value || !canAct.value || !editOpinion.value || busy.value || (needsCheck.value && !confirmed.value)) return;
+    if (!decision.value || busy.value || !mayDecide(decision.value) || (needsCheck.value && !confirmed.value)) return;
     await save(decision.value);
   }
   async function save(action: Action | 'submit') {
@@ -671,25 +684,24 @@
         success = mine ? '评分已提交，可在分类评分的「待我审批」继续办理' : '评分已提交审批';
       } else {
         const row = application.value;
-        if (!row || !opinion.value.trim() || !canAct.value || !editOpinion.value) return;
+        if (!row || !opinion.value.trim() || !mayDecide(action)) return;
         const data = { id: row.id, version: row.version, opinion: opinion.value.trim() };
         let response;
         if (action === 'REASSIGN') {
-          if (!canReassign.value) return;
           sent = true;
           await scoreApi.reassign(data);
           success = '已改派至本评分中心指定的审批人';
-        } else if (action === 'WITHDRAWN' && canWithdraw.value) {
+        } else if (action === 'WITHDRAWN') {
           sent = true;
           response = await scoreApi.withdraw(data);
-        } else if (action !== 'WITHDRAWN' && canApprove.value) {
-          if (action === 'APPROVED' && (!canConfirm.value || row.currentVersion == null || (row.needConfirm && !confirmed.value))) {
+        } else {
+          if (action === 'APPROVED' && (row.currentVersion == null || (row.needConfirm && !confirmed.value))) {
             message.warning('请重新打开申请并核对最新试算');
             return;
           }
           sent = true;
           response = await scoreApi.approve({ ...data, decision: action, confirmVersion: row.currentVersion });
-        } else return;
+        }
         if (response) success = '评分申请' + (statuses[response.data]?.desc ?? '已处理');
       }
       if (key !== generation || !isCurrentSession(session)) return;
