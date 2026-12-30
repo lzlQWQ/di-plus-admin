@@ -37,6 +37,9 @@ describe('页面请求按当前操作权限执行', () => {
     const loading = { value: false };
     const query = operation(file, name, {
       useUserStore: () => ({ hasPermission: (value: string) => permissions.has(value) }),
+      captureSession: () => ({}),
+      isCurrentSession: () => true,
+      list: { clear: vi.fn() },
       [api]: { [method]: request },
       tableLoading: loading,
       requestSeq: 0,

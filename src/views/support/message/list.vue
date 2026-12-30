@@ -36,7 +36,7 @@
     <!---------- 表格操作行 begin ----------->
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-privilege="'system:message:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'system:message:query'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
         <a-button v-privilege="'system:message:delete'" @click="list.single && onDelete(list.single)" danger :disabled="!list.single || tableLoading"
           >删除</a-button
         >
@@ -119,8 +119,7 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { computed, onMounted, reactive, ref } from 'vue';
-  import { message, Modal } from 'ant-design-vue';
-  import { Loading } from '/@/components/framework/loading';
+  import { useSelectionConfirmation } from '/@/views/support/confirm-selection';
   import { messageApi } from '/@/api/support/message-api';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -247,34 +246,16 @@
     formRef.value.show();
   }
 
-  //确认删除
-
+  const confirmSelection = useSelectionConfirmation();
   function onDelete(data: { id: string }) {
-    Modal.confirm({
-      title: '提示',
-      content: '确定要删除选吗?',
-      okText: '删除',
-      okType: 'danger',
-      onOk() {
-        return requestDelete(data);
-      },
-      cancelText: '取消',
-      onCancel() {},
+    const id = data.id;
+    confirmSelection({
+      title: '确认删除所选消息？', okText: '删除', success: '删除成功',
+      current: () => !tableLoading.value && list.single === data && data.id === id &&
+        store.hasPermission('system:message:query') && store.hasPermission('system:message:delete'),
+      execute: () => messageApi.delete(id),
+      refresh: queryData,
     });
-  }
-  async function requestDelete(data: { id: string }) {
-    if (!useUserStore().hasPermission('system:message:delete')) return;
-
-    try {
-      Loading.show();
-      await messageApi.delete(data.id);
-      message.success('删除成功');
-      queryData();
-    } catch (e) {
-      errorReporter.captureError(e);
-    } finally {
-      Loading.hide();
-    }
   }
   const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
 </script>

@@ -4,9 +4,9 @@
     <a-alert class="margin-bottom10" type="info" show-icon message="选择缓存后可查看详情或获取全部键。清除前请核对缓存名称和影响范围。" />
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-privilege="'support:cache:keys'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'support:cache:keys'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
         <a-button
-          @click="list.single && confirmRemove(list.single.key)"
+          @click="confirmRemove"
           v-privilege="'support:cache:delete'"
           :disabled="!list.single || tableLoading"
           danger
@@ -46,28 +46,28 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { message } from 'ant-design-vue';
+  import { useSelectionConfirmation } from '/@/views/support/confirm-selection';
   import { onMounted, ref } from 'vue';
   import { cacheApi } from '/@/api/support/cache-api';
   import { Loading } from '/@/components/framework/loading';
-  import { Modal } from 'ant-design-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
-  import { errorReporter } from '/@/lib/error-reporter'; //------------------------ 删除 ---------------------
-  async function remove(key: string) {
-    if (!useUserStore().hasPermission('support:cache:delete')) return;
-    try {
-      await cacheApi.remove(key);
-      message.success('删除成功');
-      ajaxQuery();
-    } catch (e) {
-      errorReporter.captureError(e);
-    }
-  } //------------------------ 获取所有key ---------------------
+  import { errorReporter } from '/@/lib/error-reporter';
+  const confirmSelection = useSelectionConfirmation();
   const keyName = ref('');
   const keyValues = ref<string[]>([]);
   const keyOpen = ref(false);
-  function confirmRemove(key: string) {
-    Modal.confirm({ title: '确认清除缓存“' + key + '”？', okType: 'danger', okText: '清除', cancelText: '取消', onOk: () => remove(key) });
+  function confirmRemove() {
+    const row = list.single;
+    if (!row) return;
+    const key = row.key;
+    const user = useUserStore();
+    confirmSelection({
+      title: '确认清除缓存“' + key + '”？', okText: '清除', success: '清除成功',
+      current: () => !tableLoading.value && list.single === row && row.key === key &&
+        user.hasPermission('support:cache:keys') && user.hasPermission('support:cache:delete'),
+      execute: () => cacheApi.remove(key),
+      refresh: ajaxQuery,
+    });
   }
   async function getAllKeys(cacheName: string) {
     if (!useUserStore().hasPermission('support:cache:keys')) return;

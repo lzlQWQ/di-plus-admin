@@ -29,7 +29,7 @@
   <a-card size="small" :bordered="false">
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-privilege="'support:errorLog:detail'" :disabled="!list.current || loading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'support:errorLog:detail'" :disabled="!list.single || loading" @click="list.single && list.open(list.single)">详情</a-button>
         <a-button v-privilege="'support:errorLog:export'" @click="exportData">
           <template #icon><DownloadOutlined /></template> 导出
         </a-button>

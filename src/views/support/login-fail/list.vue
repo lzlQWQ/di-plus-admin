@@ -37,7 +37,7 @@
     <!---------- 表格操作行 begin ----------->
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-privilege="'support:protect:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'support:protect:query'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
         <a-button v-privilege="'support:protect:delete'" @click="confirmBatchDelete" danger :disabled="tableLoading || !list.targets.length">
           <template #icon> <DeleteOutlined /> </template> 解除锁定
         </a-button>
@@ -104,8 +104,7 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { reactive, ref, onMounted } from 'vue';
-  import { message, Modal } from 'ant-design-vue';
-  import { Loading } from '/@/components/framework/loading';
+  import { useSelectionConfirmation } from '/@/views/support/confirm-selection';
   import { loginFailApi } from '/@/api/support/login-fail-api';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -168,34 +167,20 @@
     queryForm.loginLockBeginTimeEnd = dateStrings[1];
   }
   onMounted(queryData); // ---------------------------- 批量解除锁定 ----------------------------
-  // 批量解除锁定
+  const confirmSelection = useSelectionConfirmation();
   function confirmBatchDelete() {
-    const ids = list.targets.map((row) => row.id);
-    if (!ids.length || tableLoading.value) return;
-    Modal.confirm({
-      title: '提示',
-      content: '确认解除所选 ' + ids.length + ' 条登录锁定？',
-      okText: '解锁',
-      okType: 'danger',
-      onOk() {
-        return requestBatchDelete(ids);
-      },
-      cancelText: '取消',
-      onCancel() {},
+    const rows = list.targets;
+    if (!rows.length) return;
+    const ids = rows.map((row) => row.id);
+    const user = useUserStore();
+    confirmSelection({
+      title: '确认解除所选 ' + ids.length + ' 条登录锁定？', okText: '解锁', success: '解锁成功',
+      current: () => !tableLoading.value && user.hasPermission('support:protect:query') &&
+        user.hasPermission('support:protect:delete') && list.targets.length === rows.length &&
+        rows.every((row, index) => list.targets[index] === row && row.id === ids[index]),
+      execute: () => loginFailApi.batchDelete(ids),
+      refresh: queryData,
     });
-  } //请求批量删除
-  async function requestBatchDelete(ids: string[]) {
-    if (!useUserStore().hasPermission('support:protect:delete')) return;
-    try {
-      Loading.show();
-      await loginFailApi.batchDelete(ids);
-      message.success('解锁成功');
-      queryData();
-    } catch (e) {
-      errorReporter.captureError(e);
-    } finally {
-      Loading.hide();
-    }
   }
   const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
 </script>

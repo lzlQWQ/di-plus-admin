@@ -21,7 +21,7 @@
     />
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button :disabled="loading || !list.current" @click="list.open()">详情</a-button>
+        <a-button :disabled="loading || !list.single" @click="list.single && list.open(list.single)">详情</a-button>
       </div>
       <div class="table-setting-block">
         <TableOperator v-model="columns" :table-id="TABLE_ID_CONST.SUPPORT.BIZ_NO" :refresh="load" />

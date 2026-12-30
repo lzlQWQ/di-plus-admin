@@ -41,7 +41,7 @@
     <!---------- 表格操作行 begin ----------->
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-privilege="'support:file:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'support:file:query'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
         <a-button v-privilege="'support:file:query'" @click="list.single && view(list.single)" :disabled="!list.single || tableLoading"
           >查看</a-button
         >

@@ -29,7 +29,7 @@
   <a-card size="small">
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-privilege="'support:feedback:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'support:feedback:query'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
       </div>
       <div class="table-setting-block">
         <TableOperator :key="Number(canReadName)" v-model="tableColumns" :refresh="queryList" :table-id="TABLE_ID_CONST.SUPPORT.FEEDBACK" />

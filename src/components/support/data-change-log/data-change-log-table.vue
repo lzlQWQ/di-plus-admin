@@ -1,7 +1,7 @@
 <!--  * 数据变更记录，以table形式显示  *   * @author lzl  * @date 2026-08-19-->
 <template>
   <div class="table-btn-block">
-    <a-button :disabled="!list.current" @click="list.open()">详情</a-button>
+    <a-button :disabled="!list.single" @click="list.single && list.open(list.single)">详情</a-button>
     <a-button :disabled="!list.single?.beforeData && !list.single?.afterData" @click="emit('showDetail', list.single)">比对</a-button>
   </div>
   <RecordTable

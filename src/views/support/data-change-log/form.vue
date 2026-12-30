@@ -13,7 +13,7 @@
       <a-descriptions-item label="发生时间">{{ detailRecord.occurTime || detailRecord.createTime || '-' }}</a-descriptions-item>
     </a-descriptions>
     <a-row v-if="detailFields.length" class="table-btn-block"
-      ><div class="table-operate-block"><a-button :disabled="!list.current" @click="list.open()">详情</a-button></div></a-row
+      ><div class="table-operate-block"><a-button :disabled="!list.single" @click="list.single && list.open(list.single)">详情</a-button></div></a-row
     >
     <RecordTable
       :local-value="fieldValue"

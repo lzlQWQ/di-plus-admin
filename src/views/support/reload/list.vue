@@ -4,7 +4,7 @@
     <a-alert class="margin-bottom10" type="info" show-icon message="选中一项后可执行热加载，无需重启服务。执行前请核对参数，执行后可在详情中查看结果。" />
     <a-row class="table-btn-block"
       ><div class="table-operate-block">
-        <a-button v-privilege="'support:reload:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'support:reload:query'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
         <a-button @click="doReload(list.single?.tag)" v-privilege="'support:reload:update'" :disabled="!list.single || tableLoading">执行</a-button>
       </div>
       <div class="table-setting-block">

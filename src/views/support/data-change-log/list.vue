@@ -16,7 +16,7 @@
             DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM.PAGE_EXTENSION.value,
             DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM.SAMPLE.value,
             DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM.PRODUCT_CUSTOMER_PRICE.value,
-            ...Object.values(DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM).filter((type) => Object.hasOwn(type, 'documentHistory')).map((type) => type.value),
+            ...documentHistoryTypes,
           ]"
           placeholder="全部类型"
           width="160px"
@@ -61,7 +61,7 @@
   <a-card size="small" :bordered="false" :hoverable="true">
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-privilege="'support:dataChangeLog:detail'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'support:dataChangeLog:detail'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
         <a-button v-privilege="'support:dataChangeLog:export'" @click="exportData">
           <template #icon><DownloadOutlined /></template> 导出
         </a-button>
@@ -134,6 +134,8 @@
   import { changeLogTarget } from './target';
 
   const userStore = useUserStore();
+  const documentHistoryTypes = Object.values(DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM)
+    .filter((type) => Object.hasOwn(type, 'documentHistory')).map((type) => type.value);
 
   const ACTION_LABELS: Record<number, string> = { 1: '新增', 2: '修改', 3: '删除' };
   const SOURCE_LABELS: Record<number, string> = { 1: '人员操作', 2: '系统任务', 3: '第三方调用' };

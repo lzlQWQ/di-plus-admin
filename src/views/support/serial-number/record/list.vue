@@ -3,7 +3,7 @@
   <div>
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-privilege="'support:serialNumber:record'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'support:serialNumber:record'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
         <a-button :disabled="tableLoading" @click="resetHeaders">重置</a-button>
       </div>
       <div class="table-setting-block">

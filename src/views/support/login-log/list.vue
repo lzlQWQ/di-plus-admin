@@ -26,7 +26,7 @@
   <a-card size="small" :bordered="false" :hoverable="true">
     <a-row ref="tableOperatorRef" class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-privilege="'support:loginLog:detail'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'support:loginLog:detail'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
         <a-button v-privilege="'support:loginLog:export'" @click="exportData">
           <template #icon><DownloadOutlined /></template> 导出
         </a-button>

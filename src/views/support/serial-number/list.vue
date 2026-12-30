@@ -4,7 +4,7 @@
     <a-alert class="margin-bottom10" type="info" show-icon message="选择单号定义后可查看详情和生成记录。点击“生成”并确认后将实际取号。" />
     <a-row class="table-btn-block"
       ><div class="table-operate-block">
-        <a-button v-privilege="'support:serialNumber:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'support:serialNumber:query'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
         <a-button @click="list.single && generate(list.single)" v-privilege="'support:serialNumber:generate'" :disabled="!list.single || tableLoading"
           >生成</a-button
         >

@@ -18,13 +18,13 @@
     @ok="onSubmit"
     :show-ok="true"
   >
-    <a-form class="query-form">
+    <a-form class="query-form" @submit="searchQuery">
       <a-row class="query-form-row">
         <a-form-item label="关键词搜索" class="query-form-item">
-          <a-input v-model:value="queryParam.searchWord" :style="{ width: '250px' }" placeholder="请输入姓名" @change="selectSearchWord" />
+          <a-input v-model:value="queryParam.searchWord" :style="{ width: '250px' }" placeholder="请输入姓名" />
         </a-form-item>
         <a-form-item class="query-form-item">
-          <a-button type="primary" @click="searchQuery">
+          <a-button type="primary" html-type="submit">
             <template #icon>
               <SearchOutlined />
             </template>
@@ -43,7 +43,10 @@
     </a-form>
     <a-row class="table-btn-block"
       ><div class="table-operate-block">
-        <a-button v-privilege="'system:user:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'system:user:query'" :disabled="!detailTarget || tableLoading" @click="detailTarget && list.open(detailTarget)">详情</a-button>
+        <span v-if="!tableLoading && outsideCount" role="status">
+          已选接收人中有 {{ outsideCount }} 人不在当前页。可双击本页人员查看详情。
+        </span>
       </div></a-row
     >
     <div data-change-field="receiverUserIdList">
@@ -60,6 +63,7 @@
         :pagination="false"
         :row-selection="{
           selectedRowKeys: selectedRowKeyList,
+          getCheckboxProps: () => ({ disabled: tableLoading || !userStore.hasPermission('system:user:query') }),
           onChange: onSelectChange,
           preserveSelectedRowKeys: true,
         }"
@@ -159,28 +163,29 @@
   let querySeq = 0;
 
   watch(
-    () => `${userStore.getToken}|${columns.value.map((col) => col.dataIndex).join(',')}`,
+    () => `${userStore.getToken}|${userStore.hasPermission('system:user:query')}|${columns.value.map((col) => col.dataIndex).join(',')}`,
     () => {
       selectedLabelMap.clear();
       selectedRowKeyList.value = [];
-      list.closePreview();
-      list.locate(undefined);
+      onClose();
       Object.assign(queryParam, { headerFilters: [], headerSort: undefined });
     }
   );
 
   function searchQuery() {
+    queryParam.keyword = queryParam.searchWord;
     queryParam.pageNum = 1;
     void queryList();
   }
 
   function searchReset() {
     const pageSize = queryParam.pageSize;
-    Object.assign(queryParam, queryParamState, { pageSize }, { pageSize: queryParam.pageSize, headerFilters: [], headerSort: undefined });
+    Object.assign(queryParam, queryParamState, { pageSize, headerFilters: [], headerSort: undefined });
     void queryList();
   }
 
   function showModal(receiverIdList: IdListInput = [], receiverNameList: string[] = []) {
+    if (!userStore.hasPermission('system:user:query')) return;
     const ids = toIdList(receiverIdList);
     selectedRowKeyList.value = ids;
     selectedLabelMap.clear();
@@ -190,32 +195,32 @@
       selectedLabelMap.set(id, provided && provided !== id ? provided : '—');
     });
     visible.value = true;
-    void queryList();
-  }
-
-  function selectSearchWord() {
-    queryParam.keyword = queryParam.searchWord;
+    searchReset();
   }
 
   async function queryList() {
-    if (!userStore.hasPermission('system:user:query')) return;
+    if (!visible.value || !userStore.hasPermission('system:user:query')) return;
+    list.closePreview();
+    list.locate(undefined);
     const seq = ++querySeq;
     const snapshot = captureSession(userStore.getToken);
     try {
       tableLoading.value = true;
       const res = await userApi.queryPage(queryParam);
-      if (seq !== querySeq || !isCurrentSession(snapshot, userStore.getToken)) return;
-      const list: ReceiverRow[] = res.data?.list || [];
+      if (seq !== querySeq || !isCurrentSession(snapshot, userStore.getToken) || !userStore.hasPermission('system:user:query')) return;
+      const rows: ReceiverRow[] = res.data?.list || [];
       total.value = res.data?.total || 0;
-      tableData.value = list;
+      tableData.value = rows;
       const selectedSet = new Set(selectedRowKeyList.value);
-      list.forEach((row) => {
+      rows.forEach((row) => {
         if (selectedSet.has(row.id)) {
           selectedLabelMap.set(row.id, formatReceiverLabel(row));
         }
       });
     } catch (e) {
       if (seq !== querySeq || !isCurrentSession(snapshot, userStore.getToken)) return;
+      tableData.value = [];
+      total.value = 0;
       errorReporter.captureError(e);
     } finally {
       if (seq === querySeq) {
@@ -225,6 +230,7 @@
   }
 
   function onSelectChange(keyArray: (string | number)[], selectedRows: ReceiverRow[]) {
+    if (!visible.value || tableLoading.value || !userStore.hasPermission('system:user:query')) return;
     const nextIds = toIdList(keyArray);
     selectedRows.filter(Boolean).forEach((row) => {
       selectedLabelMap.set(row.id, formatReceiverLabel(row));
@@ -263,7 +269,19 @@
     showModal,
     onClose,
   });
-  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
+  const list = useRecordList(() => tableData.value, {
+    disabled: () => !visible.value || tableLoading.value || !userStore.hasPermission('system:user:query'),
+  });
+  // 接收人跨页保留。只勾选了页外人员时，不能退回本页的定位行。
+  const detailTarget = computed(() => {
+    const ids = selectedRowKeyList.value;
+    if (!ids.length) return list.current;
+    return ids.length === 1 ? tableData.value.find((row) => row.id === ids[0]) : undefined;
+  });
+  const outsideCount = computed(() => {
+    const visibleIds = new Set(tableData.value.map((row) => row.id));
+    return selectedRowKeyList.value.filter((id) => !visibleIds.has(id)).length;
+  });
 </script>
 
 <style scoped lang="less"></style>
