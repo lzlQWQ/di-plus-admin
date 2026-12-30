@@ -26,10 +26,14 @@ it.each(['SINGLE', 'MULTI', 'USER', 'USERS', 'TEXT', 'NUMBER', 'DATE'] as const)
   const html = await render(kind, true);
   expect(html).toContain('placeholder="—"');
   expect(html).toContain('disabled');
+  expect(html).toContain('field-readonly');
+  expect(await render(kind, true, true)).not.toContain('field-readonly');
+  expect(await render(kind, false)).not.toContain('field-readonly');
   expect(await render(kind, false)).not.toContain('placeholder="—"');
 });
 
 it('数值零和普通文字照常显示，筛选框仍说明筛选条件', async () => {
+  expect(await render('TEXT', true, false, ['蓝色'])).toContain('field-readonly');
   expect(await render('NUMBER', true, false, ['0'])).toContain('value="0"');
   expect(await render('TEXT', true, false, ['蓝色'])).toContain('value="蓝色"');
   expect(await render('TEXT', true, true)).toContain('placeholder="包含文字"');

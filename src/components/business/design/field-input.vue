@@ -1,6 +1,7 @@
 <template>
   <a-select
     v-if="item.field.dictionary || personField(item.field)"
+    :class="{ 'field-readonly': readonlyField }"
     :value="multi ? value : value?.[0]"
     :mode="multi ? 'multiple' : undefined"
     :options="options"
@@ -15,6 +16,7 @@
   />
   <a-date-picker
     v-else-if="item.field.kind === 'DATE'"
+    :class="{ 'field-readonly': readonlyField }"
     :value="value?.[0]"
     value-format="YYYY-MM-DD"
     :placeholder="emptyHint"
@@ -24,6 +26,7 @@
   />
   <a-input-number
     v-else-if="item.field.kind === 'NUMBER'"
+    :class="{ 'field-readonly': readonlyField }"
     string-mode
     :value="value?.[0]"
     :disabled="disabled"
@@ -32,6 +35,7 @@
   />
   <a-input
     v-else
+    :class="{ 'field-readonly': readonlyField }"
     :value="value?.[0]"
     :maxlength="500"
     :disabled="disabled"
@@ -47,7 +51,8 @@
   const props = defineProps<{ item: Visible; value?: string[]; disabled?: boolean; filter?: boolean }>();
   const emit = defineEmits<{ 'update:value': [value: string[]] }>();
   // 来源投影、审核锁和权限只读都沿用控件的禁用条件。筛选框保留当前筛选语义。
-  const emptyHint = computed(() => props.disabled && !props.filter ? '—' : undefined);
+  const readonlyField = computed(() => props.disabled && !props.filter);
+  const emptyHint = computed(() => readonlyField.value ? '—' : undefined);
   const multi = computed(() => props.filter || ['MULTI','USERS'].includes(props.item.field.kind));
   const options = computed(() => {
     const options = props.item.options.map((o) => ({ value: o.id, label: o.label === o.code ? o.label : o.label + ' · ' + o.code }));
@@ -59,3 +64,12 @@
     emit('update:value', Array.isArray(value) ? value.map(String) : value === undefined || value === null || value === '' ? [] : [String(value)]);
   }
 </script>
+<style scoped>
+  /* 已保存内容需要可读。保留输入控件的禁用底色、边框和光标。 */
+  .field-readonly.ant-input-disabled,
+  .field-readonly :deep(input:disabled),
+  .field-readonly :deep(.ant-select-selection-item) {
+    color: var(--di-secondary);
+    -webkit-text-fill-color: currentColor;
+  }
+</style>

@@ -121,6 +121,8 @@ export function useBrandTheme(store: ReturnType<typeof useAppConfigStore>) {
     const colors = {
       ...brand,
       ...palette,
+      'text-secondary': palette.secondary,
+      primary: palette.link,
       'menu-bg': menu.surface,
       'menu-text': menu.text,
       'menu-muted': menu.muted,

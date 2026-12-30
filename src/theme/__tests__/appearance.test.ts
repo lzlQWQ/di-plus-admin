@@ -51,6 +51,9 @@ it.each([false, true])('正文、链接和主要操作文字对比度至少为 4
   const button = components!.Button!;
   for (const [text, bg] of [
     [token!.colorText, token!.colorBgContainer],
+    [token!.colorTextSecondary, token!.colorBgContainer],
+    [token!.colorTextSecondary, token!.colorBgLayout],
+    [token!.colorPrimary, token!.colorBgContainer],
     [token!.colorLink, token!.colorBgContainer],
     [token!.colorTextPlaceholder, token!.colorBgContainer],
     [button.colorTextLightSolid, button.colorPrimary],
