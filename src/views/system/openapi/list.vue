@@ -150,8 +150,8 @@
       <section v-if="guide === 'auth'">
         <h4>首次调用</h4>
         <p>
-          外部系统仅通过 HTTPS 访问 /openapi/ 下的业务路径。密钥仅签发时显示一次，放在服务端保管。每次发送新的 X-Request-Id，限 1–64
-          位字母、数字、点、下划线和连字符。
+          外部系统可通过 HTTP 或 HTTPS 访问 /openapi/，建议使用 HTTPS。密钥仅签发时显示一次，放在服务端保管。
+          每次发送新的 X-Request-Id，限 1–64 位字母、数字、点、下划线和连字符。
         </p>
         <pre>
 X-App-Id: &lt;应用 ID&gt;
