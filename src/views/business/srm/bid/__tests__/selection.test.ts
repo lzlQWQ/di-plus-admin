@@ -76,6 +76,7 @@ const q: Quote = {
   moldFee: '500',
   delta: '200',
   current: true,
+  canTransferPricing: true,
 };
 const doc: BidVO = {
   id: '9007199254740994',
@@ -164,6 +165,28 @@ afterEach(() => {
   unmount = undefined;
 });
 describe('询价办理窗口', () => {
+  it('加工厂报价和旧响应均不提供转价，外协权限独立决定关联入口', async () => {
+    const current = reactive({ ...awarded });
+    const record = reactive({ ...awardedDoc, quotes: [{ ...q, archiveId: '91', canTransferPricing: false }] });
+    const { root } = mount(current, record);
+    expect(content(root)).not.toContain('转采购价草稿');
+    expect(content(root)).toContain('关联外协加工单');
+    current.canLinkCooperation = false;
+    Reflect.deleteProperty(record.quotes[0], 'canTransferPricing');
+    await settle();
+    expect(content(root)).not.toMatch(/转采购价草稿|关联外协加工单/);
+  });
+  it('换标审批依据拟中标报价，不从原中标供应商继承转价资格', async () => {
+    const { root, find, tab } = mount(
+      { ...line, lineStatus: 'PENDING', awardId: '33', pendingId: '70' },
+      { ...doc, autoDraft: true, quotes: [{ ...q, canTransferPricing: false }, { ...q, id: '33' }] }
+    );
+    await tab('events');
+    await click(root, '审批');
+    find('form').props.model.approved = true;
+    await settle();
+    expect(content(root)).not.toContain('一并生成采购价草稿');
+  });
   it('供应商中标或旧响应缺少可关联标识时，保留转价，隐藏外协入口', async () => {
     const current = reactive({ ...awarded, canLinkCooperation: false });
     const { root } = mount(current, awardedDoc);

@@ -90,6 +90,7 @@ export interface QuoteEntry extends Volume {
   rowExtensions?: Values;
 }
 export interface Quote extends Participant, QuoteEntry {
+  canTransferPricing?: boolean;
   grade?: string;
   relationId?: Id;
   state?: string;

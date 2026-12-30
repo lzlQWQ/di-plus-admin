@@ -474,7 +474,7 @@
   const targetQuote = computed(() => (action.value === 'approve' ? proposal.value : winner.value));
   const priceAllowed = computed(
     () =>
-      !!targetQuote.value &&
+      targetQuote.value?.canTransferPricing === true &&
       view('pricingId') &&
       ((pricing.material() && user.canViewField('materialItem', 'categoryId')) ||
         (pricing.material(true) && user.canViewField('materialAccessory', 'categoryId'))) &&
