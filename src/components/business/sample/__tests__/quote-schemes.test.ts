@@ -37,8 +37,8 @@ describe('报价方案', () => {
     const old = { ...row, id: '2', price: '6', lossRate: '10' };
     expect(refreshUsage([old], [row], [row], true)).toEqual([{ ...old, lossRate: '0' }]);
     const source = { styleId: '1', status: 'APPROVED', lines: [{ ...old, materialName: '棉' }] };
-    expect(quoteFill({ styleId: '1' }, source, () => true).lines?.[0]).toMatchObject({ lossRate: '10' });
-    expect(quoteFill({ styleId: '1' }, source, (key) => key !== 'lossRate')).not.toHaveProperty('lines');
+    expect(quoteFill({ styleId: '1' }, source, () => true, { headers: [], rows: [1] }).lines?.[0]).toMatchObject({ lossRate: '10' });
+    expect(quoteFill({ styleId: '1' }, source, (key) => key !== 'lossRate', { headers: [], rows: [1] })).not.toHaveProperty('lines');
   });
 
   it('行组各自登记，计算和审签字段不能随整单提交', () => {
