@@ -2,6 +2,15 @@
   <a-modal :open="!!source" :title="price ? '采购单价试算' : '阶梯损耗试算'" :width="760" destroy-on-close @cancel="close">
     <template v-if="source">
       <a-typography-paragraph strong>{{ source.title }}</a-typography-paragraph>
+      <template v-if="sourceAllowed">
+        <ReferenceValues v-if="query.materialId" :source="source.accessory ? 'materialAccessory' : 'materialItem'"
+          :label="source.accessory ? '当前辅料' : '当前面料'" :id="query.materialId"
+          :enabled="access.view('materialId') && access.material(source.accessory)" inline />
+        <ReferenceValues v-if="price && query.supplierId" source="partnerSupplier" label="当前供应商"
+          :enabled="access.view('supplierId')" :id="query.supplierId" inline />
+        <ReferenceValues v-if="price && query.currencyId" source="basicCurrency" label="当前币种"
+          :enabled="access.view('currencyId')" :id="query.currencyId" inline />
+      </template>
       <a-form layout="vertical" :disabled="!!busy" :model="query">
         <a-row :gutter="16">
           <a-col :xs="12" :md="6"
@@ -46,6 +55,10 @@
         <a-result v-if="!result || (matchedValue == null && result.fixedLoss == null)" status="info" title="没有匹配的已审核规则" />
         <template v-else>
           <p v-if="result.categoryName">适用分类 {{ result.categoryName }}</p>
+          <ReferenceValues v-if="result.id" source="materialPricing" label="当前匹配规则"
+            :enabled="sourceAllowed && matchAllowed && access.can('query')" :id="result.id" inline />
+          <ReferenceValues v-if="result.categoryId" source="materialCategory" label="当前适用分类"
+            :enabled="sourceAllowed && matchAllowed && access.view('categoryId') && access.category(source.accessory)" :id="result.categoryId" inline />
           <p v-if="colorLabels.length">{{ colorLabels.join(' · ') }}</p>
           <p v-if="result.fixedLoss != null">
             固定损耗量 {{ displayDecimal(result.fixedLoss) }} {{ query.unitName }}
@@ -69,14 +82,19 @@
         <div class="table-btn-block pricing-history">
           <div class="table-operate-block">最近 30 条已审核采购明细</div>
           <div class="table-setting-block">
-            <TableOperator v-model="columns" :table-id="TABLE_ID_CONST.BUSINESS.MATERIAL_PRICING_HISTORY" :refresh="() => run('history')" />
+            <TableOperator
+              v-model="columns"
+              :table-id="TABLE_ID_CONST.BUSINESS.MATERIAL_PRICING_HISTORY"
+              :refresh="() => run('history')"
+              @columns-state="referenceSettingsChanged"
+            />
           </div>
         </div>
         <RecordTable
           size="small"
           bordered
           row-key="position"
-          :columns="columns"
+          :columns="personalListColumns"
           :data-source="history"
           :pagination="false"
           :scroll="{ x: 'max-content', y: 'clamp(110px, 35dvh, 240px)' }"
@@ -98,6 +116,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import Decimal from 'decimal.js';
@@ -113,6 +132,8 @@
   import { materialPricingApi as api } from '/@/api/business/material/pricing/pricing-api';
   import type { MatchQuery, MaterialPricingVO, PriceHistory } from '/@/api/business/material/pricing/pricing-model';
   import { pricingAccess, supplierColorLabels } from './rules';
+  import { usePricingReferences } from './references';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
 
   type Source = {
     title: string;
@@ -150,6 +171,19 @@
   );
   const busy = ref<'history' | 'match'>();
   let session = captureSession();
+  const sourceAllowed = computed(() => !!source.value?.allowed() && isCurrentSession(session) && (matchAllowed.value || historyAllowed.value));
+  // 采购历史只返回单号，不能将单号或表格序号当作订单主键；当前资料与历史单价分栏。
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => [...columns.value, ...historyRefs.value],
+  );
+  const historyRefs = usePricingReferences<PriceHistory>({
+    rows: () => history.value ?? [],
+    accessory: () => source.value?.accessory,
+    scope: () => source.value?.accessory,
+    visible: () => sourceAllowed.value && historyAllowed.value && history.value !== undefined && !busy.value &&
+      referenceVisible('orderNo'),
+    view: 'list',
+  });
   function close() {
     source.value = undefined;
     query.value = {};

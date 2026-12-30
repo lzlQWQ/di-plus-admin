@@ -15,7 +15,7 @@
   >
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
-      <a-form v-if="isOpen && !loading" layout="vertical" :model="draft" :disabled="busy" class="pricing-form">
+      <a-form v-if="isOpen && !loading && !unavailable" layout="vertical" :model="draft" :disabled="busy" class="pricing-form">
         <a-space wrap>
           <a-tag v-if="view('status') && draft.status">{{ pricingStates[draft.status] }}</a-tag>
           <span v-if="view('status') && draft.purchaseDraft">采购审核引价，物料和供应商不可更换。已办理的报价请先停用，再反审采购单。</span>
@@ -62,10 +62,17 @@
                 :options="categoryChoices"
                 :loading="optionsLoading"
                 :disabled="busy || !draft.materialId"
-                @dropdown-visible-change="$event && requestOptions('categoryId')"
+                @dropdown-visible-change="categoryDropdown"
                 allow-clear
                 placeholder="仅当前物料，或选择适用分类"
-              />
+              >
+                <template #option="{ label, value }">
+                  {{ label }}
+                  <small v-for="column in categoryOptionsRefs.columns.value" :key="column.key" class="reference-option">
+                    {{ column.title }} {{ column.companyDisplay({ value }) }}
+                  </small>
+                </template>
+              </a-select>
               <PartnerSelect
                 v-else-if="key === 'supplierId'"
                 kind="supplier"
@@ -120,6 +127,17 @@
                   :maxlength="key === 'unitName' ? 32 : key === 'spec' ? 128 : 64"
                 />
               </a-auto-complete>
+              <ReferenceValues v-if="key === 'categoryId' && draft.categoryId" source="materialCategory" label="当前适用分类"
+                :enabled="category(accessory) && view(key)" :id="draft.categoryId" inline />
+              <template v-else-if="!writable(key)">
+                <ReferenceValues v-if="key === 'materialId' && draft.materialId && draft.accessoryFlag != null"
+                  :source="draft.accessoryFlag ? 'materialAccessory' : 'materialItem'" :label="draft.accessoryFlag ? '当前辅料' : '当前面料'"
+                  :enabled="material(draft.accessoryFlag) && view(key)" :id="draft.materialId" inline />
+                <ReferenceValues v-else-if="key === 'supplierId' && draft.supplierId" source="partnerSupplier" label="当前供应商"
+                  :enabled="view(key)" :id="draft.supplierId" inline />
+                <ReferenceValues v-else-if="key === 'currencyId' && draft.currencyId" source="basicCurrency" label="当前币种"
+                  :enabled="view(key)" :id="draft.currencyId" inline />
+              </template>
             </a-form-item>
           </a-col>
         </a-row>
@@ -147,7 +165,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, ref, shallowRef, onBeforeUnmount, watch } from 'vue';
+  import { computed, ref, shallowRef, nextTick, onBeforeUnmount, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import dayjs from 'dayjs';
   import Decimal from 'decimal.js';
@@ -159,6 +177,8 @@
   import PartnerSelect from '/@/components/business/partner/reference-select.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { useInlineFields } from '/@/components/business/design/inline';
   import { isRequired, missingRequired } from '/@/components/business/design/required-fields';
   import { mainViolation } from '/@/components/business/design/value-rule';
@@ -178,7 +198,7 @@
   import type { Id } from '/@/types/id';
 
   defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ saved: [] }>();
+  const emit = defineEmits<{ saved: [id?: Id] }>();
   type Key = keyof PricingInput;
   const user = useUserStore(),
     dict = useDictStore();
@@ -191,6 +211,7 @@
   const isOpen = ref(false),
     loading = ref(false),
     saving = ref(false),
+    unavailable = ref(false),
     blocked = ref(''),
     price = ref(false),
     accessory = ref(false);
@@ -206,11 +227,12 @@
   const editable = computed(
     () =>
       isOpen.value &&
+      can('query') &&
       !loading.value &&
       !blocked.value &&
       (draft.value.id ? can('update') && view('status') && draft.value.status === 'DRAFT' : can('add'))
   );
-  const title = computed(() => (draft.value.id ? (editable.value ? '编辑' : '查看') : '新建') + (price.value ? '供应商采购价' : '阶梯损耗'));
+  const title = computed(() => (unavailable.value ? '' : draft.value.id ? (editable.value ? '编辑' : '查看') : '新建') + (price.value ? '供应商采购价' : '阶梯损耗'));
   const kinds = computed(() => [
     { value: 'fabric', label: '面料', disabled: !material() },
     { value: 'accessory', label: '辅料', disabled: !material(true) },
@@ -228,6 +250,16 @@
         (key !== 'categoryId' || category(accessory.value));
   const fields = computed(() => inputKeys.filter((k) => inScope(k) && view(k) && extra.design.shown(k)));
   const writable = (key: Key) => editable.value && fields.value.includes(key) && write(key, initial.value);
+  const pickingCategory = ref(false);
+  const categoryOptionsRefs = useReferenceFields<{ value: Id }>({
+    source: 'materialCategory', slot: 'categoryOptions', label: '分类', view: 'list',
+    rows: () => categories.value, id: (option) => option.value,
+    enabled: () => pickingCategory.value && writable('categoryId') && category(accessory.value),
+  });
+  function categoryDropdown(opened: boolean) {
+    pickingCategory.value = opened;
+    if (opened) requestOptions('categoryId');
+  }
   const required = (k: Key) =>
     ['materialId', 'unitName', 'minQty', 'validFrom', 'supplierId', 'price'].includes(k) ||
     (k === 'lossRate' && draft.value.fixedLoss == null && !writable('fixedLoss')) ||
@@ -289,6 +321,7 @@
   let categoriesReady = false;
   function clearOptions() {
     ++optionSeq;
+    pickingCategory.value = false;
     sourceCategory = undefined;
     variantsReady = categoryRequested = categoriesReady = optionsLoading.value = false;
     specs.value = [];
@@ -367,6 +400,14 @@
     draft.value = {};
     clearOptions();
   }
+  async function fill(row: MaterialPricingVO, saved = false) {
+    clearOptions();
+    initial.value = row;
+    draft.value = { ...row };
+    price.value = !!row.supplierId || row.price != null;
+    accessory.value = row.accessoryFlag ?? !material();
+    await extra.load(row.id, row.version, false, undefined, undefined, saved);
+  }
   async function open(id?: Id) {
     if (busy.value || !can('query') || (!id && !can('add'))) return;
     const token = ++generation,
@@ -374,23 +415,25 @@
     clearOptions();
     isOpen.value = loading.value = true;
     blocked.value = '';
+    unavailable.value = false;
     try {
-      const row: Partial<MaterialPricingVO> = id ? (await api.queryDetail(id)).data : {};
-      if (token !== generation || !isCurrentSession(session)) return;
-      if (id && (row.id !== id || row.version == null)) throw new Error('规则已变化');
-      draft.value = { ...row };
-      price.value = id ? !!row.supplierId || row.price != null : !canLoss.value && canPrice.value;
-      accessory.value = row.accessoryFlag ?? !material();
-      if (!id) {
+      if (id) {
+        const { data } = await api.queryDetail(id);
+        if (token !== generation || !isCurrentSession(session)) return;
+        if (data?.id !== id || data.version == null || !can('query')) throw new Error('规则已变化');
+        await fill(data);
+      } else {
+        draft.value = {};
+        price.value = !canLoss.value && canPrice.value;
+        accessory.value = !material();
         const missing = (['materialId', 'unitName', 'minQty', 'validFrom'] as const).filter((k) => !write(k, {}));
         if (missing.length || (!canPrice.value && !canLoss.value))
           blocked.value = '缺少新增权限，请检查' + (missing.map((k) => pricingLabels[k]).join('、') || '损耗率或供应商与采购单价');
         if (write('minQty', {})) draft.value.minQty = '0';
         if (write('validFrom', {})) draft.value.validFrom = dayjs().format('YYYY-MM-DD');
+        initial.value = { ...draft.value };
+        await extra.load();
       }
-      initial.value = id ? row : { ...draft.value };
-      await extra.load(id, row.version);
-      if (token !== generation || !isCurrentSession(session)) return;
     } catch (error) {
       if (token !== generation || !isCurrentSession(session)) return;
       close();
@@ -438,24 +481,54 @@
       if (!extra.validate()) return;
       // 新建时保留默认生效日和最小适用量，编辑只提交改动字段。
       const body = extra.attach(old.id ? patch.value : pricingPatch(row, {}, writable));
+      const restore = panel.value?.captureScroll?.();
+      let id = old.id;
+      let unchanged = false;
       if (old.id && old.version != null) {
         if (!Object.keys(patch.value).length) await extra.saveOnly();
-        else if ((await api.update({ ...body, id: old.id, version: old.version })).data == null) {
-          if (token === generation && isCurrentSession(session)) message.info('没有可保存的修改');
-          return;
-        }
-      } else if (!old.id) await api.create(body);
+        else unchanged = (await api.update({ ...body, id: old.id, version: old.version })).data == null;
+      } else if (!old.id) id = (await api.create(body))?.data;
       else return;
-      if (token !== generation || !isCurrentSession(session)) return;
-      message.success('规则已保存');
-      close();
-      emit('saved');
+      if (typeof id !== 'string' || id.trim() !== id || id === '0' || !id) id = undefined;
+      const current = () => token === generation && isOpen.value && isCurrentSession(session);
+      if (!current()) return false;
+      // 采购引价、普通编辑和单独保存扩展资料均从同一详情取得最新版本和权限。
+      try {
+        const detail = id && can('query') ? (await api.queryDetail(id)).data : undefined;
+        if (!current()) return false;
+        if (!detail || detail.id !== id || !Number.isSafeInteger(detail.version) || detail.version < (old.version ?? 0) || !can('query'))
+          throw new Error();
+        await fill(detail, true);
+        if (!current()) return false;
+        if (extra.problem.value || !extra.ready.value || !can('query')) throw new Error();
+      } catch {
+        if (!current()) return false;
+        clearOptions();
+        initial.value = draft.value = {};
+        unavailable.value = true;
+        blocked.value = (unchanged ? '规则未发生变化' : '规则已保存') + '，未能读取最新资料，请关闭后重新打开核对';
+      }
+      if (!current()) return false;
+      emit('saved', id);
+      await nextTick();
+      if (!current()) return false;
+      panel.value?.resetChanges?.();
+      if (blocked.value) return false;
+      if (unchanged) message.info('没有可保存的修改');
+      else message.success('规则已保存');
+      if (restore) await restore().catch((error) => errorReporter.captureError(error));
     } catch (error) {
       if (token !== generation || !isCurrentSession(session)) return;
       errorReporter.captureError(error);
       const { code } = readSaveFailure(error);
       if (!code || code === 30004) blocked.value = '请求结果未知，请关闭窗口并刷新核对后再操作';
-      else if ([30002, 30005, 30038].includes(code)) blocked.value = '数据或权限已变化，请重新查询';
+      else if ([30002, 30005, 30038].includes(code)) {
+        unavailable.value = true;
+        clearOptions();
+        initial.value = draft.value = {};
+        blocked.value = '数据或权限已变化，请重新查询';
+      }
+      return false;
     } finally {
       if (token === generation || !isOpen.value) saving.value = false;
     }
@@ -464,6 +537,12 @@
   defineExpose({ open, isOpen, busy, dirty, requestClose: () => panel.value?.requestClose() ?? true });
 </script>
 <style scoped>
+  .reference-option {
+    display: block;
+    color: var(--di-secondary);
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
   .pricing-form {
     display: grid;
     gap: 16px;

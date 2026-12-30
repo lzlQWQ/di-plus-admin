@@ -85,6 +85,7 @@
             :model-value="columns"
             :table-id="TABLE_ID_CONST.BUSINESS.MATERIAL_PRICING"
             :refresh="refresh"
+            @columns-state="referenceSettingsChanged"
             @update:model-value="setColumns"
           />
         </div>
@@ -96,7 +97,7 @@
         row-key="id"
         size="small"
         bordered
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :pagination="false"
         :query="query"
@@ -141,10 +142,7 @@
       v-if="partRule"
       :rule="partRule"
       @close="partRule = undefined"
-      @saved="
-        partRule = undefined;
-        reload();
-      "
+      @saved="saved"
     />
     <PricingForm ref="form" :key="epoch" :navigation="list.navigation" @saved="saved" />
     <PricingPreview ref="preview" :key="'trial' + epoch" />
@@ -152,7 +150,9 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
-  import { computed, ref, shallowRef, reactive, watch, nextTick, onBeforeUnmount } from 'vue';
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { computed, ref, shallowRef, reactive, watch, onBeforeUnmount } from 'vue';
+  import type { Id } from '/@/types/id';
   import dayjs from 'dayjs';
   import { Modal, message } from 'ant-design-vue';
   import { SearchOutlined, ReloadOutlined, PlusOutlined, CloseOutlined } from '@ant-design/icons-vue';
@@ -175,6 +175,8 @@
   import PartnerSelect from '/@/components/business/partner/reference-select.vue';
   import PricingPreview from '/@/components/business/material/pricing/preview.vue';
   import { pricingAccess, resource, ruleMatch } from '/@/components/business/material/pricing/rules';
+  import { usePricingReferences } from '/@/components/business/material/pricing/references';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { materialPricingApi as api } from '/@/api/business/material/pricing/pricing-api';
   import type { MaterialPricingVO, PricingQuery, PricingSource } from '/@/api/business/material/pricing/pricing-model';
   import { pricingSources, pricingActions, pricingColumns, pricingStates, decimalKeys } from '/@/constants/business/material/pricing/pricing-const';
@@ -184,7 +186,7 @@
 
   defineOptions({ name: 'MaterialPricingList' });
   const user = useUserStore();
-  const { can, view, material, match, history, canReview, canImport } = pricingAccess(user);
+  const { can, view, material, match, history, canReview, canImport, category: canReadCategory } = pricingAccess(user);
   const states = Object.entries(pricingStates).map(([value, desc]) => ({ value, desc }));
   const statusName = (r: MaterialPricingVO) => r.status && (r.purchaseDraft ? '采购引价 · ' : '') + pricingStates[r.status];
   const rows = ref<MaterialPricingVO[]>([]),
@@ -206,6 +208,27 @@
   const partRule = shallowRef<MaterialPricingVO>();
   const importOpen = ref(false);
   const blocked = computed(() => busy.value || !!form.value?.isOpen || importOpen.value || !!partRule.value);
+  const arranged = computed(() => company.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => displayColumns.value,
+  );
+  const listed = (...keys: string[]) => !failed.value && referenceVisible(...keys);
+  const references = usePricingReferences<MaterialPricingVO>({
+    rows: () => rows.value,
+    accessory: (row) => row.accessoryFlag,
+    scope: () => applied.value?.accessoryFlag,
+    visible: (key) => key === 'materialId' ? listed('materialCode', 'materialName') : listed(key === 'supplierId' ? 'supplierName' : 'currencyName'),
+    view: 'list',
+  });
+  const categoryRefs = useReferenceFields<MaterialPricingVO>({
+    source: 'materialCategory', label: '当前适用分类', slot: 'category', view: 'list', rows: () => rows.value,
+    enabled: () => view('categoryId') && listed('categoryName'),
+    id: (row) => row.accessoryFlag != null && canReadCategory(row.accessoryFlag) ? row.categoryId : undefined,
+  });
+  const displayColumns = computed(() => [
+    ...arranged.value,
+    ...[...references.value, ...categoryRefs.columns.value].map((column) => ({ ...column, headerQuery: 'resize' })),
+  ]);
   const sources = computed(() =>
     (Object.keys(pricingSources) as PricingSource[]).filter(canImport).map((value) => ({
       value,
@@ -213,9 +236,7 @@
     }))
   );
   function imported() {
-    importOpen.value = false;
-    clear();
-    void reload();
+    void list.refreshAfterSave(() => reload(true));
   }
   const list = useRecordList<MaterialPricingVO>(() => rows.value, {
     disabled: () => busy.value,
@@ -308,22 +329,25 @@
     columns.value = permittedColumns(next, (c) => view(c.dataIndex));
   }
   let request = 0;
-  async function reload() {
+  async function reload(afterSave = false) {
     if (!can('query')) return;
     const token = ++request,
       session = captureSession();
+    const source = afterSave && applied.value ? applied.value : query;
     const params: PricingQuery = {
-      ...query,
-      materialId: view('materialId') ? query.materialId : undefined,
-      accessoryFlag: view('materialId') ? query.accessoryFlag : undefined,
-      supplierId: view('supplierId') ? query.supplierId : undefined,
-      status: view('status') ? query.status : undefined,
+      ...source,
+      materialId: view('materialId') ? source.materialId : undefined,
+      accessoryFlag: view('materialId') ? source.accessoryFlag : undefined,
+      supplierId: view('supplierId') ? source.supplierId : undefined,
+      status: view('status') ? source.status : undefined,
     };
     loading.value = true;
     failed.value = false;
     applied.value = undefined;
-    list.clear();
-    list.locate(undefined);
+    if (!afterSave) {
+      list.clear();
+      list.locate(undefined);
+    }
     try {
       const { data } = await api.queryPage(params);
       if (token !== request || !isCurrentSession(session)) return;
@@ -340,7 +364,7 @@
       if (token === request) loading.value = false;
     }
   }
-  const saved = () => nextTick(reload);
+  const saved = (id?: Id) => list.refreshAfterSave(() => reload(true), id);
   async function page(pageNum: number, pageSize: number) {
     if (exporting.value || running.value || !((await form.value?.requestClose()) ?? true)) return;
     Object.assign(query, { pageNum, pageSize });

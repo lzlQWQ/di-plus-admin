@@ -32,6 +32,7 @@ export function sourceLines(order: Order, kind: PricingSource, canRead: (field: 
       ? order.productionBom?.map((row) => ({
           lineId: row.id,
           materialId: row.materialId,
+          accessoryFlag: canRead('accessoryFlag') ? row.accessoryFlag : undefined,
           code: canRead('materialCode') ? row.materialCode : undefined,
           name: canRead('materialName') ? row.materialName : undefined,
           unit: text(row.unitName),
@@ -42,6 +43,7 @@ export function sourceLines(order: Order, kind: PricingSource, canRead: (field: 
       : order.lines?.map((row) => ({
           lineId: row.id,
           materialId: row.itemId,
+          accessoryFlag: kind === 'ACCESSORY_PURCHASE' || kind === 'ACCESSORY_REQUISITION',
           code: canRead('itemCode') ? row.itemCode : undefined,
           name: canRead('itemName') ? row.itemName : undefined,
           unit: text(row.unitName),
@@ -55,6 +57,9 @@ export function sourceLines(order: Order, kind: PricingSource, canRead: (field: 
     orderId,
     orderNo,
     version,
+    // 生产订单往来方是客户。报价供应商是另选的目标，不是生产订单的供应商。
+    supplierId: kind === 'PRODUCTION_ORDER' ? undefined : order.partyId,
+    currencyId: order.currencyId,
     position: index + 1,
     currency: order.currencyId ? order.currencyName : '通用',
     issue: !row.lineId

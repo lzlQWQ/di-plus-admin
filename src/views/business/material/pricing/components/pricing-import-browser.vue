@@ -53,6 +53,7 @@
           <a-button :disabled="!!busy || !pasted.trim()" @click="locate">查找并勾选</a-button>
         </div>
         <RecordTable
+          @column-visibility="orderAnchors.changed"
           :key="kind + '-' + onlyOrders"
           :table-id="TABLE_ID_CONST.BUSINESS.MATERIAL_PRICING_SOURCE_ORDERS"
           :columns="orderColumns"
@@ -81,6 +82,7 @@
         </RecordTable>
       </template>
       <RecordTable
+        @column-visibility="lineAnchors.changed"
         v-else
         :key="stage"
         :table-id="TABLE_ID_CONST.BUSINESS.MATERIAL_PRICING_SOURCE_LINES"
@@ -106,7 +108,7 @@
             <span>只引入勾选的明细，同一档位同价合并。</span>
           </template>
           <template v-else>
-            <span>已核对 {{ selected.length }} 行，按原单价格生成零起点草稿。</span>
+            <span>{{ completed ? completed + '。生成前核对结果' : '已核对 ' + selected.length + ' 行，按原单价格生成零起点草稿。' }}</span>
             <a-tag v-for="stat in counts" :key="stat.key" :color="stat.color">{{ stat.text }} {{ stat.count }} 行</a-tag>
           </template>
         </template>
@@ -142,7 +144,7 @@
     <template #footer>
       <div class="import-footer">
         <a-space wrap>
-          <a-button :disabled="saving" @click="close">取消</a-button>
+          <a-button :disabled="saving" @click="close">{{ completed ? '关闭' : '取消' }}</a-button>
           <a-button v-if="stage === 'orders'" type="primary" :disabled="!!busy || !orders.length" @click="readLines()">
             查看明细（{{ orders.length }} 张）
           </a-button>
@@ -152,7 +154,7 @@
           </template>
           <template v-else>
             <a-button :disabled="!!busy" @click="backToLines">返回勾选</a-button>
-            <a-button type="primary" :disabled="!!busy || blocked || filteredReview || !addCount" :loading="saving" @click="submit">
+            <a-button v-if="!completed" type="primary" :disabled="!!busy || blocked || filteredReview || !addCount" :loading="saving" @click="submit">
               {{ !blocked && !addCount ? '报价已存在' : '确认生成 ' + addCount + ' 条草稿' }}
             </a-button>
           </template>
@@ -162,6 +164,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch, type ShallowRef } from 'vue';
   import { message } from 'ant-design-vue';
   import { ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
@@ -174,6 +177,8 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { pricingSources } from '/@/constants/business/material/pricing/pricing-const';
   import { pricingAccess } from '/@/components/business/material/pricing/rules';
+  import { usePricingReferences } from '/@/components/business/material/pricing/references';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
@@ -190,7 +195,7 @@
   const titles = { orders: '选择原单', lines: '勾选明细', review: '核对报价' };
   const stage = ref<keyof typeof titles>('orders');
   const user = useUserStore();
-  const { canImport } = pricingAccess(user);
+  const { canImport, view } = pricingAccess(user);
   const kind = ref(props.sources[0].value);
   const resource = computed(() => pricingSources[kind.value].resource as Kind);
   const stateNames = computed(() => workflow(resource.value).statusNames);
@@ -245,12 +250,32 @@
   const displayOrders = computed(() => (onlyOrders.value ? orders.value : pageOrders.value));
   const sourceSupplier = computed(() => (bom.value ? undefined : orders.value.find((row) => row.partyId)?.partyId));
   const issue = (row: Order) => orderIssue(row, kind.value, supplier.value?.id ?? sourceSupplier.value);
+  const showingOrders = () => stage.value === 'orders' && current();
+  const orderAnchors = useReferenceAnchors();
+  const lineAnchors = useReferenceAnchors();
+  const orderRefs = useReferenceFields<Order>({
+    source: () => resource.value, slot: 'order', label: '当前原单', view: 'list',
+    rows: () => displayOrders.value, id: (row) => row.id,
+    enabled: () => showingOrders() && user.canViewField(resource.value, 'orderNo') && orderAnchors.visible('orderNo'),
+  });
+  const supplierRefs = useReferenceFields<Order>({
+    source: 'partnerSupplier', slot: 'supplier', label: '当前原单供应商', view: 'list',
+    rows: () => displayOrders.value, id: (row) => row.partyId,
+    enabled: () => showingOrders() && !bom.value && view('supplierId') && user.canViewField(resource.value, 'partyId') && orderAnchors.visible('partyName'),
+  });
+  const currencyRefs = useReferenceFields<Order>({
+    source: 'basicCurrency', slot: 'currency', label: '当前币种', view: 'list',
+    rows: () => displayOrders.value, id: (row) => row.currencyId,
+    enabled: () => showingOrders() && view('currencyId') && user.canViewField(resource.value, 'currencyId') && orderAnchors.visible('currencyName'),
+  });
   const orderColumns = computed(() => [
     { dataIndex: 'orderNo', title: '原单号', width: 216, fixed: 'left' },
     { dataIndex: 'status', title: '状态', width: 118, headerQuery: 'resize', headerValue: (row: Order) => stateNames.value[row.status ?? ''] },
     ...(user.canViewField(resource.value, 'orderDate') ? [{ dataIndex: 'orderDate', title: '开单日期', width: 150 }] : []),
     ...(!bom.value ? [{ dataIndex: 'partyName', title: '供应商', width: 214, headerQuery: 'resize', ellipsis: true }] : []),
     { dataIndex: 'currencyName', title: '币种', width: 118, headerQuery: 'resize' },
+    ...[...orderRefs.columns.value, ...supplierRefs.columns.value, ...currencyRefs.columns.value]
+      .map((column) => ({ ...column, headerQuery: 'resize' })),
     ...(displayOrders.value.some(issue)
       ? [{ dataIndex: 'issue', title: '不可引入原因', width: 265, headerQuery: 'resize', headerValue: issue, configurable: false }]
       : []),
@@ -452,6 +477,7 @@
     error.value = '';
   }
   const reviewed = shallowRef<PricingSelection>();
+  const completed = ref('');
   const filteredReview = ref(false);
   function checkReviewScope(rows: SourceLine[]) {
     if (stage.value === 'review') filteredReview.value = rows.length !== selected.value.length;
@@ -469,6 +495,25 @@
   );
   const blocked = computed(() => counts.value.some((stat) => stat.blocked));
   const addCount = computed(() => counts.value.find((stat) => stat.key === 'ADD')?.count ?? 0);
+  const showingLines = () => stage.value !== 'orders' && current() && user.canViewField(resource.value, bom.value ? 'productionBom' : 'lines');
+  const lineOrderRefs = useReferenceFields<SourceLine>({
+    source: () => resource.value, slot: 'order', label: '当前原单', view: 'detail',
+    rows: () => displayLines.value, id: (row) => row.orderId,
+    enabled: () => showingLines() && user.canViewField(resource.value, 'orderNo') && lineAnchors.visible('orderNo'),
+  });
+  const lineRefs = usePricingReferences<SourceLine>({
+    rows: () => displayLines.value,
+    accessory: (row) => row.accessoryFlag,
+    scope: () => bom.value ? undefined : kind.value === 'ACCESSORY_REQUISITION' || kind.value === 'ACCESSORY_PURCHASE',
+    visible: (key) => {
+      if (!showingLines()) return false;
+      if (key === 'supplierId') return !bom.value && lineAnchors.visible('orderNo') && user.canViewField(resource.value, 'partyId');
+      if (key === 'currencyId') return lineAnchors.visible('currency') && user.canViewField(resource.value, 'currencyId');
+      if (!lineAnchors.visible('code', 'name')) return false;
+      return bom.value ? lineView('materialId') && lineView('accessoryFlag') : lineView('itemId');
+    },
+    view: 'detail',
+  });
   const lineColumns = computed(() => [
     { dataIndex: 'orderNo', title: '原单号', width: 204, fixed: 'left' },
     { dataIndex: 'position', title: '原行', width: 82, headerCompare: compareNumber },
@@ -484,6 +529,8 @@
     { dataIndex: 'unit', title: '单位', width: 96 },
     { dataIndex: 'spec', title: '规格', width: 160 },
     { dataIndex: 'color', title: '色号', width: 124 },
+    ...lineOrderRefs.columns.value,
+    ...lineRefs.value,
   ]);
 
   async function review() {
@@ -505,6 +552,7 @@
     });
   }
   function backToLines() {
+    completed.value = '';
     stage.value = 'lines';
     reviewed.value = undefined;
     results.value = new Map();
@@ -519,7 +567,10 @@
     await run(saveLabel, async () => {
       const { data } = await api.importPrices(input);
       if (!current()) return;
-      message.success(data ? `已新增 ${data} 条报价草稿` : '同档报价已存在，本次没有重复创建');
+      // 批量引价仅返回生成数量。保留原核对页与勾选，下一批必须重新核价。
+      reviewed.value = undefined;
+      completed.value = data ? `已新增 ${data} 条报价草稿` : '同档报价已存在，本次没有重复创建';
+      message.success(completed.value);
       emit('saved');
     });
   }
