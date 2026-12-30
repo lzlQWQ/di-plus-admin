@@ -12,9 +12,7 @@
     @close="clear"
   >
     <a-alert type="info" show-icon message="保存后影响全公司。自动执行时仍会核对来源、目标、仓库和操作权限，任一环节失败整单回滚。" />
-    <a-tabs v-model:active-key="group" class="groups" :animated="false">
-      <a-tab-pane v-for="name in groups" :key="name" :tab="name" />
-    </a-tabs>
+    <template #sections><ArchiveTabBar v-model="group" :tabs="groups" /></template>
     <a-form layout="vertical" :model="draft">
       <a-form-item
         v-for="item in fields"
@@ -102,6 +100,7 @@
     type AutomationConfig,
     type AutomationItem,
   } from '/@/api/business/automation/automation-model';
+  import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import EnableSwitch from '/@/components/framework/enable-switch/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
@@ -238,7 +237,7 @@
 </script>
 
 <style scoped>
-  .groups {
+  .ant-form {
     margin-top: var(--record-section-gap);
   }
   .control {

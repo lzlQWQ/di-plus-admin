@@ -50,10 +50,12 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: Vue.defineComponent({
     setup(_props, { attrs, slots }) {
-      return () => (attrs.open ? Vue.h('panel', attrs, [...(slots.default?.() || []), ...(slots.footer?.({ close: vi.fn() }) || [])]) : null);
+      return () =>
+        attrs.open ? Vue.h('panel', attrs, [...(slots.sections?.() || []), ...(slots.default?.() || []), ...(slots.footer?.({ close: vi.fn() }) || [])]) : null;
     },
   }),
 }));
+vi.mock('/@/components/business/archive-tab-bar.vue', () => ({ default: container('sections') }));
 vi.mock('/@/components/framework/enable-switch/index.vue', () => ({ default: container('switch') }));
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: container('decimal') }));
 
@@ -130,8 +132,6 @@ async function mount() {
   for (const name of [
     'form',
     'form-item',
-    'tabs',
-    'tab-pane',
     'alert',
     'empty',
     'tag',
@@ -157,7 +157,8 @@ async function mount() {
   const change = (label: string, value: string) => control(label)['onUpdate:value'](value);
   const toggle = (label: string, value: number) => control(label)['confirm-change'](value);
   const group = async (name: string) => {
-    find('tabs')['onUpdate:activeKey'](name);
+    expect(find('sections').tabs).toContain(name);
+    find('sections')['onUpdate:modelValue'](name);
     await settle();
   };
   return { root, find, rows, edit, save, control, change, toggle, group };
