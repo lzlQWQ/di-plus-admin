@@ -1,10 +1,13 @@
 import type { Draft } from '/@/api/business/product/item/item-model';
 import type { ProductSizePartMatrixVO } from '/@/api/business/product/size-part/size-part-model';
 import type { ProductCraftVO } from '/@/api/business/product/craft/craft-model';
+import type { Id } from '/@/types/id';
 import { displayDecimal } from '/@/lib/decimal';
 
 export type Suggestion = { position: string; instruction?: string; length?: string; sizeCode?: string; remark?: string };
-export function missingSizes(draft: Draft, matrix: ProductSizePartMatrixVO, method: boolean) {
+// 浏览与已选清单共享候选行。来源键只用来展示档案，不进入追加到本款的尺寸或工艺快照。
+export type SuggestionOrigins = WeakMap<Suggestion, { recordId: Id; sizeId?: Id }>;
+export function missingSizes(draft: Draft, matrix: ProductSizePartMatrixVO, method: boolean, origins?: SuggestionOrigins) {
   const result: Suggestion[] = [];
   const group = matrix.category.sizeGroupId;
   if (!group || group !== draft.sizeGroupId) return result;
@@ -23,14 +26,16 @@ export function missingSizes(draft: Draft, matrix: ProductSizePartMatrixVO, meth
         if (used.has(key)) continue;
         used.add(key);
         const note = method ? row.measureMethod?.trim() : undefined;
-        result.push({ position, sizeCode: size.code, length, remark: note && note.length <= 500 ? note : undefined });
+        const suggestion = { position, sizeCode: size.code, length, remark: note && note.length <= 500 ? note : undefined };
+        origins?.set(suggestion, { recordId: row.id, sizeId: cell.sizeId });
+        result.push(suggestion);
       }
     }
   }
   return result;
 }
 
-export function missingCrafts(draft: Draft, sources: ProductCraftVO[]) {
+export function missingCrafts(draft: Draft, sources: ProductCraftVO[], origins?: SuggestionOrigins) {
   const result: Suggestion[] = [];
   const used = new Set(draft.crafts.map((row) => JSON.stringify([row.position?.trim(), row.instruction?.trim()])));
   for (const row of sources) {
@@ -40,7 +45,9 @@ export function missingCrafts(draft: Draft, sources: ProductCraftVO[]) {
     const key = JSON.stringify([position, instruction]);
     if (used.has(key)) continue;
     used.add(key);
-    result.push({ position, instruction });
+    const suggestion = { position, instruction };
+    origins?.set(suggestion, { recordId: row.id });
+    result.push(suggestion);
   }
   return result;
 }

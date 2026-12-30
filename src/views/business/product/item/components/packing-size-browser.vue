@@ -9,6 +9,7 @@
       <div class="candidate-list">
         <RecordTable
           ref="detailTable"
+          :on-column-visibility="props.onColumnVisibility"
           :table-id="TABLE_ID_CONST.ITEM_TECH.packingSizePicker"
           :columns="columns"
           :data-source="filtered"
@@ -29,6 +30,7 @@
               全选当前结果（{{ available.length }}）
             </a-button>
             <a-button :disabled="!selected.length" @click="list.clear()">清空选择</a-button>
+            <slot name="reference-retry" />
           </template>
           <template #emptyText>没有符合条件的款码</template>
         </RecordTable>
@@ -70,19 +72,29 @@
 <script setup lang="ts">
   import { computed, ref, watch } from 'vue';
   import { useDetailPage } from '/@/components/business/design/detail-page';
+  import type { ReferenceColumn } from '/@/components/business/design/reference-fields';
+  import type { SheetReference } from '/@/views/business/product/item/components/tech-sheet-view';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 
-  type Choice = { code: string; name: string; state: string };
-  const props = defineProps<{ caption: string; choices: Choice[]; sourceCode?: string; remaining: number }>();
+  type Choice = SheetReference & { code: string; name: string; state: string };
+  const props = defineProps<{
+    onColumnVisibility?: (keys?: readonly string[]) => void;
+    caption: string;
+    choices: Choice[];
+    sourceCode?: string;
+    remaining: number;
+    referenceColumns?: readonly ReferenceColumn<Choice>[];
+  }>();
   const emit = defineEmits<{ confirm: [codes: string[]]; cancel: [] }>();
-  const columns = [
+  const columns = computed(() => [
     { dataIndex: 'code', title: '款码编码', width: 152, configurable: false },
     { dataIndex: 'name', title: '款码名称', width: 180 },
     { dataIndex: 'state', title: '箱规状态', width: 144, configurable: false },
-  ];
+    ...(props.referenceColumns ?? []),
+  ]);
   const selectable = (row: Choice) => row.state === '可选';
   const keyword = ref('');
   const filtered = computed(() => {

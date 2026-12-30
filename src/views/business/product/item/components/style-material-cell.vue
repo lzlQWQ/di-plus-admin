@@ -44,11 +44,19 @@
       :disabled="disabled"
       :placeholder="hint"
       :default-open="editing"
+      :dropdown-style="hasReferences ? referenceWidth : undefined"
       show-search
       allow-clear
       option-filter-prop="label"
       @change="selectChanged"
-    />
+    >
+      <template v-if="hasReferences" #option="entry">
+        <span class="reference-option" :title="entry.reference ? entry.label + '\u3000' + entry.reference : entry.label">
+          <span class="option-label">{{ entry.label }}</span>
+          <span v-if="entry.reference" class="option-fields">{{ entry.reference }}</span>
+        </span>
+      </template>
+    </a-select>
   </div>
 </template>
 <script setup lang="ts">
@@ -59,7 +67,7 @@
   import type { StyleMaterial } from '/@/api/business/product/item/item-model';
 
   type Field = 'quantity' | 'lossRate' | 'usageName' | 'remark' | 'styleColor' | 'styleSize' | 'specName' | 'colorNumber' | 'alternateColor';
-  type Option = { label: string; value: string };
+  type Option = { label: string; value: string; reference?: string };
   const props = defineProps<{
     row: StyleMaterial;
     field: Field;
@@ -99,6 +107,8 @@
       s.name?.trim() ? [{ value: s.name, label: [s.code, s.name].filter(Boolean).join(' · ') }] : []) ?? [];
     return (row.snapshot?.colors ?? []).filter((value) => field !== 'alternateColor' || value !== row.colorNumber).map((value) => ({ value, label: value }));
   });
+  const referenceWidth = { minWidth: 'min(440px, calc(100vw - 24px))', maxWidth: 'calc(100vw - 24px)' };
+  const hasReferences = computed(() => options.value.some((option) => !!option.reference));
   const text = computed(() => {
     const value = props.row[props.field];
     if (!value) return '';
@@ -149,6 +159,10 @@
   .cell-input > :deep(.ant-input-number),
   .cell-preview { width: 100%; min-width: 0; }
   .cell-input :deep(.ant-input-number-input), .numeric { text-align: right; font-variant-numeric: tabular-nums; }
+  .reference-option { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+  .option-label, .option-fields { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .option-label { flex: 0 1 auto; min-width: 34%; }
+  .option-fields { flex: 1 1 52%; font-size: 0.93em; opacity: 0.82; }
   .cell-preview {
     display: block;
     min-height: 32px;

@@ -82,12 +82,20 @@
       <span :class="{ denied: !!copyIssue }">{{
         copyIssue || (fromOther ? '仅带入来源款已审核的模板。' : '复制当前模板。') + '只追加可新增的基础字段，核对后保存。'
       }}</span>
+      <ReferenceValues
+        v-if="fromOther && picked && rights.fromOther"
+        source="productItem"
+        label="来源款号"
+        :id="picked.id"
+        :enabled="active && available && rights.fromOther"
+        inline
+      />
     </div>
     <a-alert v-if="readbackWarning" type="warning" show-icon :message="readbackWarning" />
     <a-alert v-else-if="stale" type="warning" show-icon message="保存结果待核对，请刷新本页确认最新资料。" />
+    <a-alert v-else-if="!original && !loading" type="warning" show-icon message="读取失败，请刷新本页重试。" />
     <a-alert v-else-if="blocked" type="info" show-icon message="请先保存款号资料或放弃主表修改，再维护箱规。" />
     <a-alert v-else-if="item.disabledFlag" type="info" show-icon message="已停用款号仅可查看。" />
-    <a-alert v-else-if="!original && !loading" type="warning" show-icon message="读取失败，请刷新本页重试。" />
     <a-alert
       v-else-if="original && (!rights.statusVisible || original.approvedFlag == null)"
       type="info"
@@ -141,9 +149,13 @@
               option-filter-prop="label"
               :aria-label="column.title"
               :options="sizeOptions(row)"
+              :dropdown-style="sizeSource.columns.value.length ? optionWidth : undefined"
               :disabled="!editable"
               placeholder="全码"
-            />
+              @dropdown-visible-change="sizeMenu = $event"
+            >
+              <template #option="entry"><SheetOption :entry="entry" /></template>
+            </a-select>
             <a-auto-complete
               v-else-if="column.key === 'schemeName'"
               v-model:value="row.schemeName"
@@ -161,7 +173,7 @@
               :aria-label="column.title"
               :inputmode="column.decimal ? 'decimal' : column.key === 'pieces' ? 'numeric' : 'text'"
             />
-            <div v-if="unlocked && rights.save && column.key !== 'volume' && !canWrite(row, column.key)" class="denied">
+            <div v-if="unlocked && rights.save && !item.disabledFlag && column.key !== 'volume' && !canWrite(row, column.key)" class="denied">
               {{ row.id ? '无修改权限' : '无新增填写权限' }}
             </div>
           </template>
@@ -177,12 +189,18 @@
     <PackingSizeBrowser
       v-if="expansion && canExpand"
       :choices="expansion.choices"
+      :reference-columns="sizeSource.columns.value"
+      @column-visibility="sizeAnchors.changed"
       :caption="expansion.caption"
       :source-code="expansion.sourceCode"
       :remaining="expansion.remaining"
       @cancel="expansion = undefined"
       @confirm="expandSizes"
-    />
+    >
+      <template #reference-retry>
+        <a-button v-if="sizeSource.failed.value" :loading="sizeSource.loading.value" @click="sizeSource.reload()">重新读取档案字段</a-button>
+      </template>
+    </PackingSizeBrowser>
   </section>
 </template>
 <script lang="ts">
@@ -193,6 +211,7 @@
   }
 </script>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { itemPackingApi as api } from '/@/api/business/product/item/item-packing-api';
@@ -212,7 +231,8 @@
   } from '/@/api/business/product/item/item-packing-model';
   import { techOptions } from '/@/api/business/product/item/item-tech-model';
   import type { Item } from '/@/api/business/product/item/item-model';
-  import { useSheetView, watchSheetSource } from '/@/views/business/product/item/components/tech-sheet-view';
+  import { optionWidth, SheetOption, useSheetVariants, useSheetView, watchSheetSource } from '/@/views/business/product/item/components/tech-sheet-view';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
@@ -225,7 +245,9 @@
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
 
-  const props = defineProps<{ item: Item; blocked: boolean; captureScroll?: () => (() => Promise<void>) | undefined }>();
+  const props = withDefaults(defineProps<{ item: Item; blocked: boolean; active?: boolean; captureScroll?: () => (() => Promise<void>) | undefined }>(), {
+    active: true,
+  });
   const user = useUserStore();
   const rights = computed(() => boxRights(user));
   const design = useDesign();
@@ -260,8 +282,8 @@
   const sizes = computed(() => (rights.value.view('styleSize') ? techOptions(props.item, {}, 'styleSize') : []));
   const sizeOptions = (row: BoxRow) =>
     row.styleSize && !sizes.value.some((s) => s.value === row.styleSize)
-      ? techOptions(props.item, { styleSize: row.styleSize }, 'styleSize')
-      : sizes.value;
+      ? sizeSource.withHistorical(row.styleSize)
+      : sizeSource.options.value;
   function localValue(row: BoxRow, field: string) {
     const key = boxColumns.find((c) => c.key === field)?.key;
     if (!key || !rights.value.view(key)) return '';
@@ -419,12 +441,22 @@
     const choices = active.map((size) => ({
       code: size.code,
       name: size.name,
+      referenceId: size.sizeId,
       state: size.code === sourceCode ? '来源行' : used.has(size.code) ? '已有箱规' : '可选',
     }));
     return { caption: scheme + ' · ' + name, sourceCode, choices, copy: copies[0], remaining: 200 - rows.value.length };
   }
   type Plan = Exclude<ReturnType<typeof expansionPlan>, { readonly issue: string }>;
   const expansion = shallowRef<Plan & { row: BoxRow; seq: number; session: ReturnType<typeof captureSession> }>();
+  const sizeMenu = ref(false);
+  const sizeAnchors = useReferenceAnchors();
+  const sizeSource = useSheetVariants(
+    () => props.item, 'styleSize',
+    () => props.active && !matrixMode.value && editable.value && rights.value.view('styleSize') &&
+      (sizeMenu.value || (!!expansion.value && canExpand.value && sizeAnchors.visible('code', 'name'))),
+    { visibleCandidates: () => expansion.value?.choices }
+  );
+  watch([matrixMode, () => props.active, () => user.permissionVersion], () => { sizeMenu.value = false; });
   function openSizes() {
     const row = list.single;
     if (!row || !canExpand.value) return;

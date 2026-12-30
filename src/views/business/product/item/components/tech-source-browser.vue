@@ -5,6 +5,7 @@
       <div v-if="hint" class="source-hint">{{ hint }}</div>
       <RecordTable
         ref="detailTable"
+        :on-column-visibility="props.onColumnVisibility"
         :table-id="tableId"
         :columns="columns"
         :row-key="rowKey"
@@ -68,8 +69,9 @@
 
 <script lang="ts">
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import type { SheetReference } from '/@/views/business/product/item/components/tech-sheet-view';
 
-  export type SourceChoice = {
+  export type SourceChoice = SheetReference & {
     key: string;
     values: Record<string, string | undefined>;
     blocked?: string;
@@ -83,6 +85,7 @@
 <script setup lang="ts">
   import { computed, ref, watch } from 'vue';
   import { useDetailPage } from '/@/components/business/design/detail-page';
+  import type { ReferenceColumn } from '/@/components/business/design/reference-fields';
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -90,12 +93,14 @@
   import { compareNumber } from '/@/lib/decimal';
 
   const props = defineProps<{
+    onColumnVisibility?: (keys?: readonly string[]) => void;
     title: string;
     action: string;
     hint?: string;
     empty: string;
     rows: SourceChoice[];
     fields: SourceColumn[];
+    referenceColumns?: readonly ReferenceColumn<SourceChoice>[];
     tableId: number;
     remaining: number;
     fillFirst?: boolean;
@@ -108,7 +113,7 @@
   const checked = ref<string[]>([]);
   const rowKey = (row: SourceChoice) => row.key;
   const state = (row: SourceChoice) => row.blocked || row.notice || (row.update ? '更新已有' : props.fillFirst ? '可带入' : '可新增');
-  const columns = computed(() => {
+  const searchColumns = computed(() => {
     const details = props.fields.map((column, index) => ({
       dataIndex: column.key,
       title: column.title,
@@ -124,9 +129,10 @@
     const status = { dataIndex: 'sourceState', title: '带入状态', width: 180, configurable: false, headerValue: state };
     return details.length > 4 ? [...details.slice(0, 1), status, ...details.slice(1)] : [...details, status];
   });
+  const columns = computed(() => [...searchColumns.value, ...(props.referenceColumns ?? [])]);
   const filtered = computed(() => {
     const text = term.value.trim().toLocaleLowerCase();
-    return !text ? props.rows : props.rows.filter((row) => columns.value.some((col) => col.headerValue?.(row).toLocaleLowerCase().includes(text)));
+    return !text ? props.rows : props.rows.filter((row) => searchColumns.value.some((col) => col.headerValue?.(row).toLocaleLowerCase().includes(text)));
   });
   // 同一筛选内可跨页选择，改变条件时只保留仍在结果集内的行。表头排序不改变带入顺序。
   const { detailTable, matched, localPage, page, size, hasPages, switchPage, syncRows, reveal } = useDetailPage(filtered, checked, rowKey);

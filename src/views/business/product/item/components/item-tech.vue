@@ -89,6 +89,9 @@
       </a-space>
       <a-space wrap>
         <span v-if="dirty" class="pending">本页未保存</span>
+        <a-button v-if="failedFields.length" :loading="failedFields.some((field) => field.loading.value)" @click="retryFields">
+          重新读取档案字段
+        </a-button>
         <RowSettings :key="section" :group="section" :disabled="busy || !original || stale || blocked" />
         <a-button :loading="loading" :disabled="saving" @click="reload">刷新</a-button>
       </a-space>
@@ -129,6 +132,8 @@
       :table-id="browserTable"
       :rows="choicesToBring"
       :fields="browserFields"
+      :reference-columns="browserReferences"
+      @column-visibility="browserAnchors.changed"
       :remaining="200 - rows.length"
       :fill-first="mayFill"
       :source-id="picked?.id"
@@ -145,6 +150,14 @@
         </div>
         <a-button v-if="picked" :loading="copying" @click="loadSource">刷新来源</a-button>
         <a-checkbox v-if="mayCopyPicture" v-model:checked="pictures">带入图片</a-checkbox>
+        <ReferenceValues
+          v-if="picked"
+          source="productItem"
+          label="来源款号"
+          :id="picked.id"
+          :enabled="active && browserAllowed && canCopyOther"
+          inline
+        />
       </template>
       <template v-else-if="browser.mode === 'parts'">
         <strong>{{ browser.parent?.schemeName }} · {{ browser.parent?.name }}</strong>
@@ -154,12 +167,15 @@
         <strong>{{ localValue(browser.parent!, 'materialLineId') }}</strong>
         <span v-if="rights.view('schemeName') && browser.parent?.schemeName">方案 {{ browser.parent.schemeName }}</span>
       </template>
+      <a-button v-if="browserSource?.failed.value" :loading="browserSource.loading.value" @click="browserSource.reload()">
+        重新读取档案字段
+      </a-button>
     </TechSourceBrowser>
     <a-alert v-if="readbackWarning" type="warning" show-icon :message="readbackWarning" />
     <a-alert v-else-if="stale" type="warning" show-icon message="保存结果待核对，请刷新本页，确认最新资料后再操作。" />
+    <a-alert v-else-if="!original && !loading" type="warning" show-icon message="读取失败，请刷新本页重试。" />
     <a-alert v-else-if="blocked" type="info" show-icon message="请先保存款号资料或放弃主表修改，再维护本页。" />
     <a-alert v-else-if="item.disabledFlag" type="info" show-icon message="已停用款号仅可查看。" />
-    <a-alert v-else-if="!original && !loading" type="warning" show-icon message="读取失败，请刷新本页重试。" />
     <a-alert
       v-else-if="reviewable && original && (!rights.statusVisible || original.approvedFlag == null)"
       type="info"
@@ -178,6 +194,7 @@
     </div>
     <div ref="host" class="tech-grid">
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         :table-id="TABLE_ID_CONST.ITEM_TECH[group]"
         v-if="original"
         ref="table"
@@ -230,25 +247,31 @@
               show-search
               option-filter-prop="label"
               :aria-label="column.title"
-              :options="options(row, column.key)"
+              :options="selectOptions(row, column.key)"
               :dropdown-match-select-width="column.key === 'materialLineId' ? false : true"
-              :dropdown-style="column.key === 'materialLineId' ? { maxWidth: 'min(640px, 90vw)' } : undefined"
+              :dropdown-style="dropdownStyle(column.key)"
               :value="selectValue(row, column.key)"
               :allow-clear="!column.required"
               :disabled="!editable || !options(row, column.key).length"
               :placeholder="selectHint(row, column.key)"
+              @dropdown-visible-change="menuChanged(column.key, $event)"
               @update:value="setSelection(row, column.key, $event)"
-            />
+            >
+              <template #option="entry"><SheetOption :entry="entry" /></template>
+            </a-select>
             <a-auto-complete
               v-else-if="column.key === 'country' && countrySource"
               v-model:value="row.country"
               :options="countries"
+              :dropdown-style="countryFields.columns.value.length ? optionWidth : undefined"
               :disabled="!editable"
               :filter-option="filterCountry"
               :aria-label="column.title"
+              @dropdown-visible-change="menuChanged('country', $event)"
               @focus="loadCountries"
             >
               <a-input allow-clear placeholder="选择或填写地区" />
+              <template #option="entry"><SheetOption :entry="entry" /></template>
             </a-auto-complete>
             <a-input
               v-else
@@ -258,7 +281,7 @@
               :inputmode="column.kind === 'decimal' ? 'decimal' : 'text'"
               :disabled="!editable"
             />
-            <div v-if="rights.save && !item.disabledFlag && !approved && !canWrite(row, column.key)" class="denied">
+            <div v-if="rights.save && !item.disabledFlag && unlocked && !canWrite(row, column.key)" class="denied">
               {{ row.id ? '无修改权限' : '无新增填写权限' }}
             </div>
           </template>
@@ -279,6 +302,7 @@
   }
 </script>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import Decimal from 'decimal.js';
@@ -301,7 +325,11 @@
     type TechSheet,
   } from '/@/api/business/product/item/item-tech-model';
   import type { Item } from '/@/api/business/product/item/item-model';
-  import { useSheetView, watchSheetSource } from '/@/views/business/product/item/components/tech-sheet-view';
+  import { optionWidth, SheetOption, useSheetVariants, useSheetView, watchSheetSource } from '/@/views/business/product/item/components/tech-sheet-view';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import { referenceText } from '/@/views/business/product/item/components/variant-reference';
+  import { toId } from '/@/types/id';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
@@ -318,7 +346,9 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { displayDecimal } from '/@/lib/decimal';
 
-  const props = defineProps<{ item: Item; blocked: boolean; captureScroll?: () => (() => Promise<void>) | undefined }>();
+  const props = withDefaults(defineProps<{ item: Item; blocked: boolean; active?: boolean; captureScroll?: () => (() => Promise<void>) | undefined }>(), {
+    active: true,
+  });
   const user = useUserStore();
   const design = useDesign();
   const dynamic = useRowColumns();
@@ -331,7 +361,6 @@
   const baseColumns = computed(() =>
     techColumns(group.value).filter((c) => rights.value.view(c.key) && (c.key !== 'packPartId' || packParts.value.length > 0 || rows.value.some((r) => r.packPartId)))
   );
-  const columns = computed(() => [...baseColumns.value, ...dynamic.columns(section.value)]);
   const original = shallowRef<TechSheet>();
   const rows = ref<TechRow[]>([]);
   const visible = shallowRef<TechRow[]>([]);
@@ -552,7 +581,22 @@
       user.hasPermission('basic:country:query') &&
       user.canViewField('basicCountry', 'name')
   );
-  const countries = shallowRef<{ value: string }[]>([]);
+  const menu = ref<TechKey>();
+  watch(() => props.active, () => { menu.value = undefined; });
+  function menuChanged(key: TechKey, open: boolean) {
+    if (open) menu.value = key;
+    else if (menu.value === key) menu.value = undefined;
+  }
+  type CountryOption = { value: string; id?: string };
+  const countryRows = shallowRef<CountryOption[]>([]);
+  const countryFields = useReferenceFields<CountryOption>({
+    source: 'basicCountry', label: '国家地区', slot: 'country', rows: () => countryRows.value, id: (row) => row.id,
+    enabled: () => props.active && editable.value && countrySource.value && menu.value === 'country',
+  });
+  const countries = computed(() => countryRows.value.map((row) => {
+    const text = referenceText(countryFields.columns.value, row);
+    return { value: row.value, ...(text && { referenceText: text }) };
+  }));
   const filterCountry = (text: string, option?: { value?: unknown }) =>
     String(option?.value || '')
       .toLowerCase()
@@ -565,9 +609,14 @@
     try {
       const { data } = await basicCountryApi.queryOptions();
       if (request !== seq || !isCurrentSession(session) || !countrySource.value) return;
-      countries.value = [...new Set(data.filter((o) => o.label && o.label !== String(o.value) && o.label.length <= 100).map((o) => o.label))].map(
-        (value) => ({ value })
-      );
+      // 同名地区仍合并为一项。名称无法区分来源的选项不显示任一档案的值。
+      const byLabel = new Map<string, string | undefined>();
+      for (const { label, value } of data) {
+        const id = typeof value === 'string' ? value : Number.isSafeInteger(value) ? toId(value) : undefined;
+        if (!label || label === id || label.length > 100) continue;
+        byLabel.set(label, byLabel.has(label) && byLabel.get(label) !== id ? undefined : id);
+      }
+      countryRows.value = Array.from(byLabel, ([value, id]) => ({ value, id }));
     } catch (error) {
       if (seq === request && isCurrentSession(session) && !isStaleSessionError(error)) {
         countryRequest = 0;
@@ -604,7 +653,7 @@
       const label = [user.canViewField('productItem', 'code') && part.childCode, user.canViewField('productItem', 'name') && part.childName]
         .filter(Boolean)
         .join(' · ');
-      return label ? [{ value: part.id, label, quantity: part.quantity }] : [];
+      return label ? [{ value: part.id, label, quantity: part.quantity, childItemId: part.childItemId }] : [];
     });
   });
   const canExpandParts = computed(() => canAdd.value && rights.value.write('packPartId', true) && packParts.value.length > 0);
@@ -710,6 +759,89 @@
       linked,
     };
   });
+  const rowAnchors = useReferenceAnchors();
+  const browserAnchors = useReferenceAnchors();
+  const variantEnabled = (axis: Axis) => props.active && rights.value.view(axis) &&
+    ((menu.value === axis && editable.value && rowAnchors.visible(axis)) ||
+      (browser.value?.mode === axis && browserAllowed.value && browserAnchors.visible('variant')));
+  const variants = {
+    styleSize: useSheetVariants(() => props.item, 'styleSize', () => variantEnabled('styleSize')),
+    styleColor: useSheetVariants(() => props.item, 'styleColor', () => variantEnabled('styleColor')),
+  };
+  // 行键仅定位已裁剪的本款用料/组成。查询档案时再取 materialId 或 childItemId，不能将行键当档案主键。
+  const linkedMaterials = computed(() => {
+    const allowed = new Set(choices.value.materialLineId.map((option) => option.value));
+    return new Map(materials.value.flatMap((line) =>
+      line.id && line.snapshot && allowed.has(line.id) ? [[line.id, line] as const] : []
+    ));
+  });
+  function useMaterials(accessory: boolean) {
+    const source = accessory ? 'materialAccessory' : 'materialItem';
+    const matches = (row: TechRow) => {
+      const line = row.materialLineId ? linkedMaterials.value.get(row.materialLineId) : undefined;
+      return line && (line.snapshot?.accessory === true) === accessory ? line.materialId : undefined;
+    };
+    return useReferenceFields<TechRow>({
+      source, label: accessory ? '辅料' : '面料', slot: accessory ? 'accessory' : 'fabric',
+      rows: () => menu.value === 'materialLineId' && editable.value
+        ? choices.value.materialLineId.map(({ value }) => ({ materialLineId: value }))
+        : rows.value,
+      id: matches,
+      enabled: () => props.active && !!original.value && rights.value.view('materialLineId') && rowAnchors.visible('materialLineId') &&
+        user.hasPermission(accessory ? 'material:accessory:query' : 'material:item:query') && user.canViewField(source, 'name') &&
+        [...linkedMaterials.value.values()].some((line) => (line.snapshot?.accessory === true) === accessory),
+    });
+  }
+  const fabric = useMaterials(false);
+  const accessory = useMaterials(true);
+  const materialFields = computed(() => [...fabric.columns.value, ...accessory.columns.value]);
+  const childIds = computed(() => new Map(packParts.value.map(({ value, childItemId }) => [value, childItemId])));
+  const browsingParts = () => browser.value?.mode === 'parts' && browserAllowed.value && browserAnchors.visible('part');
+  const parts = useReferenceFields<TechRow | SourceChoice>({
+    source: 'productItem', label: '包装子款', slot: 'packPart',
+    rows: () => (menu.value === 'packPartId' && editable.value) || browsingParts()
+      ? packParts.value.map(({ value }) => ({ packPartId: value }))
+      : rows.value,
+    id: (row) => childIds.value.get(('values' in row ? row.key : row.packPartId) || ''),
+    enabled: () => props.active && !!original.value && rights.value.view('packPartId') && packParts.value.length > 0 &&
+      (rowAnchors.visible('packPartId') || browsingParts()),
+  });
+  const columns = computed(() => [
+    ...baseColumns.value, ...dynamic.columns(section.value), ...materialFields.value,
+    ...(rowAnchors.visible('packPartId') ? parts.columns.value : []),
+  ]);
+  const failedFields = computed(() => [fabric, accessory, parts].filter((field) => field.failed.value));
+  function retryFields() {
+    for (const field of failedFields.value) void field.reload();
+  }
+  const browserSource = computed(() => {
+    const mode = browser.value?.mode;
+    if (mode === 'parts') return parts;
+    return mode && mode !== 'copy' ? variants[mode] : undefined;
+  });
+  const browserReferences = computed(() => browserSource.value?.columns.value ?? []);
+  const materialOptions = computed(() => choices.value.materialLineId.map((option) => ({
+    ...option, referenceText: referenceText(materialFields.value, { materialLineId: option.value }),
+  })));
+  const partOptions = computed(() => packParts.value.map(({ label, value }) => ({
+    label, value, referenceText: referenceText(parts.columns.value, { packPartId: value }),
+  })));
+  function dropdownStyle(key: TechKey) {
+    if (key === 'materialLineId') return { ...optionWidth, maxWidth: 'min(640px, calc(100vw - 24px))' };
+    if (key === 'styleSize' || key === 'styleColor') return variants[key].columns.value.length ? optionWidth : undefined;
+    return key === 'packPartId' && parts.columns.value.length ? optionWidth : undefined;
+  }
+  function selectOptions(row: TechRow, key: TechKey) {
+    if (key === 'materialLineId') return materialOptions.value;
+    if (key === 'packPartId') return partOptions.value;
+    if (key === 'styleColor' || key === 'styleSize') {
+      const current = row[key];
+      const variant = variants[key];
+      return current && !variant.candidates.value.some((entry) => entry.value === current)
+        ? variant.withHistorical(current) : variant.options.value;
+    }
+    return options(row, key);
+  }
   function options(row: TechRow, key: TechKey) {
     if (key === 'packPartId') return packParts.value;
     if (key === 'paperId') return paperOptions.value;
@@ -867,13 +999,13 @@
     const source = copyRow(parent);
     const existing = new Set(rows.value.filter((row) => row.materialLineId === source.materialLineId &&
       (row.schemeName?.trim() || '') === (source.schemeName || '') && (row[other] || '') === (source[other] || '')).map((row) => row[axis]));
-    return options({}, axis).map(({ value, label }) => {
+    return variants[axis].candidates.value.map(({ value, label, referenceId }) => {
       const draft = { ...copyRow(parent), [axis]: value };
       const values: SourceChoice['values'] = { variant: label };
       for (const key of ['quantity', 'lossRate', 'price'] as const) {
         if (rights.value.write(key, true)) values[key] = draft[key] ?? undefined;
       }
-      return { key: value, draft, values, blocked: existing.has(value) ? '已有相同组合' : undefined };
+      return { key: value, draft, values, referenceId, blocked: existing.has(value) ? '已有相同组合' : undefined };
     });
   }
   const choicesToBring = computed<Choice[]>(() => {
@@ -986,7 +1118,8 @@
       rows.value = [];
       visible.value = [];
       countryRequest = 0;
-      countries.value = [];
+      menu.value = undefined;
+      countryRows.value = [];
       paperOptions.value = [];
       approvedPapers.value = new Map();
       stale.value = false;
@@ -1166,6 +1299,7 @@
   .item-tech :deep(.ant-tabs-nav) {
     margin: 0;
   }
+  .copy-source,
   .tech-bar,
   .tech-caption {
     display: flex;

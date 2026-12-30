@@ -22,6 +22,7 @@
             @search="search(1, query.pageSize, keyword.trim())"
           />
           <a-button :disabled="adding" @click="reset">重置</a-button>
+          <a-button v-if="reference.failed.value" :loading="reference.loading.value" @click="reference.reload()">重新读取档案字段</a-button>
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -30,6 +31,7 @@
             :show-fullscreen="false"
             :refresh="() => search(query.pageNum)"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -41,7 +43,7 @@
         <a-alert v-if="failed" type="error" show-icon message="物料查询失败，请重试">
           <template #action><a-button size="small" @click="retry">重试</a-button></template>
         </a-alert>
-        <div v-else-if="!columns.length" role="status">所有列已隐藏，请在列设置中重新勾选</div>
+        <div v-else-if="!dataColumns.length" role="status">所有列已隐藏，请在列设置中重新勾选</div>
         <RecordTable
           v-else
           :columns="tableColumns"
@@ -76,7 +78,12 @@
                 <ol class="picked-list">
                   <li v-for="[id, item] in picked" :key="id">
                     <div class="picked-item">
-                      <span>{{ item.label }}</span>
+                      <span>
+                        {{ item.label }}
+                        <span v-for="column in reference.columns.value" :key="column.key" class="picked-field">
+                          {{ column.title }} {{ column.companyDisplay({ id }) }}
+                        </span>
+                      </span>
                       <a-button type="link" size="small" :disabled="busy" :aria-label="'移除 ' + item.label" @click="remove(id)">移除</a-button>
                     </div>
                   </li>
@@ -121,6 +128,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import type { Id } from '/@/types/id';
   import type { PageParamModel } from '/@/api/base-model/page-param-model';
@@ -137,6 +145,7 @@
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { permittedColumns } from '/@/components/business/design/company-order';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { displayDecimal } from '/@/lib/decimal';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -209,12 +218,23 @@
     ].filter((column) => view(column.dataIndex))
   );
   const columns = ref<TableColumn[]>(source.value);
-  const showName = computed(() => columns.value.some((col) => col.dataIndex === 'name'));
+  const { columns: dataColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => [...columns.value, ...(showSource.value ? reference.columns.value : [])],
+  );
+  // 当前页与跨页已选项共用一次批读。隐藏当前页的标识列不影响已选项的独立核对。
+  const showSource = computed(() => referenceVisible('code', 'name'));
+  const reference = useReferenceFields<Pick<MaterialItemVO, 'id'>>({
+    source: resource, slot: resource, label: props.accessory ? '辅料' : '面料',
+    enabled: () => open.value && allowed.value && isCurrentSession(session) && (showSource.value || !!picked.size),
+    rows: () => [...(showSource.value ? rows.value : []), ...Array.from(picked.keys(), (id) => ({ id }))],
+    refreshKey: () => rows.value, id: (row) => row.id,
+  });
+  const showName = computed(() => dataColumns.value.some((col) => col.dataIndex === 'name'));
   watch(() => source.value.map((column) => column.dataIndex).join(','), cancel, { flush: 'sync' });
   function setColumns(next: TableColumn[]) {
     columns.value = permittedColumns(next, (item) => source.value.some((col) => col.dataIndex === item.dataIndex));
   }
-  const tableColumns = computed(() => [...columns.value, { title: '操作', dataIndex: 'take', fixed: 'right', width: 66, headerQuery: false }]);
+  const tableColumns = computed(() => [...dataColumns.value, { title: '操作', dataIndex: 'take', fixed: 'right', width: 66, headerQuery: false }]);
 
   async function search(page: number, size = query.pageSize, term = appliedKeyword) {
     if (!current() || adding.value) return;
@@ -268,7 +288,7 @@
   });
   const targets = computed(() => {
     if (picked.size) return [...picked];
-    return columns.value.length && list.current && !list.current.disabledFlag ? [choice(list.current)] : [];
+    return dataColumns.value.length && list.current && !list.current.disabledFlag ? [choice(list.current)] : [];
   });
   const selection = computed(() => ({
     selectedRowKeys: [...picked.keys()],
@@ -517,6 +537,11 @@
   }
   .picked-list li + li {
     margin-block-start: 6px;
+  }
+  .picked-field {
+    display: block;
+    color: var(--di-secondary);
+    font-size: 0.93em;
   }
   .picked-item {
     display: grid;

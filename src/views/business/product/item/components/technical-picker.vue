@@ -17,14 +17,23 @@
           v-model:value="category"
           show-search
           option-filter-prop="label"
-          :options="categories"
+          :options="categoryOptions"
+          :dropdown-style="categorySource.columns.value.length ? optionWidth : undefined"
           :disabled="!categories.length"
           :placeholder="categories.length ? '选择尺寸部位分类' : '当前尺码组没有可用的尺寸分类'"
           @change="search"
-        />
+        >
+          <template #option="entry">
+            <span class="category-option" :title="[entry.label, entry.reference].filter(Boolean).join('\u3000')">
+              {{ entry.label }}<small v-if="entry.reference">{{ entry.reference }}</small>
+            </span>
+          </template>
+        </a-select>
         <a-input-search v-else v-model:value="keyword" allow-clear placeholder="按工艺名称查询" enter-button="查询" @search="search" />
         <a-button @click="reset">重置</a-button>
       </div>
+      <ReferenceValues v-if="measurement && !reviewing && category" source="productSizePartCategory" label="尺寸分类"
+        :id="category" :enabled="visible && allowed && categories.some((entry) => entry.value === category)" inline />
       <span class="note" v-if="reviewing">已选清单按勾选顺序追加，取消勾选可移出清单。</span>
       <span class="note" v-else-if="measurement">仅可带入已关联款码的厘米尺寸。重复、停用和超出精度的尺寸自动跳过。</span>
       <span class="note" v-else>工艺名称带入部位，描述带入制作要求。重复、空白或超长内容自动跳过。</span>
@@ -32,6 +41,7 @@
         <template #action><a-button @click="retry">重试</a-button></template>
       </a-alert>
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         ref="detailTable"
         :key="reviewing ? 'review' : 'source'"
         :table-id="measurement ? TABLE_ID_CONST.ITEM_TECH.measurementPicker : TABLE_ID_CONST.ITEM_TECH.craftPicker"
@@ -51,6 +61,9 @@
         @local-rows="syncRows"
       >
         <template #action>
+          <a-button v-if="sizeSource.failed.value || source.failed.value || categorySource.failed.value"
+            :loading="sizeSource.loading.value || source.loading.value || categorySource.loading.value"
+            @click="retryFields">重新读取档案字段</a-button>
           <a-button :disabled="loading || (!reviewing && !picked.size)" @click="toggleReview">
             {{ reviewing ? '返回候选' : '查看已选（' + picked.size + '）' }}
           </a-button>
@@ -83,7 +96,8 @@
   </a-modal>
 </template>
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { computed, onBeforeUnmount, reactive, ref, shallowRef, toRaw, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -98,7 +112,10 @@
   import type { ProductSizePartCategoryVO } from '/@/api/business/product/size-part/size-part-model';
   import { productCraftApi } from '/@/api/business/product/craft/craft-api';
   import type { ProductCraftQueryDTO } from '/@/api/business/product/craft/craft-model';
-  import { missingCrafts, missingSizes, type Suggestion } from '/@/views/business/product/item/components/technical-snapshot';
+  import { missingCrafts, missingSizes, type Suggestion, type SuggestionOrigins } from './technical-snapshot';
+  import { referenceText, useItemSizes } from './variant-reference';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
 
   const props = defineProps<{ draft: Draft; measurement?: boolean }>();
   const emit = defineEmits<{ append: [items: Suggestion[]] }>();
@@ -134,6 +151,29 @@
   const libraryTotal = (value: number) => '工艺库共 ' + value + ' 条';
   const picked = reactive(new Map<string, Suggestion>());
   const displayed = computed(() => (reviewing.value ? [...picked.values()] : rows.value));
+  const optionWidth = { minWidth: 'min(440px, calc(100vw - 24px))', maxWidth: 'calc(100vw - 24px)' };
+  const categorySource = useReferenceFields({
+    source: 'productSizePartCategory', label: '尺寸分类', slot: 'sizePartCategory',
+    rows: () => categories.value, id: (row) => row.value,
+    enabled: () => visible.value && !!props.measurement && !reviewing.value && allowed.value && !!categories.value.length,
+  });
+  const categoryOptions = computed(() => categories.value.map((row) => ({ ...row, reference: referenceText(categorySource.columns.value, row) })));
+  const origins: SuggestionOrigins = new WeakMap();
+  const rowAnchors = useReferenceAnchors();
+  const sizeSource = useItemSizes<Suggestion>({
+    rows: () => displayed.value, id: (row) => origins.get(toRaw(row))?.sizeId,
+    enabled: () => visible.value && allowed.value && !!props.measurement && rowAnchors.visible('sizeCode'),
+  });
+  const source = useReferenceFields<Suggestion>({
+    source: props.measurement ? 'productSizePart' : 'productCraft', slot: props.measurement ? 'sizePart' : 'craft',
+    label: props.measurement ? '尺寸部位' : '工艺', rows: () => displayed.value, id: (row) => origins.get(toRaw(row))?.recordId,
+    enabled: () => visible.value && allowed.value && rowAnchors.visible(props.measurement ? 'position' : 'name'),
+  });
+  function retryFields() {
+    if (categorySource.failed.value) void categorySource.reload();
+    if (sizeSource.failed.value) void sizeSource.reload();
+    if (source.failed.value) void source.reload();
+  }
   const { detailTable, page, size, localPage, matched, hasPages, queryChanged, syncRows, reveal, switchPage } = useDetailPage(displayed);
   const method = computed(() => !!props.measurement && can('productSizePart', 'measureMethod'));
   const emptyHint = computed(() => {
@@ -152,11 +192,15 @@
     function field(dataIndex: string, title: string, width: number, configurable = true) {
       return { dataIndex, title, width, configurable, ...detailHeader(dataIndex === 'length', (row: Suggestion) => cell(row, dataIndex)) };
     }
-    if (!props.measurement) return [field('name', '工艺名称', 195, false), field('description', '制作要求与注意事项', 420)];
+    if (!props.measurement) return [
+      field('name', '工艺名称', 195, false), field('description', '制作要求与注意事项', 420), ...source.columns.value,
+    ];
     return [
       field('position', '测量部位', 194, false),
       field('sizeCode', '款码', 144),
       field('length', '尺寸（厘米）', 144),
+      ...sizeSource.columns.value,
+      ...source.columns.value,
       ...(method.value ? [field('remark', '量法说明', 242)] : []),
     ];
   });
@@ -291,11 +335,11 @@
           failed.value = '尺寸分类或尺码组已变化，请重新选择';
           return;
         }
-        rows.value = missingSizes(props.draft, data, method.value);
+        rows.value = missingSizes(props.draft, data, method.value, origins);
       } else {
         const { data } = await productCraftApi.queryPage({ ...query });
         if (!current(token)) return;
-        rows.value = missingCrafts(props.draft, data.list ?? []);
+        rows.value = missingCrafts(props.draft, data.list ?? [], origins);
         total.value = Number(data.total);
       }
     } catch (error) {
@@ -320,6 +364,8 @@
   }
 </script>
 <style scoped>
+  .category-option { display: flex; align-items: baseline; gap: 12px; }
+  .category-option small { overflow: hidden; text-overflow: ellipsis; color: var(--ant-color-text-secondary); }
   .picker {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

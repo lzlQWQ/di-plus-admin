@@ -66,7 +66,15 @@
           option-filter-prop="label"
           :options="sizes"
           :disabled="!editable || !canSeeSizes"
-        />
+          :dropdown-style="sizeSource.columns.value.length ? optionWidth : undefined"
+          @dropdown-visible-change="(open: boolean) => showSizes(row, open)"
+        >
+          <template #option="entry">
+            <span class="size-option" :title="[entry.label, entry.reference].filter(Boolean).join('\u3000')">
+              {{ entry.label }}<small v-if="entry.reference">{{ entry.reference }}</small>
+            </span>
+          </template>
+        </a-select>
         <DecimalNumber
           v-else-if="column.numeric"
           v-model:value="row[column.dataIndex]"
@@ -123,7 +131,8 @@
   import { computed, nextTick, reactive, ref, shallowRef, toRaw, watch } from 'vue';
   import { DownOutlined, UpOutlined } from '@ant-design/icons-vue';
   import { message } from 'ant-design-vue';
-  import type { Draft } from '/@/api/business/product/item/item-model';
+  import type { Draft, ItemSize } from '/@/api/business/product/item/item-model';
+  import { referenceText, useItemSizes } from './variant-reference';
   import ArchiveText from '/@/components/business/archive-text.vue';
   import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import RowCell from '/@/components/business/design/row-cell.vue';
@@ -151,11 +160,21 @@
   const user = useUserStore();
   const editable = computed(() => !props.readonly && user.canViewField('productItem', props.group) && user.canEditField('productItem', props.group));
   const canSeeSizes = computed(() => user.canViewField('productItem', 'sizes'));
-  const sizes = computed(() =>
-    canSeeSizes.value
-      ? props.draft.sizes.filter((size) => size.code).map((size) => ({ value: size.code, label: [size.name, size.code].filter(Boolean).join(' · ') }))
-      : []
-  );
+  // 尺寸行只存本款编码。按候选真实来源键提示档案，不从历史编码推算来源。
+  const picker = shallowRef<Line>();
+  function showSizes(row: Line, open: boolean) {
+    if (open && editable.value) picker.value = row;
+    else if (picker.value === row) picker.value = undefined;
+  }
+  const optionWidth = { minWidth: 'min(440px, calc(100vw - 24px))', maxWidth: 'calc(100vw - 24px)' };
+  const options = computed(() => canSeeSizes.value ? props.draft.sizes.filter((size) => size.code) : []);
+  const sizeSource = useItemSizes<ItemSize>({
+    rows: () => options.value, id: (size) => size.sizeId,
+    enabled: () => props.group === 'measurements' && !!picker.value && editable.value,
+  });
+  const sizes = computed(() => options.value.map((size) => ({
+    value: size.code, label: [size.name, size.code].filter(Boolean).join(' · '), reference: referenceText(sizeSource.columns.value, size),
+  })));
   const rows = computed<Line[]>(() => props.draft[props.group]);
   const full = computed(() => rows.value.length >= 500);
   const host = ref<HTMLElement>();
@@ -347,6 +366,16 @@
 <style scoped>
   .technical-grid {
     min-width: 0;
+  }
+  .size-option {
+    display: flex;
+    gap: 12px;
+    align-items: baseline;
+  }
+  .size-option small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--ant-color-text-secondary);
   }
   .technical-grid + .technical-grid {
     padding-top: var(--record-section-gap, 16px);

@@ -138,9 +138,9 @@
     />
     <a-alert v-if="readbackWarning" type="warning" show-icon :message="readbackWarning" />
     <a-alert v-else-if="stale" type="warning" show-icon message="保存结果待核对，请刷新本页，确认最新资料后再操作。" />
+    <a-alert v-else-if="!original && !loading" type="warning" show-icon message="读取失败，请刷新本页重试。" />
     <a-alert v-else-if="blocked" type="info" show-icon message="请先保存款号资料或放弃主表修改，再维护本页。" />
     <a-alert v-else-if="item.disabledFlag" type="info" show-icon message="已停用款号仅可查看。" />
-    <a-alert v-else-if="!original && !loading" type="warning" show-icon message="读取失败，请刷新本页重试。" />
     <a-alert
       v-else-if="reviewable && original && (!rights.statusVisible || original.approvedFlag == null)"
       type="info"
@@ -195,12 +195,16 @@
               :aria-label="column.title"
               show-search
               option-filter-prop="label"
-              :options="sizes"
+              :options="sizeSource.options.value"
+              :dropdown-style="sizeSource.columns.value.length ? optionWidth : undefined"
               :value="row.styleSize || undefined"
               placeholder="选择款码"
               :disabled="!editable || !sizes.length"
+              @dropdown-visible-change="sizeMenu = $event"
               @update:value="row.styleSize = $event"
-            />
+            >
+              <template #option="entry"><SheetOption :entry="entry" /></template>
+            </a-select>
             <a-select
               v-else-if="column.key === 'measureUnit'"
               :aria-label="column.title"
@@ -238,7 +242,7 @@
               :inputmode="column.numeric ? 'decimal' : 'text'"
               :disabled="!editable"
             />
-            <div v-if="column.key !== 'fillWeight' && rights.save && !item.disabledFlag && !approved && !canWrite(row, column.key)" class="denied">
+            <div v-if="column.key !== 'fillWeight' && rights.save && !item.disabledFlag && unlocked && !canWrite(row, column.key)" class="denied">
               {{ row.id ? '无修改权限' : '无新增填写权限' }}
             </div>
           </template>
@@ -288,7 +292,7 @@
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
   import ArchiveText from '/@/components/business/archive-text.vue';
   import type { Item } from '/@/api/business/product/item/item-model';
-  import { useSheetView, watchSheetSource } from '/@/views/business/product/item/components/tech-sheet-view';
+  import { optionWidth, SheetOption, useSheetVariants, useSheetView, watchSheetSource } from '/@/views/business/product/item/components/tech-sheet-view';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TechSourceBrowser, { type SourceChoice, type SourceColumn } from '/@/views/business/product/item/components/tech-source-browser.vue';
@@ -301,7 +305,9 @@
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
-  const props = defineProps<{ item: Item; blocked: boolean; captureScroll?: () => (() => Promise<void>) | undefined }>();
+  const props = withDefaults(defineProps<{ item: Item; blocked: boolean; active?: boolean; captureScroll?: () => (() => Promise<void>) | undefined }>(), {
+    active: true,
+  });
   const user = useUserStore();
   const design = useDesign();
   const dynamic = useRowColumns();
@@ -358,6 +364,11 @@
 
   const canAdd = computed(() => rights.value.add);
   const sizes = computed(() => (rights.value.view('styleSize') ? sizesOf(props.item) : []));
+  const sizeMenu = ref(false);
+  const sizeSource = useSheetVariants(
+    () => props.item, 'styleSize', () => props.active && sizeMenu.value && editable.value && rights.value.view('styleSize'), { compact: true }
+  );
+  watch([group, () => props.active, () => user.permissionVersion], () => { sizeMenu.value = false; });
   const positions = computed(() => group.value === 'customer' && rights.value.view('name') ? customerPositions(props.item.measurements) : []);
   const noSource = computed(() => canAdd.value && (group.value === 'customer' ? !positions.value.length : group.value !== 'fitting' && !sizes.value.length));
   const canBring = computed(() => group.value === 'grade' && canAdd.value && user.canViewField('productItem', 'measurements'));

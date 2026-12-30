@@ -1,10 +1,54 @@
-import { nextTick, ref, watch, type Ref } from 'vue';
+import { computed, h, nextTick, ref, watch, type Ref } from 'vue';
 import { message } from 'ant-design-vue';
 import { useRecordList } from '/@/components/framework/record-list';
 import type { DetailRow } from '/@/components/business/design/row-columns';
 import { captureRows } from '/@/views/business/product/item/components/saved-position';
+import { referenceText, useItemColors, useItemSizes } from '/@/views/business/product/item/components/variant-reference';
 import type { Item } from '/@/api/business/product/item/item-model';
 import type { useUserStore } from '/@/store/modules/system/user';
+
+export const optionWidth = { minWidth: 'min(440px, calc(100vw - 24px))', maxWidth: 'calc(100vw - 24px)' };
+export function SheetOption({ entry }: { entry: { label?: unknown; value?: unknown; referenceText?: unknown } }) {
+  const label = typeof entry.label === 'string' ? entry.label : typeof entry.value === 'string' ? entry.value : '';
+  if (typeof entry.referenceText !== 'string' || !entry.referenceText) return label;
+  const clip = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
+  return h('span', {
+    title: label + '\u3000' + entry.referenceText,
+    style: { display: 'flex', alignItems: 'baseline', gap: '12px', minWidth: 0 },
+  }, [
+    h('span', { style: { ...clip, flex: '0 1 auto', minWidth: '34%' } }, label),
+    h('span', { style: { ...clip, flex: '1 1 52%', fontSize: '0.93em', opacity: 0.82 } }, entry.referenceText),
+  ]);
+}
+
+// 只有候选来自当前款色/款码档案。保存的 styleSize、styleColor 是文本快照，不按同码回填来源。
+export type SheetReference = { referenceId?: string };
+export function useSheetVariants(
+  item: () => Item, axis: 'styleSize' | 'styleColor', enabled: () => boolean,
+  config?: { compact?: boolean; visibleCandidates?: () => SheetReference[] | undefined }
+) {
+  const all = computed(() => {
+    const current = item();
+    const variants = axis === 'styleSize'
+      ? current.sizes?.map(({ code, name, disabledFlag, sizeId }) => ({ code, name, disabledFlag, referenceId: sizeId }))
+      : current.colors?.map(({ code, name, disabledFlag, colorId }) => ({ code, name, disabledFlag, referenceId: colorId }));
+    return (variants ?? []).flatMap(({ code, name, disabledFlag, referenceId }) =>
+      code ? [{ value: code, label: name && (!config?.compact || name !== code) ? code + ' · ' + name : code, disabledFlag, referenceId }] : []
+    );
+  });
+  const candidates = computed(() => all.value.filter((row) => !row.disabledFlag));
+  const fields = axis === 'styleSize' ? useItemSizes : useItemColors;
+  const source = fields<SheetReference>({
+    rows: () => config?.visibleCandidates?.() ?? candidates.value, id: (row) => row.referenceId, enabled,
+  });
+  function option(row: typeof all.value[number]) {
+    const text = row.disabledFlag ? '' : referenceText(source.columns.value, row);
+    return { value: row.value, label: row.label, ...(text && { referenceText: text }) };
+  }
+  const options = computed(() => candidates.value.map(option));
+  const withHistorical = (code: string) => all.value.filter((row) => !row.disabledFlag || row.value === code).map(option);
+  return { candidates, options, withHistorical, ...source };
+}
 
 type Sheet<R> = { version: number; rows: R[]; approvedFlag?: boolean | null };
 type Props = { item: Item; captureScroll?: () => (() => Promise<void>) | undefined };
