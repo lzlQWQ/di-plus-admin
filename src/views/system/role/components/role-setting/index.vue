@@ -1,17 +1,17 @@
 <template>
-  <a-card class="role-setting">
-    <a-tabs v-if="roleId && (menu || scope || field || users)" v-model:active-key="active">
+  <a-card class="role-setting" :class="{ 'permissions-active': roleId && (active === 'menu' || active === 'scope' || active === 'field') }">
+    <a-tabs v-if="roleId && (menu || scope || field || users)" v-model:active-key="active" class="role-tabs">
       <template #rightExtra
         ><strong class="current-role" :title="roleName">{{ roleName }}</strong></template
       >
       <a-tab-pane v-if="menu" key="menu" :tab="menuDirty ? '功能权限 •' : '功能权限'">
-        <RoleTree ref="menuPanel" @dirty="menuDirty = $event" />
+        <RoleTree ref="menuPanel" :position="menuPosition" @position-applied="menuPosition = undefined" @dirty="menuDirty = $event" />
       </a-tab-pane>
       <a-tab-pane v-if="scope" key="scope" :tab="scopeDirty ? '数据范围 •' : '数据范围'">
-        <RoleDataScope ref="scopePanel" @dirty="scopeDirty = $event" />
+        <RoleDataScope ref="scopePanel" :position="scopePosition" @position-applied="scopePosition = undefined" @dirty="scopeDirty = $event" />
       </a-tab-pane>
       <a-tab-pane v-if="field" key="field" :tab="fieldDirty ? '字段权限 •' : '字段权限'">
-        <RoleFieldPermission ref="fieldPanel" @dirty="fieldDirty = $event" />
+        <RoleFieldPermission ref="fieldPanel" :position="fieldPosition" @position-applied="fieldPosition = undefined" @dirty="fieldDirty = $event" />
       </a-tab-pane>
       <a-tab-pane v-if="users" key="users" tab="员工列表"><RoleUserList ref="members" /></a-tab-pane>
       <a-tab-pane v-if="changes.length || active === 'review'" key="review" :tab="'核对变更（' + changes.length + '）'">
@@ -34,7 +34,7 @@
 <script setup lang="ts">
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
-  import { computed, inject, ref, watch, type Ref } from 'vue';
+  import { computed, inject, ref, shallowRef, watch, type Ref } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import PermissionReview from '/@/views/system/role/components/permission-review.vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -43,6 +43,7 @@
   import RoleUserList from '/@/views/system/role/components/role-user-list/index.vue';
   import RoleFieldPermission from '/@/views/system/role/components/role-field-permission/index.vue';
   import RoleTree from '/@/views/system/role/components/role-tree/index.vue';
+  import type { RolePosition, RoleTab } from '../../role-position';
 
   const roleId = inject<Ref<Id | undefined>>('selectRoleId')!;
   const roleName = inject<Ref<string>>('roleName', ref(''));
@@ -53,7 +54,12 @@
   const field = computed(() => has('query') || has('field:update'));
   const fieldDirty = ref(false);
   const users = computed(() => has('query') || has('user:add') || has('user:delete') || has('user:batch:delete'));
-  const active = ref<string>();
+  const props = defineProps<{ resume?: RolePosition }>();
+  const emit = defineEmits<{ restored: [] }>();
+  const active = ref<RoleTab>();
+  const menuPosition = shallowRef<RolePosition['menu']>();
+  const scopePosition = shallowRef<RolePosition['scope']>();
+  const fieldPosition = shallowRef<RolePosition['field']>();
   const menuDirty = ref(false);
   const scopeDirty = ref(false);
   const menuPanel = ref<InstanceType<typeof RoleTree>>();
@@ -69,16 +75,39 @@
     ...(scope.value ? scopePanel.value?.differences || [] : []),
     ...(field.value ? fieldPanel.value?.pendingChanges || [] : []),
   ]);
-  watch(roleId, () => {
-    if (active.value === 'review') active.value = menu.value ? 'menu' : scope.value ? 'scope' : field.value ? 'field' : 'users';
-  });
+  function capturePosition() {
+    return {
+      tab: active.value,
+      menu: active.value === 'menu' ? menuPanel.value?.capturePosition() : undefined,
+      scope: active.value === 'scope' ? scopePanel.value?.capturePosition() : undefined,
+      field: active.value === 'field' ? fieldPanel.value?.capturePosition() : undefined,
+    };
+  }
+  watch(roleId, (id) => {
+    menuPosition.value = undefined;
+    scopePosition.value = undefined;
+    fieldPosition.value = undefined;
+    if (!id) return;
+    const visible = { menu: menu.value, scope: scope.value, field: field.value, users: users.value, review: menu.value || scope.value || field.value };
+    const initial = props.resume?.roleId === id ? props.resume : undefined;
+    const tab = initial?.tab;
+    if (tab && visible[tab]) {
+      active.value = tab;
+      if (tab === 'menu') menuPosition.value = initial?.menu;
+      if (tab === 'scope') scopePosition.value = initial?.scope;
+      if (tab === 'field') fieldPosition.value = initial?.field;
+    } else if (props.resume || !active.value || active.value === 'review' || !visible[active.value]) {
+      active.value = (['menu', 'scope', 'field', 'users'] as const).find((key) => visible[key]);
+    }
+    if (props.resume) emit('restored');
+  }, { immediate: true });
 
   function pendingPanels() {
-    return [
+    return ([
       { key: 'menu', label: '功能权限', action: 'menu:update', panel: menuPanel.value, dirty: menuDirty.value },
       { key: 'scope', label: '数据范围', action: 'dataScope:update', panel: scopePanel.value, dirty: scopeDirty.value },
       { key: 'field', label: '字段权限', action: 'field:update', panel: fieldPanel.value, dirty: fieldDirty.value },
-    ].filter((item) => item.dirty);
+    ] as const).filter((item) => item.dirty);
   }
   function savePending() {
     if (blocked.value || applying.value || busy.value || !changes.value.length || !roleId.value) return;
@@ -107,7 +136,7 @@
               return;
             }
           }
-          if (current()) active.value = batch[0].key;
+          // 完成后保留核对页，用户仍可切回各授权栏。
         } finally {
           applying.value = false;
         }
@@ -138,11 +167,116 @@
       leaving.value = false;
     }
   }
-  defineExpose({ requestLeave });
+  defineExpose({ requestLeave, capturePosition });
 </script>
 <style scoped lang="less">
+  .role-setting {
+    container: role-permissions / inline-size;
+  }
   .role-setting :deep(.ant-card-body) {
     padding: 4px 20px 18px;
+  }
+  // 以导航和页脚之间的实际内容高度为界。窄屏时角色列表和权限卡上下排列，各自仍可完整滚入视口。
+  .role-setting.permissions-active {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+
+    > :deep(.ant-card-body),
+    :deep(.role-tabs),
+    :deep(.role-tabs > .ant-tabs-content-holder),
+    :deep(.role-tabs > .ant-tabs-content-holder > .ant-tabs-content),
+    :deep(.role-tabs > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane-active),
+    :deep(.permission-pane),
+    :deep(.permission-pane > .ant-spin-container),
+    :deep(.permission-pane > .ant-spin-nested-loading),
+    :deep(.permission-pane > .ant-spin-nested-loading > .ant-spin-container),
+    :deep(.permission-pane .field-selection),
+    :deep(.permission-pane .scope-editor) {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+      flex: 1 1 0;
+    }
+    > :deep(.ant-card-body) {
+      padding-bottom: 10px;
+    }
+    :deep(.role-tabs > .ant-tabs-nav) {
+      margin-bottom: 10px;
+    }
+    :deep(.role-tabs > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane-active) {
+      overflow: auto;
+    }
+    :deep(.permission-pane) {
+      min-height: 332px;
+    }
+    :deep(.permission-actions),
+    :deep(.role-footer) {
+      flex: none;
+      max-height: 84px;
+      overflow: auto;
+    }
+    :deep(.permission-actions) {
+      margin-bottom: 8px;
+      padding-block: 2px;
+    }
+    :deep(.permission-tools) {
+      min-height: 50px;
+      flex: 0 1 auto;
+      overflow: auto;
+      padding: 2px;
+    }
+    :deep(.permission-tools .table-btn-block),
+    :deep(.permission-tools .field-toolbar) {
+      margin-bottom: 8px;
+    }
+    :deep(.permission-tools .table-operate-block) {
+      max-height: none;
+      overflow: visible;
+      min-width: 0;
+    }
+    :deep(.permission-pane .field-group-stats) {
+      flex-wrap: wrap;
+      max-width: 100%;
+    }
+    :deep(.permission-pane .role-scroll),
+    :deep(.permission-pane .field-group-list) {
+      flex: 1 0 112px;
+      min-height: 0;
+      max-height: none;
+      overflow: auto;
+    }
+    :deep(.role-footer) {
+      margin-top: 0;
+      padding-top: 8px;
+      gap: 4px 8px;
+      color: var(--di-secondary);
+    }
+    :deep(.role-footer .ant-pagination),
+    :deep(.role-footer .ant-pagination-options) {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      row-gap: 4px;
+      max-width: 100%;
+      min-width: 0;
+    }
+    @media (max-height: 580px) {
+      :deep(.permission-pane) {
+        min-height: 250px;
+      }
+      :deep(.permission-actions) {
+        max-height: 40px;
+      }
+      :deep(.role-footer) {
+        max-height: 60px;
+      }
+      :deep(.permission-pane .role-scroll),
+      :deep(.permission-pane .field-group-list) {
+        flex-basis: 92px;
+      }
+    }
   }
   .role-setting :deep(:is(.role-query,.field-toolbar-left)) {
     display:flex; flex-wrap:wrap; align-items:center; gap:8px;
@@ -172,12 +306,12 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  @container role-workspace (max-width: 841px) {
+  @container role-permissions (max-width: 841px) {
     .role-setting :deep(.ant-card-body) {
       padding-inline: 10px;
     }
   }
-  @container role-workspace (max-width: 600px) {
+  @container role-permissions (max-width: 600px) {
     .role-setting :deep(.ant-tabs-nav-list) {
       flex-wrap: wrap;
       column-gap: 8px;

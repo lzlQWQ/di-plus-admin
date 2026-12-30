@@ -1,17 +1,36 @@
 <template>
-  <div class="roles">
-    <RoleList ref="roleList" :before-switch="beforeSwitch" />
-    <RoleSetting ref="settings" />
+  <div ref="workspace" class="roles">
+    <RoleList ref="roleList" :before-switch="beforeSwitch" :resume-role-id="resume?.roleId" @unavailable="resume = undefined" />
+    <RoleSetting ref="settings" :resume="resume" @restored="restoreWorkspace" />
   </div>
 </template>
 <script setup lang="ts">
   import { matchedRouteKey, onBeforeRouteLeave } from 'vue-router';
-  import { computed, inject, provide, ref } from 'vue';
+  import { computed, inject, nextTick, provide, ref } from 'vue';
   import RoleList from '/@/views/system/role/components/role-list/index.vue';
   import RoleSetting from '/@/views/system/role/components/role-setting/index.vue';
+  import { useRolePosition } from './role-position';
 
   const roleList = ref<InstanceType<typeof RoleList>>();
   const settings = ref<InstanceType<typeof RoleSetting>>();
+  const workspace = ref<HTMLElement>();
+  const screen = () => workspace.value?.closest?.<HTMLElement>('.admin-layout-content');
+  const resume = useRolePosition(() => {
+    const roleId = roleList.value?.selectRoleId;
+    if (!roleId || !roleList.value?.roles.some((row) => row.id === roleId)) return;
+    return { roleId, workspaceTop: screen()?.scrollTop, ...settings.value?.capturePosition() };
+  });
+  function restoreWorkspace() {
+    const saved = resume.value;
+    resume.value = undefined;
+    if (!saved || saved.workspaceTop == null) return;
+    const top = saved.workspaceTop;
+    // 小屏上下排列时还原外层滚动。原角色已不可见或用户已经换选时不移动当前页面。
+    void nextTick(() => {
+      const body = screen();
+      if (body && roleList.value?.selectRoleId === saved.roleId) body.scrollTop = top;
+    });
+  }
   const beforeSwitch = () => settings.value?.requestLeave() ?? true;
   if (inject(matchedRouteKey, null)) onBeforeRouteLeave(beforeSwitch);
   provide(
@@ -32,6 +51,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
+    align-content: flex-start;
+    height: 100%;
     container: role-workspace / inline-size;
     gap: 12px;
     // 角色名称、编码及勾选列需要 298px，另为卡片内边距和原生滚动条留出空间。

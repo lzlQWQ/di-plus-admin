@@ -7,79 +7,85 @@
 <template>
   <div class="field-selection">
     <template v-if="props.groups.length">
-      <div v-if="hasRelated && !singleResource" class="field-category" style="margin-bottom: 10px">
-        <a-radio-group v-model:value="related" button-style="solid">
-          <a-radio-button :value="false">业务字段</a-radio-button>
-          <a-radio-button :value="true">本人关联只读</a-radio-button>
-        </a-radio-group>
-        <span v-if="related">任一勾选的人员字段包含本人时，可额外查看该记录。仍需查询权和字段权，不能据此修改、审核或删除。</span>
-      </div>
-      <div class="field-toolbar">
-        <div class="field-toolbar-left">
-          <a-input v-model:value="keyword" allow-clear :placeholder="singleResource ? '搜索字段名称或编码' : '搜索模块、字段或编码'" class="field-search-input">
-            <template #prefix><SearchOutlined /></template>
-          </a-input>
-          <a-select
-            v-if="!singleResource"
-            v-model:value="modules"
-            mode="multiple"
-            show-search
-            allow-clear
-            :max-tag-count="1"
-            option-filter-prop="label"
-            :options="moduleOptions"
-            placeholder="全部模块"
-            class="field-search-input"
-          />
-          <a-radio-group v-model:value="statusFilter" button-style="solid" aria-label="字段状态筛选">
-            <a-radio-button v-for="option in visibleFilters" :key="option.value" :value="option.value" :data-filter="option.value">{{option.label}}</a-radio-button>
+      <div class="permission-tools">
+        <slot name="notice" />
+        <div v-if="hasRelated && !singleResource" class="field-category" style="margin-bottom: 10px">
+          <a-radio-group v-model:value="related" button-style="solid">
+            <a-radio-button :value="false">业务字段</a-radio-button>
+            <a-radio-button :value="true">本人关联只读</a-radio-button>
           </a-radio-group>
-          <a-button @click="reset">重置</a-button>
+          <span v-if="related">任一勾选的人员字段包含本人时，可额外查看该记录。仍需查询权和字段权，不能据此修改、审核或删除。</span>
         </div>
-        <div class="field-toolbar-right">
-          <span class="field-match">匹配 <template v-if="!singleResource">{{ visibleGroups.length }} 个模块 · </template>{{ visibleFieldTargets.length }} 个字段</span>
-          <template v-if="!props.readonly">
+        <div class="field-toolbar">
+          <div class="field-toolbar-left">
+            <a-input v-model:value="keyword" allow-clear :placeholder="singleResource ? '搜索字段名称或编码' : '搜索模块、字段或编码'" class="field-search-input">
+              <template #prefix><SearchOutlined /></template>
+            </a-input>
+            <a-select
+              v-if="!singleResource"
+              v-model:value="modules"
+              mode="multiple"
+              show-search
+              allow-clear
+              :max-tag-count="1"
+              :filter-option="matchModule"
+              :search-value="moduleQuery"
+              @search="moduleQuery = $event"
+              @change="moduleQuery = ''"
+              @blur="moduleQuery = ''"
+              :options="moduleOptions"
+              placeholder="全部模块"
+              class="field-search-input"
+            />
+            <a-radio-group v-model:value="statusFilter" button-style="solid" aria-label="字段状态筛选">
+              <a-radio-button v-for="option in visibleFilters" :key="option.value" :value="option.value" :data-filter="option.value">{{option.label}}</a-radio-button>
+            </a-radio-group>
+            <a-button @click="reset">重置</a-button>
+          </div>
+          <div class="field-toolbar-right">
+            <span class="field-match">匹配 <template v-if="!singleResource">{{ visibleGroups.length }} 个模块 · </template>{{ visibleFieldTargets.length }} 个字段</span>
+            <template v-if="!props.readonly">
+              <button
+                type="button"
+                class="field-action-btn"
+                v-if="!related" data-batch-action="all-edit"
+                :disabled="visibleFieldTargets.length === 0"
+                @click="confirmBatch('edit')"
+              >
+                批量可改
+              </button>
+              <button
+                type="button"
+                class="field-action-btn"
+                data-batch-action="all-view"
+                :disabled="visibleFieldTargets.length === 0"
+                @click="confirmBatch('view')"
+              >
+                批量仅看
+              </button>
+              <button
+                type="button"
+                class="field-action-btn"
+                data-batch-action="clear-all"
+                :disabled="visibleFieldTargets.length === 0"
+                @click="confirmBatch('clear')"
+              >
+                清空匹配项
+              </button>
+              <button type="button" class="field-action-btn" data-batch-action="undo" :disabled="!previous" @click="undo">撤销上一步</button>
+            </template>
             <button
+              v-if="paginatedGroups.length > 1"
               type="button"
               class="field-action-btn"
-              v-if="!related" data-batch-action="all-edit"
-              :disabled="visibleFieldTargets.length === 0"
-              @click="confirmBatch('edit')"
+              data-batch-action="toggle-collapse-all"
+              @click="toggleCollapseAll"
             >
-              批量可改
+              {{ allCurrentPageExpanded ? '全部收起' : '全部展开' }}
             </button>
-            <button
-              type="button"
-              class="field-action-btn"
-              data-batch-action="all-view"
-              :disabled="visibleFieldTargets.length === 0"
-              @click="confirmBatch('view')"
-            >
-              批量仅看
-            </button>
-            <button
-              type="button"
-              class="field-action-btn"
-              data-batch-action="clear-all"
-              :disabled="visibleFieldTargets.length === 0"
-              @click="confirmBatch('clear')"
-            >
-              清空匹配项
-            </button>
-            <button type="button" class="field-action-btn" data-batch-action="undo" :disabled="!previous" @click="undo">撤销上一步</button>
-          </template>
-          <button
-            v-if="paginatedGroups.length > 1"
-            type="button"
-            class="field-action-btn"
-            data-batch-action="toggle-collapse-all"
-            @click="toggleCollapseAll"
-          >
-            {{ allCurrentPageExpanded ? '全部收起' : '全部展开' }}
-          </button>
+          </div>
         </div>
       </div>
-
       <template v-if="paginatedGroups.length">
         <div ref="groupList" class="field-group-list">
           <div
@@ -246,17 +252,18 @@
   import {SearchOutlined} from '@ant-design/icons-vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
-  import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
   import { Modal } from 'ant-design-vue';
   import { queryLocal, type HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { FieldActionState, FieldPermissionCatalogGroup, FieldPermissionCatalogItem } from '/@/api/system/permission-model';
+  import { rankedModules, matchModule } from './module-search';
+  import { captureFilters, captureRow, readFilters, restoreRow, type FieldPosition, type StatusFilter } from './position';
+  import { captureControls, restoreControls } from '../../permission-position';
   import type { FieldPermission } from '/@/types/user';
 
   defineOptions({ name: 'FieldSelection' });
-
-  type StatusFilter = 'create' | 'granted' | 'editable' | 'all' | 'changed' | 'unauthorized' | 'viewOnly';
 
   interface VisibleFieldGroup {
     resourceCode: string;
@@ -291,6 +298,7 @@
       readonly?: boolean;
       singleResource?: boolean;
       defaultPageSize?: number;
+      position?: FieldPosition;
     }>(),
     {
       groups: () => [],
@@ -307,6 +315,7 @@
   const changed = computed(() => new Set(props.changedFields?.map((item) => item.resourceCode + '\0' + item.fieldCode)));
   const emit = defineEmits<{
     'update:modelValue': [value: FieldPermission[]];
+    positionApplied: [];
   }>();
 
   const columns = [
@@ -336,12 +345,16 @@
   }
   const user = useUserStore();
   const modules = ref<string[]>([]);
-  const related = ref(false);
+  const moduleQuery = ref('');
   const hasRelated = computed(() => props.groups.some(g => g.resourceCode.endsWith('Related')));
+  const related = ref(!props.singleResource && !!props.position?.related && hasRelated.value);
   const categoryGroups = computed(() => props.groups.filter(g => g.resourceCode.endsWith('Related') === related.value));
   watch(hasRelated,has=>{ if(!has || props.singleResource) related.value=has; }, { immediate: true });
-  watch(related,()=>{ modules.value=[]; keyword.value=''; statusFilter.value='all'; pageNum.value=1; });
-  const moduleOptions = computed(() => categoryGroups.value.map((group) => ({ value: group.resourceCode, label: group.resourceName })));
+  watch(related,()=>{ moduleQuery.value=''; modules.value=[]; keyword.value=''; statusFilter.value='all'; pageNum.value=1; });
+  const moduleOptions = computed(() => {
+    const words = moduleQuery.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return rankedModules(categoryGroups.value, words).map((group) => ({ value: group.resourceCode, label: group.resourceName }));
+  });
   const headers = ref<Record<string, HeaderQuery>>({});
   const previous = ref<FieldPermission[]>();
   let revision = 0;
@@ -360,6 +373,7 @@
   );
   function reset() {
     keyword.value = '';
+    moduleQuery.value = '';
     modules.value = [];
     statusFilter.value = 'all';
     pageNum.value = 1;
@@ -373,6 +387,21 @@
   const groupList = ref<HTMLElement>();
   const pageNum = ref(1);
   const pageSize = ref(props.defaultPageSize > 0 ? props.defaultPageSize : PAGE_SIZE);
+
+  // 先以本次服务端目录重建筛选，再注册会清空页码和折叠状态的观察器，不回放任何勾选。
+  if (props.position && !props.singleResource) {
+    const position = props.position;
+    const codes = new Set(categoryGroups.value.map((group) => group.resourceCode));
+    const allowed = (key: string) => codes.has(key);
+    const filters = readFilters(categoryGroups.value, position);
+    keyword.value = filters.keyword;
+    modules.value = position.modules.filter(allowed);
+    if (visibleFilters.value.some((filter) => filter.value === position.status)) statusFilter.value = position.status;
+    expandedGroups.value = new Set(position.expanded.filter(allowed));
+    collapsedMatches.value = new Set(position.collapsed.filter(allowed));
+    if (PAGE_SIZE_OPTIONS.includes(String(position.size))) pageSize.value = position.size;
+    for (const [code, query] of Object.entries(filters.headers)) headers.value[code] = query;
+  }
 
   function fieldValue(resourceCode: string, field: FieldPermissionCatalogItem, key: string) {
     const state = getFieldState(resourceCode, field.fieldCode);
@@ -443,7 +472,6 @@
   function scrollTop() {
     if (groupList.value) groupList.value.scrollTop = 0;
   }
-  watch(pageNum, scrollTop);
   watch([trimmedKeyword, statusFilter, modules], () => {
     collapsedMatches.value = new Set();
     scrollTop();
@@ -464,7 +492,8 @@
   }
 
   const visibleGroups = computed<VisibleFieldGroup[]>(() => {
-    const words = trimmedKeyword.value.split(/\s+/);
+    const words = trimmedKeyword.value.split(/\s+/).filter(Boolean);
+    const terms = new Set(words);
     const result: VisibleFieldGroup[] = [];
     for (const group of categoryGroups.value) {
       if (modules.value.length && !modules.value.includes(group.resourceCode)) continue;
@@ -480,6 +509,10 @@
       // 表头条件也限定模块按钮与跨页批量。保留空表头以便取消过滤。
       const fields = [...queryLocal(matches, headers.value[group.resourceCode] || {}, (field, key) => fieldValue(group.resourceCode, field, key))];
 
+      if (terms.size && !headers.value[group.resourceCode]?.headerSort) {
+        const exact = (field: FieldPermissionCatalogItem) => terms.has(field.fieldCode.toLowerCase()) || terms.has(field.fieldName.toLowerCase());
+        fields.sort((a, b) => Number(exact(b)) - Number(exact(a)));
+      }
       const editableFields = fields.filter((field) => field.editable);
       let viewCount = 0;
       let editCount = 0;
@@ -510,7 +543,7 @@
         collapsed: isFiltering.value ? collapsedMatches.value.has(group.resourceCode) : !expandedGroups.value.has(group.resourceCode),
       });
     }
-    return result;
+    return props.singleResource ? result : rankedModules(result, words);
   });
 
   watch(
@@ -527,6 +560,34 @@
     const start = (pageNum.value - 1) * pageSize.value;
     return visibleGroups.value.slice(start, start + pageSize.value);
   });
+
+  if (props.position && !props.singleResource) {
+    const position = props.position;
+    const index = visibleGroups.value.findIndex((group) => group.resourceCode === position.row?.resource);
+    const last = Math.max(1, Math.ceil(visibleGroups.value.length / pageSize.value));
+    pageNum.value = index >= 0 ? Math.floor(index / pageSize.value) + 1 : Math.min(last, Math.max(1, position.page));
+    onMounted(() => {
+      restoreRow(groupList.value, position.row);
+      restoreControls(groupList.value, position.controls);
+      emit('positionApplied');
+    });
+  }
+  watch(pageNum, scrollTop);
+
+  function capturePosition(): FieldPosition {
+    return {
+      related: related.value,
+      modules: [...modules.value],
+      status: statusFilter.value,
+      ...captureFilters(categoryGroups.value, keyword.value, headers.value),
+      expanded: [...expandedGroups.value],
+      collapsed: [...collapsedMatches.value],
+      size: pageSize.value,
+      page: pageNum.value,
+      controls: captureControls(groupList.value),
+      row: captureRow(groupList.value),
+    };
+  }
 
   const visibleFieldTargets = computed(() =>
     visibleGroups.value.flatMap((group) => group.fields.map((field) => ({ resourceCode: group.resourceCode, field })))
@@ -761,7 +822,7 @@
     emit('update:modelValue', nextList);
   }
 
-  defineExpose({ changeField });
+  defineExpose({ changeField, capturePosition });
 </script>
 <style scoped lang="less">
   .field-toolbar {

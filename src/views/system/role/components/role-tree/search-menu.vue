@@ -1,6 +1,6 @@
 <template>
   <section v-for="entry in tree" :key="entry.id" class="permission-group" :class="{ catalog: isCatalog(entry) }">
-    <div class="group-heading">
+    <div class="group-heading" :data-menu-key="entry.id">
       <button v-if="entry.children?.length" type="button" class="disclosure" :aria-expanded="expanded(entry)" @click="toggle(entry)">
         <span aria-hidden="true">{{ expanded(entry) ? '▾' : '▸' }}</span
         >{{ entry.menuName }}
@@ -16,6 +16,7 @@
         :tree="entry.children.filter((child) => !isPoint(child))"
         :depth="depth + 1"
         :controls="controls"
+        :disclosures="disclosures"
       />
     </div>
   </section>
@@ -32,6 +33,7 @@
     defineProps<{
       tree: RoleMenuNode[];
       depth?: number;
+      disclosures?: ReadonlyMap<Id, boolean>;
       controls?: { matches?: Set<Id>; expand: boolean; filtered: boolean; codes: Map<Id, string>; showCode: boolean; disabled: boolean };
     }>(),
     { depth: 0 }
@@ -41,7 +43,8 @@
   const isCatalog = (node: RoleMenuNode) => node.menuType === MENU_TYPE_ENUM.CATALOG.value;
   const overrides = ref(new Map<Id, boolean>());
   function expanded(node: RoleMenuNode) {
-    return overrides.value.get(node.id) ?? (!props.controls || props.controls.filtered || props.controls.expand || isCatalog(node));
+    return overrides.value.get(node.id) ?? props.disclosures?.get(node.id) ??
+      (!props.controls || props.controls.filtered || props.controls.expand || isCatalog(node));
   }
   function toggle(node: RoleMenuNode) {
     overrides.value.set(node.id, !expanded(node));

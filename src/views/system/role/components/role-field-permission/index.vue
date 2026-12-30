@@ -5,7 +5,7 @@
   * @date 2026-12-21
 -->
 <template>
-  <div>
+  <div class="permission-pane">
     <PermissionActions v-if="selectRoleId && canRead" :loading="loading" :saving="saving" :editable="canEdit" :dirty="hasChanges" :count="pendingChanges.length" @refresh="reloadRoleFields" @discard="discard">
         <template #save><a-button
           v-if="canEdit"
@@ -26,7 +26,6 @@
         </a-button>
       </template>
       </PermissionActions>
-      <p class="field-tip-text">按业务字段配置角色的查看和修改权限，勾选修改自动勾选查看，业务只读字段不可授予修改。</p>
     <a-alert v-if="loadFailed" type="error" show-icon message="角色字段权限加载失败，请刷新后重试" style="margin-bottom: 12px" />
     <a-alert
       v-else-if="conflictBlocked"
@@ -38,12 +37,19 @@
     <a-spin :spinning="loading">
       <FieldSelection
         v-if="loaded"
+        ref="selection"
         :key="selectRoleId ?? 'empty'"
+        :position="position"
+        @position-applied="emit('positionApplied')"
         v-model="currentFields"
         :changed-fields="pendingChanges"
         :groups="fieldGroups"
         :readonly="!canEdit || !loaded || loadFailed || conflictBlocked || saving"
-      />
+      >
+        <template #notice>
+          <p class="field-tip-text">按业务字段配置角色的查看和修改权限，勾选修改自动勾选查看，业务只读字段不可授予修改。</p>
+        </template>
+      </FieldSelection>
     </a-spin>
     <CopyRoleFieldModal ref="copyModalRef" @apply="handleCopyApply" />
   </div>
@@ -68,7 +74,11 @@
   import type { FieldPermission } from '/@/types/user';
   import CopyRoleFieldModal, { type CopyRoleFieldMode } from './copy-role-field-modal.vue';
   import FieldSelection from './field-selection.vue';
+  import type { FieldPosition } from './position';
 
+  defineProps<{ position?: FieldPosition }>();
+  const selection = ref<InstanceType<typeof FieldSelection>>();
+  const capturePosition = () => selection.value?.capturePosition();
   const userStore = useUserStore();
   const selectRoleId = inject<Ref<Id | null | undefined>>('selectRoleId', ref(null));
 
@@ -90,7 +100,7 @@
   );
   const hasChanges = computed(() => pendingChanges.value.length > 0);
 
-  const emit = defineEmits<{ dirty: [value: boolean] }>();
+  const emit = defineEmits<{ dirty: [value: boolean]; positionApplied: [] }>();
   watch(hasChanges, (value) => {
     emit('dirty', value);
   });
@@ -182,6 +192,11 @@
       if (requestId !== fieldRequestSeq || selectRoleId.value !== roleId || !isCurrentSession(snapshot, userStore.getToken)) {
         return;
       }
+      if (!canRead.value || res.data?.roleId !== roleId || !Array.isArray(res.data.fieldGroups)) {
+        fieldGroups.value = [];
+        loadFailed.value = true;
+        return;
+      }
       applyRoleFieldResponse(res.data);
     } catch (error) {
       if (requestId !== fieldRequestSeq || selectRoleId.value !== roleId || !isCurrentSession(snapshot, userStore.getToken)) {
@@ -219,6 +234,11 @@
       if (requestId !== fieldRequestSeq || !isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
       const res = await permissionApi.updateRoleFields({ roleId, changes });
       if (requestId !== fieldRequestSeq || !isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
+      if (!canRead.value || res.data?.roleId !== roleId || !Array.isArray(res.data.fieldGroups)) {
+        message.warning('字段权限已保存，请核对重新读取的配置');
+        await loadRoleFields(roleId);
+        return false;
+      }
       applyRoleFieldResponse(res.data);
       message.success('保存成功');
       return true;
@@ -337,7 +357,7 @@
   function discard() {
     currentFields.value = normalizeFieldPermissions(originalFields.value);
   }
-  defineExpose({ conflictBlocked, fieldGroups, pendingChanges, loadRoleFields, saveRoleFields, saving, discard, save: saveRoleFields });
+  defineExpose({ capturePosition, conflictBlocked, fieldGroups, pendingChanges, loadRoleFields, saveRoleFields, saving, discard, save: saveRoleFields });
 </script>
 <style scoped lang="less">
   .field-header {

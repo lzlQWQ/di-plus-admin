@@ -1,5 +1,5 @@
 <template>
-  <a-spin :spinning="loading">
+  <a-spin :spinning="loading" wrapper-class-name="permission-pane">
     <a-alert v-if="failed" type="error" message="功能权限加载失败">
       <template #action><a-button @click="load">重试</a-button></template>
     </a-alert>
@@ -10,61 +10,64 @@
         <a-button v-if="dirty" type="link" @click="review">新增 {{ added.length }} · 移除 {{ removed.length }}</a-button>
         <template #extra><a-button v-if="editable" danger :disabled="saving || !store.checkedData.length" @click="clearAll">清空全部功能</a-button></template>
       </PermissionActions>
-      <div class="role-query">
-        <a-input
-          v-model:value="keyword"
-          allow-clear
-          :placeholder="details?.length ? '搜索菜单、功能、权限码或路由' : hasCodes ? '搜索菜单、功能或权限码' : '搜索菜单、功能或 ID'"
-          class="keyword"
-        >
-          <template #prefix><SearchOutlined /></template>
-        </a-input>
-        <a-select
-          v-model:value="moduleIds"
-          mode="multiple"
-          :max-tag-count="1"
-          placeholder="全部模块"
-          allow-clear
-          show-search
-          option-filter-prop="label"
-          :options="modules"
-          class="module-filter"
-        />
-        <EnumSelect v-model:value="type" enum-name="MENU_TYPE_ENUM" placeholder="全部类型" width="118px" />
-        <a-radio-group v-model:value="state" button-style="solid">
-          <a-radio-button value="all">全部</a-radio-button>
-          <a-radio-button value="granted">已授权</a-radio-button>
-          <a-radio-button value="missing">未授权</a-radio-button>
-          <a-radio-button value="changed">已变更</a-radio-button>
-        </a-radio-group>
-        <a-button @click="reset">重置</a-button>
-      </div>
-      <div class="table-btn-block">
-        <div v-if="editable" class="table-operate-block">
-          <a-checkbox
-            :checked="canRemove && !canGrant"
-            :indeterminate="canGrant && canRemove"
-            :disabled="!matched.length || saving"
-            @change="batch(canGrant)"
-            >全选匹配项（{{ matched.filter((id) => store.checked.has(id)).length }}/{{ matched.length }}）</a-checkbox
+      <div class="permission-tools">
+        <div class="role-query">
+          <a-input
+            v-model:value="keyword"
+            allow-clear
+            :placeholder="details?.length ? '搜索菜单、功能、权限码或路由' : hasCodes ? '搜索菜单、功能或权限码' : '搜索菜单、功能或 ID'"
+            class="keyword"
           >
-          <a-button :disabled="!canRemove || saving" @click="batch(false)">取消匹配项</a-button>
-          <a-button @click="expand = !expand">{{ expand ? '收起功能' : '展开功能' }}</a-button>
-          <a-button :disabled="!store.previous || saving" @click="store.undo()">撤销上一步</a-button>
+            <template #prefix><SearchOutlined /></template>
+          </a-input>
+          <a-select
+            v-model:value="moduleIds"
+            mode="multiple"
+            :max-tag-count="1"
+            placeholder="全部模块"
+            allow-clear
+            show-search
+            option-filter-prop="label"
+            :options="modules"
+            class="module-filter"
+          />
+          <EnumSelect v-model:value="type" enum-name="MENU_TYPE_ENUM" placeholder="全部类型" width="118px" />
+          <a-radio-group v-model:value="state" button-style="solid">
+            <a-radio-button value="all">全部</a-radio-button>
+            <a-radio-button value="granted">已授权</a-radio-button>
+            <a-radio-button value="missing">未授权</a-radio-button>
+            <a-radio-button value="changed">已变更</a-radio-button>
+          </a-radio-group>
+          <a-button @click="reset">重置</a-button>
         </div>
-        <div class="table-setting-block">
-          <a-checkbox v-if="hasCodes" v-model:checked="showCode">显示编码</a-checkbox>
-          <span
-            >匹配 <b>{{ matched.length }}</b> / {{ store.index.length }} 项</span
-          >
+        <div class="table-btn-block">
+          <div v-if="editable" class="table-operate-block">
+            <a-checkbox
+              :checked="canRemove && !canGrant"
+              :indeterminate="canGrant && canRemove"
+              :disabled="!matched.length || saving"
+              @change="batch(canGrant)"
+              >全选匹配项（{{ matched.filter((id) => store.checked.has(id)).length }}/{{ matched.length }}）</a-checkbox
+            >
+            <a-button :disabled="!canRemove || saving" @click="batch(false)">取消匹配项</a-button>
+            <a-button @click="expand = !expand">{{ expand ? '收起功能' : '展开功能' }}</a-button>
+            <a-button :disabled="!store.previous || saving" @click="store.undo()">撤销上一步</a-button>
+          </div>
+          <div class="table-setting-block">
+            <a-checkbox v-if="hasCodes" v-model:checked="showCode">显示编码</a-checkbox>
+            <span
+              >匹配 <b>{{ matched.length }}</b> / {{ store.index.length }} 项</span
+            >
+          </div>
         </div>
+        <div v-if="editable" class="scope-hint">横杆表示部分授权。勾选目录或页面会选中匹配的下级，并补齐上级和关联菜单。全选包含其他页。</div>
       </div>
-      <div v-if="editable" class="scope-hint">横杆表示部分授权。勾选目录或页面会选中匹配的下级，并补齐上级和关联菜单。全选包含其他页。</div>
       <div ref="list" class="role-scroll">
         <SearchMenu
           v-if="pageIds.length"
           :key="String(expand) + keyword + state + type"
           :tree="tree"
+          :disclosures="disclosures"
           :controls="{
             matches,
             codes,
@@ -97,7 +100,7 @@
 <script setup lang="ts">
   import PermissionActions from '../permission-actions.vue';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
-  import { computed, inject, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue';
+  import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { captureSession, isCurrentSession, readSaveFailure, reportSessionCleanupIncomplete } from '/@/lib/session-response';
   import { normalizeIdList } from '/@/api/system/permission-model';
@@ -110,8 +113,10 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import type { Id } from '/@/types/id';
   import SearchMenu from '/@/views/system/role/components/role-tree/search-menu.vue';
+  import { captureList, captureWords, pageFor, readWords, restoreList, type MenuPosition } from '../../permission-position';
 
-  const emit = defineEmits<{ dirty: [value: boolean] }>();
+  const props = defineProps<{ position?: MenuPosition }>();
+  const emit = defineEmits<{ dirty: [value: boolean]; positionApplied: [] }>();
   const user = useUserStore();
   const store = useRoleStore();
   const roleId = inject<Ref<Id | undefined>>('selectRoleId')!;
@@ -135,6 +140,8 @@
   const defaultGroups = PAGE_SIZE;
   const size = ref(defaultGroups);
   const list = ref<HTMLElement>();
+  const disclosures = shallowRef<ReadonlyMap<Id, boolean>>();
+  let savedPosition: MenuPosition | undefined;
   const modules = computed(() =>
     store.index.filter((item) => item.moduleId === item.id).map(({ id }) => ({ label: store.treeMap.get(id)?.menuName, value: id }))
   );
@@ -157,6 +164,7 @@
   const removed = computed(() => store.changes.removed);
   const dirty = computed(() => ready.value && !!(added.value.length || removed.value.length));
   watch(dirty, (value) => emit('dirty', value));
+  watch([keyword, state, type, expand], () => { disclosures.value = undefined; }, { flush: 'sync' });
   watch([keyword, state, moduleIds, type, size], () => {
     page.value = 1;
     scrollTop();
@@ -179,6 +187,36 @@
   function review() {
     reset();
     state.value = 'changed';
+  }
+
+  function searchCatalog() {
+    return store.index.map(({ id, code }) => ({ id, text: [store.treeMap.get(id)?.menuName, code, id].join(' ') }));
+  }
+  function capturePosition(): MenuPosition | undefined {
+    if (!ready.value) return savedPosition ?? props.position;
+    const opened: MenuPosition['disclosures'] = [];
+    for (const entry of Array.from(list.value?.querySelectorAll?.<HTMLElement>('[data-menu-key]') ?? [])) {
+      const id = entry.dataset.menuKey;
+      const value = entry.querySelector('.disclosure')?.getAttribute('aria-expanded');
+      if (id && value != null) opened.push([id, value === 'true']);
+    }
+    return {
+      ...captureList(list.value, new Set(pageIds.value)),
+      words: captureWords(searchCatalog(), keyword.value), modules: [...moduleIds.value],
+      showCode: showCode.value, expand: expand.value, disclosures: opened,
+      page: page.value, size: size.value, type: type.value, state: state.value,
+    };
+  }
+  function restoreFilters(position: MenuPosition) {
+    const allowed = new Set(modules.value.map(item => item.value));
+    moduleIds.value = position.modules.filter(id => allowed.has(id));
+    keyword.value = readWords(searchCatalog(), position.words);
+    type.value = position.type;
+    state.value = position.state;
+    showCode.value = hasCodes.value && position.showCode;
+    expand.value = position.expand;
+    disclosures.value = new Map(position.disclosures.filter(([id]) => store.treeMap.has(id)));
+    if (sizes.includes(String(position.size))) size.value = position.size;
   }
 
   let sequence = 0;
@@ -215,16 +253,39 @@
       store.initTreeMap(result.data.menuTreeList, details.value);
       hasCodes.value = store.index.some((item) => !!item.code);
       store.initCheckedData(normalizeIdList(result.data.selectedMenuId));
+      const position = savedPosition ?? props.position;
+      if (position) {
+        restoreFilters(position);
+        // 先让检索项的常规监听完成，再按新目录定位所在页。
+        await nextTick();
+        if (!valid()) return;
+        const key = position.row?.key;
+        const index = key ? groups.value.findIndex(group => group.includes(key)) : -1;
+        page.value = pageFor({ page: position.page, size: size.value }, groups.value.length, index);
+      }
       ready.value = true;
+      if (position) {
+        await nextTick();
+        if (!valid()) return;
+        restoreList(list.value, position);
+        savedPosition = undefined;
+        emit('positionApplied');
+      }
+      return true;
     } catch (error) {
       if (!valid()) return;
+      ready.value = false;
       failed.value = true;
       errorReporter.captureError(error);
     } finally {
       if (request === sequence) loading.value = false;
     }
   }
-  watch(roleId, load, { immediate: true });
+  watch(roleId, () => {
+    savedPosition = undefined;
+    disclosures.value = undefined;
+    void load();
+  }, { immediate: true });
 
   async function refresh() {
     if (!dirty.value) return load();
@@ -300,9 +361,12 @@
           try {
             await roleMenuApi.update({ roleId: current, beforeMenuIdList, menuIdList });
             if (!valid()) return;
-            message.success('功能权限已保存');
-            await load();
-            resolve(true);
+            savedPosition = capturePosition();
+            const refreshed = await load();
+            if (roleId.value !== current || sequence !== request + 1 || !isCurrentSession(snapshot, user.getToken)) return;
+            if (refreshed) message.success('功能权限已保存');
+            else message.warning('功能权限已保存，未能读取最新配置，请刷新后核对');
+            resolve(refreshed === true);
           } catch (error) {
             if (!valid()) return;
             const failure = readSaveFailure(error);
@@ -347,7 +411,7 @@
         ]
       : []
   );
-  defineExpose({ conflictBlocked, differences, catalog, saving, discard, save });
+  defineExpose({ capturePosition, conflictBlocked, differences, catalog, saving, discard, save });
 </script>
 <style scoped lang="less">
   @import './index.less';

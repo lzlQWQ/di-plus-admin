@@ -1,61 +1,63 @@
 <template>
-  <div>
-    <div style="margin-bottom:10px; color:var(--di-secondary)">需要按经办人、跟单或动态人员字段补充查看范围时，请在「字段权限」中选择「本人关联只读」。</div>
-    <div class="role-query">
-      <a-input v-model:value="keyword" allow-clear placeholder="搜索业务名称、说明或当前范围" class="keyword"><template #prefix><SearchOutlined /></template></a-input>
-      <a-select v-model:value="moduleNames" mode="multiple" :max-tag-count="1" allow-clear show-search option-filter-prop="label"
-        placeholder="全部模块" class="module-filter" :options="moduleCounts.map(item=>({label:item.name+' · '+item.count,value:item.name}))" />
-      <EnumSelect v-model:value="filter" :options="options" placeholder="所有数据范围" width="156px" />
-      <a-radio-group v-model:value="state" button-style="solid">
-        <a-radio-button value="all">全部</a-radio-button>
-        <a-radio-button value="granted">已授权</a-radio-button>
-        <a-radio-button value="missing">未授权</a-radio-button>
-        <a-radio-button v-if="!props.effectiveMode" value="changed">已变更</a-radio-button>
-      </a-radio-group>
-      <a-button @click="reset">重置</a-button>
-    </div>
-    <div class="table-btn-block">
-      <div v-if="canEdit" class="table-operate-block">
-        <a-button :type="batchOpen ? 'primary' : 'default'" @click="toggleBatch">{{ batchOpen ? '收起批量设置' : '批量设置' }}</a-button>
-        <a-button :disabled="!previous" @click="undo">撤销上一步</a-button>
+  <div class="scope-editor">
+    <div class="permission-tools">
+      <slot name="notice" />
+      <div style="margin-bottom:10px; color:var(--di-secondary)">需要按经办人、跟单或动态人员字段补充查看范围时，请在「字段权限」中选择「本人关联只读」。</div>
+      <div class="role-query">
+        <a-input v-model:value="keyword" allow-clear placeholder="搜索业务名称、说明或当前范围" class="keyword"><template #prefix><SearchOutlined /></template></a-input>
+        <a-select v-model:value="moduleNames" mode="multiple" :max-tag-count="1" allow-clear show-search option-filter-prop="label"
+          placeholder="全部模块" class="module-filter" :options="moduleCounts.map(item=>({label:item.name+' · '+item.count,value:item.name}))" />
+        <EnumSelect v-model:value="filter" :options="options" placeholder="所有数据范围" width="156px" />
+        <a-radio-group v-model:value="state" button-style="solid">
+          <a-radio-button value="all">全部</a-radio-button>
+          <a-radio-button value="granted">已授权</a-radio-button>
+          <a-radio-button value="missing">未授权</a-radio-button>
+          <a-radio-button v-if="!props.effectiveMode" value="changed">已变更</a-radio-button>
+        </a-radio-group>
+        <a-button @click="reset">重置</a-button>
       </div>
-      <div class="table-setting-block">匹配 {{ filtered.length }} / {{ dataScopeList.length }} 项</div>
-    </div>
-    <div v-if="canEdit && batchOpen" class="table-btn-block">
-      <div class="table-operate-block">
-        <a-select
-          v-model:value="businesses"
-          mode="multiple"
-          allow-clear
-          show-search
-          option-filter-prop="label"
-          :max-tag-count="1"
-          :options="businessOptions"
-          class="module-filter"
-          placeholder="限定业务（可多选）"
-        />
-
-        <EnumSelect v-model:value="target" :options="available" placeholder="批量设置范围" width="155px" />
-        <DepartmentTreeSelect
-          v-if="target === custom"
-          source="options"
-          v-model:value="departments"
-          :multiple="true"
-          width="200px"
-          placeholder="选择指定部门"
-        />
-        <a-select
-          v-if="target === warehouseView"
-          mode="multiple"
-          placeholder="批量选择仓库（不含下级）"
-          option-filter-prop="label"
-          style="width: 240px"
-          :options="batchOptions"
-          v-model:value="selectedWarehouses"
-        />
-        <a-button :disabled="!filtered.length || target === undefined" @click="batch">应用到 {{ filtered.length }} 项</a-button>
+      <div class="table-btn-block">
+        <div v-if="canEdit" class="table-operate-block">
+          <a-button :type="batchOpen ? 'primary' : 'default'" @click="toggleBatch">{{ batchOpen ? '收起批量设置' : '批量设置' }}</a-button>
+          <a-button :disabled="!previous" @click="undo">撤销上一步</a-button>
+        </div>
+        <div class="table-setting-block">匹配 {{ filtered.length }} / {{ dataScopeList.length }} 项</div>
       </div>
+      <div v-if="canEdit && batchOpen" class="table-btn-block">
+        <div class="table-operate-block">
+          <a-select
+            v-model:value="businesses"
+            mode="multiple"
+            allow-clear
+            show-search
+            option-filter-prop="label"
+            :max-tag-count="1"
+            :options="businessOptions"
+            class="module-filter"
+            placeholder="限定业务（可多选）"
+          />
 
+          <EnumSelect v-model:value="target" :options="available" placeholder="批量设置范围" width="155px" />
+          <DepartmentTreeSelect
+            v-if="target === custom"
+            source="options"
+            v-model:value="departments"
+            :multiple="true"
+            width="200px"
+            placeholder="选择指定部门"
+          />
+          <a-select
+            v-if="target === warehouseView"
+            mode="multiple"
+            placeholder="批量选择仓库（不含下级）"
+            option-filter-prop="label"
+            style="width: 240px"
+            :options="batchOptions"
+            v-model:value="selectedWarehouses"
+          />
+          <a-button :disabled="!filtered.length || target === undefined" @click="batch">应用到 {{ filtered.length }} 项</a-button>
+        </div>
+      </div>
     </div>
     <div ref="list" class="role-scroll">
       <ScopeSelection
@@ -89,7 +91,7 @@
 <script setup lang="ts">
   import { queryLocal, type HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { message, Modal } from 'ant-design-vue';
-  import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
   import { areScopeListsEqual, type DataScopeDefinitionVO, type WarehouseGrant } from '/@/api/system/permission-model';
   import type { ScopeSelection as ScopeSelectionItem } from '/@/api/system/role-api';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -100,6 +102,9 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
   import ScopeSelection from './scope-selection.vue';
+  import {
+    captureList, captureScopeHeaders, captureWords, pageFor, readScopeHeaders, readWords, restoreList, type ScopePosition,
+  } from '../../permission-position';
   const userStore = useUserStore();
 
   const props = defineProps<{
@@ -109,8 +114,9 @@
     original: ScopeSelectionItem[];
     readonly: boolean;
     effectiveMode?: boolean;
+    position?: ScopePosition;
   }>();
-  const emit = defineEmits<{ 'update:modelValue': [value: ScopeSelectionItem[]] }>();
+  const emit = defineEmits<{ 'update:modelValue': [value: ScopeSelectionItem[]]; positionApplied: [] }>();
   const canEdit = computed(() => !props.readonly && !props.effectiveMode);
   const dataScopeList = computed(() => props.definitions);
   const originalDataScopeList = computed(() => props.original);
@@ -184,36 +190,6 @@
   const size = ref(PAGE_SIZE);
   const list = ref<HTMLElement>();
 
-  // 只约束角色管理并排布局。个人授权弹窗与窄屏堆叠布局沿用原来的滚动方式。
-  watch(list, (box, _, cleanup) => {
-    const card = box?.closest?.<HTMLElement>('.roles > .role-setting');
-    const layout = card?.closest<HTMLElement>('.admin-layout-content');
-    if (!box || !card || !layout || typeof ResizeObserver === 'undefined') return;
-    let frame = 0;
-    const observer = new ResizeObserver(() => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        if (!box.isConnected || !box.offsetWidth) return;
-        const roles = card.previousElementSibling;
-        const bounds = card.getBoundingClientRect();
-        if (!roles || bounds.top > roles.getBoundingClientRect().top + 1) {
-          box.style.removeProperty('max-height');
-          return;
-        }
-        // 卡片除列表外的实际高度包含筛选换行、批量操作、分页和内边距。
-        const bottom = layout.getBoundingClientRect().top + layout.clientTop + layout.clientHeight - layout.scrollTop;
-        const available = Math.floor(bottom - bounds.bottom + box.getBoundingClientRect().height);
-        box.style.maxHeight = Math.max(180, available) + 'px';
-      });
-    });
-    for (const target of [layout, card, box]) observer.observe(target);
-    cleanup(() => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-    });
-  });
-
   const selections = computed(() => new Map(selectedDataScopeList.value.map((item) => [item.dataScopeType, item])));
   const changedTypes = computed(() => {
     if (props.effectiveMode) return new Set<number>();
@@ -262,6 +238,41 @@
     options.filter(({ value }) => value === 'none' || filtered.value.every((row) => row.viewTypeList.some((item) => item.viewType === value)))
   );
   const pageRows = computed(() => filtered.value.slice((page.value - 1) * size.value, page.value * size.value));
+  function searchCatalog() {
+    return [
+      ...dataScopeList.value.map(row => ({ id: String(row.dataScopeType), text: [row.dataScopeTypeName, row.dataScopeTypeDesc].join(' ') })),
+      ...options.map(option => ({ id: 'option.' + option.value, text: option.desc })),
+    ];
+  }
+  function capturePosition(): ScopePosition {
+    const catalog = searchCatalog();
+    const modules = moduleNames.value.flatMap(name => {
+      const current = dataScopeList.value.find(row => moduleOf(row.dataScopeType) === name);
+      return current ? [current.dataScopeType] : [];
+    });
+    return {
+      ...captureList(list.value), modules, words: captureWords(catalog, keyword.value),
+      headers: captureScopeHeaders(catalog, headerQuery.value), filter: filter.value, state: state.value,
+      page: page.value, size: size.value,
+    };
+  }
+  if (props.position && !props.effectiveMode) {
+    const position = props.position;
+    const catalog = searchCatalog();
+    const allowed = new Set(dataScopeList.value.map(row => row.dataScopeType));
+    moduleNames.value = [...new Set(position.modules.filter(type => allowed.has(type)).map(moduleOf))];
+    keyword.value = readWords(catalog, position.words);
+    headerQuery.value = readScopeHeaders(catalog, position.headers);
+    if (options.some(entry => entry.value === position.filter)) filter.value = position.filter;
+    state.value = position.state;
+    if (sizes.includes(String(position.size))) size.value = position.size;
+    const index = filtered.value.findIndex(row => String(row.dataScopeType) === position.row?.key);
+    page.value = pageFor({ page: position.page, size: size.value }, filtered.value.length, index);
+    onMounted(() => {
+      restoreList(list.value, position);
+      emit('positionApplied');
+    });
+  }
   watch([moduleNames, keyword, businesses, filter, state, size], () => {
     page.value = 1;
     scrollTop();
@@ -295,7 +306,7 @@
     keyword.value = label;
     previous.value = undefined;
   }
-  defineExpose({ focusScope });
+  defineExpose({ focusScope, capturePosition });
   function batch() {
     const value = target.value;
     const choice = available.value.find((entry) => entry.value === value);

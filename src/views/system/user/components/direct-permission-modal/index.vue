@@ -142,7 +142,7 @@
 <script setup lang="ts">
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { message } from 'ant-design-vue';
-  import { computed, ref, watch } from 'vue';
+  import { computed, nextTick, ref, watch } from 'vue';
   import { permissionApi } from '/@/api/system/permission-api';
   import {
     buildDirectPermissionChanges,
@@ -207,7 +207,7 @@
 
   const userStore = useUserStore();
 
-  const panel = ref<{ requestClose(): Promise<boolean> }>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
   const visible = ref(false);
   const targetLabel = ref('');
   const scopeEditor = ref<InstanceType<typeof ScopeEditor>>();
@@ -352,6 +352,8 @@
     }
     const userId = targetUserId.value;
     const snapshot = captureSession(userStore.getToken);
+    const restore = panel.value?.captureScroll?.();
+    const turn = directRequestSeq;
     saving.value = true;
     try {
       const missing = draftDirect.value.dataScopeItemList.find(
@@ -376,9 +378,13 @@
       if (!visible.value || targetUserId.value !== userId || !isCurrentSession(snapshot, userStore.getToken)) {
         return;
       }
+      if (turn !== directRequestSeq || !canEdit.value) return;
       applyGrantResult(res.data);
       message.success('保存成功');
-      closeModal();
+      await nextTick();
+      if (turn !== directRequestSeq || !visible.value || !canEdit.value) return;
+      panel.value?.resetChanges?.();
+      await restore?.();
     } catch (error) {
       if (!visible.value || targetUserId.value !== userId || !isCurrentSession(snapshot, userStore.getToken)) {
         return;
@@ -393,7 +399,9 @@
           summary: '个人授权已保存，但部分账号会话清理未完成',
           mode: 'saved',
         });
-        closeModal();
+        await loadDirectPermissions(userId, false);
+        await nextTick();
+        if (targetUserId.value === userId && loaded.value && canEdit.value) panel.value?.resetChanges?.();
       } else if (failure.code === 30002 || failure.code === 30005) {
         errorReporter.captureError(error);
         closeModal();

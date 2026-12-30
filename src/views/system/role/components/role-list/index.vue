@@ -12,6 +12,7 @@
     </a-input>
     <a-button v-if="failed" @click="queryAllRole">加载失败，重试</a-button>
     <RecordTable
+      ref="roleTable"
       v-bind="list.table"
       size="small"
       :loading="loading"
@@ -27,12 +28,12 @@
       <span class="record-count">共 {{ shown.length }} 条，已选 {{ list.selected.length }} 条</span>
     </div>
   </a-card>
-  <RoleFormModal ref="roleFormModal" :navigation="list.navigation" @refresh="queryAllRole" />
+  <RoleFormModal ref="roleFormModal" :navigation="list.navigation" @refresh="list.refreshAfterSave(queryAllRole)" />
 </template>
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import { computed, onMounted, ref, shallowRef, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { roleApi } from '/@/api/system/role-api';
   import { Loading } from '/@/components/framework/loading';
@@ -61,7 +62,9 @@
     roleCode?: string;
     remark?: string;
   }
-  const props = defineProps<{ beforeSwitch?: () => boolean | Promise<boolean> }>();
+  const props = defineProps<{ beforeSwitch?: () => boolean | Promise<boolean>; resumeRoleId?: Id }>();
+  const emit = defineEmits<{ unavailable: [] }>();
+  const roleTable = ref<{ $el: HTMLElement }>();
   const user = useUserStore();
   const roles = ref<Role[]>([]);
   const keyword = ref('');
@@ -104,12 +107,14 @@
     return (await props.beforeSwitch()) && isCurrentSession(snapshot, user.getToken);
   }
   let roleListRequestSeq = 0;
+  onBeforeUnmount(() => { roleListRequestSeq++; });
   onMounted(queryAllRole);
   async function queryAllRole() {
     const request = ++roleListRequestSeq;
     if (!ROLE_LIST_PERMISSIONS.some((permission) => user.hasPermission(permission))) {
       roles.value = [];
       selectRoleId.value = null;
+      emit('unavailable');
       loading.value = false;
       return;
     }
@@ -120,8 +125,34 @@
     try {
       const res = await roleApi.queryAll();
       if (!current()) return;
+      if (!ROLE_LIST_PERMISSIONS.some((permission) => user.hasPermission(permission))) {
+        roles.value = [];
+        selectRoleId.value = null;
+        emit('unavailable');
+        return;
+      }
       roles.value = Array.isArray(res.data) ? res.data : [];
-      if (!roles.value.some((role) => role.id === selectRoleId.value)) selectRoleId.value = roles.value[0]?.id ?? null;
+      const target = props.resumeRoleId;
+      if (target) {
+        // 重新授权后的角色集合才是依据。目标消失时保持空选，不把操作对象切成第一条。
+        if (roles.value.filter((role) => role.id === target).length !== 1) {
+          selectRoleId.value = null;
+          emit('unavailable');
+          return;
+        }
+        selectRoleId.value = target;
+        await nextTick();
+        if (!current() || selectRoleId.value !== target) return;
+        const body = roleTable.value?.$el?.querySelector?.<HTMLElement>('.ant-table-body');
+        const row = body && Array.from(body.querySelectorAll<HTMLElement>('tr[data-row-key]')).find((tr) => tr.dataset.rowKey === target);
+        if (body && row) {
+          const bounds = body.getBoundingClientRect();
+          const area = row.getBoundingClientRect();
+          if (area.top < bounds.top || area.bottom > bounds.bottom) body.scrollTop += area.top - bounds.top;
+        }
+      } else if (!roles.value.some((role) => role.id === selectRoleId.value)) {
+        selectRoleId.value = roles.value[0]?.id ?? null;
+      }
     } catch (error) {
       if (!current()) return;
       roles.value = [];

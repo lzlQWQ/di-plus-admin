@@ -5,7 +5,7 @@
   * @date 2026-08-19
 -->
 <template>
-  <div>
+  <div class="permission-pane">
     <PermissionActions v-if="selectRoleId && canRead" :loading="loading" :saving="saving" :editable="canEdit" :dirty="hasChanges" :count="differences.length" @refresh="refresh" @discard="discard">
         <template #save><a-button
             v-privilege="'system:role:dataScope:update'"
@@ -16,19 +16,24 @@
             >保存</a-button
           ></template>
       </PermissionActions>
-      <a-alert v-if="loaded" class="scope-tip" type="info" message="本部门和指定部门分别授权。未设置表示本角色不授予范围，批量设置作用于全部匹配项。" />
     <a-alert v-if="loadFailed" class="scope-tip" type="error" show-icon message="角色数据范围加载失败，请刷新后重试" />
     <a-alert v-else-if="conflictBlocked" class="scope-tip" type="warning" show-icon message="授权版本或保存结果有待核对。请刷新后再修改。" />
     <a-spin :spinning="loading">
       <ScopeEditor
         v-if="loaded"
         ref="editor"
+        :position="savedPosition ?? props.position"
+        @position-applied="positionApplied"
         v-model="selectedDataScopeList"
         :definitions="dataScopeList"
         :warehouses="warehouseGrants"
         :original="originalDataScopeList"
         :readonly="!canEdit || loadFailed || conflictBlocked || saving"
-      />
+      >
+        <template #notice>
+          <a-alert class="scope-tip" type="info" message="本部门和指定部门分别授权。未设置表示本角色不授予范围，批量设置作用于全部匹配项。" />
+        </template>
+      </ScopeEditor>
     </a-spin>
   </div>
 </template>
@@ -36,7 +41,7 @@
   import PermissionActions from '../permission-actions.vue';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import { message } from 'ant-design-vue';
-  import { computed, inject, onMounted, ref, watch, type Ref } from 'vue';
+  import { computed, inject, onMounted, ref, shallowRef, watch, type Ref } from 'vue';
   import { areScopeListsEqual, buildDirectPermissionChanges, loadWarehouseGrants, normalizeScopeList, type WarehouseGrant, type DataScopeDefinitionVO } from '/@/api/system/permission-model';
   import { roleApi, type ScopeSelection as ScopeSelectionItem } from '/@/api/system/role-api';
   import { DATA_SCOPE_VIEW_TYPE_ENUM } from '/@/constants/system/role-const';
@@ -45,9 +50,17 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
   import ScopeEditor from './scope-editor.vue';
+  import type { ScopePosition } from '../../permission-position';
   const editor = ref<InstanceType<typeof ScopeEditor>>();
 
-  const emit = defineEmits<{ dirty: [value: boolean] }>();
+  const props = defineProps<{ position?: ScopePosition }>();
+  const emit = defineEmits<{ dirty: [value: boolean]; positionApplied: [] }>();
+  const savedPosition = shallowRef<ScopePosition>();
+  const capturePosition = () => editor.value?.capturePosition?.() ?? savedPosition.value ?? props.position;
+  function positionApplied() {
+    savedPosition.value = undefined;
+    emit('positionApplied');
+  }
   const userStore = useUserStore();
   const selectRoleId = inject<Ref<Id | null | undefined>>('selectRoleId', ref(null));
 
@@ -107,6 +120,7 @@
   }
 
   watch([selectRoleId, canEdit, canRead, () => userStore.getToken], () => {
+    savedPosition.value = undefined;
     void getRoleDataScope();
   });
   onMounted(() => {
@@ -149,6 +163,7 @@
       loaded.value = true;
       loadFailed.value = false;
       conflictBlocked.value = false;
+      return true;
     } catch (error) {
       if (requestId === scopeRequestSeq && isCurrentSession(snapshot, userStore.getToken)) {
         loadFailed.value = true;
@@ -190,9 +205,12 @@
       if (request !== scopeRequestSeq || !isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
       await roleApi.updateScope(data);
       if (request !== scopeRequestSeq || !isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
-      message.success('保存成功');
-      await getRoleDataScope();
-      return true;
+      savedPosition.value = capturePosition();
+      const refreshed = await getRoleDataScope();
+      if (scopeRequestSeq !== request + 1 || !isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return false;
+      if (refreshed) message.success('保存成功');
+      else message.warning('数据范围已保存，未能读取最新配置，请刷新后核对');
+      return refreshed === true;
     } catch (error) {
       if (request !== scopeRequestSeq || !isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
       const failure = readSaveFailure(error);
@@ -224,6 +242,7 @@
   }
 
   defineExpose({
+    capturePosition,
     conflictBlocked,
     differences,
     dataScopeList,
