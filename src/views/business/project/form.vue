@@ -89,17 +89,10 @@
           </a-form>
         </a-card>
         <a-card v-if="view('lines')" size="small">
-          <a-tabs>
+          <a-tabs v-model:active-key="lineTab">
             <a-tab-pane key="lines" :tab="kind === 'design' ? '设计款式' : '投标明细'">
-              <div class="table-btn-block">
-                <div class="table-operate-block">
-                  <a-button v-if="write('lines')" type="primary" :disabled="busy || (draft.lines?.length ?? 0) >= 100" @click="append"
-                    >添加明细</a-button
-                  >
-                  <RowSettings group="lines" :disabled="busy || dirty" />
-                </div>
-              </div>
               <RecordTable
+                ref="linesTable"
                 :table-id="lineTable"
                 :row-key="identity"
                 :columns="lineColumns"
@@ -110,8 +103,16 @@
                 :pagination="false"
                 :scroll="{ x: 'max-content', y: 'max(250px,calc(100dvh - 500px))' }"
               >
+                <template #action>
+                  <a-button v-if="canAppend" type="primary" :disabled="busy || uploading || (draft.lines?.length ?? 0) >= 100" @click="append">
+                    添加明细
+                  </a-button>
+                  <a-button v-if="linesTable?.hasQuery" @click="linesTable.reset()">重置筛选与排序</a-button>
+                  <RowSettings group="lines" :disabled="busy || dirty" />
+                </template>
                 <template #bodyCell="{ record, column }">
-                  <RowCell v-if="column.dynamic" :rows="[record]" :item="column.dynamic" group="lines" :editable="write('lines') && !busy" />
+                  <span v-if="column.dataIndex === 'position'">{{ rowNumber(record) }}</span>
+                  <RowCell v-else-if="column.dynamic" :rows="[record]" :item="column.dynamic" group="lines" :editable="write('lines') && !busy" />
                   <a-button
                     v-else-if="column.dataIndex === 'remove'"
                     type="link"
@@ -120,9 +121,7 @@
                     @click="remove(record)"
                     >移除</a-button
                   >
-                  <span v-else-if="!lineEditable(column.dataIndex)">{{
-                    column.dataIndex === 'amount' && dirty ? '保存后计算' : display(record, column.dataIndex)
-                  }}</span>
+                  <span v-else-if="!lineEditable(column.dataIndex)">{{ display(record, column.dataIndex) }}</span>
                   <SampleField
                     v-else-if="
                       ['styleId', 'materialId'].includes(column.dataIndex) || (['color', 'size'].includes(column.dataIndex) && record.styleId)
@@ -140,7 +139,7 @@
                     class="full"
                     :precision="column.dataIndex === 'quantity' ? 0 : 6"
                     :string-mode="true"
-                    :min="0"
+                    :min="column.dataIndex === 'quantity' ? 1 : 0"
                   />
                   <a-input
                     v-else
@@ -193,8 +192,9 @@
   import { computed, ref } from 'vue';
   import { message } from 'ant-design-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import type { RecordNavigation, RecordTableHandle } from '/@/components/framework/record-list';
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import CommonSelect from '/@/components/system/common-select/index.vue';
@@ -202,6 +202,7 @@
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import RowCell from '/@/components/business/design/row-cell.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
+  import { useSourceRowNumber } from '/@/components/business/design/detail-page';
   import { useRowColumns, provideRowSheet, compareNumber } from '/@/components/business/design/row-columns';
   import SampleField from '/@/components/business/sample/field.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -209,7 +210,18 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import { projectApi } from '/@/api/business/project/project-api';
-  import { bidResult, columns, headers, labels, patch, stages, type Kind, type Project, type Row } from '/@/api/business/project/project-model';
+  import {
+    bidResult,
+    columns,
+    headers,
+    labels,
+    patch,
+    stages,
+    type DepositReturn,
+    type Kind,
+    type Project,
+    type Row,
+  } from '/@/api/business/project/project-model';
 
   const { kind, navigation } = defineProps<{ kind: Kind; navigation?: RecordNavigation }>();
   const emit = defineEmits(['reloadList', 'open', 'close']);
@@ -222,10 +234,14 @@
   const lineTable = kind === 'design' ? TABLE_ID_CONST.BUSINESS.DESIGN_TASK_LINE : TABLE_ID_CONST.BUSINESS.BID_PROJECT_LINE;
   const mandatory = ['name', 'customerId', 'employeeId', 'dueDate'];
   const keys = columns(kind);
+  const requiredLines = keys.filter((key) => !['styleId', 'lineRemark'].includes(key));
   const formHeaders = kind === 'bid' ? [...headers, 'closingRequired', 'depositAmount'] : headers;
   const numbers = ['quantity', 'consumption', 'price', 'bidPrice', 'amount', 'orderPrice', 'orderAmount', 'depositAmount'];
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const draft = ref<Partial<Project>>({});
+  const linesTable = ref<RecordTableHandle>();
+  const lineTab = ref('lines');
+  const rowNumber = useSourceRowNumber(computed(() => draft.value.lines ?? []));
   const original = ref<Project>();
   const open = ref(false);
   const busy = ref(false);
@@ -233,8 +249,8 @@
   const uploading = ref(false);
   const collapsed = ref(false);
   const start = ref('');
-  const dirty = computed(() => ready.value && (extra.dirty.value || start.value !== JSON.stringify(draft.value)));
-  const view = (key: string) => user.canViewField(resource, key);
+  const dirty = computed(() => ready.value && (extra.dirty.value || start.value !== draftValue(draft.value)));
+  const view = (key: string) => user.permissionsReady && user.hasPermission('project:' + kind + ':query') && user.canViewField(resource, key);
   const shown = (key: string) => view(key) && extra.design.shown(key);
   const editable = computed(
     () =>
@@ -244,15 +260,23 @@
   );
   const write = (key: string) => editable.value && view(key) && user.canEditField(resource + (original.value ? '' : 'Create'), key);
   const lineEditable = (key: string) => !busy.value && write('lines') && keys.includes(key) && write(key);
+  const canAppend = computed(() => write('lines') && requiredLines.every(write));
   const canRemove = (row: Row) => !row.id || keys.every(write);
   const returnColumns = computed(() => [
-    { title: '序号', dataIndex: 'position', width: 72 },
+    { title: '序号', dataIndex: 'position', width: 72, headerCompare: compareNumber },
     { title: '退回日期', dataIndex: 'returnDate', width: 150 },
-    { title: '退回金额', dataIndex: 'amount', width: 150, headerCompare: compareNumber },
-    { title: '状态', dataIndex: 'reversed', width: 120, headerQuery: false },
+    {
+      title: '退回金额',
+      dataIndex: 'amount',
+      width: 150,
+      headerValue: (row: DepositReturn) => displayDecimal(row.amount),
+      headerCompare: compareNumber,
+    },
+    { title: '状态', dataIndex: 'reversed', width: 120, headerValue: (row: DepositReturn) => (row.reversed ? '已撤销' : '有效') },
     ...(view('fileId') ? [{ title: '退回凭据', dataIndex: 'attachment', width: 240, headerQuery: false }] : []),
   ]);
   const lineColumns = computed(() => [
+    { title: '行号', dataIndex: 'position', width: 66, fixed: 'left', headerQuery: false },
     ...(kind === 'design' ? ['series', 'designerId'].filter(view).map((key) => ({ title: labels[key], dataIndex: key, width: 152 })) : []),
     ...(kind === 'bid' && ['AWARDED', 'ARCHIVED'].includes(original.value?.status ?? '')
       ? [
@@ -265,23 +289,25 @@
         ]
       : []),
     ...[...keys, ...(kind === 'bid' && view('quantity') && view('bidPrice') ? ['amount'] : []), 'targetId'].filter(view).map((key) => ({
-      title: labels[key] + (keys.includes(key) && !['styleId', 'lineRemark'].includes(key) ? ' *' : ''),
+      title: labels[key] + (requiredLines.includes(key) ? ' *' : ''),
       dataIndex: key,
       width: key.endsWith('Id') ? 218 : 156,
+      customCell: () => ({ 'data-field': key }),
       headerCompare: numbers.includes(key) ? compareNumber : undefined,
     })),
-    ...dynamic.columns('lines'),
-    ...(write('lines') ? [{ title: '操作', dataIndex: 'remove', width: 78, headerQuery: false }] : []),
+    ...dynamic.columns('lines').map((column) => ({ ...column, customCell: () => ({ 'data-field': column.dataIndex }) })),
+    ...(write('lines') ? [{ title: '操作', dataIndex: 'remove', width: 78, fixed: 'right', headerQuery: false }] : []),
   ]);
   provideRowSheet(
     () => draft.value,
     write,
     () => original.value
   );
-  const ids = new WeakMap<Row, number>();
+  const ids = new WeakMap<Row, string>();
   let index = 0;
   function identity(row: Row) {
-    if (!ids.has(row)) ids.set(row, ++index);
+    if (row.id) return row.id;
+    if (!ids.has(row)) ids.set(row, 'draft-' + ++index);
     return ids.get(row)!;
   }
   function historical(key: string) {
@@ -290,6 +316,7 @@
     return typeof id === 'string' && typeof label === 'string' ? { [id]: label } : undefined;
   }
   function display(row: Row, key: string) {
+    if (key === 'amount' && dirty.value) return '保存后计算';
     if (key === 'closingRequired') return row.closingRequired ? '是' : '否';
     if (key === 'passed') return row.passed == null ? '—' : row.passed ? '中标' : '未中标';
     if (numbers.includes(key)) return displayDecimal(row[key] as string | number | undefined);
@@ -303,11 +330,21 @@
       row[key.replace(/Id$/, 'Name')] = label;
     }
   }
+  function reveal(at: number, field: string) {
+    const row = draft.value.lines?.[at];
+    if (!row) return;
+    lineTab.value = 'lines';
+    linesTable.value?.reset();
+    void linesTable.value?.focusRow(identity(row), field);
+  }
   function append() {
-    if (write('lines')) (draft.value.lines ??= []).push({});
+    if (!open.value || !ready.value || !canAppend.value || busy.value || uploading.value || (draft.value.lines?.length ?? 0) >= 100) return;
+    draft.value.lines = [...(draft.value.lines ?? []), {}];
+    reveal(draft.value.lines.length - 1, 'itemName');
   }
   function remove(row: Row) {
-    if (write('lines') && canRemove(row)) draft.value.lines = draft.value.lines?.filter((v) => v !== row);
+    if (open.value && !busy.value && !uploading.value && write('lines') && canRemove(row))
+      draft.value.lines = draft.value.lines?.filter((v) => v !== row);
   }
   function fileChanged(list: UploadPreviewFile[]) {
     if (!write('fileId')) return;
@@ -339,7 +376,9 @@
       draft.value = next;
       await extra.load(record?.id, record?.version, false, record, editable.value);
       if (!isCurrentSession(session)) return;
-      start.value = JSON.stringify(next);
+      start.value = draftValue(next);
+      lineTab.value = 'lines';
+      linesTable.value?.reset();
       collapsed.value = false;
       open.value = true;
       ready.value = true;
@@ -356,6 +395,7 @@
       if (!extra.validate()) return;
       const problem = dynamic.missing(draft.value, original.value, write);
       if (problem) {
+        if (problem.group === 'lines') reveal(problem.index, problem.code);
         message.warning(problem.message);
         return;
       }
@@ -370,6 +410,14 @@
         if (!data.lines?.length) {
           message.warning('至少保留一行明细');
           return;
+        }
+        for (const [at, row] of data.lines.entries()) {
+          const missing = requiredLines.find((key) => write(key) && !String(row[key] ?? '').trim());
+          if (missing) {
+            reveal(at, missing);
+            message.warning('明细第 ' + (at + 1) + ' 行请填写' + labels[missing]);
+            return;
+          }
         }
         body.lines = data.lines.map((row) => patch(row, row.id ? original.value?.lines?.find((old) => old.id === row.id) : undefined, keys, write));
         dynamic.prepare('lines', data, original.value, body.lines);

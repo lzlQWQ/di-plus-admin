@@ -93,8 +93,9 @@
       :open="!!pending"
       :title="caption(pending)"
       centered
-      :width="byLine ? 'min(960px, 94vw)' : undefined"
+      :width="byLine ? 'min(1120px, 96vw)' : undefined"
       :closable="!busy"
+      :keyboard="!busy"
       :mask-closable="false"
       @cancel="!busy && (pending = '')"
     >
@@ -113,28 +114,9 @@
       />
       <a-form layout="vertical" :disabled="busy">
         <a-form-item v-if="byLine" label="各标段结果" required>
-          <a-space wrap class="award-tools">
-            <a-button @click="fillAwards(true)">全部中标</a-button>
-            <a-button @click="fillAwards(false)">全部未中标</a-button>
-            <span>已登记 {{ awardCount }} / {{ awardRows.length }} 个标段</span>
-          </a-space>
-          <RecordTable
-            row-key="id"
-            :columns="awardColumns"
-            :data-source="awardRows"
-            :pagination="false"
-            :scroll="{ x: 'max-content', y: 'min(42vh, 400px)' }"
-            bordered
-            size="small"
-          >
-            <template #bodyCell="{ column, record }">
-              <a-radio-group v-if="column.dataIndex === 'passed'" v-model:value="record.passed">
-                <a-radio :value="true">中标</a-radio>
-                <a-radio :value="false">未中标</a-radio>
-              </a-radio-group>
-              <a-input v-else-if="column.dataIndex === 'opinion'" v-model:value="record.opinion" placeholder="选填本标段说明" :maxlength="500" />
-            </template>
-          </RecordTable>
+          <a-form-item-rest>
+            <AwardResults ref="results" v-model="awardRows" :view="view" :disabled="busy || !buttons.includes('award')" />
+          </a-form-item-rest>
         </a-form-item>
         <a-form-item v-else-if="decision" label="结果" required>
           <a-radio-group v-model:value="passed">
@@ -147,9 +129,14 @@
         </a-form-item>
       </a-form>
       <template #footer>
-        <a-space class="footer">
+        <a-space wrap class="footer">
+          <span v-if="byLine" aria-live="polite">
+            整单 {{ awardRows.length }} 个标段，中标 {{ won }} 个，未中标 {{ awardCount - won }} 个，未登记 {{ awardRows.length - awardCount }} 个
+          </span>
           <a-button :disabled="busy" @click="pending = ''">取消</a-button>
-          <a-button type="primary" :loading="busy" :disabled="incomplete" @click="act">确定</a-button>
+          <a-button type="primary" :loading="busy" :disabled="busy || incomplete" @click="act">
+            {{ byLine ? '提交全部标段（' + awardRows.length + '）' : '确定' }}
+          </a-button>
         </a-space>
       </template>
     </a-modal>
@@ -192,6 +179,7 @@
     type Row,
   } from '/@/api/business/project/project-model';
   import ProjectForm from '/@/views/business/project/form.vue';
+  import AwardResults from '/@/views/business/project/components/award-results.vue';
   import BidClosing from '/@/views/business/project/components/bid-closing.vue';
   import DesignAllocation from '/@/views/business/project/components/design-allocation.vue';
 
@@ -254,33 +242,27 @@
   const decision = computed(() => ['award', 'review'].includes(pending.value));
   const comment = computed(() => decision.value || ['reject', 'special'].includes(pending.value));
   const awardRows = ref<Row[]>([]);
+  const results = ref<InstanceType<typeof AwardResults>>();
+  const won = computed(() => awardRows.value.filter((row) => row.passed === true).length);
   const awardCount = computed(() => awardRows.value.filter((row) => row.passed !== undefined).length);
   const byLine = computed(() => pending.value === 'award' && awardRows.value.length > 0);
   const awards = computed(() => (byLine.value ? awardPayload(awardRows.value) : undefined));
   const incomplete = computed(
-    () => (comment.value && !opinion.value.trim()) || (decision.value && (byLine.value ? !awards.value : passed.value === undefined))
+    () => (comment.value && !opinion.value.trim()) ||
+      (decision.value && (byLine.value ? !awards.value || !results.value?.ready : passed.value === undefined))
   );
-  const awardColumns = computed(() => [
-    { title: '标段', dataIndex: 'seq', width: 66, headerQuery: false },
-    ...(view('itemName') ? [{ title: '款名', dataIndex: 'itemName', width: 180 }] : []),
-    ...(view('targetId') ? [{ title: '关联报价', dataIndex: 'targetIdLabel', width: 196 }] : []),
-    ...(view('quantity') ? [{ title: '件数', dataIndex: 'quantity', width: 92 }] : []),
-    { title: '结果 *', dataIndex: 'passed', width: 192, headerQuery: false },
-    { title: '说明', dataIndex: 'opinion', width: 220, headerQuery: false },
-  ]);
-  function fillAwards(value: boolean) {
-    if (busy.value) return;
-    awardRows.value.forEach((row) => (row.passed = value));
-  }
+  let awardTarget: { id: string; version: number; session: ReturnType<typeof captureSession> } | undefined;
+  const canAward = () => can('award') && ['lines', 'status', 'passed', 'opinion'].every(view);
   const buttons = computed(() =>
     available(kind, selected.value?.status).filter((op) => {
+      if (op === 'award') return canAward();
       if (!can(op) || !view('lines') || !view('status')) return false;
       const target = kind === 'design' ? 'sample:order:' : 'sample:quote:';
       if (op === 'item')
         return user.hasPermission('product:item:add') && user.hasPermission('product:item:query') && user.canEditField(resource, 'styleId');
       if (op === 'transfer' || op === 'reverse')
         return view('targetId') && user.hasPermission(target + 'query') && user.hasPermission(target + (op === 'transfer' ? 'add' : 'void'));
-      if (op === 'review' || op === 'award') return view('passed') && view('opinion');
+      if (op === 'review') return view('passed') && view('opinion');
       if (op === 'special') return view('specialReason');
       if (op === 'contract')
         return (
@@ -302,6 +284,17 @@
     })
   );
   const caption = (op: string) => (op === 'transfer' ? (kind === 'design' ? '生成样品订单' : '生成报价单') : operations[op]);
+  function currentAward() {
+    return !!awardTarget && isCurrentSession(awardTarget.session) && selected.value?.id === awardTarget.id
+      && selected.value.version === awardTarget.version && buttons.value.includes('award') && canAward();
+  }
+  watch([pending, selected, () => selected.value?.version, buttons], () => {
+    if (pending.value === 'award' && !currentAward()) pending.value = '';
+    if (pending.value !== 'award') {
+      awardTarget = undefined;
+      awardRows.value = [];
+    }
+  });
   async function openAllocation() {
     if (busy.value || opened.value || !selected.value || !showAllocation.value) return;
     const project = selected.value;
@@ -321,15 +314,16 @@
   }
   async function choose(op: string) {
     const project = selected.value;
-    if (busy.value || !project || !buttons.value.includes(op)) return;
+    if (busy.value || pending.value || !project || !buttons.value.includes(op)) return;
     awardRows.value = [];
     if (['award', 'contract', 'deposit', 'reverseDeposit'].includes(op)) {
       const session = captureSession();
+      const { id, version, status } = project;
       busy.value = true;
       try {
-        const detail = await api.detail(project.id);
-        if (!isCurrentSession(session) || selected.value?.id !== project.id || !buttons.value.includes(op)) return;
-        if (detail.version !== project.version || detail.status !== project.status || !detail.lines?.length) {
+        const detail = await api.detail(id);
+        if (!isCurrentSession(session) || selected.value?.id !== id || !buttons.value.includes(op)) return;
+        if (detail.id !== id || selected.value.version !== version || detail.version !== version || detail.status !== status || !detail.lines?.length) {
           message.warning('项目已变化或明细不可见，请刷新后重新选择');
           return;
         }
@@ -337,11 +331,18 @@
           closing.value?.showModal(op, detail);
           return;
         }
-        awardRows.value = detail.lines.map(({ id, itemName, targetIdLabel, quantity }, index) => ({
+        if (detail.lines.some((row) => !row.id) || new Set(detail.lines.map((row) => row.id)).size !== detail.lines.length) {
+          message.warning('标段不完整或重复，请刷新后重新选择');
+          return;
+        }
+        awardTarget = { id, version, session };
+        awardRows.value = detail.lines.map(({ id, itemName, targetIdLabel, quantity, passed, opinion }, index) => ({
           id,
           itemName,
           targetIdLabel,
           quantity,
+          passed: typeof passed === 'boolean' ? passed : undefined,
+          opinion,
           seq: index + 1,
         }));
       } finally {
@@ -354,6 +355,7 @@
   }
   async function act() {
     if (busy.value || incomplete.value || !selected.value || !buttons.value.includes(pending.value)) return;
+    if (pending.value === 'award' && (!byLine.value || !currentAward())) return;
     busy.value = true;
     const session = captureSession();
     const { id, version } = selected.value;
@@ -459,8 +461,5 @@
   .footer {
     display: flex;
     justify-content: flex-start;
-  }
-  .award-tools {
-    margin-bottom: 12px;
   }
 </style>

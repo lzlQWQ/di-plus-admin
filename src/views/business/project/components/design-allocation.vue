@@ -40,8 +40,10 @@
               >分配所选（{{ checked.length }}）</a-button
             >
             <a-button :disabled="busy || !checked.length" @click="assign(true)">解除分配</a-button>
+            <a-button v-if="table?.hasQuery" :disabled="busy" @click="table?.reset()">清除筛选与排序</a-button>
           </a-space>
           <RecordTable
+            ref="table"
             row-key="id"
             :data-source="visibleRows"
             :columns="columns"
@@ -49,6 +51,7 @@
             size="small"
             :pagination="false"
             :scroll="{ x: 'max-content', y: 'min(46vh,420px)' }"
+            @local-rows="syncRows"
             bordered
           />
         </section>
@@ -65,7 +68,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
-  import { computed, ref } from 'vue';
+  import { computed, ref, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { projectApi } from '/@/api/business/project/project-api';
   import { allocationTree, type Project, type Row } from '/@/api/business/project/project-model';
@@ -84,6 +87,8 @@
   const byDesigner = ref(false);
   const selectedKeys = ref<string[]>([]);
   const checked = ref<string[]>([]);
+  const table = ref<{ hasQuery: boolean; reset(): void }>();
+  let matched = new Set<string>();
   const designerId = ref<string>();
   const designerLabel = ref<string>();
   const series = ref('');
@@ -106,6 +111,14 @@
     const nodes = tree.value.flatMap((parent) => [parent, ...parent.children]);
     return nodes.find((node) => node.key === selectedKeys.value[0])?.rows ?? lines.value;
   });
+  // 分组和表头是两层独立筛选。只用分页前的交集缩减勾选，保存仍保留其他组的草稿。
+  function syncRows(rows: Row[]) {
+    matched = new Set(rows.flatMap((row) => row.id ? [row.id] : []));
+    checked.value = checked.value.filter((id) => matched.has(id));
+  }
+  watch(writable, (allowed) => {
+    if (!allowed) checked.value = [];
+  });
   const columns = computed(() => [
     { title: '款名', dataIndex: 'itemName', width: 162 },
     { title: '企划系列', dataIndex: 'series', width: 140 },
@@ -119,8 +132,9 @@
     writable.value
       ? {
           selectedRowKeys: checked.value,
+          getCheckboxProps: (row: Row) => ({ disabled: busy.value || !row.id }),
           onChange: (ids: string[]) => {
-            if (!busy.value) checked.value = ids;
+            if (writable.value && !busy.value) checked.value = ids.filter((id) => matched.has(id));
           },
         }
       : undefined
@@ -139,8 +153,10 @@
   function assign(clear: boolean) {
     if (!writable.value || busy.value || !checked.value.length) return;
     if (!clear && (!series.value.trim() || !designerId.value || !designerLabel.value)) return;
-    for (const row of visibleRows.value) {
-      if (!row.id || !checked.value.includes(row.id)) continue;
+    const ids = new Set(checked.value);
+    const targets = visibleRows.value.filter((row) => row.id && matched.has(row.id) && ids.has(row.id));
+    if (!targets.length || targets.length !== ids.size) return;
+    for (const row of targets) {
       row.designerId = clear ? undefined : designerId.value;
       row.designerIdLabel = clear ? undefined : designerLabel.value;
       row.series = clear ? undefined : series.value.trim();
@@ -149,8 +165,9 @@
     selectNode([]);
   }
   function showModal(detail: Project) {
+    table.value?.reset();
     project.value = detail;
-    lines.value = detail.lines ?? [];
+    lines.value = (detail.lines ?? []).map((row) => ({ ...row }));
     dirty.value = false;
     series.value = '';
     designerId.value = undefined;
@@ -161,6 +178,8 @@
   function reset() {
     project.value = undefined;
     lines.value = [];
+    checked.value = [];
+    matched.clear();
     dirty.value = false;
   }
   function close() {
