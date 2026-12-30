@@ -36,6 +36,13 @@ export interface ReceiptTicket {
   quantity?: number;
 }
 export interface PieceVO extends Draft, Version {
+  /** 真实工票关联的裁剪计划和生产制单，跨权限时可能缺失。 */
+  planId?: Id;
+  mpsId?: Id;
+  /** 工票流水的真实专账主键。余额行无单据，流水 id 不可替代。 */
+  documentId?: Id;
+  /** 齐套快照对应的子件款号。 */
+  itemId?: Id;
   number?: string;
   kind?: Kind;
   status?: Status;

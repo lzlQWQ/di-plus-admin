@@ -72,6 +72,7 @@
             :model-value="columns"
             :refresh="refresh"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -80,7 +81,7 @@
         v-else
         empty-hint="派工单关联已扫码的裁剪工票、已审核工序和在职员工。"
         v-bind="list.table"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :query="query"
         row-key="id"
         :data-source="rows"
@@ -118,11 +119,13 @@
         />
       </div>
     </a-card>
-    <DispatchForm ref="editor" :navigation="list.navigation" @reload-list="refresh" />
+    <DispatchForm ref="editor" :navigation="list.navigation" @reload-list="list.refreshAfterSave(() => fetchRows(true), $event)" />
   </section>
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
@@ -241,11 +244,16 @@
     query.pageSize = size;
     void refresh();
   }
-  async function refresh() {
+  function refresh() {
+    return fetchRows(false);
+  }
+  async function fetchRows(afterSave: boolean) {
     const token = ++epoch;
     const session = captureSession();
-    list.clear();
-    list.locate(undefined);
+    if (!afterSave) {
+      list.clear();
+      list.locate(undefined);
+    }
     loading.value = false;
     if (!can('query') || !sources()) return;
     failed.value = false;
@@ -260,7 +268,7 @@
       const last = Math.max(1, Math.ceil(total.value / query.pageSize));
       if (query.pageNum > last) {
         query.pageNum = last;
-        await refresh();
+        await fetchRows(afterSave);
       }
     } catch {
       if (token === epoch && isCurrentSession(session)) {
@@ -291,6 +299,34 @@
   onBeforeUnmount(() => {
     epoch++;
   });
+
+  const displayedColumns = computed(() => company.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: includesColumn, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => recordColumns.value
+  );
+  const referenceColumns = useProductionReferences(() => rows.value, [
+    {
+      source: 'cuttingPlan', label: '裁剪计划', slot: 'planId',
+      enabled: () => view('ticketId') && sources() && includesColumn('ticketNumber'), id: row => row.planId,
+    },
+    {
+      source: 'mpsOrder', label: '制单', slot: 'mpsId',
+      enabled: () => view('ticketId') && sources() && includesColumn('ticketNumber'), id: row => row.mpsId,
+    },
+    {
+      source: 'processOperation', label: '生产工序', slot: 'processId',
+      enabled: () => view('processId') && includesColumn('processName'), id: row => row.processId,
+    },
+    {
+      source: 'personnelEmployee', label: '派工员工', slot: 'employeeId',
+      enabled: () => view('employeeId') && includesColumn('employeeName'), id: row => row.employeeId,
+    },
+    {
+      source: 'personnelEmployee', label: '接收员工', slot: 'receiverId',
+      enabled: () => view('receiverId') && includesColumn('receiverName'), id: row => row.receiverId,
+    },
+  ]);
+  const recordColumns = computed(() => [...displayedColumns.value, ...referenceColumns.value]);
 </script>
 
 <style scoped>

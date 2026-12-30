@@ -29,6 +29,8 @@ export interface TicketProcess {
 }
 
 export interface Dispatch {
+  readonly planId?: Id;
+  readonly mpsId?: Id;
   id: Id;
   version: number;
   number?: string;

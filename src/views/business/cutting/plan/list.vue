@@ -45,6 +45,7 @@
             :table-id="TABLE_ID_CONST.BUSINESS.CUTTING"
             :refresh="refresh"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -54,7 +55,7 @@
         empty-hint="裁剪计划由生产制单或排产记录转入。"
         v-bind="list.table"
         row-key="id"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :query="query"
         :loading="loading"
@@ -89,10 +90,12 @@
         />
       </div>
     </a-card>
-    <PlanForm ref="form" :key="'form' + epoch" :navigation="list.navigation" @reload-list="reload" />
+    <PlanForm ref="form" :key="'form' + epoch" :navigation="list.navigation" @reload-list="list.refreshAfterSave(() => fetchRows(true), $event)" />
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, ref, reactive, shallowRef, watch, onBeforeUnmount } from 'vue';
   import { SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -146,12 +149,17 @@
     return result;
   });
   let request = 0;
-  async function reload() {
+  function reload() {
+    return fetchRows(false);
+  }
+  async function fetchRows(afterSave: boolean) {
     if (!can('query')) return;
     const token = ++request,
       session = captureSession();
-    list.clear();
-    list.locate(undefined);
+    if (!afterSave) {
+      list.clear();
+      list.locate(undefined);
+    }
     loading.value = true;
     failed.value = false;
     try {
@@ -221,6 +229,22 @@
   onBeforeUnmount(() => {
     ++request;
   });
+
+  const displayedColumns = computed(() => company.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: includesColumn, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => recordColumns.value
+  );
+  const referenceColumns = useProductionReferences(() => rows.value, [
+    {
+      source: 'mpsOrder', label: '制单', slot: 'mpsId',
+      enabled: () => view('mpsLineId') && includesColumn('mpsNumber'), id: row => row.mpsId,
+    },
+    {
+      source: 'supplySchedule', label: '排产单', slot: 'scheduleId',
+      enabled: () => view('scheduleId') && includesColumn('scheduleNumber'), id: row => row.scheduleId,
+    },
+  ]);
+  const recordColumns = computed(() => [...displayedColumns.value, ...referenceColumns.value]);
 </script>
 <style scoped>
   .cutting {

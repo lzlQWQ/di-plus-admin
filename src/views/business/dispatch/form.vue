@@ -2,18 +2,19 @@
   <RecordPanel
     ref="panel"
     :open="visible"
-    :title="title"
-    :navigation="original && !operation ? navigation : undefined"
+    :title="savedIssue ? '保存结果' : title"
+    :navigation="savedIssue ? undefined : original && (navigation?.recordKey == null || navigation.recordKey === original.id) && !operation ? navigation : undefined"
     :busy="busy"
-    :dirty="dirty"
+    :dirty="!savedIssue && dirty"
     :draft="tracked"
     :change-labels="labels"
-    :tracking-ready="extra.ready.value"
-    :save-changes="editable ? save : undefined"
+    :tracking-ready="!savedIssue && extra.ready.value"
+    :save-changes="savedIssue ? undefined : editable ? save : undefined"
     :save-label="saveLabel"
     @close="close"
   >
-    <div class="sheet">
+    <a-alert v-if="savedIssue" type="warning" show-icon :message="savedIssue" />
+    <div v-else class="sheet">
       <RecordSection :title="original ? '派工信息' : '工序日计划'">
         <template #meta>
           <a-tag v-if="original?.status && view('status')">{{ statuses[original.status] }}</a-tag>
@@ -46,7 +47,10 @@
               />
               <a-radio-group v-if="tickets.length" v-model:value="draft.ticketId" class="tickets" :disabled="busy">
                 <a-radio v-for="ticket in tickets" :key="ticket.id" :value="ticket.id"
-                  >{{ ticket.number }} · {{ displayDecimal(ticket.quantity) }} 件</a-radio
+                  >{{ ticket.number }} · {{ displayDecimal(ticket.quantity) }} 件
+                  <ReferenceValues inline source="cuttingPlan" label="裁剪计划" view="list" :id="ticket.planId" :enabled="view('ticketId') && sources()" />
+                  <ReferenceValues inline source="mpsOrder" label="制单" view="list" :id="ticket.mpsId" :enabled="view('ticketId') && sources()" />
+                  </a-radio
                 >
               </a-radio-group>
               <span v-else-if="searched" class="help">没有匹配的可用工票，请确认裁剪计划已审核并完成工票扫码。</span>
@@ -74,6 +78,11 @@
         <a-descriptions v-else size="small" :column="{ xs: 1, sm: 2 }">
           <a-descriptions-item v-for="key in main" :key="key" :label="labels[key]">{{ shownValue(key) }}</a-descriptions-item>
         </a-descriptions>
+        <ReferenceValues v-if="original?.planId" source="cuttingPlan" label="裁剪计划" :id="original.planId" :enabled="main.includes('ticketId') && sources()" />
+        <ReferenceValues v-if="original?.mpsId" source="mpsOrder" label="制单" :id="original.mpsId" :enabled="main.includes('ticketId') && sources()" />
+        <ReferenceValues v-if="original?.processId && (operation || !writable('processId'))" source="processOperation" label="生产工序" :id="original.processId" :enabled="main.includes('processId') && sources()" />
+        <ReferenceValues v-if="original?.employeeId && (operation || !writable('employeeId'))" source="personnelEmployee" label="派工员工" :id="original.employeeId" :enabled="main.includes('employeeId') && sources()" />
+        <ReferenceValues v-if="original?.receiverId" source="personnelEmployee" label="接收员工" :id="original.receiverId" :enabled="facts.includes('receiverName') && sources()" />
         <InlineFields v-if="!operation" :disabled="!editable || busy" :unsaved="dirty || busy" />
       </RecordSection>
       <RecordSection v-if="original && facts.length" title="执行与交接">
@@ -138,7 +147,8 @@
       </RecordSection>
     </div>
     <template #footer>
-      <a-space>
+      <a-button v-if="savedIssue" @click="requestClose">关闭</a-button>
+      <a-space v-else>
         <a-button :disabled="busy" @click="requestClose">取消</a-button>
         <a-button
           v-if="editable"
@@ -155,7 +165,8 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, ref, watch, onBeforeUnmount } from 'vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { nextTick, computed, ref, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { dispatchApi } from '/@/api/business/dispatch/dispatch-api';
   import { cuttingApi } from '/@/api/business/cutting/plan/plan-api';
@@ -189,6 +200,7 @@
   defineProps<{ navigation: RecordNavigation }>();
   const emit = defineEmits(['reloadList']);
   const { user, can, sources, view, write, allowed } = useDispatchAccess();
+  const savedIssue = ref('');
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const extra = useInlineFields(resource);
   const original = ref<Dispatch>();
@@ -259,6 +271,7 @@
     return token === epoch && isCurrentSession(session) && can('query') && sources();
   }
   function close() {
+    savedIssue.value = '';
     epoch++;
     visible.value = false;
     original.value = undefined;
@@ -340,7 +353,8 @@
   }
   async function save() {
     const token = epoch;
-    if (!visible.value || busy.value || finding.value || !valid(token) || !editable.value) return;
+    if (savedIssue.value || !visible.value || busy.value || finding.value || !valid(token) || !editable.value) return;
+    const restore = panel.value?.captureScroll?.();
     busy.value = true;
     try {
       const row = original.value;
@@ -373,20 +387,55 @@
         if (!extra.validate()) return;
       }
       if (!valid(token) || !editable.value) return;
-      if (action) await dispatchApi.act(action, body);
-      else if (row) await dispatchApi.update(extra.attach(body));
-      else await dispatchApi.create(extra.attach(body));
-      if (!valid(token)) return;
-      message.success(action === 'receive' ? '已登记签收' : action ? '已' + actions[action] : '已保存派工');
-      close();
-      emit('reloadList');
+      if (action) {
+        await dispatchApi.act(action, body);
+        if (!valid(token)) return false;
+        message.success(action === 'receive' ? '已登记签收' : '已' + actions[action]);
+        close();
+        emit('reloadList');
+        return true;
+      }
+      let id = row?.id;
+      if (row) await dispatchApi.update(extra.attach(body));
+      else id = (await dispatchApi.create(extra.attach(body))).data;
+      if (!valid(token)) return false;
+      message.success('已保存派工');
+      const current = () => token === epoch && isCurrentSession(session) && visible.value && valid(token);
+      try {
+        if (!id || !current()) throw new Error('无法回读已保存记录');
+        const record = (await dispatchApi.detail(id)).data;
+        if (!current()) return false;
+        if (!record || record.id !== id || record.version == null) throw new Error('最新记录版本不可用');
+        await extra.load(record.id, record.version, false, record, view('status') && record.status === 'DRAFT' && can('update'), true);
+        if (!current()) return false;
+        if (!extra.ready.value || extra.problem.value) throw new Error('扩展资料不可用');
+        original.value = record;
+        draft.value = {};
+        for (const key of createKeys) {
+          const value = record[key as keyof Dispatch];
+          if (view(key) && typeof value === 'string') draft.value[key] = value;
+        }
+        tickets.value = [];
+        initial.value = draftValue(draft.value);
+        await nextTick();
+        if (!current()) return false;
+        panel.value?.resetChanges?.();
+        await restore?.();
+        return current();
+      } catch {
+        if (token === epoch && isCurrentSession(session)) savedIssue.value = '已保存，暂时无法读取最新记录。请关闭后从列表重新打开。';
+        return false;
+      } finally {
+        if (token === epoch && isCurrentSession(session)) emit('reloadList', id);
+      }
     } catch (error) {
       if (!valid(token)) return;
       const e = error as { data?: { code?: number }; response?: { status?: number } };
       const code = e?.data?.code;
       if (code === 30004 || code === 30038 || (code == null && e?.response?.status !== 403)) {
         if (code === 30004) message.warning('请求结果未知，请刷新核对后再操作');
-        close();
+        if (operation.value) close();
+        else savedIssue.value = '保存结果或版本待核对。请关闭后从列表重新打开，确认后再操作。';
         emit('reloadList');
       }
     } finally {

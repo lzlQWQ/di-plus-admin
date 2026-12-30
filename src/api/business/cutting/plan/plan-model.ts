@@ -10,6 +10,7 @@ export interface CuttingQuery extends HeaderQuery {
   extensionFilter?: string;
 }
 export interface CuttingSource {
+  readonly mpsId?: Id;
   mpsLineId: Id;
   mpsNumber: string;
   scheduleId?: Id;
@@ -22,6 +23,7 @@ export interface CuttingSource {
   quantity: number;
 }
 export interface CuttingTicket {
+  readonly planId?: Id;
   id: Id;
   number: string;
   quantity: string;
@@ -60,6 +62,7 @@ export interface CuttingPayload extends CuttingFields {
   extensions?: Values;
 }
 export interface CuttingPlan extends CuttingPayload {
+  readonly mpsId?: Id;
   excessQty?: number;
   id: Id;
   version: number;

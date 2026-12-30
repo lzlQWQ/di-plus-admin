@@ -81,6 +81,7 @@
             :table-id="TABLE_ID_CONST.BUSINESS.PIECE_STOCK"
             :refresh="refresh"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -90,7 +91,7 @@
         v-bind="list.table"
         empty-hint="专账按工票和仓库记录裁片与半成品的收发"
         row-key="id"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :query="query"
         :loading="loading"
@@ -126,7 +127,7 @@
         />
       </div>
     </a-card>
-    <PieceForm ref="form" :key="'form' + epoch" :navigation="list.navigation" @reload-list="refresh" />
+    <PieceForm ref="form" :key="'form' + epoch" :navigation="list.navigation" @reload-list="reloadSaved" />
     <RecordPanel
       :open="!!reportKind"
       :title="reportKind === 'stock' ? '工票库存与流水' : '半成品齐套'"
@@ -154,7 +155,7 @@
           </div>
           <RecordTable
             row-key="rowKey"
-            :columns="reportColumns"
+            :columns="visibleReportColumns"
             :data-source="reportRows"
             :pagination="false"
             :scroll="{ x: 'max-content' }"
@@ -171,6 +172,7 @@
   <a-empty v-else description="请核对专账、工票、仓库及仓库名称、编码和类型查看权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, ref, reactive, shallowRef, watch, onBeforeUnmount, nextTick } from 'vue';
   import { useRoute } from 'vue-router';
   import { Modal, message } from 'ant-design-vue';
@@ -208,6 +210,8 @@
     type Column,
   } from '/@/constants/business/pieces/stock/stock-const';
   import PieceForm from './form.vue';
+  import { useLinkedColumns } from '../../stock/reference-columns';
+  import { pieceLinks, reportLinks, ticketLinks } from './references';
 
   defineOptions({ name: 'PieceStockList' });
   const user = useUserStore(),
@@ -229,6 +233,23 @@
     reportKind = ref<'stock' | 'kits'>(),
     reportRows = ref<(PieceVO & { rowKey: string })[]>([]),
     reportColumns = ref<TableColumn[]>([]);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => listColumns.value
+  );
+  const listColumns = useLinkedColumns(
+    () => rows.value,
+    () => company.value?.arranged ?? columns.value,
+    key => !!company.value && !failed.value && view(key) && referenceVisible(key),
+    [...pieceLinks, ...ticketLinks<PieceVO>('ticketId', row => row.ticketId ? row : undefined,
+      () => user.canViewField('cuttingPlan', 'mpsLineId'))]
+  );
+  const visibleReportColumns = useLinkedColumns(
+    () => reportRows.value,
+    () => reportColumns.value,
+    key => !!reportKind.value && can(reportKind.value) && view(key) &&
+      (reportKind.value === 'kits' ? key === 'itemCode' : key !== 'itemCode'),
+    reportLinks
+  );
   const busy = computed(() => loading.value || exporting.value || saving.value || !!form.value?.busy || reporting.value || !!reportKind.value);
   const blocked = computed(() => busy.value || !!form.value?.isOpen);
   const list = useRecordList<PieceVO>(() => rows.value, {
@@ -295,14 +316,20 @@
     return result;
   });
   let request = 0;
-  async function reload() {
+  function reloadSaved(id?: PieceVO['id']) {
+    if (id && list.single?.id !== id) list.clear();
+    return list.refreshAfterSave(() => reload(true), id);
+  }
+  async function reload(keepSelection = false) {
     if (!can('query')) return;
     const token = ++request,
       session = captureSession();
     const params: Query = { ...query };
     applied.value = undefined;
-    list.clear();
-    list.locate(undefined);
+    if (!keepSelection) {
+      list.clear();
+      list.locate(undefined);
+    }
     loading.value = true;
     failed.value = false;
     try {

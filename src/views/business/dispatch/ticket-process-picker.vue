@@ -9,10 +9,11 @@
       </a-alert>
       <span v-else-if="!rows.length" class="hint">本制单没有已启用且已审核的工序，可从工序档案选择。</span>
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         v-else
         :key="ticketId"
         :table-id="TABLE_ID_CONST.BUSINESS.DISPATCH_TICKET_PROCESSES"
-        :columns="columns"
+        :columns="sourceDisplayColumns"
         :data-source="rows"
         :row-selection="selection"
         :custom-row="rowEvents"
@@ -45,6 +46,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { dispatchApi } from '/@/api/business/dispatch/dispatch-api';
   import type { TicketProcess } from '/@/api/business/dispatch/dispatch-model';
@@ -118,6 +121,16 @@
   }
   watch([() => props.ticketId, readable], load, { immediate: true });
   onBeforeUnmount(() => ++sequence);
+
+  const rowAnchors = useReferenceAnchors();
+  const sourceReferences = useProductionReferences(() => rows.value, [
+    {
+      source: 'processOperation', label: '工序', slot: 'processId',
+      enabled: () => !!props.ticketId && state.value === 'ready' && readable.value && rowAnchors.visible('processCode', 'processName'),
+      id: row => row.processId,
+    },
+  ]);
+  const sourceDisplayColumns = computed(() => [...(columns.value), ...sourceReferences.value]);
 </script>
 
 <style scoped>

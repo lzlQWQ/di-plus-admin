@@ -4,23 +4,25 @@
     :open="isOpen"
     :dialog-width="1020"
     :busy="busy"
-    :navigation="original ? navigation : undefined"
+    :navigation="original ? batchNavigation ?? (navigation?.recordKey == null || navigation.recordKey === original.id ? navigation : undefined) : undefined"
     :title="title"
     :draft="batchMode ? { ...draft, batchPlans } : draft"
     :change-labels="labels"
-    :dirty="dirty"
-    :tracking-ready="!loading"
+    :dirty="!savedIssue && dirty"
+    :tracking-ready="!savedIssue && !loading"
     :save-changes="editableDraft ? save : undefined"
     @close="close"
   >
     <a-spin :spinning="loading">
-      <a-alert v-if="failed" message="加载失败，请关闭后重新打开核对" type="error" show-icon />
+      <a-alert v-if="failed" :message="savedIssue || '加载失败，请关闭后重新打开核对'" type="error" show-icon />
       <template v-else-if="isOpen && !loading">
         <a-space v-if="original" wrap class="summary">
           <a-tag v-if="view('status') && original.status">{{ states[original.status] }}</a-tag>
           <span v-for="key in sourceLabels" :key="key">{{ labels[key] }} {{ original[key] || '—' }}</span>
           <span v-if="view('excessQty') && original.excessQty != null">超裁 {{ original.excessQty }} 件</span>
         </a-space>
+        <ReferenceValues v-if="original?.mpsNumber" source="mpsOrder" label="制单" :id="original.mpsId" :enabled="view('mpsLineId') && view('mpsNumber')" />
+        <ReferenceValues v-if="original?.scheduleNumber" source="supplySchedule" label="排产单" :id="original.scheduleId" :enabled="view('scheduleId') && view('scheduleNumber')" />
         <a-tabs v-model:active-key="tab" :tab-bar-style="original && view('tickets') ? undefined : { display: 'none' }">
           <a-tab-pane key="plan" tab="裁剪与拉布">
             <section v-if="!original" class="source">
@@ -31,8 +33,9 @@
                 message="选择至少两条不同配码，每行生成一张草稿。逐行填写日期和件数，下方其余字段共用。任一行失败都不会保存。"
               />
               <RecordTable
+                @column-visibility="rowAnchors.changed"
                 ref="sourceTable"
-                :columns="sourceColumns"
+                :columns="candidateDisplayColumns"
                 :table-id="TABLE_ID_CONST.BUSINESS.CUTTING_SOURCE"
                 :row-key="sourceKey"
                 :data-source="sources"
@@ -100,6 +103,8 @@
                 </template>
               </RecordTable>
             </section>
+            <ReferenceValues v-if="!original && !batchMode && selected?.mpsId" source="mpsOrder" label="已选制单" :id="selected.mpsId" :enabled="view('mpsLineId') && view('mpsNumber')" />
+            <ReferenceValues v-if="!original && !batchMode && selected?.scheduleId" source="supplySchedule" label="已选排产单" :id="selected.scheduleId" :enabled="view('scheduleId') && view('scheduleNumber')" />
             <a-form layout="vertical" :model="draft" :disabled="busy" @finish="save">
               <div class="grid">
                 <a-form-item v-for="key in visibleFields" :key="key" :class="{ notes: key === 'remark' }" :label="labels[key]" :required="['quantity', 'cutDate'].includes(key)">
@@ -202,6 +207,9 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, ref, nextTick, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -240,7 +248,7 @@
   } from '/@/constants/business/cutting/plan/plan-const';
 
   defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const { can, view, write, act } = access(useUserStore());
   const extra = useInlineFields(resource);
   const panel = ref<InstanceType<typeof RecordPanel>>();
@@ -261,6 +269,27 @@
     isOpen = ref(false);
   const busy = computed(() => loading.value || saving.value || searching.value);
   const batchMode = ref(false);
+  const savedIssue = ref('');
+  const batchIds = ref<Id[]>([]);
+  const batchNavigation = computed<RecordNavigation | undefined>(() => {
+    if (batchIds.value.length < 2 || !original.value) return;
+    const index = batchIds.value.indexOf(original.value.id);
+    if (index < 0) return;
+    const jump = (at: number) => {
+      const id = batchIds.value[at];
+      if (!id || dirty.value || busy.value || failed.value) return;
+      ticketNo.value = reason.value = '';
+      splitQty.value = undefined;
+      tab.value = 'plan';
+      void load(id);
+    };
+    return {
+      recordKey: original.value.id,
+      position: '本批 ' + (index + 1) + ' / ' + batchIds.value.length,
+      previous: index && !dirty.value ? () => jump(index - 1) : undefined,
+      next: index + 1 < batchIds.value.length && !dirty.value ? () => jump(index + 1) : undefined,
+    };
+  });
   const sourceTable = ref<{ hasQuery: boolean; reset: () => void }>();
   const selectedRows = ref<Record<string, ReturnType<typeof batchDraft>>>({});
   const batchPlans = computed(() => Object.values(selectedRows.value));
@@ -317,6 +346,7 @@
   let sequence = 0;
   function close() {
     ++sequence;
+    batchIds.value = [];
     isOpen.value = false;
     original.value = undefined;
     selectedRows.value = {};
@@ -359,27 +389,46 @@
     selected.value = row;
     draft.value = { ...draft.value, cutDate: row.cutDate, quantity: row.quantity };
   }
-  async function load(id?: Id) {
-    loading.value = true;
+  async function load(id?: Id, afterSave = false) {
+    loading.value = !afterSave;
+    savedIssue.value = '';
     failed.value = false;
-    const token = ++sequence,
-      session = captureSession();
+    const token = ++sequence, session = captureSession();
+    const current = () => token === sequence && isCurrentSession(session) && isOpen.value;
     try {
+      if (!can('query') || (afterSave && !id)) throw new Error('裁剪计划不可用');
       const row = id ? (await api.detail(id)).data : undefined;
-      if (token !== sequence || !isCurrentSession(session)) return;
+      if (!current()) return false;
+      if (!can('query') || (id && (row?.id !== id || row.version == null))) throw new Error('裁剪计划版本不可用');
+      await extra.load(row?.id, row?.version, false, row, row ? can('update') && row.status === 'DRAFT' : can('add'), afterSave);
+      if (!current()) return false;
+      if (!extra.ready.value || extra.problem.value) throw new Error('裁剪扩展资料不可用');
       original.value = row;
       draft.value = row ? Object.fromEntries(editable.filter(view).map((k) => [k, row[k]])) : {};
-      await extra.load(row?.id, row?.version, false, row, row ? can('update') && row.status === 'DRAFT' : can('add'));
+      if (afterSave) {
+        batchMode.value = false;
+        selectedRows.value = {};
+        selected.value = undefined;
+        sources.value = [];
+      }
       if (!id) await loadSources();
-      if (token !== sequence || !isCurrentSession(session)) return;
+      if (!current()) return false;
       loading.value = false;
       await nextTick();
-      panel.value?.resetChanges();
+      if (!current()) return false;
+      panel.value?.resetChanges?.();
+      return true;
     } catch (e) {
-      failed.value = true;
-      errorReporter.captureError(e);
+      if (current()) {
+        failed.value = true;
+        savedIssue.value = afterSave ? '已保存，暂时无法读取最新记录。请关闭后从列表重新打开。' : '';
+        original.value = undefined;
+        draft.value = {};
+        errorReporter.captureError(e);
+      }
+      return false;
     } finally {
-      loading.value = false;
+      if (token === sequence) loading.value = false;
     }
   }
   async function showModal(id?: Id, batch = false) {
@@ -396,12 +445,15 @@
     isOpen.value = true;
     await load(id);
   }
-  function failure(error: unknown) {
+  function failure(error: unknown, retain = false) {
     errorReporter.captureError(error);
     const e = error as { data?: { code?: number }; response?: { status?: number } };
     if (e?.data?.code === 30004 || e?.data?.code === 30038 || (e?.data?.code == null && e?.response?.status !== 403)) {
       message.warning('结果未明或版本变化，请刷新核对后再操作');
-      close();
+      if (retain) {
+        failed.value = true;
+        savedIssue.value = '保存结果或版本待核对。请关闭后从列表重新打开，确认后再操作。';
+      } else close();
       emit('reloadList');
     }
   }
@@ -424,6 +476,8 @@
           return false;
         }
       }
+      const restore = panel.value?.captureScroll?.();
+      let id = row?.id;
       const config = extra.design.actionConfig();
       if (row) {
         await api.update(extra.attach({ ...payload, id: row.id, version: row.version }), config);
@@ -441,7 +495,13 @@
           message.warning('请至少选择两条配码并核对各行计划日期和可裁件数');
           return false;
         }
-        await api.createBatch(plans.map((line) => extra.attach({ ...payload, ...line })), config);
+        const result = await api.createBatch(plans.map((line) => extra.attach({ ...payload, ...line })), config);
+        if (token !== sequence || !isCurrentSession(session)) return false;
+        const ids = result.data;
+        if (Array.isArray(ids) && ids.length === plans.length && ids.every(Boolean) && new Set(ids).size === plans.length) {
+          batchIds.value = ids;
+          id = ids[0];
+        }
       } else {
         const source = selected.value!;
         if (!write('mpsLineId', true) || (source.scheduleId && !write('scheduleId', true))) return false;
@@ -449,7 +509,7 @@
           message.warning('计划件数超过可裁余量');
           return false;
         }
-        await api.create(
+        id = (await api.create(
           extra.attach({
             ...payload,
             mpsLineId: source.mpsLineId,
@@ -458,15 +518,16 @@
             remaining: source.quantity,
           }),
           config
-        );
+        )).data;
       }
       if (token !== sequence || !isCurrentSession(session)) return false;
       message.success(batchMode.value ? '已保存 ' + batchPlans.value.length + ' 张裁剪草稿' : '已保存裁剪计划');
-      close();
-      emit('reloadList');
-      return true;
+      emit('reloadList', id);
+      const ready = await load(id, true);
+      if (ready && isCurrentSession(session)) await restore?.();
+      return ready;
     } catch (e) {
-      if (token === sequence && isCurrentSession(session)) failure(e);
+      if (token === sequence && isCurrentSession(session)) failure(e, true);
       return false;
     } finally {
       saving.value = false;
@@ -509,6 +570,21 @@
     ++sequence;
   });
   defineExpose({ showModal, requestClose, isOpen, busy, dirty });
+
+  const rowAnchors = useReferenceAnchors();
+  const candidateReferences = useProductionReferences(() => sources.value, [
+    {
+      source: 'mpsOrder', label: '制单', slot: 'mpsId',
+      enabled: () => isOpen.value && !original.value && view('mpsLineId') && view('mpsNumber') && rowAnchors.visible('mpsNumber'),
+      id: row => row.mpsId,
+    },
+    {
+      source: 'supplySchedule', label: '排产单', slot: 'scheduleId',
+      enabled: () => isOpen.value && !original.value && view('scheduleId')
+        && view('scheduleNumber') && rowAnchors.visible('scheduleNumber'), id: row => row.scheduleId,
+    },
+  ]);
+  const candidateDisplayColumns = computed(() => [...(sourceColumns.value), ...candidateReferences.value]);
 </script>
 <style scoped>
   .grid {
