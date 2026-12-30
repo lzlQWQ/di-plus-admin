@@ -13,25 +13,22 @@
     :change-labels="changeLabels"
     :tracking-ready="open"
     :save-changes="readOnly || blocked ? undefined : save"
-    :title="original.id ? title + '详情' : '新建' + title"
+    :title="!original.id ? '新建' + title : readOnly ? title + '详情' : '编辑' + title"
     :navigation="original.id ? navigation : undefined"
     :dirty="dirty"
     :busy="saving"
     @close="close"
   >
     <a-alert v-if="blocked" type="warning" :message="blocked" show-icon class="partner-category-alert" />
-    <a-alert
-      v-if="externalReadOnly"
-      type="info"
-      message="该分类由外部企业下发，仅支持查看，不允许本地修改"
-      show-icon
-      class="partner-category-alert"
-    />
 
     <a-form v-if="open && !readOnly" ref="formRef" :model="draft" layout="vertical" :disabled="saving">
       <a-row :gutter="20">
         <a-col v-if="view('parentId')" :xs="24" :md="12">
-          <a-form-item label="上级分类" name="parentId" data-change-field="parentId">
+          <a-form-item
+            :label="original.id && can('move') && edit('parentId') ? '上级分类（通过「移动」调整）' : '上级分类'"
+            name="parentId"
+            data-change-field="parentId"
+          >
             <a-tree-select
               v-model:value="draft.parentId"
               :tree-data="parentTreeData"
@@ -41,7 +38,7 @@
               show-search
               tree-node-filter-prop="title"
               tree-default-expand-all
-              placeholder="不选择则为一级分类"
+              :placeholder="original.id ? '一级分类' : '不选择则为一级分类'"
               style="width: 100%"
             />
             <div v-if="!original.id && !edit('parentId')" class="field-readonly-tip">【无修改权限】</div>
@@ -185,7 +182,6 @@
     formatCategoryLabel,
     getCategoryPermissionPrefix,
     getCategoryResourceCode,
-    isExternalCategory,
     type PartnerArchiveType,
     type PartnerCategoryAddDTO,
     type PartnerCategoryUpdateDTO,
@@ -263,12 +259,10 @@
   const view = (field: CategoryFieldKey) => userStore.canViewField(resourceCode.value, field.replace(/ByName$/, 'By'));
   const edit = (field: CategoryFieldKey) => userStore.canEditField(resourceCode.value, field);
 
-  const externalReadOnly = computed(() => Boolean(original.value.id && isExternalCategory(original.value)));
-
   function canChangeField(key: EditableFieldKey): boolean {
     if (!can('query')) return false;
     if (original.value.id) {
-      if (externalReadOnly.value || !can('update')) return false;
+      if (!can('update')) return false;
       // 上级变更通过独立移动操作完成。
       if (key === 'parentId') return false;
       return edit(key);
@@ -277,7 +271,7 @@
   }
 
   const readOnly = computed(
-    () => forceReadOnly.value || externalReadOnly.value ||
+    () => forceReadOnly.value ||
       (!(original.value.id && can('update') && extra.writable.value) && !formFieldSpecs.value.some((spec) => canChangeField(spec.key)))
   );
 

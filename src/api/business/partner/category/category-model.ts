@@ -149,7 +149,7 @@ export function getCategoryPermissionPrefix(type: PartnerArchiveType): 'partner:
   return type === 'factory' ? 'partner:factoryCategory' : 'partner:supplierCategory';
 }
 
-/** 判断分类是否为外部企业下发（只读保护） */
+/** 标识分类来源，仅用于显示，操作和字段权限按分类树分别判断。 */
 export function isExternalCategory(row?: Pick<PartnerCategoryVO, 'sourceTenantId' | 'sourceId'> | null): boolean {
   return Boolean(row?.sourceTenantId?.trim() || row?.sourceId?.trim());
 }

@@ -34,7 +34,7 @@
     <div v-if="hasNodeActions" class="partner-category-tree__node-actions">
       <a-button
         v-if="can('update')"
-        :disabled="disabled || busy || externalSelected"
+        :disabled="disabled || busy || loading"
         @click="openEdit"
       >
         编辑
@@ -55,7 +55,7 @@
       </a-button>
       <a-button
         v-if="can('move') && edit('parentId')"
-        :disabled="disabled || busy || externalSelected"
+        :disabled="disabled || busy || loading"
         @click="openMove"
       >
         移动
@@ -63,7 +63,7 @@
       <a-button
         v-if="can('delete')"
         danger
-        :disabled="disabled || busy || externalSelected"
+        :disabled="disabled || busy || loading"
         @click="handleDelete"
       >
         删除
@@ -149,7 +149,6 @@
     formatCategoryLabel,
     getCategoryPermissionPrefix,
     getCategoryResourceCode,
-    isExternalCategory,
     type PartnerArchiveType,
     type PartnerCategoryTreeNode,
     type PartnerCategoryVO,
@@ -229,7 +228,6 @@
   const edit = (field: keyof PartnerCategoryVO) => userStore.canEditField(resourceCode.value, field);
 
   const selectedNode = computed(() => rows.value.find((item) => item.id === currentSelectedId.value) ?? null);
-  const externalSelected = computed(() => isExternalCategory(selectedNode.value));
   const hasNodeActions = computed(() =>
     Boolean(
       props.editable &&
@@ -296,9 +294,8 @@
   }
 
   function canOrder(direction: 'up' | 'down'): boolean {
-    if (!selectedNode.value || externalSelected.value || keyword.value) return false;
-    const adjacent = findAdjacentSibling(selectedNode.value, direction);
-    return Boolean(adjacent && !isExternalCategory(adjacent));
+    if (!selectedNode.value || loading.value || keyword.value) return false;
+    return Boolean(findAdjacentSibling(selectedNode.value, direction));
   }
 
   async function refresh(): Promise<void> {
@@ -343,7 +340,7 @@
   }
 
   async function openEdit() {
-    if (!props.editable || !can('update') || !selectedNode.value || externalSelected.value || props.disabled || busy.value) return;
+    if (!props.editable || !can('update') || !selectedNode.value || loading.value || props.disabled || busy.value) return;
     await formRef.value?.showModal(selectedNode.value);
   }
 
@@ -364,7 +361,7 @@
   );
 
   function openMove() {
-    if (!props.editable || !can('move') || !edit('parentId') || !selectedNode.value || externalSelected.value || props.disabled || busy.value) {
+    if (!props.editable || !can('move') || !edit('parentId') || !selectedNode.value || loading.value || props.disabled || busy.value) {
       return;
     }
     moveParentId.value = selectedNode.value.parentId ?? undefined;
@@ -379,7 +376,7 @@
 
   async function confirmMove() {
     const target = selectedNode.value;
-    if (!target || moveSubmitting.value) return;
+    if (!target || moveSubmitting.value || !props.editable || !can('move') || !edit('parentId') || props.disabled || busy.value || loading.value) return;
     const snapshot = captureSession();
     moveSubmitting.value = true;
     try {
@@ -445,7 +442,7 @@
   // ----------------- 删除分类节点 -------------------
   function handleDelete() {
     const target = selectedNode.value;
-    if (!props.editable || !target || !can('delete') || externalSelected.value || busy.value) return;
+    if (!props.editable || !target || !can('delete') || props.disabled || loading.value || busy.value) return;
     const snapshot = captureSession();
     Modal.confirm({
       title: '确认删除当前分类？',
@@ -454,7 +451,7 @@
       cancelText: '取消',
       okType: 'danger',
       onOk: async () => {
-        if (!isCurrentSession(snapshot)) return;
+        if (!isCurrentSession(snapshot) || !props.editable || !can('delete') || props.disabled || loading.value || busy.value) return;
         busy.value = true;
         try {
           await categoryApi.delete(props.archiveType, { id: target.id, version: target.version });

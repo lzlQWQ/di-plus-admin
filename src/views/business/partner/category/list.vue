@@ -45,7 +45,7 @@
           </a-button>
           <a-button
             v-if="can('move') && edit('parentId')"
-            :disabled="locked || !canMoveSingle"
+            :disabled="locked || !list.single"
             @click="openMoveModal"
           >
             移动
@@ -403,22 +403,15 @@
     return direction === 'up' ? siblings[idx - 1] : siblings[idx + 1];
   }
 
-  const canMoveSingle = computed(() => Boolean(list.single && !isExternalCategory(list.single)));
-
   function canOrderDirection(direction: 'up' | 'down'): boolean {
-    if (!list.single || isExternalCategory(list.single) || extensionFilter.value || applied.keyword || query.keyword || headerActive.value) {
+    if (!list.single || extensionFilter.value || applied.keyword || query.keyword || headerActive.value) {
       return false;
     }
-    const adjacent = findAdjacentSibling(list.single, direction);
-    return Boolean(adjacent && !isExternalCategory(adjacent));
+    return Boolean(findAdjacentSibling(list.single, direction));
   }
 
-  const deletableRows = computed(() => {
-    const targets = list.targets;
-    if (!targets.length || targets.some((item) => isExternalCategory(item))) return [];
-    // 先子后父删除，避免父节点因存在未删子节点报错
-    return [...targets].reverse();
-  });
+  // 先子后父删除，避免父节点因存在未删子节点报错。
+  const deletableRows = computed(() => [...list.targets].reverse());
 
   async function loadAll() {
     if (!can('query')) return;
@@ -470,12 +463,11 @@
   }
 
   async function handleReset() {
-    extensionFilter.value = undefined;
     if (!(await leaveEditor())) return;
+    extensionFilter.value = undefined;
     query.keyword = undefined;
     query.headerFilters = [];
     query.headerSort = undefined;
-    await loadAll();
     applied.keyword = undefined;
     applied.headerFilters = [];
     applied.headerSort = undefined;
@@ -520,7 +512,7 @@
   );
 
   async function openMoveModal() {
-    if (!can('move') || !edit('parentId') || !canMoveSingle.value || !(await leaveEditor())) return;
+    if (!can('move') || !edit('parentId') || !list.single || !(await leaveEditor())) return;
     const target = list.single;
     if (!target) return;
     moveTarget.value = target;
@@ -536,7 +528,7 @@
   }
 
   async function confirmMove() {
-    if (moveSubmitting.value || !moveTarget.value || !isSessionAlive()) return;
+    if (moveSubmitting.value || !moveTarget.value || !isSessionAlive() || !can('move') || !edit('parentId')) return;
     const currentSnapshot = captureSession();
     const target = moveTarget.value;
     moveSubmitting.value = true;

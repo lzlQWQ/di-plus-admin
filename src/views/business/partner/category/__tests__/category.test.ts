@@ -260,6 +260,7 @@ afterEach(() => {
   userState.editFields.add('partnerFactoryCategory:name');
   userState.editFields.add('partnerFactoryCategory:code');
   userState.editFields.add('partnerFactoryCategory:sortOrder');
+  userState.perms.add('partner:factoryCategory:update');
   unbindTabSession();
 });
 
@@ -367,9 +368,13 @@ describe('往来单位分类与加工类型', () => {
     table.customRow(local).onClick(rowEvent);
     await settle();
     expect(button('详情')?.props.disabled).toBe(false);
+    // 相邻节点的来源不应影响本地用户在未筛选树中的调序权限。
+    expect(button('下移')?.props.disabled).toBe(false);
     table.rowSelection.onChange(['101', '102']);
     await settle();
     expect(button('详情')?.props.disabled).toBe(true);
+    expect(button('移动')?.props.disabled).toBe(true);
+    expect(button('删除')?.props.disabled).toBe(false);
     await button('详情')!.props.onClick();
     expect(all(root).some((item) => item.type === 'record-panel')).toBe(false);
 
@@ -378,9 +383,11 @@ describe('往来单位分类与加工类型', () => {
     expect(button('详情')?.props.disabled).toBe(false);
     await button('详情')!.props.onClick();
     await settle();
-    expect(all(root).some((item) => item.type === 'a-alert' && item.props.message?.includes('外部企业下发'))).toBe(true);
-    expect(button('保存')).toBeUndefined();
-    expect(button('删除')?.props.disabled).toBe(true);
+    expect(all(root).find((item) => item.type === 'a-input' && item.props.value === '上级下发')?.props.disabled).toBe(false);
+    expect(button('保存')).toBeDefined();
+    expect(button('移动')?.props.disabled).toBe(false);
+    expect(button('上移')?.props.disabled).toBe(false);
+    expect(button('删除')?.props.disabled).toBe(false);
 
     table.customRow(local).onDblclick(rowEvent);
     await settle();
@@ -388,6 +395,48 @@ describe('往来单位分类与加工类型', () => {
     expect(button('保存')).toBeDefined();
     expect(postRequestMock).not.toHaveBeenCalled();
     expect(putRequestMock).not.toHaveBeenCalled();
+  });
+
+  it('外部分类双击可按字段权限保存差异，不回写来源，缺操作权限时只展示详情', async () => {
+    const row = { id: '102', version: 3, code: 'EXT-01', name: '外部分类', sourceTenantId: '200', sourceId: 'KEY-01' };
+    getRequestMock.mockImplementation(async (url: string) => ({
+      code: 0,
+      ok: true,
+      data: url.endsWith('/tree') ? [row] : { fields: [], layout: {}, useIntl: false },
+    }));
+    putRequestMock.mockResolvedValue({ code: 0, ok: true });
+    userState.editFields.delete('partnerFactoryCategory:code');
+    const app = renderer.createApp(CategoryList);
+    registerAntStubs(app);
+    const root = node('root');
+    app.mount(root);
+    unmount = () => app.unmount();
+    await settle();
+    const openExternal = async () => {
+      const table = all(root).find((item) => item.type === 'record-table')!.props;
+      const external = (table['data-source'] ?? table.dataSource)[0];
+      table.customRow(external).onDblclick({ target: { closest: () => null }, detail: 2 });
+      await settle();
+    };
+    await openExternal();
+    const input = (value: string) => all(root).find((item) => item.type === 'a-input' && item.props.value === value);
+    const save = () => all(root).find((item) => item.type === 'a-button' && content(item).trim() === '保存');
+    const panelTitle = () => all(root).find((item) => item.type === 'record-panel')?.props.title;
+    expect(panelTitle()).toBe('编辑加工厂分类');
+    expect(all(root).find((item) => item.type === 'a-tree-select' && item.props.placeholder === '一级分类')?.props.disabled).toBe(true);
+    expect(input('EXT-01')?.props.disabled).toBe(true);
+    expect(input('外部分类')?.props.disabled).toBe(false);
+    input('外部分类')!.props['onUpdate:value'](' 新分类 ');
+    await settle();
+    await save()!.props.onClick();
+    await settle();
+    expect(putRequestMock).toHaveBeenCalledWith('/admin/partner/factory/category', { id: '102', version: 3, name: '新分类' });
+    userState.perms.delete('partner:factoryCategory:update');
+    await openExternal();
+    expect(content(root)).toContain('外部分类');
+    expect(panelTitle()).toBe('加工厂分类详情');
+    expect(save()).toBeUndefined();
+    expect(putRequestMock).toHaveBeenCalledTimes(1);
   });
 
   it('独立分类列表页按固定路由绑定身份与 TABLE_ID，无分类导入按钮，且按多语言开关裁剪译名列', async () => {
@@ -421,6 +470,13 @@ describe('往来单位分类与加工类型', () => {
     // 确认无导入按钮
     const buttons = all(root).filter((el) => el.type === 'a-button');
     expect(buttons.some((btn) => content(btn).includes('导入'))).toBe(false);
+    // 重置全部筛选只重取一次配置和树，避免重复请求同一批分类。
+    getRequestMock.mockClear();
+    await buttons.find((btn) => content(btn).trim() === '重置')!.props.onClick();
+    await settle();
+    expect(getRequestMock).toHaveBeenCalledTimes(2);
+    expect(getRequestMock).toHaveBeenCalledWith('/admin/partner/supplier/category/configuration');
+    expect(getRequestMock).toHaveBeenCalledWith('/admin/partner/supplier/category/tree');
 
     // 确认无多语言译名列，且模拟 TableOperator 传回受限列时被过滤
     const table = all(root).find((el) => el.type === 'record-table');
@@ -490,7 +546,7 @@ describe('往来单位分类与加工类型', () => {
         code: 0,
         ok: true,
         data: [
-          { id: '4001', version: 2, parentId: null, code: 'S1', name: '面料', sortOrder: 0 },
+          { id: '4001', version: 2, parentId: null, code: 'S1', name: '面料', sortOrder: 0, sourceId: 'S1-EXT' },
           { id: '4002', version: 1, parentId: null, code: 'S2', name: '辅料', sortOrder: 1 },
         ],
       });
@@ -509,8 +565,18 @@ describe('往来单位分类与加工类型', () => {
 
     const editableButtons = all(editableRoot).filter((el) => el.type === 'a-button');
     expect(editableButtons.some((btn) => content(btn).includes('新建'))).toBe(true);
-    expect(editableButtons.some((btn) => content(btn).includes('移动'))).toBe(true);
-    expect(editableButtons.some((btn) => content(btn).includes('删除'))).toBe(true);
+    for (const label of ['编辑', '移动', '下移', '删除']) {
+      expect(editableButtons.find((btn) => content(btn).trim() === label)?.props.disabled).toBe(false);
+    }
+    putRequestMock.mockResolvedValue({ code: 0, ok: true });
+    await editableButtons.find((btn) => content(btn).trim() === '下移')!.props.onClick();
+    await settle();
+    expect(putRequestMock).toHaveBeenCalledWith('/admin/partner/supplier/category/order', {
+      id: '4001', version: 2, adjacentId: '4002', adjacentVersion: 1, direction: 'down',
+    });
+    await editableButtons.find((btn) => content(btn).trim() === '编辑')!.props.onClick();
+    await settle();
+    expect(all(editableRoot).find((el) => el.type === 'a-input' && el.props.value === '面料')?.props.disabled).toBe(false);
   });
 
   it('factory-type.vue 维护专管加工类型，删除仅传可见原值，缺必填修改权阻止新增', async () => {
