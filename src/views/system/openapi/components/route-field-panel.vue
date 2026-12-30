@@ -21,7 +21,11 @@
           :loading="loadingCatalog"
           :disabled="loadingCatalog || catalogFailed"
           show-search
-          option-filter-prop="label"
+          :filter-option="matchModule"
+          :search-value="moduleQuery"
+          @search="moduleQuery = $event"
+          @change="moduleQuery = ''"
+          @blur="moduleQuery = ''"
           placeholder="搜索模块名称或编码"
         />
       </label>
@@ -77,6 +81,7 @@
   import { buildFieldPermissionChanges, type FieldPermissionCatalogGroup } from '/@/api/system/permission-model';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import type { FieldPermission } from '/@/types/user';
+  import { rankedModules, matchModule } from '../../role/components/role-field-permission/module-search';
   import FieldSelection from '../../role/components/role-field-permission/field-selection.vue';
 
   const props = defineProps<{
@@ -91,6 +96,7 @@
     (e: 'update:modelValue', value: RouteFields[]): void;
   }>();
   const resource = ref<string>();
+  const moduleQuery = ref('');
   const catalog = shallowRef<FieldResource[]>([]);
   const groups = shallowRef<FieldPermissionCatalogGroup[]>([]);
   const loadingCatalog = ref(false),
@@ -115,9 +121,14 @@
   const resourceOptions = computed(() => {
     const names = new Map(catalog.value.map((item) => [item.resourceCode, item.resourceName]));
     const selected = new Set(limitedResources.value ? limitedResources.value.split('\0') : []);
-    return [...new Set([...selected, ...names.keys()])].map((value) => ({
-      value,
-      label: (selected.has(value) ? '已限制 · ' : '') + (names.get(value) || '已失效') + ' · ' + value,
+    const modules = [...new Set([...selected, ...names.keys()])].map((resourceCode) => ({
+      resourceCode,
+      resourceName: names.get(resourceCode) || '已失效',
+    }));
+    const terms = moduleQuery.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return rankedModules(modules, terms).map(({ resourceCode, resourceName }) => ({
+      value: resourceCode,
+      label: (selected.has(resourceCode) ? '已限制 · ' : '') + resourceName + ' · ' + resourceCode,
     }));
   });
   const toPermissions = (item?: RouteFields): FieldPermission[] => {
@@ -133,6 +144,7 @@
   watch(
     () => props.route,
     () => {
+      moduleQuery.value = '';
       resource.value = rules.value[0]?.resourceCode;
     },
     { immediate: true }

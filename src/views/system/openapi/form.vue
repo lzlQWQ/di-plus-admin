@@ -13,8 +13,8 @@
     @close="leave"
   >
     <div class="content" v-if="ready">
+      <a-alert v-if="recheck" type="warning" show-icon :message="recheck" />
       <template v-if="grant">
-        <a-alert v-if="recheck" type="warning" show-icon :message="recheck" />
         <div class="tools">
           <a-radio-group v-if="view('level')" v-model:value="draft.level" :disabled="locked || !write('level')" button-style="solid">
             <a-radio-button value="READ">只读 · GET</a-radio-button><a-radio-button value="WRITE">允许读写</a-radio-button>
@@ -54,6 +54,7 @@
           </a-tab-pane>
           <a-tab-pane v-if="draft.delegates" key="delegates" :tab="'代办人员 · ' + draft.delegates.length">
             <p>代办人员须有对应业务权限。所有接口均拒绝名单外人员代办。未指定代办时以应用专用账号执行。</p>
+            <p>档案互通的接收与回执查询仅限应用自己的账号调用，即使已加入名单也不能代办。</p>
             <p>移除人员仅影响之后发起的请求。</p>
             <a-select
               v-model:value="draft.delegates"
@@ -95,14 +96,14 @@
           </a-descriptions-item>
         </a-descriptions>
         <div v-if="row" class="tools">
-          <a-button v-for="op in ops" :key="op" :danger="op === 'disable' || op === 'rotate'" :disabled="busy || !!diff.length" @click="act(op)">{{
+          <a-button v-for="op in ops" :key="op" :danger="op === 'disable' || op === 'rotate'" :disabled="locked || !!diff.length" @click="act(op)">{{
             actions[op]
           }}</a-button>
           <span v-if="diff.length">请先保存配置</span>
         </div>
         <a-form layout="vertical" class="settings">
           <a-form-item v-if="!row && view('name')" label="应用名称" required
-            ><a-input v-model:value="draft.name" :disabled="!write('name')" :maxlength="40" placeholder="如 ERP 采购同步"
+            ><a-input v-model:value="draft.name" :disabled="locked || !write('name')" :maxlength="40" placeholder="如 ERP 采购同步"
           /></a-form-item>
           <a-form-item
             v-for="key in nums.filter(view)"
@@ -115,7 +116,7 @@
               :min="1"
               :max="key === 'rpm' ? 10000 : 3650"
               :precision="0"
-              :disabled="!write(key)"
+              :disabled="locked || !write(key)"
               style="width: 100%"
             />
           </a-form-item>
@@ -142,7 +143,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
-  import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
+  import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -153,24 +154,25 @@
   import { fieldChanges, sortedFields } from './components/route-fields';
   import { platform, appLabels, actions, type AppRow, type Grants, type RouteFields } from '/@/api/system/open-api';
   const props = defineProps<{ row?: AppRow; grant: boolean; navigation?: RecordNavigation }>();
+  const row = ref<AppRow | undefined>(props.row);
   const panel = ref<InstanceType<typeof RecordPanel>>();
   defineExpose({ requestClose: () => panel.value?.requestClose() });
   const emit = defineEmits(['saved', 'close', 'refresh']);
   const user = useUserStore(),
     can = (op: string) => user.hasPermission('open:app:' + op);
-  const view = (k: string) => user.canViewField(props.row ? 'openApp' : 'openAppCreate', k);
+  const view = (k: string) => user.canViewField(row.value ? 'openApp' : 'openAppCreate', k);
   const write = (field: string) => {
     const k = field === 'routeFields' ? 'routes' : field;
     return (
       view(k) &&
-      user.canEditField(props.row ? 'openApp' : 'openAppCreate', k) &&
-      can(!props.row ? 'add' : props.grant ? 'grant' : 'update') &&
+      user.canEditField(row.value ? 'openApp' : 'openAppCreate', k) &&
+      can(!row.value ? 'add' : props.grant ? 'grant' : 'update') &&
       (k !== 'routes' || can('catalog'))
     );
   };
   const nums = ['rpm', 'successDays', 'failureDays'] as const;
-  const info = ['name', 'appId', 'account', 'enabled', 'keyTime', 'created', 'updated'].filter(view);
-  const title = (view('name') && props.row?.name) || (view('appId') && props.row?.appId) || '应用';
+  const info = computed(() => ['name', 'appId', 'account', 'enabled', 'keyTime', 'created', 'updated'].filter(view));
+  const title = computed(() => (view('name') && row.value?.name) || (view('appId') && row.value?.appId) || '应用');
   const ready = ref(false),
     busy = ref(false),
     secret = ref(''),
@@ -217,12 +219,12 @@
     activeRoute.value = route;
     tab.value = 'fields';
   }
-  const writable = computed(() => (!props.row ? write('name') : Object.keys(draft.value).some(write)));
+  const writable = computed(() => (!row.value ? write('name') : Object.keys(draft.value).some(write)));
   const inactiveWrites = computed(() => (draft.value.level === 'READ' ? draft.value.routes?.filter((route) => !route.startsWith('GET ')).length : 0));
   const ops = computed(() =>
     [
-      ...(view('keyTime') ? [props.row?.keyTime ? 'rotate' : 'issue'] : []),
-      ...(view('enabled') ? [props.row?.enabled ? 'disable' : 'enable'] : []),
+      ...(view('keyTime') ? [row.value?.keyTime ? 'rotate' : 'issue'] : []),
+      ...(view('enabled') ? [row.value?.enabled ? 'disable' : 'enable'] : []),
     ].filter(can)
   );
   const diff = computed(() =>
@@ -256,8 +258,9 @@
   watch(tab, () => {
     reviewKeyword.value = '';
   });
-  onMounted(async () => {
-    const r = props.row;
+  onMounted(() => populate());
+  async function populate(retain = false) {
+    const r = row.value;
     let value: Draft = {};
     if (!r) value = { name: '', rpm: 60, successDays: 7, failureDays: 30 };
     else if (props.grant) {
@@ -269,15 +272,16 @@
           value.routes = [...data.routes].sort();
           if (can('catalog') && data.routeFields) {
             value.routeFields = sortedFields(data.routeFields);
-            activeRoute.value = value.routeFields[0]?.route || value.routes[0] || '';
+            if (!retain || !value.routes.includes(activeRoute.value)) activeRoute.value = value.routeFields[0]?.route || value.routes[0] || '';
           }
         }
         if (view('delegates') && user.hasPermission('system:user:query') && user.canViewField('systemUser', 'realName') && data.delegates) {
           people.value = data.people || [];
           value.delegates = [...data.delegates].sort();
         }
-        tab.value = value.routes ? 'routes' : value.delegates ? 'delegates' : 'check';
-      } catch {
+        if (!retain) tab.value = value.routes ? 'routes' : value.delegates ? 'delegates' : 'check';
+      } catch (error) {
+        if (retain) throw error;
         if (current()) leave();
         return;
       }
@@ -285,24 +289,63 @@
     draft.value = value;
     base.value = JSON.parse(JSON.stringify(value));
     ready.value = true;
-  });
+  }
   function leave() {
     secret.value = '';
     emit('close');
   }
-  function finish() {
-    emit('saved');
-    leave();
+  async function afterWrite(id: string, restore?: () => Promise<void>) {
+    try {
+      if (!can('query') || !id) throw new Error();
+      const result = await platform.list();
+      if (!current()) return false;
+      const latest = result.data.find((item) => item.id === id);
+      if (!latest || !can('query') || latest.version == null || (row.value && latest.version <= row.value.version)) throw new Error();
+      row.value = latest;
+      removed.clear();
+      await populate(true);
+      if (!current()) return false;
+      await nextTick();
+      if (!current()) return false;
+      panel.value?.resetChanges?.();
+      emit('saved');
+      await restore?.();
+      return true;
+    } catch {
+      if (current()) {
+        recheck.value = '已保存，无法读取最新应用或授权。请关闭后重新打开核对。';
+        secret.value = '';
+        draft.value = {};
+        base.value = {};
+        people.value = [];
+        removed.clear();
+        row.value = id ? { id, version: -1 } : undefined;
+        await nextTick();
+        panel.value?.resetChanges?.();
+        emit('refresh');
+      }
+      return false;
+    }
+  }
+  async function finish() {
+    if (!secret.value || busy.value || !row.value || !current()) return;
+    secret.value = '';
+    busy.value = true;
+    try {
+      await afterWrite(row.value.id, panel.value?.captureScroll?.());
+    } finally {
+      busy.value = false;
+    }
   }
   async function save() {
-    if (locked.value || !ready.value || !current() || !writable.value || !!secret.value || (props.row && !diff.value.length)) return false;
+    if (locked.value || !ready.value || !current() || !writable.value || !!secret.value || (row.value && !diff.value.length)) return false;
     if (props.grant && tab.value !== 'check') {
       tab.value = 'check';
       return false;
     }
     busy.value = true;
     try {
-      const r = props.row;
+      const r = row.value;
       if (!r && !draft.value.name?.trim()) {
         message.warning('请填写应用名称');
         return false;
@@ -313,20 +356,18 @@
         message.warning('请填写完整的数值');
         return false;
       }
-      if (!r) await platform.create(payload);
-      else if (props.grant) await platform.assign(r.id, { ...payload, version: r.version });
-      else await platform.update(r.id, { ...payload, version: r.version });
-      if (current()) {
-        message.success('已保存');
-        finish();
-      }
-      return true;
+      const restore = panel.value?.captureScroll?.();
+      const id = r ? r.id : (await platform.create(payload)).data;
+      if (r && props.grant) await platform.assign(r.id, { ...payload, version: r.version });
+      else if (r) await platform.update(r.id, { ...payload, version: r.version });
+      if (!current()) return false;
+      message.success('已保存');
+      return await afterWrite(id, restore);
     } catch (error) {
-      if (!props.grant) throw error;
       if (!current()) return false;
       const { code, msg } = readSaveFailure(error);
-      if (code == null || code === 409 || msg?.includes('应用状态已变更')) {
-        recheck.value = (code == null ? '授权结果未知' : '应用已被修改') + '，请关闭后重新打开授权核对。本次草稿仅供参考。';
+      if (code == null || [30004, 30009, 30038, 409].includes(code) || msg?.includes('应用状态已变更')) {
+        recheck.value = (code == null || code === 30004 || code === 30009 ? '保存结果未知' : '应用已被修改') + '，请关闭后重新打开核对。本次草稿仅供参考。';
         emit('refresh');
       }
       return false;
@@ -335,10 +376,10 @@
     }
   }
   function act(op: string) {
-    const r = props.row;
-    if (!r || !ops.value.includes(op)) return;
+    const r = row.value;
+    if (!r || locked.value || !ops.value.includes(op)) return;
     Modal.confirm({
-      title: actions[op] + ' · ' + title,
+      title: actions[op] + ' · ' + title.value,
       content:
         op === 'rotate'
           ? '原密钥立即失效，请与调用方协调切换。'
@@ -350,7 +391,7 @@
       okText: '确认',
       cancelText: '取消',
       async onOk() {
-        if (!current() || busy.value || !ops.value.includes(op)) return;
+        if (!current() || locked.value || row.value !== r || diff.value.length || !ops.value.includes(op)) return;
         busy.value = true;
         try {
           const { data } = await platform.change(r, op);
@@ -358,7 +399,7 @@
           if (op === 'issue' || op === 'rotate') secret.value = data;
           else {
             message.success('操作成功');
-            finish();
+            await afterWrite(r.id, panel.value?.captureScroll?.());
           }
         } finally {
           busy.value = false;

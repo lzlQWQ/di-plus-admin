@@ -45,7 +45,7 @@
         </section>
       </template>
       <p v-else role="alert">
-        {{ recovery === 'conflict' ? '记录或权限已变化。' : '请求结果未知。' }}{{ readFailed ? '未能读取最新记录。' : '' }}
+        {{ recovery === 'saved' ? '更正已保存。' : recovery === 'conflict' ? '记录或权限已变化。' : '请求结果未知。' }}{{ readFailed ? '未能读取最新记录。' : '' }}
         输入仅保留在本窗口，请重新读取后核对，系统不会自动重发。
       </p>
     </div>
@@ -242,7 +242,7 @@
   const reading = ref(false);
   const confirming = ref(false);
   const busy = computed(() => saving.value || reading.value || confirming.value);
-  const recovery = ref<'conflict' | 'unknown'>();
+  const recovery = ref<'conflict' | 'unknown' | 'saved'>();
   const readFailed = ref(false);
   const refreshOnClose = ref(false);
   const latest = shallowRef<ExternalRecord>();
@@ -500,6 +500,10 @@
       if (!authorized(request)) return;
       if (!data || data.id !== props.id || (data.kind && data.kind !== props.module.kind) || data.version == null || data.withdrawn == null)
         return inaccessible();
+      if (recovery.value === 'saved' && record.value?.version != null && data.version <= record.value.version) {
+        readFailed.value = true;
+        return;
+      }
       if (changes.value?.lines && (!data.lines || data.lines.some((line) => !line.lineNo || !line.itemCode || !line.unit || line.quantity == null)))
         return inaccessible();
       latest.value = data;
@@ -555,10 +559,34 @@
         revealLine(issue.index, issue.field);
         return;
       }
-      await externalRecordApi.update(props.module.kind, changes.value);
+      const restore = panel.value?.captureScroll?.();
+      const submitted = changes.value;
+      await externalRecordApi.update(props.module.kind, submitted);
       if (!authorized(request)) return;
       message.success('已更正本地记录');
-      await close(true);
+      refreshOnClose.value = false;
+      emit('reloadList');
+      try {
+        const { data } = await externalRecordApi.reread(props.module.kind, props.id, session);
+        if (!authorized(request)) return false;
+        if (!data || data.id !== props.id || (data.kind && data.kind !== props.module.kind) || data.version == null || data.withdrawn == null)
+          return inaccessible();
+        if (data.version <= submitted.version) throw new Error('最新版本尚不可用');
+        record.value = data;
+        draft.value = toDraft(data);
+        checked.value = false;
+        await nextTick();
+        if (!authorized(request)) return false;
+        panel.value?.resetChanges?.();
+        await restore?.();
+      } catch (error) {
+        if (!authorized(request)) return false;
+        if (accessLost(error, readSaveFailure(error).code)) return inaccessible();
+        recovery.value = 'saved';
+        readFailed.value = true;
+        message.warning('更正已保存，未能读取最新记录，请重新读取后再修改');
+        return false;
+      }
     } catch (error) {
       if (!authorized(request)) return;
       errorReporter.captureError(error);

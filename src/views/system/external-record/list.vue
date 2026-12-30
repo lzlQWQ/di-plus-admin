@@ -231,7 +231,7 @@
   // 保存并退出可能改变筛选结果。等列表刷新后再按主键定位下一条，避免切到旧对象。
   let pendingRefresh: Promise<void> | undefined;
   function refreshAfterSave() {
-    pendingRefresh = fetchPage();
+    pendingRefresh = list.refreshAfterSave(() => fetchPage(true), detailId.value);
   }
   async function leaveDetail() {
     if (!(await detail.value?.requestClose())) return false;
@@ -269,10 +269,11 @@
     return fetchPage();
   }
   let appliedHeaders: Pick<ExternalRecordQuery, 'headerSort' | 'headerFilters'>;
-  async function fetchPage() {
+  async function fetchPage(keepDetail = false) {
     if (!active.value || !allowed.value || !isCurrentSession(session)) return;
     const request = ++epoch;
-    clearPage();
+    if (!keepDetail) clearPage();
+    else pageError.value = false;
     loading.value = true;
     const params = query.value;
     appliedHeaders = { headerSort: params.headerSort, headerFilters: params.headerFilters };

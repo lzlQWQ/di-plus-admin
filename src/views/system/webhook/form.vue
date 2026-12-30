@@ -3,7 +3,7 @@
     ref="panel"
     :open="open"
     :title="(subscription ? '业务订阅' : '按钮通知') + (current ? '详情' : ' · 新建') + (current?.name ? ' · ' + current.name : '')"
-    :navigation="current ? navigation : undefined"
+    :navigation="current && navigation?.recordKey === current.id ? navigation : undefined"
     :dialog-width="fixed ? 1120 : undefined"
     :busy="busy"
     :draft="draft"
@@ -15,8 +15,9 @@
     <template v-if="current" #extra>
       <a-tag :color="current.disabled ? 'default' : 'green'">{{ current.disabled ? '停用' : '启用' }}</a-tag>
     </template>
+    <a-alert v-if="recheck" type="warning" show-icon :message="recheck" />
     <a-spin :spinning="busy">
-      <a-form v-if="options" :model="draft" layout="vertical" class="hook-form">
+      <a-form v-if="options" :disabled="busy || !!recheck" :model="draft" layout="vertical" class="hook-form">
         <template v-if="subscription">
           <a-alert v-if="current && !operation?.bind" type="warning" show-icon message="缺少绑定权限或业务动作权限，此订阅仅可查看。" />
           <div v-if="!current" class="operation-picker">
@@ -184,10 +185,10 @@
 </template>
 <script setup lang="ts">
   import { modules, type Module } from '/@/components/business/design/modules';
-  import { computed, reactive, ref, shallowRef, watch } from 'vue';
+  import { nextTick, onBeforeUnmount, computed, reactive, ref, shallowRef, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
@@ -250,16 +251,17 @@
     current.value ? props.operations?.get(resource.value) : catalog.value.find((op) => op.resource === resource.value)
   );
   const localChange = computed(() => isLocalChange(operation.value));
+  const recheck = ref('');
   const writable = computed(
     () =>
-      user.hasPermission('system:webhook:' + (current.value ? 'update' : 'add')) &&
+      !recheck.value && user.hasPermission('system:webhook:' + (current.value ? 'update' : 'add')) &&
       (!subscription.value || (user.hasPermission('system:webhook:bind') && (!current.value || operation.value?.bind === true)))
   );
   const see = (k: string) => !!options.value?.view.includes(k);
   const write = (k: string) => writable.value && see(k) && !!options.value?.[current.value ? 'edit' : 'add'].includes(k);
   const can = (k: string) =>
     write(k) && (k !== 'address' || !current.value || (user.hasPermission('system:webhook:bind') && write('headers') && write('mapping')));
-  const hint = (k: string) => (can(k) ? undefined : '无修改权限');
+  const hint = (k: string) => (recheck.value || (subscription.value && current.value && !operation.value?.bind) || can(k) ? undefined : '无修改权限');
   const hasWritableField = computed(() => ['name', 'category', 'address', 'headers', 'mapping'].some(can));
   const categories = computed(() => [...new Set(options.value?.items.flatMap((i) => (i.category ? [i.category] : [])))].map((value) => ({ value })));
   const match = (text: string, option: { value: string }) => option.value.toLowerCase().includes(text.toLowerCase());
@@ -290,6 +292,7 @@
   let seq = 0;
   function clear() {
     ++seq;
+    recheck.value = '';
     open.value = false;
     address.value = category.value = name.value = group.value = resource.value = '';
     allowOpen.value = false;
@@ -302,6 +305,7 @@
     current.value = undefined;
     baseline.value = undefined;
   }
+  onBeforeUnmount(clear);
   const requestClose = () => panel.value?.requestClose() ?? true;
   function applyTemplate(section?: string) {
     const turn = seq;
@@ -395,20 +399,24 @@
         }
         if (!operation.value) resource.value = '';
       }
-      options.value = opts;
-      current.value = detail;
-      category.value = detail?.category ?? '';
-      name.value = detail?.name ?? '';
-      headers.value = detail?.headers?.map((key) => ({ key, value: '' })) ?? [];
-      mapping.value = subscription.value ? [] : detail?.mapping ?? template(opts.sources);
-      allowOpen.value = detail?.allowOpen === true;
-      sourceAppId.value = detail?.sourceAppId ?? '';
-      baseline.value = JSON.parse(JSON.stringify(draft));
+      applyDetail(opts, detail);
     } catch {
       if (request === seq) clear();
     } finally {
       if (request === seq || !open.value) busy.value = false;
     }
+  }
+  function applyDetail(opts: Options, detail?: Hook) {
+    options.value = opts;
+    current.value = detail;
+    address.value = '';
+    category.value = detail?.category ?? '';
+    name.value = detail?.name ?? '';
+    headers.value = detail?.headers?.map((key) => ({ key, value: '' })) ?? [];
+    mapping.value = subscription.value ? [] : detail?.mapping ?? template(opts.sources);
+    allowOpen.value = detail?.allowOpen === true;
+    sourceAppId.value = detail?.sourceAppId ?? '';
+    baseline.value = JSON.parse(JSON.stringify(draft));
   }
   async function save() {
     if (busy.value || !open.value || !user.hasPermission('system:webhook:query') || !hasWritableField.value || (current.value && unchanged.value))
@@ -439,14 +447,44 @@
       turn = seq;
     busy.value = true;
     try {
-      const id = await hooksApi.save(current.value?.id, payload.value);
-      if (turn !== seq || !isCurrentSession(session)) return;
-      clear();
-      busy.value = false;
-      emit('saved', id);
+      const restore = panel.value?.captureScroll?.();
+      const previous = current.value;
+      const id = await hooksApi.save(previous?.id, payload.value);
+      if (turn !== seq || !isCurrentSession(session)) return false;
+      // 请求地址和新填入的凭据只用于本次提交，不可保留在回读基线中。
+      address.value = '';
+      headers.value = [];
       message.success('Webhook 配置已保存');
-    } catch {
-      if (turn === seq && isCurrentSession(session)) message.warning('请核对配置、授权和最新保存状态');
+      try {
+        if (!id || !user.hasPermission('system:webhook:query')) throw new Error();
+        const [opts, detail] = await Promise.all([hooksApi.list(resource.value), hooksApi.detail(id)]);
+        if (turn !== seq || !isCurrentSession(session)) return false;
+        if (!user.hasPermission('system:webhook:query') || detail.id !== id || detail.resource !== resource.value ||
+            detail.version == null || (previous && detail.version <= previous.version)) throw new Error();
+        applyDetail(opts, detail);
+      } catch {
+        if (turn !== seq || !isCurrentSession(session)) return false;
+        options.value = undefined;
+        current.value = undefined;
+        name.value = category.value = sourceAppId.value = '';
+        mapping.value = [];
+        baseline.value = undefined;
+        recheck.value = '配置已保存，无法读取最新内容。请关闭后重新打开核对。';
+      }
+      await nextTick();
+      if (turn !== seq || !isCurrentSession(session)) return false;
+      panel.value?.resetChanges?.();
+      if (id) emit('saved', id);
+      await restore?.();
+      return !recheck.value;
+    } catch (error) {
+      if (turn !== seq || !isCurrentSession(session)) return false;
+      const { code } = readSaveFailure(error);
+      address.value = '';
+      headers.value = headers.value.map(({ key }) => ({ key, value: '' }));
+      if (code == null || [30004, 30038, 409].includes(code)) recheck.value = '保存结果或版本待核对，请关闭后重新打开配置。';
+      message.warning(recheck.value || '请核对配置和授权，重新填写接收地址和请求头');
+      return false;
     } finally {
       if (turn === seq) busy.value = false;
     }

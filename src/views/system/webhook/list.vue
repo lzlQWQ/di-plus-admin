@@ -74,7 +74,7 @@
       </a-tab-pane>
       <a-tab-pane v-if="can('logs')" key="logs" tab="投递日志"><DeliveryLog v-if="tab === 'logs'" :operations="operations" /></a-tab-pane>
     </a-tabs>
-    <HookForm ref="editor" :navigation="list.navigation" :operations="operations" @saved="load" />
+    <HookForm ref="editor" :navigation="list.navigation" :operations="operations" @saved="list.refreshAfterSave(load, $event)" />
     <a-drawer v-if="log" open :title="log.name ? log.name + ' · 投递日志' : '投递日志'" :width="'min(720px,100vw)'" @close="log = undefined"
       ><DeliveryLog :id="log.id" :operations="operations"
     /></a-drawer>

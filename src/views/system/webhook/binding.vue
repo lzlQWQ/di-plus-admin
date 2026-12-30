@@ -30,8 +30,8 @@
         </div>
         <a-alert v-if="flow && !busy && (!current || current.disabled)" type="warning" message="配置不可用，请重新选择或清空绑定。" show-icon />
         <small>配置保存后立即生效。按钮名称、显示和绑定在页面发布后生效。</small>
-        <HookForm ref="editor" @saved="saved" />
       </template>
+      <HookForm v-if="trigger && can('query') && can('bind')" :key="resource + buttonKey" ref="editor" @saved="saved" />
     </template>
   </div>
 </template>

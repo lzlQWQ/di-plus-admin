@@ -150,8 +150,8 @@
       <section v-if="guide === 'auth'">
         <h4>首次调用</h4>
         <p>
-          外部系统仅通过 HTTPS 访问 /openapi/ 下的业务路径。密钥仅签发时显示一次，放在服务端保管。每次发送新的 X-Request-Id，限 1–64
-          位字母、数字、点、下划线和连字符。
+          外部系统可通过 HTTP 或 HTTPS 访问 /openapi/，建议使用 HTTPS。密钥仅签发时显示一次，放在服务端保管。
+          每次发送新的 X-Request-Id，限 1–64 位字母、数字、点、下划线和连字符。
         </p>
         <pre>
 X-App-Id: &lt;应用 ID&gt;
@@ -159,14 +159,15 @@ X-App-Key: &lt;应用密钥&gt;
 X-Request-Id: erp-20261224-0001
 X-Act-As: &lt;可选，人员主键&gt;</pre
         >
-        <p>未指定代办时以应用专用账号执行。指定 X-Act-As 时，所有接口均校验代办名单及业务权限，名单外人员返回 403。</p>
+        <p>未指定代办时以应用专用账号执行。档案互通的接收与回执查询仅限应用自己的账号调用，携带 X-Act-As 会返回 403 ENDPOINT_DENIED。</p>
+        <p>其他接口使用 X-Act-As 时，代办人必须在授权名单内并具有对应业务权限。名单外人员返回 403 DELEGATE_DENIED。</p>
         <p>请核对响应头 X-Execution-Mode 和业务 code。超时先凭请求 ID 查日志和实际单据，勿换号盲重试。</p>
       </section>
       <section v-if="guide === 'help'">
         <h4>授权与异常处理</h4>
-        专用账号需有菜单、操作、字段、数据范围及对应仓库权限。只读级别仅允许 GET。可在应用授权中按接口、模块进一步限制字段。
-        401 检查密钥及状态，403 检查权限，409 请求重复，429
-        等待限流窗口结束。成功和失败的日志分别按应用设置清理。
+        <p>专用账号需有菜单、操作、字段、数据范围及对应仓库权限。只读级别仅允许 GET。可在应用授权中按接口、模块进一步限制字段。</p>
+        <p>读取动态字段引用时，需单独授权对应的 GET /openapi/pageFields/{kind}/references。只授权字段定义无法读取引用值。</p>
+        <p>401 检查密钥及状态，403 检查权限，409 请求重复，429 等待限流窗口结束。成功和失败的日志分别按应用设置清理。</p>
       </section>
     </div>
     <Form
@@ -177,7 +178,7 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
       :navigation="editing.row && !editing.grant && tab === 'apps' ? list.navigation : undefined"
       @close="editing = undefined"
       @refresh="load"
-      @saved="load"
+      @saved="list.refreshAfterSave(load)"
     />
   </section>
 </template>
@@ -396,6 +397,19 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
   .docs-hub > .manual {
     grid-column: 1/-1;
   }
+  @media (max-width: 600px) {
+    .hub {
+      padding-inline: 10px;
+    }
+    .hub > .ant-tabs :deep(.ant-tabs-tab + .ant-tabs-tab) {
+      margin-inline-start: 12px;
+    }
+    .manual > section pre {
+      padding: 10px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  }
   @media (max-width: 900px) {
     .docs-hub {
       display: flex;
@@ -421,6 +435,8 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
     row-gap: 6px;
   }
   .manual > section {
+    min-height: 0;
+    overflow: auto;
     line-height: 1.75;
     overflow-wrap: anywhere;
   }
