@@ -19,11 +19,12 @@ vi.mock('/@/store/modules/system/user', () => ({
     canEditField: () => false,
   }),
 }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => env.session, isCurrentSession: (s: number) => s === env.session }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: env.error } }));
 vi.mock('ant-design-vue', () => ({ message: {} }));
 vi.mock('/@/components/business/design/inline', () => ({
-  useInlineFields: () => ({ load: vi.fn(), ready: { value: true }, dirty: { value: false } }),
+  useInlineFields: () => ({ load: vi.fn(), discardLoad: vi.fn(), ready: { value: true }, dirty: { value: false } }),
 }));
 vi.mock('/@/components/business/design/row-columns', () => ({ provideRowSheet: vi.fn(), useRowColumns: () => ({ columns: () => [] }) }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: container('inline') }));

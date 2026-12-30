@@ -1,7 +1,9 @@
+import { TableOperator } from '/@/test-utils/reference-layout';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, reactive, ref } from 'vue';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import type { MaterialItemVO } from '/@/api/business/material/item/item-model';
+import { rememberDefaults } from '/@/components/business/design/company-order';
 import StyleMaterialPicker from '../components/style-material-picker.vue';
 
 const mocks = vi.hoisted(() => ({
@@ -10,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
 }));
 const access = reactive({ session: true, edit: true, query: true, hidden: new Set<string>() });
+vi.mock('/@/components/business/design/reference-fields', () => import('./variant-reference-fixture'));
 vi.mock('/@/api/business/material/item/item-api', () => ({ materialItemApi: mocks.fabric, materialAccessoryApi: mocks.accessory }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => access.session }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: mocks.error } }));
@@ -34,7 +37,7 @@ vi.mock('/@/store/modules/system/dict', () => ({
   }),
 }));
 vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: ref({}) }) } }));
-vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: TableOperator }));
 vi.mock('/@/components/framework/record-list/record-header.vue', () => ({ default: container('header') }));
 
 const detail = (id: string) => ({ data: { id, version: 7, code: 'M' + id, name: '料' + id } });
@@ -111,6 +114,44 @@ async function mount(options = {}) {
 }
 
 describe('款号引用面辅料', () => {
+  it('按真实档案键批读当前页和跨页已选，撤回款号用料权限即时清空投影', async () => {
+    const id = '9223372036854775799';
+    mocks.fabric.queryPage.mockResolvedValueOnce(page(id, '2'));
+    const { root, find, select, cancel, selection } = await mount();
+    const field = () => find('table').columns.find((column: { reference?: boolean }) => column.reference);
+    expect(field()).toMatchObject({ source: 'materialItem', dataIndex: 'ref.materialItem.list' });
+    expect(field().companyDisplay({ id })).toBe('面料 #' + id);
+    expect(field().companyDisplay({ id: '7', code: id })).toBe('—');
+    await select(id);
+    mocks.fabric.queryPage.mockResolvedValueOnce(page('7'));
+    await find('pagination').onChange(2, 10);
+    await settle();
+    expect(selection().selectedRowKeys).toEqual([id]);
+    expect(content(root)).toContain('面料 #' + id);
+    expect(field().companyDisplay({ id: '7' })).toBe('面料 #7');
+    expect(field().companyDisplay({ id: '2' })).toBe('—');
+    const prior = field();
+    access.hidden.add('productItem.materials');
+    await settle();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(prior.companyDisplay({ id })).toBe('—');
+    expect(content(root)).not.toContain('面料 #' + id);
+  });
+
+  it('个人隐藏来源列不会改变原列、勾选版本或回填快照', async () => {
+    const { find, select, submit, add } = await mount();
+    await select('2');
+    const standard = find('operator')['model-value'];
+    const saved = [{ columnKey: 'ref.materialItem.list', showFlag: false, sort: 2 }];
+    find('operator')['onUpdate:modelValue'](rememberDefaults([...standard], standard, saved));
+    find('operator').onColumnsState(saved);
+    await settle();
+    expect(find('table').columns.map((column: { dataIndex: string }) => column.dataIndex)).toEqual(['code', 'name', 'specifications', 'take']);
+    await submit();
+    expect(add).toHaveBeenCalledOnce();
+    expect(add.mock.calls[0][0]).toEqual([{ materialId: '2', sourceVersion: 7, snapshot: { accessory: false, name: '料2', code: 'M2' } }]);
+  });
+
   it('翻页沿用上次已查询关键词，更改条数返回首页，重置同步清除表头及关键词', async () => {
     const { root, find } = await mount();
     expect(find('operator')['table-id']).toBe(31407);
@@ -167,7 +208,9 @@ describe('款号引用面辅料', () => {
     const { find, direct, add, cancel } = await mount({ accessory: true });
     expect(mocks.fabric.queryPage).not.toHaveBeenCalled();
     expect(mocks.accessory.queryPage).toHaveBeenCalledWith(expect.objectContaining({ disabledFlag: undefined }));
-    expect(find('table').columns.map((item: { dataIndex: string }) => item.dataIndex)).toEqual(['name', 'specifications', 'take']);
+    expect(find('table').columns.map((item: { dataIndex: string }) => item.dataIndex)).toEqual(['name', 'specifications', 'ref.materialAccessory.list', 'take']);
+    expect(find('table').columns[2].source).toBe('materialAccessory');
+    expect(find('table').columns[2].companyDisplay({ id: largeId })).toBe('辅料 #' + largeId);
     await direct();
     await settle();
     expect(mocks.accessory.queryDetail).toHaveBeenCalledWith(largeId);

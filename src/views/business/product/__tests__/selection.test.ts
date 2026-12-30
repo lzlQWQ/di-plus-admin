@@ -50,7 +50,7 @@ vi.mock('/@/components/framework/enum-tag/index.vue', () => ({ default: () => nu
 const route = vi.hoisted(() => ({ page: vi.fn(), close: vi.fn(), dirty: false }));
 vi.mock('/@/api/business/product/item-route/item-route-api', () => ({ itemRouteApi: { queryItemPage: route.page } }));
 vi.mock('../item-route/components/item-route-panel.vue', () => ({
-  default: { render: () => null, methods: { hasUnsavedChanges: () => route.dirty, requestClose: route.close } },
+  default: { ...container('route-panel'), methods: { hasUnsavedChanges: () => route.dirty, requestClose: route.close } },
 }));
 vi.mock('../brand/form.vue', () => state.form);
 vi.mock('../category/form.vue', () => state.form);
@@ -120,6 +120,26 @@ describe('产品档案列表详情入口和公司联动', () => {
       expect(route.page).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 2, pageSize: 20 }));
     } finally {
       route.dirty = false;
+      app.unmount();
+    }
+  });
+
+  it('工艺路线保存后当前款号不再命中左侧筛选条件，右侧仍留在原款号且不触发离开确认', async () => {
+    route.page.mockResolvedValueOnce({ data: { list: state.data, total: 3 } })
+      .mockResolvedValueOnce({ data: { list: [state.data[1]], total: 1 } });
+    const { root, app, table } = await mount(ItemRoute);
+    try {
+      const panel = () => all(root).find((n) => n.type === 'route-panel')!.props;
+      const [first, second] = state.data;
+      table()['row-selection'].onChange([first.id, second.id]);
+      await settle();
+      expect(panel()['item-id']).toBe(first.id);
+      await panel().onSaved();
+      await settle();
+      expect(panel()['item-id']).toBe(first.id);
+      expect(table()['row-selection'].selectedRowKeys).toEqual([second.id]);
+      expect(route.close).not.toHaveBeenCalled();
+    } finally {
       app.unmount();
     }
   });

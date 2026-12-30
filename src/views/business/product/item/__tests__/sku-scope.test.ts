@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, reactive, ref, shallowRef } from 'vue';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import type { Item, Sku } from '/@/api/business/product/item/item-model';
+import type { ReferenceColumn } from '/@/components/business/design/reference-fields';
+import { skuReferenceColumns } from '../components/variant-reference';
 import SkuScope from '../components/sku-scope.vue';
 
 const api = vi.hoisted(() => ({
@@ -9,6 +11,7 @@ const api = vi.hoisted(() => ({
   reset: vi.fn(), restore: vi.fn(), success: vi.fn(),
 }));
 const rights = reactive({ hidden: new Set<string>(), active: true, allowed: true, blocked: false });
+vi.mock('/@/components/business/design/reference-fields', () => import('./variant-reference-fixture'));
 vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: api }));
 vi.mock('/@/api/business/product/brand/brand-api', () => ({ productBrandApi: api }));
 vi.mock('/@/lib/session-response', () => ({
@@ -108,6 +111,68 @@ async function mount(mode: 'generate' | 'price', changes: Partial<Item> = {}, in
 }
 
 describe('款号内按组合生成', () => {
+  it.each(['generate', 'price'] as const)('%s 按款内行关联标准色码，撤权不泄露来源值', async (mode) => {
+    const { table } = await mount(mode, {
+      colors: [{ ...red, colorId: '9223372036854775807' }], sizes: [{ ...small, sizeId: '9223372036854775806' }],
+      skus: mode === 'price' ? [sku] : [],
+    });
+    const row = table().dataSource[0];
+    const find = (slot: string) => table().columns.find((entry: { dataIndex: string }) => entry.dataIndex === 'ref.' + slot + '.list');
+    expect(find('color').companyDisplay(row)).toBe('颜色 #9223372036854775807');
+    expect(find('size').companyDisplay(row)).toBe('尺码 #9223372036854775806');
+    const styleFields = table().columns.filter((entry: { owner?: string }) => entry.owner === 'productItem');
+    if (mode === 'price') {
+      expect(styleFields).toHaveLength(1);
+      expect(styleFields[0]).toMatchObject({ title: '款号·测试', dataIndex: 'reference.sku.productItem.ext_test', source: 'productBarcode' });
+      expect(styleFields[0].companyDisplay(row)).toBe('款号 #' + sku.id);
+    } else expect(styleFields).toEqual([]);
+    expect(row.combination).toEqual(expect.objectContaining({ itemSizeId: small.id, itemColorId: red.id }));
+    expect(row.combination).not.toHaveProperty('sizeId');
+    expect(row.combination).not.toHaveProperty('colorId');
+    rights.hidden.add('productItem.colors');
+    await settle();
+    expect(find('color')).toBeUndefined();
+    expect(find('size')).toBeDefined();
+  });
+  it('条码与价格仅合并同归属同编码字段，同名不同字段与不同归属分开，查排值取当前行', () => {
+    function field(owner: string, fieldCode: string, target: string): ReferenceColumn<string> {
+      return {
+        owner, fieldCode, fieldLabel: '相同标题', dataIndex: target, key: target, title: target + '·相同标题', width: 168,
+        reference: true, headerQuery: 'resize', headerValue: (row) => row === target ? '0' : '', companyDisplay: () => '—',
+      };
+    }
+    const fields = skuReferenceColumns([
+      field('productItem', 'ext_a', '条码'), field('productItem', 'ext_a', '价格'),
+      field('productItem', 'ext_b', '条码'), field('productBrand', 'ext_a', '品牌'),
+    ]);
+    expect(fields.map((column) => column.key)).toEqual([
+      'reference.sku.productItem.ext_a', 'reference.sku.productItem.ext_b', 'reference.sku.productBrand.ext_a',
+    ]);
+    expect(fields[0].title).toBe('款号·相同标题');
+    expect(fields[0].headerValue('条码')).toBe('0');
+    expect(fields[0].companyDisplay('价格')).toBe('0');
+    expect(fields[0].companyDisplay('其他')).toBe('—');
+    expect(fields[0].headerValue('其他')).toBe('');
+  });
+  it('同一列只按有效规格取得授权值，条码撤权后只剩真实价格，未定价行不借用默认价', async () => {
+    const blank = { itemColorId: red.id, itemSizeId: large.id, id: '82', version: 1, priceApprovedFlag: false };
+    const { table } = await mount('price', { skus: [
+      sku, blank, { ...blank, id: '83', itemColorId: blue.id, outPrice: '0' },
+      { ...blank, id: '84', itemColorId: blue.id, itemSizeId: small.id, priceApprovedFlag: true },
+    ] });
+    const fields = () => table().columns.filter((entry: { owner: string }) => entry.owner === 'productItem');
+    const text = () => table().dataSource.map((row: object) => fields()[0].companyDisplay(row));
+    expect(fields()).toHaveLength(1);
+    expect(text()).toEqual(['款号 #' + sku.id, '—', '款号 #83', '款号 #84']);
+    rights.hidden.add('product:barcode:query');
+    await settle();
+    expect(fields()).toHaveLength(1);
+    expect(fields()[0].source).toBe('productPrice');
+    expect(text()).toEqual(['款号 #' + sku.id, '—', '款号 #83', '款号 #84']);
+    rights.hidden.add('product:price:query');
+    await settle();
+    expect(fields()).toHaveLength(0);
+  });
   it('只显示缺失原款。停用行占用，子款不占用，自动和手填混合时其他行不生成', async () => {
     const { root, codes, select, table, confirm, close, item, rebind, refreshSaved, find } = await mount('generate', {
       colors: [red, blue, { ...blue, id: '23', disabledFlag: true }],
@@ -167,6 +232,9 @@ describe('款号内按组合生成', () => {
         { id: '70', brandId: '30', primaryFlag: false }],
     });
     expect(table().dataSource).toHaveLength(2);
+    expect(find('select').options[0].reference).toContain('品牌 #10');
+    const brand = table().columns.find((entry: { dataIndex: string }) => entry.dataIndex === 'ref.brand.list');
+    expect(brand.companyDisplay(table().dataSource[1])).toBe('品牌 #20');
     find('select')['onUpdate:value']('50');
     await settle();
     await click(root, '全选当前结果（1）');

@@ -9,9 +9,15 @@ import SuitComparison from '../components/suit-comparison.vue';
 import type { Item, SetPart } from '/@/api/business/product/item/item-model';
 
 const mocks = vi.hoisted(() => ({ read: vi.fn(), navigate: vi.fn(), denied: new Set<string>(), session: true }));
+const permissionVersion = ref(0);
+vi.mock('/@/components/business/design/reference-fields', () => import('./variant-reference-fixture'));
 vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: { detail: mocks.read } }));
 vi.mock('/@/store/modules/system/user', () => ({
-  useUserStore: () => ({ hasPermission: () => true, canViewField: (_resource: string, field: string) => !mocks.denied.has(field) }),
+  useUserStore: () => ({
+    get permissionVersion() { return permissionVersion.value; },
+    hasPermission: (permission: string) => !mocks.denied.has(permission),
+    canViewField: (resource: string, field: string) => !mocks.denied.has(field) && !mocks.denied.has(resource + '.' + field),
+  }),
 }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => mocks.session, isStaleSessionError: () => false }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
@@ -60,14 +66,75 @@ describe('套装子款并排对比', () => {
     const { root, app } = await mount();
     expect(mocks.read.mock.calls).toEqual([['101', '100'], ['102', undefined]]);
     expect(content(root)).toContain('101.pdf');
+    expect(content(root)).toContain('子款 #101');
+    expect(content(root)).toContain('子款 #102');
+    expect(content(root)).not.toContain('子款 #103');
     expect(content(root)).not.toContain('103.pdf');
     await click(root, '技术附件');
     expect(mocks.navigate).toHaveBeenCalledWith('101', '100', 'attachments');
     await click(root, '下一款');
     expect(content(root)).toContain('103.pdf');
     expect(content(root)).not.toContain('101.pdf');
+    expect(content(root)).toContain('子款 #103');
+    expect(content(root)).not.toContain('子款 #101');
     await click(root, '打开子款');
     expect(mocks.navigate).toHaveBeenLastCalledWith('102', undefined);
+    app.unmount();
+  });
+  it('按子款真实档案键展示颜色、尺码及两类用料，手填行和旧快照不推断，字段不写回明细', async () => {
+    const data = {
+      id: '101', ownerSetId: '100',
+      colors: [{ id: '21', colorId: '71', code: 'RED', name: '红色' }, { id: '22', code: 'RED', name: '手填红' }],
+      sizes: [{ id: '31', sizeId: '72', code: 'M', name: '中码' }, { id: '32', code: 'M', name: '手填码' }],
+      measurements: [{ position: '腰围', sizeCode: '73' }],
+      materials: [
+        { id: '41', materialId: '81', snapshot: { accessory: false, name: '棉布' } },
+        { id: '42', materialId: '82', snapshot: { accessory: true, name: '纽扣' } },
+        { id: '43', materialId: '83', snapshot: { name: '来源类型不明' } },
+        { id: '44', usageName: '手填印花' },
+      ],
+    };
+    const before = JSON.stringify(data);
+    mocks.read.mockResolvedValueOnce({ data });
+    const { root, app } = await mount();
+    const text = content(root);
+    for (const expected of ['颜色 #71', '尺码 #72', '面料 #81', '辅料 #82', '手填印花', '腰围 · 73']) {
+      expect(text).toContain(expected);
+    }
+    for (const wrong of ['#21', '#22', '#31', '#32', '#41', '#42', '#43', '#44', '#73', '#83', '面料 #82', '辅料 #81']) {
+      expect(text).not.toContain(wrong);
+    }
+    expect(text.match(/颜色 #71/g)).toHaveLength(1);
+    expect(text.match(/尺码 #72/g)).toHaveLength(1);
+    expect(JSON.stringify(data)).toBe(before);
+    await click(root, '收起');
+    expect(content(root)).not.toContain('颜色 #71');
+    expect(content(root)).not.toContain('子款 #101');
+    app.unmount();
+  });
+  it('来源查询、当前页字段和来源名称权限分别生效，权限变更时不保留上一批值', async () => {
+    mocks.read.mockImplementation(async (id: string, ownerSetId?: string) => ({
+      data: {
+        id, ownerSetId, colors: [{ code: 'B', colorId: '71' }], sizes: [{ code: 'L', sizeId: '72' }],
+        materials: [
+          { id: '41', materialId: '81', snapshot: { accessory: false, name: '棉布' } },
+          { id: '42', materialId: '82', snapshot: { accessory: true, name: '纽扣' } },
+        ],
+      },
+    }));
+    const { root, app } = await mount();
+    expect(content(root)).toContain('颜色 #71');
+    expect(content(root)).toContain('尺码 #72');
+    for (const key of ['product:color:query', 'productItem.sizes', 'materialAccessory.name', 'productItem.code', 'productItem.name']) {
+      mocks.denied.add(key);
+    }
+    permissionVersion.value++;
+    await settle();
+    expect(content(root)).not.toContain('颜色 #71');
+    expect(content(root)).not.toContain('尺码 #72');
+    expect(content(root)).not.toContain('子款 #101');
+    expect(content(root)).not.toContain('辅料 #82');
+    expect(content(root)).toContain('面料 #81');
     app.unmount();
   });
   it('内建子款按归属查看单耗并直接打开用料页，撤权不再展示', async () => {

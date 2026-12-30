@@ -45,6 +45,8 @@ vi.mock('ant-design-vue', () => ({
 }));
 vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: 'row-settings' }));
 vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: 'row-cell' }));
+vi.mock('/@/components/business/design/reference-fields', () => import('./variant-reference-fixture'));
+vi.mock('/@/components/business/design/reference-values.vue', () => ({ default: 'reference-values' }));
 vi.mock('/@/components/support/file-upload/index.vue', () => ({ default: 'tech-file' }));
 vi.mock('/@/components/business/product/product-photo.vue', () => ({ default: 'tech-photo' }));
 vi.mock('/@/components/business/print/print-preview.vue', () => ({ default: 'print-preview' }));
@@ -55,12 +57,14 @@ vi.mock('/@/components/business/design/page-design', async (importOriginal) => {
 });
 vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
   const { defineComponent, h, watch } = await import('vue');
+  const { useDefaultColumnVisibility } = await import('/@/test-utils/reference-layout');
   return {
     default: defineComponent({
       props: ['dataSource', 'columns', 'rowSelection', 'loading', 'rowKey', 'customRow'],
       emits: ['rowsChange'],
       inheritAttrs: false,
-      setup(props, { emit, slots, expose }) {
+      setup(props, { attrs, emit, slots, expose }) {
+        useDefaultColumnVisibility(attrs, () => props.columns);
         expose({ reset: () => {} });
         watch(
           () => props.dataSource,
@@ -80,7 +84,9 @@ vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
             props.dataSource.map((row: TechRow) =>
               h(
                 'row',
-                props.columns.map((column: object) => slots.bodyCell?.({ record: row, column }))
+                props.columns.map((column: { companyDisplay?: (row: TechRow) => string }) =>
+                  column.companyDisplay ? h('reference', column.companyDisplay(row)) : slots.bodyCell?.({ record: row, column })
+                )
               )
             )
           );
@@ -174,6 +180,37 @@ beforeEach(() => {
   }));
 });
 describe('款号技术资料交互', () => {
+  it('用料行只按可见关联投影面料和辅料，换料立即切换，互不借用同名物料或款号用料行号', async () => {
+    const { app, panel, root, find } = await mount({
+      ...item,
+      materials: [
+        ...item.materials!,
+        { id: '77', materialId: '88', sourceVersion: 1, snapshot: { accessory: true, name: '棉布' } },
+      ],
+    });
+    expect(content(root)).toContain('面料 #8');
+    expect(content(root)).not.toContain('辅料 #88');
+    expect(panel.value?.hasUnsavedChanges()).toBe(false);
+    const material = find('a-select')[0];
+    material.props.onDropdownVisibleChange(true);
+    await settle();
+    expect(material.props.options).toMatchObject([
+      { value: '7', referenceText: '面料·测试 面料 #8' }, { value: '77', referenceText: '辅料·测试 辅料 #88' },
+    ]);
+    material.props['onUpdate:value']('77');
+    await settle();
+    expect(content(root)).toContain('辅料 #88');
+    expect(content(root)).not.toContain('面料 #8');
+    await click(root, '保存配色分码');
+    expect(mocks.save).toHaveBeenCalledWith('123', 'consumption', { version: 3, rows: [{ id: '1', materialLineId: '77' }] }, {});
+    app.unmount();
+  });
+  it('无权查看关联用料时不展示来源字段', async () => {
+    mocks.view.mockImplementation((resource, field) => resource !== 'productItemTechConsumption' || field !== 'materialLineId');
+    const { app, find } = await mount();
+    expect(find('reference')).toHaveLength(0);
+    app.unmount();
+  });
   it('按组成拆分标准包装，只补缺失子款，不继承主款价格或覆盖已配发件数', async () => {
     const { app, tab, find, root } = await mount({
       ...item,
@@ -193,11 +230,14 @@ describe('款号技术资料交互', () => {
       },
     });
     await tab('standard');
+    expect(content(root)).toContain('包装子款 #501');
+    expect(content(root)).not.toContain('包装子款 #2001');
     expect(find('print-preview')[0].props).toMatchObject({ module: 'productItem', ids: [item.id], disabled: false, subset: expect.any(Function) });
     find('grid')[0].props.onCheck(['41']);
     await settle();
     await click(root, '按套装拆分');
     expect(content(root)).toContain('已拆分');
+    expect(content(find('a-modal')[0])).toContain('包装子款 #502');
     expect(panelFor(root, '拆分所选（0）').disabled).toBe(true);
     selectSources(root, ['2002']);
     await settle();
@@ -329,6 +369,7 @@ describe('款号技术资料交互', () => {
     });
     find('item-picker')[0].props.onPick('22', 'KH02', '风衣');
     await settle();
+    expect(find('reference-values')[0].props).toMatchObject({ source: 'productItem', id: '22', enabled: true });
     expect(panelFor(root, '带入所选（0）').disabled).toBe(true);
     selectSources(root, ['99']);
     await settle();
@@ -516,6 +557,7 @@ describe('款号技术资料交互', () => {
         { value: '2', label: '中国' },
         { value: '3', label: '中国' },
         { value: '4', label: '4' },
+        { value: '5', label: '法国' },
       ],
     });
     const field = find('a-auto-complete')[0];
@@ -524,8 +566,9 @@ describe('款号技术资料交互', () => {
     expect(countryInput.props.placeholder).toBe('选择或填写地区');
     expect(countryInput.props['allow-clear']).toBeDefined();
     await field.props.onFocus();
+    field.props.onDropdownVisibleChange(true);
     await settle();
-    expect(field.props.options).toEqual([{ value: '中国' }]);
+    expect(field.props.options).toEqual([{ value: '中国' }, { value: '法国', referenceText: '国家地区·测试 国家地区 #5' }]);
     field.props['onUpdate:value']('华北');
     await settle();
     await click(root, '保存洗唛');
@@ -576,12 +619,17 @@ describe('款号技术资料交互', () => {
     app.unmount();
   });
   it('保留旧行只传主键，按款色批量补齐，禁止使用未保存明细投递', async () => {
-    const { app, root, find, panel } = await mount();
+    const { app, root, find, panel } = await mount({
+      ...item, colors: item.colors!.map((row) => row.code === 'R' ? { ...row, id: '21', colorId: '302' } : { ...row, id: '20' }),
+    });
+    expect(content(root)).not.toContain('颜色 #');
     await click(root, '添加');
     const fields = find('a-select');
     fields[5].props['onUpdate:value']('7');
     await settle();
     await click(root, '展开款色');
+    expect(content(find('a-modal')[0])).toContain('颜色 #302');
+    expect(content(find('a-modal')[0])).not.toContain('颜色 #20');
     expect(panelFor(root, '带入所选（0）').disabled).toBe(true);
     selectSources(root, ['R']);
     await settle();

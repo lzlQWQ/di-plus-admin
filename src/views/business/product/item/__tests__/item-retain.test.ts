@@ -1,3 +1,4 @@
+import { TableOperator } from '/@/test-utils/reference-layout';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, reactive, ref, watch } from 'vue';
 import { all, click, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
@@ -24,6 +25,7 @@ const api = vi.hoisted(() => ({
   design: vi.fn(),
   routeDirty: vi.fn(),
 }));
+vi.mock('/@/components/business/design/reference-fields', () => import('./variant-reference-fixture'));
 vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: api }));
 vi.mock('/@/api/business/sample/sample-api', () => ({ sampleApi: () => ({ detail: api.sampleDetail }) }));
 vi.mock('/@/api/business/product/barcode/barcode-api', () => ({ productBarcodeApi: {} }));
@@ -65,12 +67,13 @@ vi.mock('/@/components/business/product/archive-usage.vue', () => ({ default: 'u
 vi.mock('/@/components/business/product/usage', () => ({ canReadUsage: () => true }));
 vi.mock('/@/components/business/product/product-photo.vue', () => ({ default: 'photo' }));
 vi.mock('/@/components/business/product/sku/form.vue', () => ({ default: 'sku-form' }));
-vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: 'operator' }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: TableOperator }));
 vi.mock('/@/components/framework/enable-switch/index.vue', () => ({ default: 'switch' }));
 vi.mock('/@/components/framework/record-list/record-preview.vue', () => ({ default: 'preview' }));
 vi.mock('../components/item-overview.vue', () => ({ default: 'overview' }));
 vi.mock('../components/item-fields.vue', () => ({ default: 'fields' }));
 vi.mock('../components/item-variants.vue', () => ({ default: 'variants' }));
+vi.mock('../components/item-factories.vue', () => ({ default: 'factories' }));
 vi.mock('../components/item-relations.vue', () => ({ default: 'relations' }));
 vi.mock('../components/item-technical.vue', () => ({ default: 'technical' }));
 vi.mock('../components/item-measure.vue', () => ({ default: 'measure', measureVisible: () => false }));
@@ -105,7 +108,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
   default: defineComponent({
     inheritAttrs: false,
-    props: ['dataSource', 'rowSelection'],
+    props: ['dataSource', 'rowSelection', 'columns'],
     emits: ['rowsChange'],
     setup(props, { emit }) {
       watch(
@@ -113,7 +116,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
         (rows) => emit('rowsChange', rows),
         { immediate: true }
       );
-      return () => h('table', { selection: props.rowSelection });
+      return () => h('table', { selection: props.rowSelection, columns: props.columns, rows: props.dataSource });
     },
   }),
 }));
@@ -432,6 +435,8 @@ describe('回拷并保存款号', () => {
   }
   it('保存失败保留选择，成功后留在原弹窗，连续回拷使用最新款号版本并排除已处理行', async () => {
     const { modal, group, tab, draft, submit } = await browse();
+    expect(content(group)).toContain('面料 #21');
+    expect(content(group)).not.toContain('面料 #31');
     api.copySample.mockRejectedValueOnce({ code: 30001 });
     await submit();
     expect(modal.props.open).toBe(true);
@@ -487,6 +492,36 @@ describe('回拷并保存款号', () => {
 });
 
 describe('规格对照留在当前弹窗', () => {
+  it('套装与子款有相同款内键时，各自投影对应档案。显示的新字段不写入对照草稿', async () => {
+    const sku = { id: '81', version: 1, itemColorId: '1', itemSizeId: '2', disabledFlag: true };
+    const parent = record({
+      setFlag: true, colors: [{ id: '1', colorId: '31', code: 'R', name: '红', sortOrder: 1 }],
+      sizes: [{ id: '2', sizeId: '32', code: 'M', name: '中', sortOrder: 1 }],
+      skus: [sku], mappings: [],
+      parts: [{ id: '11', childItemId: '21', childName: '短袖', quantity: 1, primaryFlag: true, sortOrder: 1 }],
+    });
+    const { root, selectTab } = await start(parent);
+    await selectTab('skus');
+    const table = first(root, 'table').props;
+    const size = table.columns.find((entry: { dataIndex: string }) => entry.dataIndex === 'ref.size.list');
+    expect(size.companyDisplay(table.rows[0])).toBe('尺码 #32');
+    table.selection.onChange(['81']);
+    await settle();
+    api.detail.mockResolvedValueOnce(result({
+      id: '21', colors: [{ id: '1', colorId: '41', code: 'R', name: '红', sortOrder: 1 }],
+      sizes: [{ id: '2', sizeId: '42', code: 'M', name: '中', sortOrder: 1 }],
+      skus: [{ ...sku, id: '91', disabledFlag: false }],
+    }));
+    await click(root, '套装对照');
+    const pane = all(root).find((el) => el.type === 'panel' && el.props.title === '套装规格对照')!;
+    const option = first(pane, 'select').props.options[0];
+    expect(option.value).toBe('91');
+    expect(option.reference).toContain('颜色 #41');
+    expect(option.reference).toContain('尺码 #42');
+    expect(option.reference).not.toContain('尺码 #32');
+    expect(pane.props.dirty).toBe(false);
+    expect(pane.props.draft.mappings[0]).toEqual({ partId: '11', childSkuId: '', rowExtensions: {} });
+  });
   it('保存后重新取得对照主键和版本，下一次修改只更新该对照', async () => {
     const sku = { id: '81', version: 1, itemColorId: '1', itemSizeId: '2', disabledFlag: true };
     const parent = record({

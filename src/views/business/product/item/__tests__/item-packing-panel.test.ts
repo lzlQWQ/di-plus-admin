@@ -49,20 +49,36 @@ vi.mock('ant-design-vue', () => ({
 }));
 vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: 'row-settings' }));
 vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: 'row-cell' }));
+vi.mock('/@/components/business/design/reference-fields', () => import('./variant-reference-fixture'));
+vi.mock('/@/components/business/design/reference-values.vue', () => ({ default: 'reference-values' }));
 vi.mock('/@/components/business/order/item-picker.vue', () => ({ default: 'item-picker' }));
-vi.mock('/@/views/business/product/item/components/packing-size-browser.vue', () => ({ default: 'size-browser' }));
+vi.mock('/@/views/business/product/item/components/packing-size-browser.vue', async () => {
+  const { defineComponent, h } = await import('vue');
+  const { useDefaultColumnVisibility } = await import('/@/test-utils/reference-layout');
+  return {
+    default: defineComponent({
+      inheritAttrs: false,
+      setup(_, { attrs }) {
+        useDefaultColumnVisibility(attrs, () => ['code', 'name', 'state'].map(dataIndex => ({ dataIndex })));
+        return () => h('size-browser', attrs);
+      },
+    }),
+  };
+});
 vi.mock('/@/components/business/design/page-design', async (importOriginal) => {
   const base = await importOriginal<typeof import('/@/components/business/design/page-design')>();
   return { ...base, useDesign: () => ({ busy: { value: false }, designing: { value: false }, callable: () => true, runHook: mocks.send }) };
 });
 vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
   const { defineComponent, h, watch } = await import('vue');
+  const { useDefaultColumnVisibility } = await import('/@/test-utils/reference-layout');
   return {
     default: defineComponent({
       props: ['dataSource', 'columns', 'rowSelection'],
       emits: ['rowsChange'],
       inheritAttrs: false,
-      setup(props, { emit, slots, expose }) {
+      setup(props, { attrs, emit, slots, expose }) {
+        useDefaultColumnVisibility(attrs, () => props.columns);
         expose({ reset: () => {} });
         watch(
           () => props.dataSource,
@@ -176,6 +192,7 @@ describe('包装箱规实际页面交互', () => {
     await find('item-picker')[0].props.onPick('456', 'KH2', '其他款');
     await settle();
     expect(mocks.templates).toHaveBeenCalledWith('123', '456', {});
+    expect(find('reference-values')[0].props).toMatchObject({ source: 'productItem', id: '456', enabled: true });
     await click(root, '追加1行');
     expect(panel.value?.hasUnsavedChanges()).toBe(true);
     expect(find('row')).toHaveLength(2);
@@ -195,8 +212,13 @@ describe('包装箱规实际页面交互', () => {
     app.unmount();
   });
   it('全码只在确认后按本款顺序展开，保留原行主键，单次提交', async () => {
-    const { root, app, find, panel, browse } = await mount();
+    const { root, app, find, panel, browse } = await mount({
+      ...item, sizes: item.sizes!.map((s) => s.code === 'M' ? { ...s, id: '20', sizeId: '651' } : { ...s, id: '21' }),
+    });
     const picker = await browse();
+    const [field] = picker['reference-columns'] ?? picker.referenceColumns;
+    expect(field.dataIndex).toBe('ref.size.list');
+    expect(picker.choices.map(field.companyDisplay)).toEqual(['—', '尺码 #651']);
     expect(find('row')).toHaveLength(1);
     expect(panel.value?.hasUnsavedChanges()).toBe(false);
     expect(picker.choices.map((row: { code: string }) => row.code)).toEqual(['S', 'M']);

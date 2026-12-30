@@ -20,7 +20,7 @@ vi.mock('/@/components/business/product/catalog', async () => {
   return {
     useCatalogTable: () => ({
       user: useUserStore(), view: (key: string) => key === 'itemId' && access.field,
-      query: { pageNum: 1, pageSize: 20 }, columns: [], displayRows: [], refresh: vi.fn(),
+      query: { pageNum: 1, pageSize: 20 }, columns: ref([]), displayRows: ref([]), refresh: vi.fn(),
       locked: ref(false), list: { selected: [], targets: [], table: {} },
     }),
   };

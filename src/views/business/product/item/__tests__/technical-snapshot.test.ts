@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { draftOf } from '/@/api/business/product/item/item-model';
 import type { ProductSizePartMatrixVO } from '/@/api/business/product/size-part/size-part-model';
-import { missingCrafts, missingSizes } from '../components/technical-snapshot';
+import { missingCrafts, missingSizes, type SuggestionOrigins } from '../components/technical-snapshot';
 
 function fixture() {
   const draft = draftOf();
@@ -34,7 +34,9 @@ function fixture() {
 describe('款号技术资料带入', () => {
   it('只按同组来源 ID 关联，保留改过的款码和既有行', () => {
     const { draft, matrix } = fixture();
-    const rows = missingSizes(draft, matrix, true);
+    const origins: SuggestionOrigins = new WeakMap();
+    const rows = missingSizes(draft, matrix, true, origins);
+    expect(origins.get(rows[0])).toEqual({ recordId: '123', sizeId: '9007199254740993' });
     expect(rows).toEqual([{ position: '袖长', sizeCode: '小码', length: '61', remark: '后中量' }]);
     expect(missingSizes(draft, matrix, false)[0].remark).toBeUndefined();
     draft.measurements.push({ ...rows[0], length: '88' });
@@ -59,7 +61,10 @@ describe('款号技术资料带入', () => {
     const { draft } = fixture();
     const source = { id: '11', version: 2, name: '领口', description: '压线', remark: '内部资料' };
     draft.crafts.push({ position: '领口', instruction: '包边' });
-    expect(missingCrafts(draft, [source, source, { ...source, description: null }, { ...source, description: '包边' }])).toEqual([
+    const origins: SuggestionOrigins = new WeakMap();
+    const rows = missingCrafts(draft, [source, source, { ...source, description: null }, { ...source, description: '包边' }], origins);
+    expect(origins.get(rows[0])).toEqual({ recordId: '11' });
+    expect(rows).toEqual([
       { position: '领口', instruction: '压线' },
     ]);
   });

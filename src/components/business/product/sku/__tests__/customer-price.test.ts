@@ -1,16 +1,9 @@
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
-import * as runtime from 'vue';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import { customerPriceApi, type PriceKind } from '/@/api/business/product/price/customer-price-api';
 import { PAGE_SIZE } from '/@/constants/common-const';
 import { canQueryCustomerPrice, customerPriceAccess, priceChanges, priceIssue } from '/@/components/business/product/sku/customer-price-access';
-import CustomerBatchPrices from '/@/components/business/product/sku/components/customer-batch-prices.vue';
 import CustomerPrice from '/@/components/business/product/sku/customer-price.vue';
-import CustomerPriceForm from '/@/components/business/product/sku/components/customer-price-form.vue';
-import CustomerPricePicker from '/@/components/business/product/sku/components/customer-price-picker.vue';
 
 const api = vi.hoisted(() => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn(), getDownload: vi.fn() }));
 const notices = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn() }));
@@ -74,25 +67,10 @@ beforeEach(() => {
 });
 afterEach(() => cleanup.splice(0).forEach((dispose) => dispose()));
 
-function prepare(component: Record<string, unknown>, file: string) {
-  if (!component.render && component.ssrRender) {
-    const filename = fileURLToPath(new URL(file, import.meta.url));
-    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
-    const { bindings } = compileScript(descriptor, { id: 'customer-price' });
-    const compiled = compileTemplate({
-      source: descriptor.template!.content, filename, id: 'customer-price', ssr: false, compilerOptions: { mode: 'function', bindingMetadata: bindings },
-    });
-    component.render = new Function('Vue', compiled.code)(runtime);
-  }
-}
 async function mount(kind: PriceKind) {
-  prepare(CustomerPrice, '../customer-price.vue');
-  prepare(CustomerBatchPrices, '../components/customer-batch-prices.vue');
-  prepare(CustomerPriceForm, '../components/customer-price-form.vue');
-  prepare(CustomerPricePicker, '../components/customer-price-picker.vue');
+
   const root = node('root');
   const app = renderer.createApp(CustomerPrice, { kind });
-  app.provide(runtime.ssrContextKey, { modules: new Set() });
   app.directive('privilege', {});
   for (const name of ['a-modal', 'a-spin', 'a-space', 'a-button', 'a-alert', 'a-form', 'a-form-item', 'a-date-picker', 'a-input',
     'a-card', 'a-row', 'a-pagination', 'a-result', 'a-empty', 'a-tag', 'a-textarea']) app.component(name, container(name));

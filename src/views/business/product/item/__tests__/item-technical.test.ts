@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
 }));
 const access = reactive({ session: true, source: true, hidden: new Set<string>(), locked: new Set<string>() });
+vi.mock('/@/components/business/design/reference-fields', () => import('./variant-reference-fixture'));
 vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn() }));
 vi.mock('/@/api/business/product/craft/craft-api', () => ({ productCraftApi: { queryPage: mocks.page } }));
 vi.mock('/@/api/business/product/size-part/size-part-api', () => ({
@@ -79,7 +80,7 @@ function mount(fields = ['measurements'], readonly = false, draft: Draft = draft
       },
     ]),
   } as unknown as ReturnType<typeof provideDesign>);
-  for (const name of ['space', 'card', 'button', 'modal', 'select', 'input-number', 'textarea', 'popconfirm', 'pagination', 'alert', 'input-search'])
+  for (const name of ['space', 'card', 'button', 'modal', 'select', 'input-number', 'textarea', 'popconfirm', 'pagination', 'alert', 'spin', 'input-search'])
     app.component('a-' + name, container(name));
   app.component(
     'a-table',
@@ -113,6 +114,23 @@ function mount(fields = ['measurements'], readonly = false, draft: Draft = draft
 }
 
 describe('款号尺寸与工艺整表', () => {
+  it('尺寸行只提示有明确来源的候选，撤权抹掉提示，不把来源写进尺寸行', async () => {
+    const { root, model } = mount(['measurements'], false, dimensions());
+    const line = { position: '肩宽', sizeCode: '01' };
+    model.sizes.push({ code: '02', name: 'S', sortOrder: 2 });
+    model.measurements.push(line);
+    await settle();
+    const select = () => first(cell(rows(root)[0], 'sizeCode'), 'select').props;
+    expect(select().options[0].reference).toBe('');
+    select().onDropdownVisibleChange(true);
+    await settle();
+    expect(select().options[0].reference).toContain('9223372036854775701');
+    expect(select().options[1].reference).toBe('');
+    access.source = false;
+    await settle();
+    expect(select().options[0].reference).toBe('');
+    expect(model.measurements[0]).toEqual({ position: '肩宽', sizeCode: '01' });
+  });
   it('同时看到原行号、测量部位、通用款码、尺寸与公差，数值不改写原精度', async () => {
     const { root, model } = mount();
     model.measurements.push({ position: '胸围', length: '12.1000', tolerance: '0.0000' }, { position: '肩宽', length: '2.2000' });
@@ -374,10 +392,13 @@ describe('款号工艺说明与尺寸引用', () => {
     const { root, modal, model } = mount(['measurements'], false, dimensions());
     await click(root, '带入尺寸矩阵');
     expect(content(modal())).toContain('袖山至袖口');
+    const size = table(modal()).columns.find((entry: { dataIndex: string }) => entry.dataIndex === 'ref.size.list');
+    expect(size.companyDisplay(table(modal()).dataSource[0])).toBe('尺码 #9223372036854775701');
     expect(rows(modal()).length).toBe(1);
     await pick(modal(), 0);
     const category = first(modal(), 'select').props;
     expect(category.options).toHaveLength(2);
+    expect(category.options[0].reference).toContain('尺寸分类 #201');
     category['onUpdate:value']('202');
     category.onChange('202');
     await settle();

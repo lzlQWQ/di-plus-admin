@@ -18,6 +18,7 @@ vi.mock('/@/api/business/product/image-search/image-search-model', async (origin
   readImage: mocks.decode,
 }));
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: mocks.store }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/components/business/product/product-photo.vue', () => ({ default: 'photo' }));
 vi.mock('@ant-design/icons-vue', () => ({ FileImageOutlined: 'picture-icon' }));

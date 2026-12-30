@@ -9,6 +9,7 @@ const query = vi.hoisted(() => vi.fn());
 const options = vi.hoisted(() => vi.fn());
 const report = vi.hoisted(() => vi.fn());
 const access = reactive({ active: true, hidden: new Set<string>(), denied: new Set<string>(), query: true });
+vi.mock('/@/components/business/design/reference-fields', () => import('./variant-reference-fixture'));
 vi.mock('/@/api/business/product/size-group/size-group-api', () => ({ productSizeApi: { queryList: query } }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => access.active, isStaleSessionError: () => false }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: report } }));
@@ -58,7 +59,7 @@ function mount(item: Item = original, disabled = false) {
   const root = node('root');
   const app = renderer.createApp(SwitchSizeGroup, { modelValue: draft, disabled });
   app.component('a-select', container('group'));
-  for (const name of ['button', 'spin', 'modal', 'alert', 'tag', 'checkbox', 'space']) app.component('a-' + name, container(name));
+  for (const name of ['button', 'spin', 'modal', 'alert', 'tag', 'checkbox', 'space', 'popover']) app.component('a-' + name, container(name));
   app.component('a-table', defineComponent({
     setup: (_, { attrs, slots }) => () => {
       const columns = attrs.columns as object[];
@@ -114,6 +115,9 @@ describe('款号尺码组切换', () => {
     await choose();
     expect(draft.sizeGroupId).toBe('100');
     expect(content(root)).toContain('新尺码组 新组');
+    const field = find('table')!.columns.find((entry: { dataIndex: string }) => entry.dataIndex === 'ref.size.list');
+    expect(field.companyDisplay(find('table')!.dataSource[0])).toBe('尺码 #' + first.id);
+    expect(draft.sizes[0].sizeId).toBe('101');
     expect(find('table')!.dataSource.map((r: { index: number }) => r.index)).toEqual([1, 3]);
     expect(content(root)).toContain('目标01');
     expect(content(root)).not.toContain('目标02');

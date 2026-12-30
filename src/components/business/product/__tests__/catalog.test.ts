@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { h, reactive } from 'vue';
+import { h, reactive, watch } from 'vue';
 import type { FormInstance } from 'ant-design-vue';
 import { renderer, node, settle } from '/@/test-utils/renderer';
 import { materialColorIssue, materialColorLabel, materialColorOptions } from '/@/api/business/material/item/item-model';
@@ -7,6 +7,8 @@ import { changes, writableMaterialRows, useCatalogEditor, useCatalogTable, type 
 import { buildTree, filterCategories, selectableCategory } from '/@/components/business/product/category-tree-select/tree';
 
 const api = vi.hoisted(() => ({
+  getRequest: vi.fn(),
+  permissionsReady: false,
   queryDetail: vi.fn(),
   queryPage: vi.fn(),
   create: vi.fn(),
@@ -17,9 +19,13 @@ const api = vi.hoisted(() => ({
   categoryDetail: vi.fn(),
 }));
 const notices = vi.hoisted(() => ({ error: vi.fn(), confirm: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() }));
-const access = reactive({ view: new Set<string>(), edit: new Set<string>(), actions: new Set<string>(), active: true });
+const access = reactive({
+  resource: 'productColor', view: new Set<string>(), edit: new Set<string>(), actions: new Set<string>(),
+  active: true, grants: new Map<string, boolean>(),
+});
 vi.mock('/@/api/business/product/color/color-api', () => ({ productColorApi: api, productColorCategoryApi: { queryDetail: api.categoryDetail } }));
-vi.mock('/@/lib/axios', () => ({}));
+vi.mock('/@/api/business/basic/country/country-api', () => ({ basicCountryApi: api }));
+vi.mock('/@/lib/axios', () => ({ getRequest: api.getRequest }));
 vi.mock('ant-design-vue', () => ({ message: notices, theme: { useToken: () => ({ token: { value: {} } }) }, Modal: { confirm: notices.confirm } }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/lib/session-response', () => ({
@@ -30,9 +36,11 @@ vi.mock('/@/lib/session-response', () => ({
 }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
+    permissionsReady: api.permissionsReady,
+    get fieldPermissionMap() { return access.grants; },
     hasPermission: (perm: string) => access.actions.has(perm),
-    canViewField: (resource: string, field: string) => resource === 'productColor' && access.view.has(field),
-    canEditField: (resource: string, field: string) => resource === 'productColor' && access.view.has(field) && access.edit.has(field),
+    canViewField: (resource: string, field: string) => resource === access.resource && access.view.has(field),
+    canEditField: (resource: string, field: string) => resource === access.resource && access.view.has(field) && access.edit.has(field),
   }),
 }));
 
@@ -103,6 +111,9 @@ function table() {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  api.permissionsReady = false;
+  access.resource = 'productColor';
+  access.grants = new Map();
   access.active = true;
   access.actions = new Set(['query', 'add', 'update', 'delete', 'move', 'approve', 'disabled'].map((a) => 'product:color:' + a));
   access.view = new Set([...fields.map((f) => f.key), 'disabledFlag', 'approvedFlag']);
@@ -201,10 +212,208 @@ describe('产品基础档案', () => {
     access.edit.delete('sortOrder');
     await form.showModal(undefined, { categoryId: row.categoryId, sortOrder: 66 });
     Object.assign(form.draft.value, { name: ' 墨蓝 ', code: 'B02', commonFlag: false, approvedFlag: true, disabledFlag: true });
+    api.create.mockResolvedValueOnce({ data: row.id });
+    api.queryDetail.mockResolvedValueOnce({ data: { ...row, name: '墨蓝', code: 'B02', commonFlag: false } });
     await Promise.all([form.save(), form.save()]);
     expect(api.create).toHaveBeenCalledOnce();
     expect(api.create).toHaveBeenCalledWith({ code: 'B02', name: '墨蓝', commonFlag: false, categoryId: row.categoryId });
     expect(reload).toHaveBeenCalledOnce();
+    expect(reload).toHaveBeenCalledWith(row.id, false);
+    expect(form.open.value).toBe(true);
+    expect(form.dirty.value).toBe(false);
+    expect(form.draft.value).toMatchObject({ id: row.id, name: '墨蓝', sortOrder: 1, version: 0 });
+  });
+  it('复制新增原窗转为编辑，连续保存只更新新主键，读取生成编码和服务端版本', async () => {
+    const form = editor();
+    const source = { ...row, id: '90071992547409997', version: 17, code: '源色号' };
+    await form.showModal(undefined, source, false, false, true);
+    form.draft.value.name = '靛蓝';
+    const stateChanged = vi.fn();
+    const stop = watch([form.open, form.loading], stateChanged, { flush: 'sync' });
+    const resetChanges = vi.fn();
+    const restore = vi.fn().mockResolvedValue(undefined);
+    const requestClose = vi.fn();
+    form.panel.value = { requestClose, resetChanges, captureScroll: vi.fn(() => restore) };
+    api.create.mockResolvedValueOnce({ data: row.id });
+    const created = { ...row, version: 4, name: '靛蓝', code: '系统生成色号', sortOrder: 5 };
+    api.queryDetail.mockResolvedValueOnce({ data: created });
+    expect(await form.save()).toBe(row.id);
+    expect(api.queryDetail).toHaveBeenCalledWith(row.id);
+    expect(api.create.mock.calls[0][0]).not.toHaveProperty('id');
+    expect(api.create.mock.calls[0][0]).not.toHaveProperty('code');
+    expect(form.panelTitle.value).toContain('编辑颜色 · 系统生成色号');
+    expect(form.initial.value).toEqual(created);
+    expect(form.dirty.value).toBe(false);
+    form.draft.value.name = '  浅靛蓝 ';
+    const updated = { ...created, version: 9, name: '浅靛蓝' };
+    api.queryDetail.mockResolvedValueOnce({ data: updated });
+    expect(await form.save()).toBe(row.id);
+    await form.save();
+    stop();
+    expect(stateChanged).not.toHaveBeenCalled();
+    expect(requestClose).not.toHaveBeenCalled();
+    expect(resetChanges).toHaveBeenCalledTimes(2);
+    expect(restore).toHaveBeenCalledTimes(2);
+    expect(resetChanges.mock.invocationCallOrder[0]).toBeLessThan(restore.mock.invocationCallOrder[0]);
+    expect(api.create).toHaveBeenCalledOnce();
+    expect(api.update).toHaveBeenCalledOnce();
+    expect(api.update).toHaveBeenCalledWith({ id: row.id, version: 4, name: '浅靛蓝' });
+    expect(api.queryDetail).toHaveBeenCalledTimes(2);
+    expect(reload).toHaveBeenLastCalledWith(row.id, true);
+    expect(form.original.value).toEqual(updated);
+    expect(form.draft.value).toEqual(updated);
+    expect(form.initial.value).toEqual(updated);
+    expect(form.dirty.value).toBe(false);
+  });
+  it('国家地区保存后保留可见的多语言页签和服务器规范化结果', async () => {
+    access.resource = 'basicCountry';
+    access.actions = new Set(['basic:country:query', 'basic:country:update']);
+    access.view.add('nameEn');
+    access.edit.add('nameEn');
+    const form = setup(() => useCatalogEditor('basicCountry', [
+      { key: 'name', title: '地区名称' }, { key: 'nameEn', title: '英文名' },
+    ], reload));
+    form.formRef.value = { validateFields: vi.fn().mockResolvedValue({}) } as unknown as FormInstance;
+    const region = { id: '27', version: 8, name: '区域甲', nameEn: 'A' };
+    api.queryDetail.mockResolvedValueOnce({ data: region });
+    await form.showModal(region);
+    form.tab.value = '多语言名称';
+    form.draft.value.nameEn = ' Region A ';
+    api.queryDetail.mockResolvedValueOnce({ data: { ...region, nameEn: 'Region A', version: 9 } });
+    await form.save();
+    expect(api.update).toHaveBeenCalledWith({ id: '27', version: 8, nameEn: 'Region A' });
+    expect(form.draft.value.nameEn).toBe('Region A');
+    expect(form.tab.value).toBe('多语言名称');
+    expect(form.open.value).toBe(true);
+    expect(form.dirty.value).toBe(false);
+    access.view.delete('nameEn');
+    expect(form.tab.value).toBe('地区信息');
+  });
+  it.each([undefined, null, '', 1234, '0', ' 12'])('新增成功但返回主键 %s 不可用，保留提示且禁止重复新增', async (data) => {
+    const form = editor();
+    await form.showModal();
+    Object.assign(form.draft.value, { name: '新色', code: 'B03', categoryId: row.categoryId });
+    api.create.mockResolvedValueOnce({ data });
+    expect(await form.save()).toBe(false);
+    expect(form.open.value).toBe(true);
+    expect(form.panelTitle.value).not.toContain('新建');
+    expect(form.unavailable.value).toBe(true);
+    expect(form.readOnly.value).toBe(true);
+    expect(form.blocked.value).toContain('已保存');
+    expect(reload).toHaveBeenCalledWith(undefined, false);
+    expect(api.queryDetail).not.toHaveBeenCalled();
+    await form.save();
+    expect(api.create).toHaveBeenCalledOnce();
+  });
+  it.each(['无权读取', '主键不符', '版本缺失', '版本倒退', '动态字段版本不符'])('写入成功但%s，清理旧数据并阻止重复更新', async (condition) => {
+    api.permissionsReady = condition === '动态字段版本不符';
+    api.getRequest.mockImplementation(async (path: string) => ({
+      data: path.endsWith('/extensions')
+        ? { revision: 1, fields: [{ field: { code: 'ext_note', name: '备注', active: true, kind: 'TEXT', anchor: 'record' }, create: true, edit: true }] }
+        : { rows: [{ id: row.id, version: 2, editable: true, extensions: { ext_note: ['说明'] } }] },
+    }));
+    const form = editor();
+    api.queryDetail.mockResolvedValueOnce({ data: { ...row, version: 2 } });
+    await form.showModal(row);
+    form.draft.value.name = '修改';
+    if (condition === '无权读取') api.queryDetail.mockRejectedValueOnce({ code: 30002 });
+    else api.queryDetail.mockResolvedValueOnce({ data: {
+      ...row, id: condition === '主键不符' ? '123' : row.id,
+      version: condition === '版本缺失' ? undefined : condition === '版本倒退' ? 1 : 3,
+    } });
+    expect(await form.save()).toBe(false);
+    expect(form.open.value).toBe(true);
+    expect(form.blocked.value).toContain('已保存');
+    expect(form.original.value).toEqual({});
+    expect(form.draft.value).toEqual({});
+    expect(form.readOnly.value).toBe(true);
+    expect(notices.success).not.toHaveBeenCalled();
+    expect(reload).toHaveBeenCalledWith(row.id, false);
+    if (api.permissionsReady) expect(api.getRequest).toHaveBeenCalledWith('/admin/pageFields/productColor/page', { ids: row.id, size: 1 });
+    await form.save();
+    expect(api.update).toHaveBeenCalledOnce();
+    expect(api.create).not.toHaveBeenCalled();
+    form.close();
+    expect(form.unavailable.value).toBe(false);
+    expect(form.blocked.value).toBe('');
+  });
+  it.each(['查询撤权', '字段授权替换'])('回读期间发生%s，延迟响应不再回填', async (event) => {
+    const form = editor();
+    await form.showModal(row);
+    form.draft.value.name = '修改';
+    let finish!: (response: unknown) => void;
+    api.queryDetail.mockReturnValueOnce(new Promise((done) => { finish = done; }));
+    const pending = form.save();
+    await settle();
+    expect(form.open.value).toBe(true);
+    expect(form.saving.value).toBe(true);
+    expect(form.loading.value).toBe(false);
+    expect(api.queryDetail).toHaveBeenCalledTimes(2);
+    if (event === '查询撤权') {
+      access.actions.delete('product:color:query');
+      expect(form.draft.value).toEqual({});
+    } else access.grants = new Map([['name', false]]);
+    finish({ data: { ...row, version: 7 } });
+    expect(await pending).toBe(false);
+    expect(form.open.value).toBe(true);
+    expect(form.blocked.value).toContain('已保存');
+    expect(form.original.value).toEqual({});
+    expect(form.draft.value).toEqual({});
+    if (event === '查询撤权') expect(reload).not.toHaveBeenCalled();
+    else expect(reload).toHaveBeenCalledWith(row.id, false);
+  });
+  it.each(['关闭', '会话失效'])('保存回读期间%s不再回填，不刷新其他窗口的记录', async (action) => {
+    const form = editor();
+    await form.showModal(row);
+    form.draft.value.name = '修改';
+    let finish!: (response: unknown) => void;
+    api.queryDetail.mockReturnValueOnce(new Promise((done) => { finish = done; }));
+    const pending = form.save();
+    await settle();
+    if (action === '关闭') form.close();
+    else access.active = false;
+    finish({ data: { ...row, version: 7, name: '晚到' } });
+    await pending;
+    expect(form.original.value.version).not.toBe(7);
+    expect(form.draft.value.name).not.toBe('晚到');
+    expect(form.open.value).toBe(false);
+    expect(form.draft.value).toEqual({});
+    expect(notices.success).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  });
+  it('保存后按最新审核状态切换为原窗只读', async () => {
+    const form = editor();
+    await form.showModal(row);
+    form.draft.value.name = '修改';
+    api.queryDetail.mockResolvedValueOnce({ data: { ...row, name: '修改', version: 1, approvedFlag: true } });
+    expect(await form.save()).toBe(row.id);
+    expect(form.open.value).toBe(true);
+    expect(form.readOnly.value).toBe(true);
+    expect(form.dirty.value).toBe(false);
+    expect(form.writable('name')).toBe(false);
+    expect(form.details.value.map((field) => field.text)).toContain('已审核');
+    await form.save();
+    expect(api.update).toHaveBeenCalledOnce();
+  });
+  it('校验失败后先解除输入锁再定位原表单的错误，保留草稿', async () => {
+    const form = editor();
+    await form.showModal(row);
+    form.draft.value.name = '新色';
+    const focus = vi.fn(() => form.saving.value);
+    const scrollIntoView = vi.fn();
+    form.formRef.value = {
+      validateFields: vi.fn().mockRejectedValue({ errorFields: [{ name: ['name'] }] }),
+      $el: { querySelector: () => ({ scrollIntoView, querySelector: () => ({ focus }) }) },
+    } as unknown as FormInstance;
+    await form.save();
+    expect(focus).toHaveReturnedWith(false);
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+    expect(form.open.value).toBe(true);
+    expect(form.unavailable.value).toBe(false);
+    expect(form.draft.value.name).toBe('新色');
+    expect(form.dirty.value).toBe(true);
+    expect(api.update).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
   });
   it('编辑无变化不写入，禁止无移类权的夹带修改，保留 version=0', async () => {
     const form = editor();
@@ -281,6 +490,7 @@ describe('产品基础档案', () => {
     expect(form.open.value).toBe(true);
     expect(form.saving.value).toBe(false);
     expect(form.blocked.value).toContain('核对');
+    expect(form.unavailable.value).toBe(false);
     expect(form.writable('name')).toBe(false);
     expect(form.draft.value.name).toBe('新色');
     await form.save();
@@ -447,7 +657,8 @@ describe('产品基础档案', () => {
     form.draft.value.name = '浅蓝';
     form.panel.value = {
       async requestClose() {
-        await form.save();
+        // 明确选择“保存并退出”时，面板在业务回填完成且已干净后才关闭。
+        if (await form.save() && !form.dirty.value) form.close();
         return !form.open.value;
       },
     };
@@ -456,6 +667,7 @@ describe('产品基础档案', () => {
     expect(page.list.current?.id).toBe(row.id);
     expect(form.draft.value.name).toBe('浅蓝');
     expect(form.dirty.value).toBe(true);
+    api.queryDetail.mockResolvedValueOnce({ data: { ...row, name: '浅蓝', version: 1 } });
     await page.create();
     expect(api.update).toHaveBeenCalledTimes(2);
     expect(api.update).toHaveBeenCalledWith({ id: row.id, version: 0, name: '浅蓝' });
@@ -464,6 +676,31 @@ describe('产品基础档案', () => {
     expect(form.original.value).toEqual({});
     expect(form.open.value).toBe(true);
     expect(form.dirty.value).toBe(false);
+  });
+  it('保存刷新保留仍可见的勾选和当前记录，切换到最新版本', async () => {
+    const page = table();
+    const other = { ...row, id: '123' };
+    api.queryPage.mockResolvedValueOnce({ data: { list: [row, other], total: 2 } });
+    await page.refresh();
+    page.list.locate(row.id);
+    page.list.table.rowSelection.onChange([row.id, other.id]);
+    const latest = { ...row, version: 5 };
+    api.queryPage.mockResolvedValueOnce({ data: { list: [latest], total: 1 } });
+    await page.saved(row.id);
+    expect(page.list.current).toEqual(latest);
+    expect(page.list.selected).toEqual([latest]);
+  });
+  it('列表保存刷新期间撤销查询权，不能在旧行上重新定位', async () => {
+    const page = table();
+    const other = { ...row, id: '123' };
+    api.queryPage.mockResolvedValueOnce({ data: { list: [row, other], total: 2 } });
+    await page.refresh();
+    page.list.locate(row.id);
+    const pending = page.saved(other.id);
+    access.actions.delete('product:color:query');
+    await pending;
+    expect(page.list.current?.id).not.toBe(other.id);
+    expect(page.locked.value).toBe(true);
   });
   it('表头筛选和排序随分页请求发送，翻页不提交关键词草稿，重置清空表头条件', async () => {
     const page = table();

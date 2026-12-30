@@ -5,15 +5,10 @@
  * @author lzl
  * @since 2026-12-24
  */
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import * as VueRuntime from 'vue';
-import { defineComponent, h, ssrContextKey } from 'vue';
+import { defineComponent, h } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, click, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
-import InlineFields from '/@/components/business/design/inline-fields.vue';
 import { advanceSession, unbindTabSession } from '/@/lib/session-response';
 import type { Id } from '/@/types/id';
 import type { ResponseModel } from '/@/api/base-model/response-model';
@@ -28,6 +23,7 @@ import type {
 import { COMMON_SELECT_LOADER_MAP } from '/@/components/system/common-select/loaders';
 import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
 import { PRODUCT_TECH_ARCHIVE_SUBFOLDER } from '/@/constants/business/product/archive-const';
+import LabelForm from '../label/form.vue';
 import ProductSuitPartList from '../suit-part/list.vue';
 import ProductSuitPartForm from '../suit-part/form.vue';
 import ProductCraftList from '../craft/list.vue';
@@ -39,7 +35,6 @@ import ProductSizePartForm from '../size-part/form.vue';
 import ProductSizePartCategoryTree from '../size-part/components/category-tree.vue';
 import ProductSizePartCategoryForm from '../size-part/components/category-form.vue';
 import ProductSizePartMatrix from '../size-part/components/size-part-matrix.vue';
-import GeneratedSizePreview from '../size-part/components/generated-size-preview.vue';
 
 const {
   suitPartApiMock,
@@ -212,7 +207,13 @@ vi.mock('../../../../store/modules/system/dict', () => ({
   }),
 }));
 
-const extraMock = vi.hoisted(() => ({ enabled: false, save: vi.fn() }));
+const labelMock = vi.hoisted(() => ({ detail: vi.fn(), create: vi.fn(), update: vi.fn(), clear: vi.fn() }));
+vi.mock('/@/api/business/product/label/label-api', () => ({ labelApi: labelMock }));
+vi.mock('/@/views/business/product/label/components/barcode-picker.vue', () => ({ default: container('barcode-picker') }));
+vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: container('row-settings') }));
+vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: container('row-cell') }));
+const extraMock = vi.hoisted(() => ({ enabled: false, save: vi.fn(), version: 1, alias: '旧值' }));
+const scroll = vi.hoisted(() => ({ capture: vi.fn(), restore: vi.fn(), reset: vi.fn() }));
 const companyDetail = vi.hoisted(() => vi.fn((_id: Id, open: () => unknown) => open()));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({
   __esModule: true,
@@ -226,7 +227,10 @@ vi.mock('/@/lib/axios', () => ({
   getRequest: async (path: string) => ({
     data: path.endsWith('/extensions')
       ? { revision: 42, fields: extraMock.enabled ? [{ field: { name: '别名', code: 'ext_1', kind: 'TEXT', required: true }, edit: true }] : [], appearance: { formHidden: [], hidden: [] } }
-      : { rows: [{ id: '801', version: 1, editable: true, extensions: { ext_1: ['旧值'] } }, { id: '802', version: 2, editable: true }] },
+      : { rows: [
+        { id: '801', version: extraMock.version, editable: true, extensions: { ext_1: [extraMock.alias] } },
+        { id: '802', version: 2, editable: true }, { id: '803', version: 1, editable: true },
+      ] },
   }),
 }));
 vi.mock('/@/components/business/design/field-input.vue', () => ({
@@ -260,7 +264,8 @@ vi.mock('../../../../components/framework/record-panel/index.vue', () => ({
     setup(props, { slots, expose }) {
       expose({
         requestClose: async () => true,
-        resetChanges: () => {},
+        resetChanges: scroll.reset,
+        captureScroll: scroll.capture,
       });
       return () =>
         props.open
@@ -397,39 +402,6 @@ vi.mock('../../../../components/business/archive-tab-bar.vue', () => ({
   }),
 }));
 
-const testDir = dirname(fileURLToPath(import.meta.url));
-
-function ensureClientRender(component: Record<string, unknown>, relativeVuePath: string) {
-  if (!component.render && component.ssrRender) {
-    const filename = resolve(testDir, relativeVuePath);
-    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
-    const { bindings } = compileScript(descriptor, { id: relativeVuePath });
-    const compiled = compileTemplate({
-      source: descriptor.template!.content,
-      filename,
-      id: relativeVuePath,
-      ssr: false,
-      compilerOptions: { mode: 'function', bindingMetadata: bindings },
-    });
-    component.render = new Function('Vue', compiled.code)(VueRuntime);
-  }
-  return component;
-}
-
-ensureClientRender(ProductSuitPartList as unknown as Record<string, unknown>, '../suit-part/list.vue');
-ensureClientRender(ProductSuitPartForm as unknown as Record<string, unknown>, '../suit-part/form.vue');
-ensureClientRender(ProductCraftList as unknown as Record<string, unknown>, '../craft/list.vue');
-ensureClientRender(ProductCraftForm as unknown as Record<string, unknown>, '../craft/form.vue');
-ensureClientRender(ProductCraftCategoryTree as unknown as Record<string, unknown>, '../craft/components/category-tree.vue');
-ensureClientRender(ProductCraftCategoryForm as unknown as Record<string, unknown>, '../craft/components/category-form.vue');
-ensureClientRender(InlineFields as unknown as Record<string, unknown>, '../../../../components/business/design/inline-fields.vue');
-ensureClientRender(ProductSizePartList as unknown as Record<string, unknown>, '../size-part/list.vue');
-ensureClientRender(ProductSizePartForm as unknown as Record<string, unknown>, '../size-part/form.vue');
-ensureClientRender(ProductSizePartCategoryTree as unknown as Record<string, unknown>, '../size-part/components/category-tree.vue');
-ensureClientRender(ProductSizePartCategoryForm as unknown as Record<string, unknown>, '../size-part/components/category-form.vue');
-ensureClientRender(ProductSizePartMatrix as unknown as Record<string, unknown>, '../size-part/components/size-part-matrix.vue');
-ensureClientRender(GeneratedSizePreview as unknown as Record<string, unknown>, '../size-part/components/generated-size-preview.vue');
-
 function ok<T>(data: T): ResponseModel<T> {
   return { code: 0, msg: 'ok', data } as ResponseModel<T>;
 }
@@ -443,7 +415,6 @@ const activeApps: Array<{ unmount: () => void }> = [];
 function mountComponent(comp: unknown, props: Record<string, unknown> = {}) {
   const root = node('root');
   const app = renderer.createApp(comp as never, props);
-  app.provide(ssrContextKey, { modules: new Set() });
   const stubTags = [
     'a-card',
     'a-row',
@@ -453,6 +424,9 @@ function mountComponent(comp: unknown, props: Record<string, unknown> = {}) {
     'a-input-number',
     'a-textarea',
     'a-checkbox',
+    'a-date-picker',
+    'a-popconfirm',
+    'a-qrcode',
     'a-select',
     'a-auto-complete',
     'a-tree',
@@ -501,6 +475,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   revoked.clear();
   extraMock.enabled = false;
+  extraMock.version = 1;
+  extraMock.alias = '旧值';
+  scroll.capture.mockReturnValue(scroll.restore);
   blobUrlSeq = 0;
   advanceSession();
   unbindTabSession();
@@ -559,6 +536,50 @@ afterEach(() => {
   }
   createObjectUrlSpy.mockRestore();
   revokeObjectUrlSpy.mockRestore();
+  vi.restoreAllMocks();
+});
+
+it('打印单保存后带回单号、明细主键和最新版本，第二次保存只更新同一单据', async () => {
+  for (const key of ['label:query', 'label:add', 'label:update', 'label:clear', 'barcode:query', 'item:query']) {
+    permState.permissions.add('product:' + key);
+  }
+  const sheet = {
+    id: '801', number: 'DY-001', date: '2026-12-29', version: 3, approved: false,
+    lines: [{ id: '80001', skuId: '888', quantity: 3 }],
+  };
+  labelMock.create.mockResolvedValueOnce(ok(sheet.id));
+  labelMock.update.mockResolvedValueOnce(ok(undefined));
+  labelMock.detail.mockResolvedValueOnce(ok(sheet)).mockResolvedValueOnce(ok({
+    ...sheet, version: 7, lines: [{ ...sheet.lines[0], quantity: 10 }],
+  }));
+  const saved = vi.fn();
+  const { vm, root } = mountComponent(LabelForm, { onReloadList: saved });
+  await (vm.showModal as () => Promise<void>)();
+  await settle();
+  findNodes(root, (n) => n.type === 'barcode-picker')[0].props.onChoose([{ skuId: '888', skuVersion: 1, quantity: 3 }]);
+  await settle();
+  await click(root, '保存');
+  expect(vm.open).toBe(true);
+  expect(saved).toHaveBeenLastCalledWith('801');
+  expect(findNodes(root, (n) => n.type === 'record-panel')[0].props.title).toBe('DY-001');
+  const line = () => findNodes(root, (n) => n.type === 'record-table')[0].props.dataSource[0];
+  expect(line()).toMatchObject({ id: '80001', quantity: 3 });
+  line().quantity = 10;
+  await settle();
+  await click(root, '保存');
+  expect(labelMock.create).toHaveBeenCalledOnce();
+  expect(labelMock.update).toHaveBeenCalledWith({ id: '801', version: 3, lines: [{ id: '80001', quantity: 10 }] });
+  expect(saved).toHaveBeenCalledTimes(2);
+  expect(line()).toMatchObject({ id: '80001', quantity: 10 });
+  expect(vm.open).toBe(true);
+  labelMock.clear.mockResolvedValueOnce(ok(undefined));
+  labelMock.detail.mockResolvedValueOnce(ok({ ...sheet, version: 8, lines: [{ ...sheet.lines[0], quantity: 0 }] }));
+  const clear = findNodes(root, (n) => n.type === 'a-popconfirm' && content(n).includes('清量'))[0];
+  await clear.props.onConfirm();
+  await settle();
+  expect(labelMock.clear).toHaveBeenCalledWith({ id: '801', version: 7 });
+  expect(vm.open).toBe(true);
+  expect(line()).toMatchObject({ id: '80001', quantity: 0 });
 });
 
 describe('产品档案工具栏按已勾选记录办理', () => {
@@ -748,9 +769,6 @@ describe('套装部位档案：全字段权限四态、自动发号、授权改�
     const draft = vm.draft as Record<string, unknown>;
     draft.name = '上衣';
     draft.code = '   ';
-    await (vm.handleSave as () => Promise<boolean>)();
-    expect(suitPartApiMock.create).toHaveBeenCalledWith({ name: '上衣' });
-
     // 编辑已生成编码，提交新编码但不回传来源标记，主动清空 remark 显式提交 null，只读 nameEn 不提交
     const detail: ProductSuitPartVO = {
       id: '10001' as Id,
@@ -761,16 +779,30 @@ describe('套装部位档案：全字段权限四态、自动发号、授权改�
       nameEn: 'Top',
       remark: '旧备注',
     };
-    suitPartApiMock.queryDetail.mockResolvedValueOnce(ok(detail));
+    suitPartApiMock.queryDetail.mockResolvedValueOnce(ok(detail))
+      .mockResolvedValueOnce(ok({ ...detail, code: '001-自定义A', remark: null, version: 8 }));
     suitPartApiMock.update.mockResolvedValueOnce(ok(undefined));
-    await (vm.showDetail as (id: Id) => Promise<void>)('10001' as Id);
+    expect(await (vm.handleSave as () => Promise<boolean>)()).toBe(true);
+    expect(suitPartApiMock.create).toHaveBeenCalledWith({ name: '上衣' });
+    expect(suitPartApiMock.queryDetail).toHaveBeenCalledWith('10001');
+    expect(vm.open).toBe(true);
+    expect(vm.original).toMatchObject({ id: '10001', version: 3 });
+    expect(vm.draft).toMatchObject({ code: 'SP2026122400000001' });
+    expect(scroll.restore).toHaveBeenCalledOnce();
     await settle();
     const editDraft = vm.draft as Record<string, unknown>;
     expect(findNodes(root, (n) => n.type === 'a-input' && n.props.placeholder === '请输入套装部位编码')[0]?.props.disabled).toBe(false);
     editDraft.code = '001-自定义A';
     editDraft.nameEn = 'IllegalChange';
     editDraft.remark = '';
-    await (vm.handleSave as () => Promise<boolean>)();
+    vm.activeTab = '变更记录';
+    await settle();
+    expect(await (vm.handleSave as () => Promise<boolean>)()).toBe(true);
+    expect(vm.open).toBe(true);
+    expect(vm.activeTab).toBe('变更记录');
+    expect(vm.original).toMatchObject({ id: '10001', version: 8 });
+    expect(scroll.restore).toHaveBeenCalledTimes(2);
+    expect(suitPartApiMock.create).toHaveBeenCalledOnce();
     expect(suitPartApiMock.update).toHaveBeenCalledWith({
       id: '10001',
       version: 3,
@@ -779,10 +811,49 @@ describe('套装部位档案：全字段权限四态、自动发号、授权改�
     });
   });
 
+  it.each(['缺少主键', '回读失败', '主键不符', '撤销查询权'])('新建已落库但%s时停留并防止重复创建', async (reason) => {
+    const { vm, root } = mountComponent(ProductSuitPartForm);
+    suitPartApiMock.create.mockImplementationOnce(async () => {
+      if (reason === '撤销查询权') revoked.add('product:suitPart:query');
+      return ok(reason === '缺少主键' ? undefined : '708');
+    });
+    if (reason === '回读失败') suitPartApiMock.queryDetail.mockRejectedValueOnce(new Error('读取失败'));
+    if (reason === '主键不符') suitPartApiMock.queryDetail.mockResolvedValueOnce(ok({ id: '709', name: '其他档案', version: 1 }));
+    await (vm.showCreate as () => Promise<void>)();
+    (vm.draft as { name: string }).name = '新建部位';
+    const submit = vm.handleSave as () => Promise<boolean>;
+    expect(await submit()).toBe(false);
+    expect(vm.open).toBe(true);
+    expect(vm.draft).toEqual({});
+    expect(vm.original).toBeNull();
+    expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('已保存'));
+    expect(all(root).find((n) => n.type === 'record-panel')?.props.hasSave).toBe(false);
+    expect(await submit()).toBe(false);
+    expect(suitPartApiMock.create).toHaveBeenCalledOnce();
+    if (reason === '缺少主键' || reason === '撤销查询权') expect(suitPartApiMock.queryDetail).not.toHaveBeenCalled();
+  });
+
+  it('新建成功后无修改权限，原窗转为只读，重复保存不会再新增', async () => {
+    revoked.add('product:suitPart:update');
+    const { root, vm } = mountComponent(ProductSuitPartForm);
+    suitPartApiMock.create.mockResolvedValueOnce(ok('710'));
+    suitPartApiMock.queryDetail.mockResolvedValueOnce(ok({ id: '710', version: 1, name: '只读部位' }));
+    await (vm.showCreate as () => Promise<void>)();
+    (vm.draft as { name: string }).name = '只读部位';
+    const submit = vm.handleSave as () => Promise<boolean>;
+    expect(await submit()).toBe(true);
+    expect(vm.original).toMatchObject({ id: '710', version: 1 });
+    expect(all(root).find((n) => n.type === 'record-panel')?.props.hasSave).toBe(false);
+    expect(await submit()).toBe(false);
+    expect(suitPartApiMock.create).toHaveBeenCalledOnce();
+    expect(suitPartApiMock.update).not.toHaveBeenCalled();
+  });
+
   it('套装部位编码只读时保留原有自动编号，其他字段仍可修改', async () => {
     permState.readonlyFields.add('productSuitPart.code');
     const { root, vm } = mountComponent(ProductSuitPartForm);
-    suitPartApiMock.queryDetail.mockResolvedValueOnce(ok({ id: '10003', version: 4, code: 'SP0003', autoCode: 1, name: '上衣' }));
+    suitPartApiMock.queryDetail.mockResolvedValueOnce(ok({ id: '10003', version: 4, code: 'SP0003', autoCode: 1, name: '上衣' }))
+      .mockResolvedValueOnce(ok({ id: '10003', version: 5, code: 'SP0003', autoCode: 1, name: '上装' }));
     suitPartApiMock.update.mockResolvedValueOnce(ok(undefined));
     await (vm.showDetail as (id: Id) => Promise<void>)('10003' as Id);
     await settle();
@@ -864,6 +935,9 @@ describe('工艺说明：受保护文件流式预览、ObjectURL 释放与左树
       })
     );
     craftApiMock.update.mockResolvedValueOnce(ok(undefined));
+    craftApiMock.queryDetail.mockResolvedValueOnce(ok({
+      id: '20001', categoryId: '201', version: 3, name: '拷边工艺', code: 'CR001', imageFileIds: [], attachmentFileIds: ['9002'],
+    }));
     const { root: formRoot, vm: formVm } = mountComponent(ProductCraftForm, { categoryTree: [] });
     await (formVm.showDetail as (id: Id) => Promise<void>)('20001' as Id);
     await settle();
@@ -878,7 +952,9 @@ describe('工艺说明：受保护文件流式预览、ObjectURL 释放与左树
     (formVm.handleImagesChange as (files: unknown[]) => void)([]);
     await settle();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test-2');
-    await (formVm.handleSave as () => Promise<boolean>)();
+    expect(await (formVm.handleSave as () => Promise<boolean>)()).toBe(true);
+    expect(formVm.open).toBe(true);
+    expect(formVm.original).toMatchObject({ version: 3, attachmentFileIds: ['9002'] });
     expect(craftApiMock.update).toHaveBeenCalledWith({
       id: '20001',
       version: 2,
@@ -899,6 +975,60 @@ describe('工艺说明：受保护文件流式预览、ObjectURL 释放与左树
     await (vm.handleMoveOrder as (dir: 'UP' | 'DOWN') => Promise<void>)('UP');
     expect(craftCategoryApiMock.sort).toHaveBeenCalledWith({ id: '302', version: 2, direction: 'UP' });
   });
+});
+
+it.each([
+  { title: '移动工艺说明分类', tree: ProductCraftCategoryTree, api: craftCategoryApiMock },
+  { title: '移动尺寸部位分类', tree: ProductSizePartCategoryTree, api: sizePartCategoryApiMock },
+])('$title 成功后保留窗口，继续修改使用树中实际版本，旧版本回读禁止再次提交', async ({ title, tree, api }) => {
+  const parent = { id: '301', version: 1, parentId: '0', name: '上级' };
+  const original = { id: '302', version: 2, parentId: '0', name: '细项' };
+  const child = { ...original, parentId: '301', version: 7 };
+  api.queryTree.mockResolvedValueOnce(ok([parent, original]))
+    .mockResolvedValueOnce(ok([{ ...parent, children: [child] }]))
+    .mockResolvedValueOnce(ok([parent, { ...child, parentId: '0' }]));
+  api.move.mockResolvedValue(ok(undefined));
+  const { root } = mountComponent(tree, { selectedId: '302' });
+  await settle();
+  await click(root, '移动');
+  const modal = () => findNodes(root, (n) => n.type === 'a-modal' && n.props.title === title)[0];
+  const change = async (id: string) => {
+    findNodes(modal(), (n) => n.type === 'a-tree-select')[0].props['onUpdate:value'](id);
+    await settle();
+    await click(modal(), '确定');
+  };
+  await change('301');
+  expect(modal().props.open).toBe(true);
+  expect(api.move).toHaveBeenCalledWith({ id: '302', version: 2, targetParentId: '301' });
+  expect(findNodes(modal(), (n) => content(n).trim() === '确定' && n.type === 'a-button')[0].props.disabled).toBe(true);
+  await change('0');
+  expect(api.move).toHaveBeenLastCalledWith({ id: '302', version: 7, targetParentId: '0' });
+  expect(modal().props.open).toBe(true);
+  expect(findNodes(modal(), (n) => n.type === 'a-alert')[0].props.message).toContain('已移动');
+  expect(findNodes(modal(), (n) => n.type === 'a-tree-select')).toHaveLength(0);
+});
+
+it('新建工艺说明分类只按返回主键定位树中子项，允许在原窗继续修改', async () => {
+  const id = '90071992547409999';
+  const category = { id, parentId: '321', name: '包边', version: 2, code: 'GY-03', sortOrder: 3 };
+  const tree = [{ id: '321', version: 5, name: '工艺', children: [category] }];
+  craftCategoryApiMock.create.mockResolvedValueOnce(ok(id));
+  craftCategoryApiMock.queryTree.mockResolvedValueOnce(ok(tree))
+    .mockResolvedValueOnce(ok([{ ...tree[0], children: [{ ...category, version: 8, name: '滚边' }] }]));
+  craftCategoryApiMock.update.mockResolvedValueOnce(ok(undefined));
+  const changed = vi.fn();
+  const { vm } = mountComponent(ProductCraftCategoryForm, { treeNodes: tree, onReloadTree: changed });
+  await (vm.showCreate as (parent: Id) => Promise<void>)('321');
+  const save = vm.handleSave as () => Promise<boolean>;
+  (vm.draft as { name: string }).name = '包边';
+  expect(await save()).toBe(true);
+  expect(changed).toHaveBeenCalledWith(tree);
+  expect(vm.open).toBe(true);
+  expect(vm.draft).toMatchObject({ code: 'GY-03', name: '包边' });
+  (vm.draft as { name: string }).name = '滚边';
+  expect(await save()).toBe(true);
+  expect(craftCategoryApiMock.create).toHaveBeenCalledOnce();
+  expect(craftCategoryApiMock.update).toHaveBeenCalledWith({ id, version: 2, name: '滚边' });
 });
 
 describe('尺寸部位分类表单：正背面图防互反、粘贴上传与换尺码组二次确认', () => {
@@ -922,6 +1052,9 @@ describe('尺寸部位分类表单：正背面图防互反、粘贴上传与换�
       backImageFileId: '702' as Id,
     };
 
+    sizePartCategoryApiMock.queryTree.mockResolvedValueOnce(ok([
+      { ...category, version: 7, sizeGroupId: '502', backImageFileId: '703' },
+    ]));
     const { vm } = mountComponent(ProductSizePartCategoryForm, { treeNodes: [category] });
     await (vm.showEdit as (n: ProductSizePartCategoryVO) => Promise<void>)(category);
     await settle();
@@ -955,7 +1088,9 @@ describe('尺寸部位分类表单：正背面图防互反、粘贴上传与换�
       expect(cfg.content).not.toContain('L码敏感原值');
       cfg.onOk?.();
     });
-    await (vm.handleSave as () => Promise<boolean>)();
+    expect(await (vm.handleSave as () => Promise<boolean>)()).toBe(true);
+    expect(vm.open).toBe(true);
+    expect(vm.draft).toMatchObject({ sizeGroupId: '502', backImageFileId: '703' });
     expect(modalConfirmMock).toHaveBeenCalledOnce();
     expect(sizePartCategoryApiMock.update).toHaveBeenCalledWith({
       id: '401',
@@ -1237,7 +1372,14 @@ describe('尺寸部位档案：双视图、双删除语义、decimal.js 生成�
     field('名称').props['onUpdate:value']('不可提交');
     findNodes(root, (item) => item.type === 'field-input')[0].props['onUpdate:value'](['新值']);
     await settle();
+    extraMock.version = 6;
+    extraMock.alias = '新值';
+    sizePartApiMock.queryMatrix.mockResolvedValueOnce(ok({
+      category: { id: '401', version: 12 }, rows: [{ ...row, code: '001-A', version: 6 }], sizes: [],
+    }));
     await click(root, '保存');
+    expect(vm.open).toBe(true);
+    expect(vm.record).toMatchObject({ id: '801', version: 6, code: '001-A' });
     expect(sizePartApiMock.saveBatch).toHaveBeenCalledWith({
       categoryId: '401',
       categoryVersion: 9,
@@ -1246,12 +1388,24 @@ describe('尺寸部位档案：双视图、双删除语义、decimal.js 生成�
     });
     expect(extraMock.save).not.toHaveBeenCalled();
     expect(row.code).toBe('ZP123');
+    field('编码').props['onUpdate:value']('001-B');
+    await settle();
+    extraMock.version = 7;
+    sizePartApiMock.saveBatch.mockResolvedValueOnce(ok(undefined));
+    sizePartApiMock.queryMatrix.mockResolvedValueOnce(ok({
+      category: { id: '401', version: 12 }, rows: [{ ...row, code: '001-B', version: 7 }], sizes: [],
+    }));
+    await click(root, '保存');
+    expect(sizePartApiMock.saveBatch).toHaveBeenLastCalledWith({
+      categoryId: '401', categoryVersion: 12, rows: [{ id: '801', version: 6, code: '001-B' }], deleteItems: [],
+    });
   });
 
   it('汇总详情单独保存动态字段，按版本提交且变更记录入口始终只读', async () => {
     extraMock.enabled = true;
     const saved = vi.fn();
-    const { root, vm } = mountComponent(ProductSizePartForm, { onSaved: saved });
+    const read = vi.fn(async () => ({ id: '801', version: 2, name: '肩宽' }));
+    const { root, vm } = mountComponent(ProductSizePartForm, { onSaved: saved, reloadSaved: read });
     const show = vm.showDetail as (row: ProductSizePartVO, tab: 'basic' | 'logs') => void;
     const row = { id: '801' as Id, version: 1, name: '肩宽' };
     await settle();
@@ -1262,12 +1416,17 @@ describe('尺寸部位档案：双视图、双删除语义、decimal.js 生成�
     expect(input.props.disabled).toBe(false);
     input.props['onUpdate:value'](['新值']);
     await settle();
+    extraMock.version = 2;
+    extraMock.alias = '新值';
     await click(root, '保存动态字段');
     expect(extraMock.save).toHaveBeenCalledWith('/admin/pageFields/productSizePart/values', {
       id: '801', version: 1, revision: 42, values: { ext_1: ['新值'] },
     });
     expect(saved).toHaveBeenCalledTimes(1);
-    expect(vm.open).toBe(false);
+    expect(vm.open).toBe(true);
+    expect(read).toHaveBeenCalledWith('801');
+    expect(vm.record).toMatchObject({ id: '801', version: 2 });
+    expect(findNodes(root, (n) => n.type === 'field-input')[0].props.value).toEqual(['新值']);
     show(row, 'logs');
     await settle();
     vm.activeTab = '基本信息';
@@ -1306,8 +1465,20 @@ describe('尺寸部位档案：双视图、双删除语义、decimal.js 生成�
     expect(added.unit).toBe('cm');
     expect(added.status).toBe(1);
     added.name = '肩宽';
-
-    await (vm.handleSaveBatch as () => Promise<boolean>)();
+    vm.currentRowKey = '801';
+    vm.selectedRowKeys = ['801', '802'];
+    extraMock.version = 4;
+    sizePartApiMock.queryMatrix.mockResolvedValueOnce(ok({
+      ...sampleMatrixData, rows: [
+        { ...sampleMatrixData.rows[0], version: 4, code: '001-YP', positiveError: '0', locationRemark: null },
+        { id: '803', categoryId: '401', version: 1, name: '肩宽', unit: 'cm', status: 1 },
+      ],
+    }));
+    expect(await (vm.handleSaveBatch as () => Promise<boolean>)()).toBe(true);
+    expect(vm.currentRowKey).toBe('801');
+    expect(vm.selectedRowKeys).toEqual(['801']);
+    expect(vm.draftRows).toMatchObject([{ id: '801', version: 4 }, { id: '803', version: 1 }]);
+    expect(vm.isDirty).toBe(false);
     expect(sizePartApiMock.saveBatch).toHaveBeenCalledTimes(1);
     const savedPayload = sizePartApiMock.saveBatch.mock.calls[0][0];
     expect(savedPayload.categoryId).toBe('401');
@@ -1317,6 +1488,39 @@ describe('尺寸部位档案：双视图、双删除语义、decimal.js 生成�
       { id: '801', version: 1, code: '001-YP', positiveError: '0', locationRemark: null },
       { name: '肩宽', unit: 'cm', status: 1 },
     ]);
+  });
+
+  it('尺寸部位同尺码组批量移动保留勾选和窗口，核对实际版本后续改，记录不在当前页时停在结果', async () => {
+    const category = (id: Id) => ({ id, version: 1, name: '分类' + id, sizeGroupId: '501' });
+    sizePartCategoryApiMock.queryTree.mockResolvedValueOnce(ok([category('401'), category('402'), category('403')]));
+    const row = { id: '801', version: 3, categoryId: '401', name: '衣长' };
+    const next = { ...row, categoryId: '402', version: 10 };
+    sizePartApiMock.queryPage.mockResolvedValueOnce(pageOk([row]))
+      .mockResolvedValueOnce(pageOk([next])).mockResolvedValueOnce(pageOk([]));
+    sizePartApiMock.move.mockResolvedValue(ok(undefined));
+    const { root, vm } = mountComponent(ProductSizePartList);
+    const modal = () => findNodes(root, (n) => n.type === 'a-modal' && n.props.title === '批量移动尺寸部位分类')[0];
+    await settle();
+    findNodes(root, (n) => n.type === 'record-table')[0].props.rowSelection.onChange([row.id]);
+    await settle();
+    await (vm.openMoveModal as (targets: ProductSizePartVO[]) => Promise<void>)([row]);
+    const submit = vm.handleConfirmMove as () => Promise<void>;
+    vm.moveTargetCategoryId = '402';
+    await submit();
+    await settle();
+    expect(modalConfirmMock).not.toHaveBeenCalled();
+    expect(modal().props.open).toBe(true);
+    expect(vm.moveSourceRows).toEqual([next]);
+    expect(vm.moveTargetCategoryId).toBe('402');
+    await submit();
+    expect(sizePartApiMock.move).toHaveBeenCalledOnce();
+    vm.moveTargetCategoryId = '403';
+    await submit();
+    await settle();
+    expect(sizePartApiMock.move).toHaveBeenLastCalledWith({ items: [{ id: '801', version: 10 }], targetCategoryId: '403' });
+    expect(modal().props.open).toBe(true);
+    expect(vm.moveSourceRows).toEqual([]);
+    expect(findNodes(modal(), (n) => n.type === 'a-alert')[0].props.message).toContain('重新选择');
   });
 
   it('未选分类汇总列表走独立删除，跨不同尺码组分类移动触发前端二次确认', async () => {
@@ -1346,17 +1550,24 @@ describe('尺寸部位档案：双视图、双删除语义、decimal.js 生成�
     await settle();
     await (vm.openMoveModal as (targets: ProductSizePartVO[]) => Promise<void>)([summaryRow]);
     vm.moveTargetCategoryId = '402' as Id;
-    modalConfirmMock.mockImplementationOnce((cfg: { title: string; onOk?: () => void }) => {
-      expect(cfg.title).toContain('尺码组不同');
-      cfg.onOk?.();
-    });
     await (vm.handleConfirmMove as () => Promise<void>)();
-    await settle();
     expect(modalConfirmMock).toHaveBeenCalledOnce();
+    expect(modalConfirmMock.mock.calls[0][0].title).toContain('尺码组不同');
+    expect(sizePartApiMock.move).not.toHaveBeenCalled();
+    await modalConfirmMock.mock.calls[0][0].onOk();
+    await settle();
     expect(sizePartApiMock.move).toHaveBeenCalledWith({
       items: [{ id: '801', version: 3 }],
       targetCategoryId: '402',
     });
+
+    const modal = findNodes(root, (n) => n.type === 'a-modal' && n.props.title === '批量移动尺寸部位分类')[0];
+    expect(modal.props.open).toBe(true);
+    expect(vm.moveSourceRows).toEqual([]);
+    expect(findNodes(modal, (n) => n.type === 'a-alert')[0].props.message).toContain('已移动');
+    await (vm.handleConfirmMove as () => Promise<void>)();
+    expect(sizePartApiMock.move).toHaveBeenCalledOnce();
+    await click(modal, '关闭');
 
     // 选中具体分类 -> 切换至动态尺码矩阵视图并拉取 queryMatrix
     sizePartApiMock.queryMatrix.mockResolvedValueOnce(ok(sampleMatrixData));

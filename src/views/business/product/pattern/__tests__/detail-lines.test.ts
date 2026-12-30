@@ -66,7 +66,7 @@ it('筛选只剩同一节点的部分动作时，审核与确认都不会暗中�
 
 it('工时列无查看权时不出现表头、节点审核和动作新增，尺码仍可按原顺序修改保存', async () => {
   controls.hidden.add('productPattern.seconds');
-  const { root, edit, button, header, filter } = await open();
+  const { root, edit, button, header, filter, rows } = await open();
   expect(header('seconds')).toBeUndefined();
   expect(header('standardSeconds')).toBeUndefined();
   expect(header('price')).toBeUndefined();
@@ -74,6 +74,24 @@ it('工时列无查看权时不出现表头、节点审核和动作新增，尺�
   expect(button('新增行', 1)).toBeUndefined();
   await edit('partName', '领围', 0, 1);
   await filter('partName', '胸围', 1);
+  const read = (version: number, partName: string) => ({
+    data: {
+      id: '1', version, name: '秋冬版', itemId: '20', revision: '1', approved: false, ieApproved: false, actions: [],
+      sizes: [{ id: '41', partName, sizeName: 'XS', measurement: '4.1', ratio: '1' }],
+    },
+  });
+  api.detail.mockResolvedValueOnce(read(5, '领围')).mockResolvedValueOnce(read(7, '肩宽'));
+  const tabs = () => all(root).find((node) => node.type === 'tabs')!.props;
+  tabs()['onUpdate:activeKey']('sizes');
+  await settle();
   await click(root, '保存');
   expect(api.update.mock.calls[0][0]).toEqual({ id: '1', version: 2, sizes: [{ id: '41', partName: '领围' }] });
+  expect(tabs()['active-key']).toBe('sizes');
+  expect(rows(1)).toHaveLength(0);
+  await filter('partName', '', 1);
+  expect(rows(1)).toMatchObject([{ id: '41', partName: '领围' }]);
+  await edit('partName', '肩宽', 0, 1);
+  await click(root, '保存');
+  expect(api.update.mock.calls[1][0]).toEqual({ id: '1', version: 5, sizes: [{ id: '41', partName: '肩宽' }] });
+  expect(rows(1)).toMatchObject([{ id: '41', partName: '肩宽' }]);
 });

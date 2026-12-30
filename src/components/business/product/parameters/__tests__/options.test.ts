@@ -48,6 +48,7 @@ vi.mock('/@/components/framework/boolean-select/index.vue', () => ({ default: { 
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('grid') }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('tools') }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: env.error } }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({
   captureSession: () => env.session,
   isCurrentSession: (s: number) => s === env.session,

@@ -7,6 +7,7 @@ import SizeBrowser from '../components/size-group-browser.vue';
 
 const query = vi.hoisted(() => vi.fn());
 const access = reactive({ active: true, edit: true, hidden: new Set<string>() });
+vi.mock('/@/components/business/design/reference-fields', () => import('./variant-reference-fixture'));
 vi.mock('/@/api/business/product/size-group/size-group-api', () => ({ productSizeApi: { queryList: query } }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => access.active, isStaleSessionError: () => false }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
@@ -73,6 +74,17 @@ async function mount(existing: ItemSize[] = [{ ...original }], readonly = false)
 }
 
 describe('款号组内尺码浏览框', () => {
+  it('候选引用尺码档案行，不使用尺码组或款内行主键，确认后不复制来源动态列', async () => {
+    const { table, select, confirm, add } = await mount();
+    const field = table().columns.find((entry: { dataIndex: string }) => entry.dataIndex === 'ref.size.list');
+    expect(field.companyDisplay(table().dataSource[1])).toBe('尺码 #' + m.id);
+    await select(m.id);
+    await confirm();
+    const [size] = add.mock.calls[0][0];
+    expect(size.sizeId).toBe(m.id);
+    expect(size).not.toHaveProperty('rowExtensions');
+    expect(Object.keys(size)).not.toContain(field.dataIndex);
+  });
   it('双击行保留其他勾选并只核对一次，禁选行不触发', async () => {
     const { select, add, table } = await mount();
     const events = table()['custom-row'] ?? table().customRow;

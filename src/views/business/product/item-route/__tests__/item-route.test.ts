@@ -11,6 +11,8 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import * as VueRuntime from 'vue';
 import { defineComponent, h, ref, ssrContextKey } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { advanceSession } from '/@/lib/session-response';
+import { errorReporter } from '/@/lib/error-reporter';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import {
   buildRouteSavePayload,
@@ -305,8 +307,9 @@ vi.mock('../../../../../components/framework/record-panel/index.vue', () => ({
           if (decision === 'stay') return false;
           if (decision === 'save') {
             if (!props.saveChanges) return false;
-            await props.saveChanges();
-            return !props.open;
+            if (await props.saveChanges() === false) return false;
+            await VueRuntime.nextTick();
+            if (props.dirty) return false;
           }
         }
         emit('update:open', false);
@@ -482,6 +485,16 @@ const sampleRoute: ProductItemRouteVO = {
   attachmentFiles: [],
 };
 
+function savedRoute(version: number, changes: Partial<ProductItemRouteVO>) {
+  return {
+    data: {
+      ...structuredClone(sampleDetail),
+      header: { ...sampleDetail.header, version },
+      routes: [{ ...structuredClone(sampleRoute), ...changes }],
+    },
+  };
+}
+
 const sampleDetail: ProductItemRouteDetailVO = {
   itemId: '880001',
   itemCode: 'ST-2026-01',
@@ -599,6 +612,165 @@ describe('款工艺路线面板权限、汇率联动与受控预览', () => {
     return { root, panelRef, unmount: () => app.unmount() };
   }
 
+  it('保存路线直接采纳服务端整款结果，保留勾选并以新头版本和行版本继续修改', async () => {
+    const m = mountPanel();
+    try {
+      await settle();
+      const table = () => all(m.root).find((n) => n.type === 'record-table')!.props;
+      const row = table().rows[0];
+      table().onLocalRows([row]);
+      table().selection.onChange([row.id]);
+      row.remark = '本次备注';
+      routeApiMock.save.mockResolvedValueOnce(savedRoute(6, { version: 4, remark: '本次备注' }));
+      await settle();
+      await click(m.root, '保存');
+      expect(m.panelRef.value.hasUnsavedChanges()).toBe(false);
+      expect(table().selection.selectedRowKeys).toEqual([row.id]);
+      expect(table().rows[0]).toMatchObject({ id: row.id, version: 4, remark: '本次备注' });
+      expect(routeApiMock.queryDetail).toHaveBeenCalledTimes(1);
+      table().rows[0].remark = '二次修改';
+      routeApiMock.queryDetail.mockResolvedValueOnce(savedRoute(7, { version: 8, remark: '二次修改' }));
+      await settle();
+      await click(m.root, '保存');
+      expect(routeApiMock.save).toHaveBeenLastCalledWith({
+        itemId: '880001', headerVersion: 6, rows: [{ id: row.id, version: 4, remark: '二次修改' }],
+      });
+      expect(routeApiMock.queryDetail).toHaveBeenCalledTimes(2);
+      expect(table().rows[0]).toMatchObject({ id: row.id, version: 8, remark: '二次修改' });
+    } finally {
+      m.unmount();
+    }
+  });
+
+  it.each(['timeout', 30004, 30038])('路线提交结果待核对（%s），保留草稿并锁定旧工具栏和离开保存', async (reason) => {
+    const m = mountPanel();
+    const report = vi.spyOn(errorReporter, 'captureError').mockImplementation(() => undefined);
+    try {
+      await settle();
+      const table = () => all(m.root).find((n) => n.type === 'record-table')!.props;
+      const button = (text: string) => all(m.root).find((n) => n.type === 'button' && content(n).trim() === text)!;
+      const row = table().rows[0];
+      table().onLocalRows([row]);
+      table().selection.onChange([row.id]);
+      row.remark = '待核对的备注';
+      await settle();
+      const labels = ['保存', '复制工艺', '删除', '审核'];
+      const callbacks = labels.map((label) => {
+        expect(button(label).props.disabled).toBe(false);
+        return button(label).props.onClick;
+      });
+      const failure = reason === 'timeout' ? new Error('timeout') : { data: { code: reason } };
+      routeApiMock.save.mockRejectedValueOnce(failure);
+      await click(m.root, '保存');
+      expect(report).toHaveBeenCalledWith(failure);
+      expect(all(m.root).find((n) => n.type === 'a-alert' && n.props.type === 'error')!.props.message).toContain('核对');
+      for (const label of labels) expect(button(label).props.disabled).toBe(true);
+      // 模拟锁定前已排队的回调，除了模板禁用，操作函数本身也必须保护草稿。
+      for (const run of callbacks) await run();
+      await settle();
+      expect(routeApiMock.audit).not.toHaveBeenCalled();
+      expect(confirmChangesMock).not.toHaveBeenCalled();
+      expect(messageMock.warning).not.toHaveBeenCalled();
+      expect(table().rows).toHaveLength(1);
+      expect(table().rows[0]).toMatchObject({ id: row.id, version: 2, remark: '待核对的备注' });
+      expect(m.panelRef.value.hasUnsavedChanges()).toBe(true);
+      confirmChangesMock.mockResolvedValueOnce('stay');
+      expect(await m.panelRef.value.requestClose()).toBe(false);
+      expect(confirmChangesMock).toHaveBeenCalledWith(expect.any(Array), false, '保存工艺路线');
+      expect(routeApiMock.save).toHaveBeenCalledOnce();
+      expect(messageMock.success).not.toHaveBeenCalled();
+    } finally {
+      report.mockRestore();
+      m.unmount();
+    }
+  });
+
+  it('路线明确拒绝可纠正，从离开确认提交修正值并保留原版本约束', async () => {
+    const m = mountPanel();
+    const report = vi.spyOn(errorReporter, 'captureError').mockImplementation(() => undefined);
+    try {
+      await settle();
+      const table = () => all(m.root).find((n) => n.type === 'record-table')!.props;
+      table().rows[0].remark = '需修正';
+      const failure = { response: { data: { code: 30001 } } };
+      routeApiMock.save.mockRejectedValueOnce(failure);
+      await settle();
+      await click(m.root, '保存');
+      expect(report).toHaveBeenCalledWith(failure);
+      expect(table().rows[0].remark).toBe('需修正');
+      expect(m.panelRef.value.hasUnsavedChanges()).toBe(true);
+      expect(all(m.root).some((n) => n.type === 'a-alert' && n.props.type === 'error')).toBe(false);
+      table().rows[0].remark = '已修正';
+      routeApiMock.save.mockResolvedValueOnce(savedRoute(4, { version: 3, remark: '已修正' }));
+      confirmChangesMock.mockResolvedValueOnce('save');
+      expect(await m.panelRef.value.requestClose()).toBe(true);
+      await settle();
+      expect(confirmChangesMock).toHaveBeenCalledWith(expect.any(Array), true, '保存工艺路线');
+      expect(routeApiMock.save).toHaveBeenCalledTimes(2);
+      expect(routeApiMock.save).toHaveBeenLastCalledWith({
+        itemId: '880001', headerVersion: 3, rows: [{ id: '910001', version: 2, remark: '已修正' }],
+      });
+      expect(table().rows[0]).toMatchObject({ version: 3, remark: '已修正' });
+      expect(m.panelRef.value.hasUnsavedChanges()).toBe(false);
+      expect(messageMock.success).toHaveBeenCalledOnce();
+    } finally {
+      report.mockRestore();
+      m.unmount();
+    }
+  });
+
+  it.each(['成功', '超时'])('保存期间会话切换，不接纳旧路线回执（%s）', async (result) => {
+    const m = mountPanel();
+    const report = vi.spyOn(errorReporter, 'captureError').mockImplementation(() => undefined);
+    try {
+      await settle();
+      const table = () => all(m.root).find((n) => n.type === 'record-table')!.props;
+      table().rows[0].remark = '当前草稿';
+      await settle();
+      let finish!: () => void;
+      const gate = new Promise<void>((resolve) => { finish = resolve; });
+      routeApiMock.save.mockImplementationOnce(async () => {
+        await gate;
+        if (result === '超时') throw new Error('timeout');
+        return savedRoute(8, { version: 7, remark: '旧会话回执' });
+      });
+      const pending = click(m.root, '保存');
+      await settle();
+      expect(routeApiMock.save).toHaveBeenCalledOnce();
+      expect(m.panelRef.value.saving).toBe(true);
+      advanceSession();
+      finish();
+      await pending;
+      expect(m.panelRef.value.saving).toBe(false);
+      expect(table().rows[0]).toMatchObject({ version: 2, remark: '当前草稿' });
+      expect(routeApiMock.queryDetail).toHaveBeenCalledOnce();
+      expect(all(m.root).some((n) => n.type === 'a-alert' && n.props.type === 'error')).toBe(false);
+      expect(messageMock.success).not.toHaveBeenCalled();
+      expect(report).not.toHaveBeenCalled();
+    } finally {
+      report.mockRestore();
+      m.unmount();
+    }
+  });
+
+  it('路线落库后回读失败，清空旧行且不能重复提交', async () => {
+    const m = mountPanel();
+    try {
+      await settle();
+      const table = () => all(m.root).find((n) => n.type === 'record-table')!.props;
+      table().rows[0].remark = '本次备注';
+      routeApiMock.queryDetail.mockRejectedValueOnce(new Error('读取失败'));
+      await settle();
+      await click(m.root, '保存');
+      expect(table().rows).toEqual([]);
+      expect(m.panelRef.value.hasUnsavedChanges()).toBe(false);
+      expect(messageMock.warning).toHaveBeenCalledWith(expect.stringContaining('已保存'));
+      expect(routeApiMock.save).toHaveBeenCalledOnce();
+    } finally {
+      m.unmount();
+    }
+  });
+
   it('路线表头收窄后仅删除仍匹配的勾选行，隐藏行已填的修改仍随整份草稿提交', async () => {
     const second = { ...sampleRoute, id: '90071992547409992', version: 8, sortOrder: 2, patternCode: '花型乙' };
     routeApiMock.queryDetail.mockResolvedValueOnce({ data: { ...sampleDetail, routes: [sampleRoute, second] } });
@@ -624,6 +796,7 @@ describe('款工艺路线面板权限、汇率联动与受控预览', () => {
       await settle();
       await click(m.root, '删除');
       expect(table.rows).toEqual([a]);
+      routeApiMock.save.mockResolvedValueOnce(savedRoute(4, { version: 5, remark: '保存隐藏行草稿' }));
       await click(m.root, '保存');
       expect(routeApiMock.save).toHaveBeenCalledWith({
         itemId: sampleDetail.itemId,
@@ -765,6 +938,15 @@ describe('款工艺路线面板权限、汇率联动与受控预览', () => {
     remarkInputs[0].props.onInput('部分授权修改后的备注');
     await settle();
 
+    routeApiMock.save.mockResolvedValueOnce({
+      data: {
+        itemId: '880001', setFlag: true, header: { itemId: '880001', checkState: 0, version: 4 },
+        routes: [
+          { id: '910001', itemId: '880001', version: 3, remark: '部分授权修改后的备注' },
+          { id: '910002', itemId: '880001', version: 1, remark: '旧备注2' },
+        ],
+      },
+    });
     await click(m.root, '保存');
     expect(messageMock.warning).not.toHaveBeenCalled();
     expect(routeApiMock.save).toHaveBeenCalledTimes(1);
@@ -912,7 +1094,7 @@ describe('款号档案详情全路径嵌入与路线草稿保护（R06）', () =
     expect(onReloadList).toHaveBeenCalledTimes(1);
     expect(formRef.value.open).toBe(true);
     expect(formRef.value.dirty).toBe(false);
-    expect(messageMock.success).toHaveBeenCalledWith(expect.stringContaining('款工艺路线尚有未保存修改'));
+    expect(messageMock.success).toHaveBeenCalledWith(expect.stringContaining('款工艺路线的修改仍待保存'));
 
     // 5. 再次改款名后，通过 X 关闭：先放弃路线草稿，再弹出主档确认框并放弃主档 -> 关闭窗口
     await click(root, '改款名');
@@ -934,6 +1116,7 @@ describe('款号档案详情全路径嵌入与路线草稿保护（R06）', () =
     await settle();
 
     confirmChangesMock.mockResolvedValueOnce('save');
+    routeApiMock.save.mockResolvedValueOnce(savedRoute(4, { version: 3, price: '66.6' }));
     const canLeave = await formRef.value.beforeLeave();
     expect(routeApiMock.save).toHaveBeenCalledTimes(1);
     expect(canLeave).toBe(true);

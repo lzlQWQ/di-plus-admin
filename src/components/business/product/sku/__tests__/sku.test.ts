@@ -1,22 +1,14 @@
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
-import { ScriptTarget, transpileModule } from 'typescript';
 import * as runtime from 'vue';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import { canChoose, changes, invalidPrice, skuAccess } from '/@/components/business/product/sku/access';
-import { pinLeadingColumns } from '/@/components/framework/record-list/table-space';
+import { pinLeadingColumns, selectionColumnWidth } from '/@/components/framework/record-list/table-space';
 import { mergeColumn, type TableColumn } from '/@/components/support/table-operator/table-column-merge';
 import type { SkuModule, SkuRecord } from '/@/api/business/product/sku-model';
 import SkuForm from '/@/components/business/product/sku/form.vue';
-import CreateFields from '/@/components/business/product/sku/create-fields.vue';
 import { designKey, type provideDesign, type Visible } from '/@/components/business/design/page-design';
 import ItemSkus from '/@/views/business/product/item/detail.vue';
-import SkuScope from '/@/views/business/product/item/components/sku-scope.vue';
 import PricePage from '/@/views/business/product/price/list.vue';
-import BatchPrices from '/@/components/business/product/sku/components/batch-prices.vue';
-import DispatchCharge from '/@/components/business/product/sku/components/dispatch-charge.vue';
 import SkuList from '/@/components/business/product/sku/list.vue';
 
 const api = vi.hoisted(() => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn(), getDownload: vi.fn() }));
@@ -88,6 +80,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', async () => {
   }) };
 });
 vi.mock('/@/components/business/design/source-fields.vue', () => ({ default: 'source-fields' }));
+vi.mock('/@/components/business/design/reference-values.vue', () => ({ default: 'reference-values' }));
 vi.mock('/@/components/business/archive-summary.vue', () => ({ default: 'summary' }));
 vi.mock('/@/components/business/product/sku/components/variant-picker.vue', () => ({ default: 'picker' }));
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: 'decimal' }));
@@ -215,23 +208,7 @@ describe('条码及价格授权', () => {
   });
 });
 
-// Vitest 在 Node 中编译出 SSR 组件，内存渲染时补上客户端模板。
-function prepare(component: Record<string, unknown>, file: string) {
-  if (!component.render && component.ssrRender) {
-    const filename = fileURLToPath(new URL(file, import.meta.url));
-    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
-    const { bindings } = compileScript(descriptor, { id: 'sku-form' });
-    const compiled = compileTemplate({
-      source: descriptor.template!.content, filename, id: 'sku-form', ssr: false, compilerOptions: { mode: 'function', bindingMetadata: bindings, expressionPlugins: ['typescript'] },
-    });
-    // 货品规格的预览插槽含 TS 类型断言，先按 Vue 构建流程移除类型再执行。
-    const { outputText } = transpileModule(compiled.code, { compilerOptions: { target: ScriptTarget.ESNext } });
-    component.render = new Function('Vue', outputText)(runtime);
-  }
-}
 async function mount(module: SkuModule, create = false, fixedItemId?: string, linkedVersion?: number, source: SkuRecord = row) {
-  prepare(SkuForm, '../form.vue');
-  prepare(CreateFields, '../create-fields.vue');
   const root = node('root');
   const reload = vi.fn();
   const skuRows = linkedVersion == null ? undefined : [{ ...row, version: linkedVersion, rowExtensions: { ext_note: ['A'] } }];
@@ -243,7 +220,6 @@ async function mount(module: SkuModule, create = false, fixedItemId?: string, li
     };
     app.provide(designKey, { rowFields: runtime.computed(() => [field]) } as ReturnType<typeof provideDesign>);
   }
-  app.provide(runtime.ssrContextKey, { modules: new Set() });
   for (const name of ['a-spin', 'a-space', 'a-button', 'a-alert', 'a-form', 'a-form-item', 'a-date-picker', 'a-input']) app.component(name, container(name));
   const form = app.mount(root) as InstanceType<typeof SkuForm>;
   cleanup.push(() => app.unmount());
@@ -254,15 +230,9 @@ async function mount(module: SkuModule, create = false, fixedItemId?: string, li
 }
 
 async function mountList(module: SkuModule, pricePage = false, records: SkuRecord[] = [row]) {
-  prepare(SkuForm, '../form.vue');
-  prepare(SkuList, '../list.vue');
-  prepare(BatchPrices, '../components/batch-prices.vue');
-  prepare(DispatchCharge, '../components/dispatch-charge.vue');
   api.getRequest.mockResolvedValue({ data: { list: records, total: 100 } });
   const root = node('root');
-  if (pricePage) prepare(PricePage, '../../../../../views/business/product/price/list.vue');
   const app = pricePage ? renderer.createApp(PricePage) : renderer.createApp(SkuList, { module });
-  app.provide(runtime.ssrContextKey, { modules: new Set() });
   app.directive('privilege', {});
   const names = ['a-modal', 'a-tabs', 'a-tab-pane', 'a-spin', 'a-space', 'a-button', 'a-alert', 'a-form', 'a-form-item', 'a-date-picker', 'a-input', 'a-card', 'a-row', 'a-pagination', 'a-result', 'a-tag',
     'a-select', 'a-col', 'a-popconfirm', 'a-descriptions', 'a-descriptions-item'];
@@ -281,12 +251,22 @@ describe('条码与价格列表', () => {
     const keys = columns.map((c) => c.dataIndex);
     expect(keys.slice(0, 6)).toEqual(['itemCode', 'colorName', 'sizeName', 'tagPrice', 'outPrice', 'costPrice']);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(columns.slice(0, 6).reduce((n, c) => n + (c.width ?? 0), 48)).toBeLessThan(1080);
-    expect(columns[0]).toMatchObject({ ellipsis: false });
-    const pinned = (width: number) => pinLeadingColumns(columns, table['pin-leading'], width, 48).filter((c) => c.fixed).map((c) => c.dataIndex);
-    expect(pinned(1100)).toEqual(['itemCode', 'colorName', 'sizeName']);
-    expect(pinned(450)).toEqual(['itemCode']);
+    expect(columns.slice(0, 6).reduce((n, c) => n + (c.width ?? 0), selectionColumnWidth + 20)).toBeLessThan(1080);
+    expect(columns[0]).toMatchObject({ width: 202, ellipsis: false });
+    expect(columns.find((c) => c.dataIndex === 'itemName')?.width).toBe(220);
+    const pinned = (width: number, shown = columns) =>
+      pinLeadingColumns(shown, table['pin-leading'], width, selectionColumnWidth).filter((c) => c.fixed).map((c) => c.dataIndex);
+    // 勾选、滚动条、款号、最宽的款名合计 490px。同一表宽下只显示前六列仍可固定款号。
     expect(pinned(320)).toEqual([]);
+    expect(pinned(450)).toEqual([]);
+    expect(pinned(450, columns.slice(0, 6))).toEqual(['itemCode']);
+    expect(pinned(489)).toEqual([]);
+    expect(pinned(490)).toEqual(['itemCode']);
+    expect(pinned(615)).toEqual(['itemCode']);
+    expect(pinned(616)).toEqual(['itemCode', 'colorName']);
+    expect(pinned(729)).toEqual(['itemCode', 'colorName']);
+    expect(pinned(730)).toEqual(['itemCode', 'colorName', 'sizeName']);
+    expect(pinned(1100)).toEqual(['itemCode', 'colorName', 'sizeName']);
   });
   it('个人可调序、隐藏标识及改列宽，旧设置不恢复撤权的款色和成本价', async () => {
     hidden.add('productPrice.costPrice');
@@ -462,10 +442,6 @@ describe('条码与价格列表', () => {
 
 describe('款号内嵌货品规格', () => {
   async function mountVariants(extra = {}, hasEdits = false, hiddenButtons?: string[]) {
-    prepare(ItemSkus, '../../../../../views/business/product/item/detail.vue');
-    prepare(SkuScope, '../../../../../views/business/product/item/components/sku-scope.vue');
-    prepare(SkuForm, '../form.vue');
-    prepare(CreateFields, '../create-fields.vue');
     const skus = [row, { ...row, id: '11', version: 3, subItemCode: '001' }];
     const item = { id: row.itemId, version: 8, code: row.itemCode, disabledFlag: false, skuScopeSupported: true, skus, ...extra };
     const root = node('root');
@@ -478,7 +454,6 @@ describe('款号内嵌货品规格', () => {
         schema: runtime.ref({ appearance: { buttons: hiddenButtons } }),
       } as ReturnType<typeof provideDesign>);
     }
-    app.provide(runtime.ssrContextKey, { modules: new Set() });
     for (const name of ['a-spin', 'a-space', 'a-button', 'a-alert', 'a-form', 'a-form-item', 'a-date-picker', 'a-input', 'a-input-search',
       'a-row', 'a-col', 'a-pagination', 'a-tag', 'a-popconfirm', 'a-select', 'a-select-option', 'a-checkbox', 'a-empty']) app.component(name, container(name));
     app.mount(root);
@@ -500,9 +475,32 @@ describe('款号内嵌货品规格', () => {
     const columns = table().columns as TableColumn[];
     const fields = columns.map((c) => c.dataIndex);
     expect(fields.slice(0, 8)).toEqual(['itemColorId', 'itemSizeId', 'itemBrandId', 'barcode', 'garmentFile', 'tagPrice', 'outPrice', 'costPrice']);
-    expect(columns.slice(0, 8).reduce((n, c) => n + (c.width ?? 0), 48)).toBeLessThan(1080);
-    const pinned = pinLeadingColumns(columns, table()['pin-leading'], 1100, 48);
-    expect(pinned.filter((c) => c.fixed).map((c) => c.dataIndex)).toEqual(fields.slice(0, 4));
+    const leading = columns.slice(0, 8);
+    expect(leading.map((c) => c.width)).toEqual([176, 152, 96, 182, 98, 102, 102, 102]);
+    // 表格会按表头文字和操作区扩列，首屏预算还需扣除勾选、边框和纵向滚动条。
+    const occupied = leading.reduce((n, c) => n + Math.max(96, c.width ?? 160, c.title.length * 14 + 56), selectionColumnWidth + 20);
+    expect(occupied).toBeLessThan(1080);
+    const pinned = (width: number, shown = columns) =>
+      pinLeadingColumns(shown, table()['pin-leading'], width, selectionColumnWidth).filter((c) => c.fixed).map((c) => c.dataIndex);
+    expect(pinned(1080)).toEqual(fields.slice(0, 4));
+    expect(pinned(1100)).toEqual(fields.slice(0, 4));
+    const withSource = [...columns.slice(0, 4), { dataIndex: 'ref_size', title: '尺码·测试', width: 272 }, ...columns.slice(4)];
+    expect(pinned(390, withSource)).toEqual([]);
+    expect(pinned(515, withSource)).toEqual([]);
+    expect(pinned(516, withSource)).toEqual(fields.slice(0, 1));
+    expect(pinned(945, withSource)).toEqual(fields.slice(0, 3));
+    expect(pinned(946, withSource)).toEqual(fields.slice(0, 4));
+  });
+  it('没有款色图或无成本价权限时保留品牌和其余价格的常规宽度', async () => {
+    const noPhoto = await mountVariants({ ...variants, splitBrandFlag: true });
+    const regular = noPhoto.table().columns as TableColumn[];
+    expect(regular.map((c) => c.dataIndex)).not.toContain('garmentFile');
+    expect(regular.slice(0, 7).map((c) => c.width)).toEqual([176, 152, 120, 182, 120, 120, 120]);
+    hidden.add('productPrice.costPrice');
+    const restricted = await mountVariants({ ...variants, splitBrandFlag: true, colors: [{ ...variants.colors[0], imageFile: 'photo' }] });
+    const visible = restricted.table().columns as TableColumn[];
+    expect(visible.map((c) => c.dataIndex)).not.toContain('costPrice');
+    expect(visible.slice(0, 7).map((c) => c.width)).toEqual([176, 152, 120, 182, 98, 120, 120]);
   });
   it('多选时点击第二行零价直达该行，保持原选择，未改动不写入', async () => {
     const { root, table, skus } = await mountVariants(variants);
@@ -532,6 +530,7 @@ describe('款号内嵌货品规格', () => {
     hidden.add('productPrice.itemId');
     const { root, table } = await mountVariants(variants);
     expect(table().columns).toContainEqual(expect.objectContaining({ dataIndex: 'tagPrice' }));
+    expect(all(root).filter((el) => el.props.class === 'sku-value').map(content)).toEqual(['0', '0']);
     expect(all(root).some((el) => el.props.class === 'sku-price')).toBe(false);
   });
   it('公司设计隐藏规格价格时，仅显示金额，不从表格恢复入口', async () => {
@@ -637,8 +636,8 @@ describe('款号内嵌货品规格', () => {
     table().rowSelection.onChange([row.id]);
     await settle();
     loadItem.mockImplementation(async (id) => ({ data: {
-      splitBrandFlag: false, colors: [{ id: '31', code: 'R' }], sizes: [{ id: '42', code: 'M' }],
-      skus: [{ ...row, id: id === '201' ? '501' : '502', itemColorId: '31', itemSizeId: '42', disabledFlag: false }],
+      id, splitBrandFlag: false, colors: [{ id: '31', code: 'R' }], sizes: [{ id: '42', code: 'M' }],
+      skus: [{ ...row, itemId: id, id: id === '201' ? '501' : '502', itemColorId: '31', itemSizeId: '42', disabledFlag: false }],
     } }));
     await click(root, '套装对照');
     await click(root, '按同色同码补齐空项（1）');
@@ -675,6 +674,27 @@ describe('款号内嵌货品规格', () => {
 });
 
 describe('规格表单实际提交', () => {
+  it.each(['productBarcode', 'productPrice'] as const)('%s 已存记录只用规格主键读取一次款号，新增时只读选中款号', async (module) => {
+    const detail = await mount(module);
+    expect(detail.controls('source-fields').map(el => el.props)).toEqual([expect.objectContaining({ module, id: row.id })]);
+    expect(detail.controls('reference-values').filter(el => el.props.source === 'productItem')).toHaveLength(0);
+    const fresh = await mount(module, true);
+    fresh.controls('picker')[0].props.onChoose(row);
+    await settle();
+    expect(fresh.controls('source-fields')).toHaveLength(0);
+    expect(fresh.controls('reference-values').filter(el => el.props.source === 'productItem').map(el => el.props.id)).toEqual([row.itemId]);
+  });
+  it.each(['productBarcode', 'productPrice'] as const)('%s 无款号关联时仍能看基本列，不显示两种款号引用', async (module) => {
+    for (const field of [module + '.itemId', 'productItem.code']) {
+      hidden.clear();
+      hidden.add(field);
+      const { controls, root } = await mount(module);
+      expect(controls('source-fields')).toHaveLength(0);
+      expect(controls('reference-values').filter(el => el.props.source === 'productItem')).toHaveLength(0);
+      expect(content(root)).not.toContain(row.itemCode);
+      expect(controls(module === 'productPrice' ? 'decimal' : 'a-input')).not.toHaveLength(0);
+    }
+  });
   it('内嵌条码详情只读展示同版规格动态值，过期时隐藏', async () => {
     const first = await mount('productBarcode', false, row.itemId, row.version);
     expect(first.controls('row-fields')[0].props).toMatchObject({ editable: false, row: { rowExtensions: { ext_note: ['A'] } } });
@@ -904,7 +924,6 @@ describe('规格候选', () => {
     const { default: Picker } = await vi.importActual<typeof import('/@/components/business/product/sku/components/variant-picker.vue')>(
       '/@/components/business/product/sku/components/variant-picker.vue'
     );
-    prepare(Picker, '../components/variant-picker.vue');
     for (const price of [false, true]) {
       const root = node('root');
       const onChoose = vi.fn();
@@ -914,7 +933,6 @@ describe('规格候选', () => {
         original: price ? undefined : { ...row, combinationEditable: true },
         onChoose,
       });
-      app.provide(runtime.ssrContextKey, { modules: new Set() });
       for (const name of ['a-alert', 'a-tag', 'a-form', 'a-form-item', 'a-input', 'a-space', 'a-row', 'a-pagination', 'a-button']) app.component(name, container(name));
       api.getRequest.mockResolvedValue({ data: { list: [{ ...row, itemColorId: '22' }], total: 1 } });
       const picker = app.mount(root) as InstanceType<typeof Picker>;

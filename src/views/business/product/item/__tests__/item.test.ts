@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildItemInput, copyDraft, draftOf, identity, matchingChildSku, replacePhoto, skuLabel, usageTotals, materialProblem, type Draft, type Item } from '/@/api/business/product/item/item-model';
 import { useRowColumns } from '/@/components/business/design/row-columns';
 import type { provideDesign, Visible } from '/@/components/business/design/page-design';
-import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
+import { all, click, container, content, node, rendererWithTargets, settle } from '/@/test-utils/renderer';
 import ItemRelations from '../components/item-relations.vue';
 import ItemOverview from '../components/item-overview.vue';
 
@@ -40,6 +40,8 @@ const { permState } = vi.hoisted(() => ({
     readonlyFields: new Set<string>(),
   },
 }));
+
+vi.mock('/@/components/business/design/reference-fields', () => import('./variant-reference-fixture'));
 
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
@@ -97,6 +99,15 @@ const item: Item = {
 };
 
 describe('款号编辑契约', () => {
+  it('复制款号的业务草稿不保留原单整份扩展，原单不受影响', () => {
+    const source = { ...item, extensions: { ext_10: ['7'], ext_11: ['9'] } };
+    const copy = copyDraft(source, allow);
+    expect(copy.extensions).toBeUndefined();
+    expect(copy.name).toBe(item.name);
+    expect(source.extensions).toEqual({ ext_10: ['7'], ext_11: ['9'] });
+    expect(draftOf(source).extensions).toEqual(source.extensions);
+  });
+
   it('规格按主键只提交有修改权且变更的列和版本，保留清空操作', () => {
     const fields: Visible[] = ['note', 'readonly'].map((code) => ({
       field: { code, name: code, anchor: 'rows.skus', kind: 'TEXT', active: true, searchable: true, inList: true },
@@ -316,11 +327,12 @@ ensureClientRender(ItemOverview as unknown as Record<string, unknown>, '../compo
 
 function mountWithStubs(component: any, props: Record<string, any>) {
   const root = node('root');
-  const app = renderer.createApp({
+  const body = node('body');
+  const app = rendererWithTargets(new Map([['body', body]])).createApp({
     render: () => h(component, props),
   });
   app.provide(ssrContextKey, { modules: new Set() });
-  for (const name of ['a-card', 'a-space', 'a-row', 'a-col', 'a-empty', 'a-tag']) {
+  for (const name of ['a-card', 'a-space', 'a-row', 'a-col', 'a-empty', 'a-tag', 'a-dropdown', 'a-menu', 'a-menu-item']) {
     app.component(name, container(name));
   }
   app.component(
@@ -407,6 +419,100 @@ describe('款号主客户与分客户款号（B22）', () => {
     permState.permissions = new Set(['product:brand:query', 'customer:archive:query']);
     permState.hiddenFields = new Set();
     permState.readonlyFields = new Set();
+  });
+
+  async function panelText(component: typeof ItemRelations | typeof ItemOverview, modelValue: Draft, active = true) {
+    const panel = mountWithStubs(component, {
+      modelValue, readonly: true, active, ...(component === ItemOverview ? { existing: true } : {}),
+    });
+    await settle();
+    const value = content(panel.root);
+    panel.unmount();
+    return value;
+  }
+
+  it('品牌与客户读取来源主键，关联行号不作来源，展示不改变草稿和提交内容', async () => {
+    const modelValue = draftOf(structuredClone(withCustomers));
+    const before = structuredClone(modelValue);
+    const text = await panelText(ItemRelations, modelValue);
+    expect(text).toContain('品牌 #10');
+    expect(text).toContain('客户 #9001');
+    expect(text).toContain('客户 #9002');
+    expect(text).not.toMatch(/品牌 #3|客户 #50[12]/);
+    expect(modelValue).toEqual(before);
+    expect(buildItemInput(modelValue, withCustomers, allow, false)).toEqual(buildItemInput(before, withCustomers, allow, false));
+
+    delete modelValue.brands[0].brandId;
+    delete modelValue.customers[0].customerId;
+    const missing = await panelText(ItemRelations, modelValue);
+    expect(missing).toContain('品牌甲');
+    expect(missing).toContain('大客户甲');
+    expect(missing).not.toMatch(/品牌 #|客户 #9001|客户 #501/);
+    expect(missing).toContain('客户 #9002');
+  });
+
+  it('隐藏页签、客户关联字段无权或来源查询权收回时，关联页和概览不展示来源字段', async () => {
+    const modelValue = draftOf(structuredClone(withCustomers));
+    for (const component of [ItemRelations, ItemOverview]) {
+      expect(await panelText(component, modelValue, false)).not.toContain('·测试');
+    }
+    permState.hiddenFields.add('productItemCustomer.customerId');
+    permState.permissions.delete('product:brand:query');
+    for (const component of [ItemRelations, ItemOverview]) {
+      const text = await panelText(component, modelValue);
+      expect(text).not.toMatch(/品牌甲|品牌 #|客户 #/);
+      expect(text).toContain('大客户甲');
+    }
+    permState.hiddenFields.clear();
+    permState.permissions.add('product:brand:query');
+    permState.hiddenFields.add('productItem.brands');
+    permState.permissions.delete('customer:archive:query');
+    expect(await panelText(ItemRelations, modelValue)).not.toMatch(/品牌 #|客户 #/);
+    expect(await panelText(ItemOverview, modelValue)).not.toMatch(/品牌 #|客户 #/);
+  });
+
+  it('概览只展示主客户、可见主面料，切换或快照失效后清除原值', async () => {
+    const modelValue = ref(draftOf(structuredClone(withCustomers)));
+    modelValue.value.materials = [
+      { id: '61', materialId: '8001', sourceVersion: 1, primaryFlag: true, snapshot: { accessory: false, name: '梭织' } },
+      { id: '62', materialId: '8002', sourceVersion: 1, primaryFlag: false, snapshot: { accessory: false, name: '针织' } },
+    ];
+    expect(await panelText(ItemOverview, modelValue.value)).not.toContain('主面料');
+    permState.permissions.add('material:item:query');
+    const panel = mountWithStubs(ItemOverview, { modelValue: modelValue.value, readonly: true, existing: true });
+    await settle();
+    expect(content(panel.root)).toContain('品牌 #10');
+    expect(content(panel.root)).toContain('主客户 #9001');
+    expect(content(panel.root)).toContain('主面料 #8001');
+    expect(content(panel.root)).not.toMatch(/主客户 #9002|主面料 #8002|主面料 #61/);
+    modelValue.value.customers.forEach((row, i) => (row.primaryFlag = i === 1));
+    modelValue.value.materials.forEach((row, i) => (row.primaryFlag = i === 1));
+    await settle();
+    expect(content(panel.root)).toContain('主客户 #9002');
+    expect(content(panel.root)).toContain('主面料 #8002');
+    expect(content(panel.root)).not.toMatch(/主客户 #9001|主面料 #8001/);
+    delete modelValue.value.materials[1].snapshot;
+    await settle();
+    expect(content(panel.root)).not.toContain('主面料');
+    panel.unmount();
+    modelValue.value.materials[1].snapshot = { accessory: true, name: '辅料' };
+    expect(await panelText(ItemOverview, modelValue.value)).not.toContain('主面料');
+  });
+
+  it('概览款色款码仅在显示摘要时用真实档案键，手填同码行不推断', async () => {
+    permState.permissions.add('product:color:query');
+    permState.permissions.add('product:sizeGroup:query');
+    const modelValue = draftOf(structuredClone(withCustomers));
+    modelValue.colors.push({ ...modelValue.colors[0], id: '81', colorId: '401' });
+    modelValue.sizes.push({ ...modelValue.sizes[0], id: '82', sizeId: '402' });
+    expect(await panelText(ItemOverview, modelValue)).not.toMatch(/颜色 #|尺码 #/);
+    permState.hiddenFields.add('productItem.skus');
+    const text = await panelText(ItemOverview, modelValue);
+    expect(text.match(/颜色 #\d+/g)).toEqual(['颜色 #401']);
+    expect(text.match(/尺码 #\d+/g)).toEqual(['尺码 #402']);
+    permState.permissions.delete('product:color:query');
+    permState.hiddenFields.add('productItem.sizes');
+    expect(await panelText(ItemOverview, modelValue)).not.toMatch(/颜色 #|尺码 #/);
   });
 
   it('每行仅提交有改权且实际变化的属性，区分省略与空集合清空，绝不回传展示用码名', () => {
@@ -505,6 +611,8 @@ describe('款号主客户与分客户款号（B22）', () => {
     selects[0].props.onSelect('9003');
     await settle();
     expect(draftRef.value.customers[2].customerId).toBe('9003');
+    // 新行的来源字段由公共选择框负责，关联行不重复展示。
+    expect(content(customerCard!)).not.toContain('客户 #9003');
 
     // 4. 切换主客户到第 2 行，验证唯一主客户约束
     const radios = all(customerCard!).filter((n) => n.type === 'radio');
@@ -516,6 +624,7 @@ describe('款号主客户与分客户款号（B22）', () => {
   });
 
   it('概览按字段授权展示主面料采购价和单位，保留有效小数', async () => {
+    permState.permissions.add('material:item:query');
     const modelValue = draftOf(structuredClone(item));
     const snapshot = { purchasePrice: '0.0000001100', purchaseUnit: '米' };
     modelValue.materials = [{ materialId: '501', primaryFlag: true, sourceVersion: 1, snapshot }];

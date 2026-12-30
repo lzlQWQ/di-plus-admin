@@ -7,6 +7,7 @@ import Variants from '../components/item-variants.vue';
 
 const api = vi.hoisted(() => ({ query: vi.fn(), warn: vi.fn(), focus: vi.fn(), error: vi.fn() }));
 const denied = reactive(new Set<string>());
+vi.mock('/@/components/business/design/reference-fields', () => import('./variant-reference-fixture'));
 vi.mock('/@/api/business/product/color/color-api', () => ({ productColorApi: { queryList: api.query } }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: api.error } }));
 vi.mock('/@/components/framework/record-list/row-focus', () => ({ focusTableRow: api.focus }));
@@ -36,7 +37,7 @@ afterEach(() => {
   api.query.mockReset();
 });
 
-function mount() {
+function mount(compact = true) {
   const root = node('root');
   const queue = vi.fn();
   const model = reactive({
@@ -44,7 +45,7 @@ function mount() {
     colors: [{ id: '1', code: '01', name: '蓝' }, { id: '2', code: '02', name: '绿' }],
     sizes: [{ id: '3', code: 'M', name: '中码' }],
   }) as Draft;
-  const app = renderer.createApp(Variants, { modelValue: model, readonly: false, compact: true });
+  const app = renderer.createApp(Variants, { modelValue: model, readonly: false, compact });
   app.provide(designKey, {
     queue, callable: () => false, designing: ref(false), rowFields: ref([]),
   } as unknown as ReturnType<typeof provideDesign>);
@@ -68,6 +69,32 @@ function mount() {
 }
 
 describe('款色、款码的选区与带入', () => {
+  it.each([true, false])('基础和展开表按真实来源键展示，详情重新取授权列，手工同码不补值（紧凑 %s）', async (compact) => {
+    const { model, table, preview, byType } = mount(compact);
+    const sizeId = '9223372036854775806';
+    const colorId = '9223372036854775807';
+    model.sizes[0].sizeId = sizeId;
+    model.sizes.push({ code: model.sizes[0].code, name: model.sizes[0].name, sortOrder: 2 });
+    model.colors[0].colorId = colorId;
+    const before = JSON.stringify(model);
+    await settle();
+    const column = (index: number, field: string) => table(index).columns.find((entry: { dataIndex: string }) => entry.dataIndex === field);
+    expect(column(0, 'ref.color.list').companyDisplay(model.colors[0])).toBe('颜色 #' + colorId);
+    expect(column(0, 'ref.color.list').companyDisplay(model.colors[1])).toBe('—');
+    expect(column(1, 'ref.size.list').companyDisplay(model.sizes[0])).toBe('尺码 #' + sizeId);
+    expect(column(1, 'ref.size.list').companyDisplay(model.sizes[1])).toBe('—');
+    preview(1).open(model.sizes[0]);
+    await settle();
+    const detail = () => byType('preview')[1].props.columns;
+    expect(detail()).toContainEqual(expect.objectContaining({ dataIndex: 'ref.size.detail', source: 'productSize' }));
+    expect(detail()).not.toContainEqual(expect.objectContaining({ dataIndex: 'ref.size.list' }));
+    denied.add('product:sizeGroup:query');
+    await settle();
+    expect(column(1, 'ref.size.list')).toBeUndefined();
+    expect(detail()).not.toContainEqual(expect.objectContaining({ dataIndex: 'ref.size.detail' }));
+    expect(column(0, 'ref.color.list')).toBeDefined();
+    expect(JSON.stringify(model)).toBe(before);
+  });
   it('唯一勾选优先于高亮，多选不打开详情或译名', async () => {
     const { root, model, check, button, preview } = mount();
     preview(0).locate('1');
@@ -102,6 +129,22 @@ describe('款色、款码的选区与带入', () => {
     expect(table(0).dataSource).toEqual(model.colors);
     expect(table(0).rowSelection.selectedRowKeys).toEqual([]);
     expect(api.focus).toHaveBeenCalledWith(expect.anything(), table(0)['row-key'](model.colors[2]), undefined, true);
+  });
+  it.each(['cancel', 'removed', 'disabled', 'moved'] as const)('关闭尺码浏览框后有条件归还焦点 %s', async (scenario) => {
+    const { byType, button, model } = mount();
+    const body = {};
+    const trigger = { focus: vi.fn(), disabled: false, isConnected: true, ownerDocument: { body, activeElement: body } };
+    button('带入组内尺码')!.onClick({ currentTarget: trigger });
+    await settle();
+    if (scenario === 'removed') trigger.isConnected = false;
+    if (scenario === 'disabled') trigger.disabled = true;
+    if (scenario === 'moved') trigger.ownerDocument.activeElement = {};
+    byType('sizes')[0].props.onCancel();
+    await settle();
+    expect(byType('sizes')).toHaveLength(0);
+    expect(model.sizes).toHaveLength(1);
+    expect(trigger.focus).toHaveBeenCalledTimes(scenario === 'cancel' ? 1 : 0);
+    if (scenario === 'cancel') expect(trigger.focus).toHaveBeenCalledWith({ preventScroll: true });
   });
   it('浏览时不写款码，撤销组查询权后原回调无效，重新选择只追加一次', async () => {
     const { root, model, byType, queue } = mount();
@@ -139,6 +182,36 @@ describe('款色、款码的选区与带入', () => {
     expect(model.colors).toHaveLength(2);
     expect(queue).not.toHaveBeenCalled();
     expect(api.error).not.toHaveBeenCalled();
+  });
+  it.each([
+    { scenario: '清空后重选', interim: [] },
+    { scenario: '改选后选回', interim: ['b'] },
+  ])('带入颜色时$scenario，即便同一轮更新也只接收重新确认的结果', async ({ interim }) => {
+    const { model, pick, button, queue, byType } = mount();
+    const result = Promise.withResolvers<{ data: { id: string; code: string; name: string }[] }>();
+    api.query.mockReturnValueOnce(result.promise);
+    await pick('a');
+    const task = button('带入颜色')!.onClick();
+    const change = byType('colors')[0].props['onUpdate:value'];
+    change(interim);
+    change(['a']);
+    await settle();
+    await button('带入颜色')!.onClick();
+    expect(api.query).toHaveBeenCalledTimes(1);
+    result.resolve({ data: [{ id: 'a', code: '03', name: '旧名称' }] });
+    await task;
+    await settle();
+    expect(model.colors).toHaveLength(2);
+    expect(queue).not.toHaveBeenCalled();
+    expect(byType('colors')[0].props.value).toEqual(['a']);
+    api.query.mockResolvedValueOnce({ data: [{ id: 'a', code: '03', name: '新名称' }] });
+    await button('带入颜色')!.onClick();
+    await settle();
+    expect(api.query).toHaveBeenCalledTimes(2);
+    expect(model.colors).toHaveLength(3);
+    expect(model.colors[2]).toMatchObject({ colorId: 'a', code: '03', name: '新名称' });
+    expect(byType('colors')[0].props.value).toEqual([]);
+    expect(queue).toHaveBeenCalledExactlyOnceWith('详情·带入颜色');
   });
   it('按勾选顺序追加，未获授权的源字段不能带入，重复批次不会部分写入', async () => {
     const { root, model, pick, queue } = mount();

@@ -20,6 +20,7 @@ const api = vi.hoisted(() => ({
 vi.mock('vue', async (load) => ({ ...(await load<typeof import('vue')>()), vShow: {} }));
 vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: api }));
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: api.user }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({
   captureSession: () => ({}),
   isCurrentSession: api.current,
@@ -142,6 +143,7 @@ async function mount() {
     })
   );
   for (const tag of [
+    'spin',
     'input',
     'form',
     'form-item',

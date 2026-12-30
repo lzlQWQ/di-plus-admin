@@ -13,6 +13,7 @@ vi.mock('/@/api/business/product/item/item-measure-api', () => ({ measureApi: ap
 vi.mock('/@/components/support/excel-import/ExcelImport.vue', () => ({ default: 'excel-import' }));
 vi.mock('/@/components/business/archive-text.vue', () => ({ default: 'archive-text' }));
 vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: 'row-cell' }));
+vi.mock('/@/components/business/design/reference-fields', () => import('./variant-reference-fixture'));
 vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: 'row-settings' }));
 vi.mock('/@/components/business/product/product-photo.vue', () => ({ default: 'product-photo' }));
 vi.mock('/@/components/framework/record-list/record-header.vue', () => ({ default: 'header' }));
@@ -246,7 +247,7 @@ describe('技术资料选择框', () => {
 const sample: Item = {
   id: '77',
   version: 2,
-  sizes: ['S', 'M', 'L'].map((code, i) => ({ code, name: code, sortOrder: i + 1 })),
+  sizes: ['S', 'M', 'L'].map((code, i) => ({ id: String(61 + i), code, name: code, sortOrder: i + 1, sizeId: i ? String(181 + i) : undefined })),
   measurements: [
     { position: '胸围', sizeCode: 'S', length: '52.2000', tolerance: '0.5' },
     { position: '胸围', sizeCode: 'M', length: '56.22' },
@@ -288,6 +289,49 @@ async function gradeBrowser(root: TestNode) {
   return dialog(root);
 }
 describe('尺寸推码的选择与落单', () => {
+  it.each([
+    { state: '普通', blocked: false, disabledFlag: false, hint: '' },
+    { state: '主档暂锁', blocked: true, disabledFlag: false, hint: '请先保存款号资料或放弃主表修改，再维护本页。' },
+    { state: '停用', blocked: false, disabledFlag: true, hint: '已停用款号仅可查看。' },
+  ])('$state 款号首读失败应提示，重复点击当前组不重试，手动刷新可恢复合法空表', async ({ blocked, disabledFlag, hint }) => {
+    api.read.mockRejectedValueOnce(new Error('读取中断')).mockResolvedValueOnce({ data: { version: 0, approvedFlag: false, rows: [] } });
+    const root = await mount(renderer.createApp(ItemMeasure, { item: { ...sample, disabledFlag }, blocked }));
+    expect(api.read).toHaveBeenCalledOnce();
+    expect(api.read).toHaveBeenLastCalledWith(sample.id, 'grade', {});
+    expect(find(root, 'alert').props).toMatchObject({ type: 'warning', message: '读取失败，请刷新本页重试。' });
+    expect(find(root, 'table')).toBeUndefined();
+
+    await find(root, 'tabs').props.onChange('grade');
+    await settle();
+    expect(api.read).toHaveBeenCalledOnce();
+    expect(find(root, 'table')).toBeUndefined();
+
+    await click(root, '刷新');
+    expect(api.read).toHaveBeenCalledTimes(2);
+    expect(api.read).toHaveBeenLastCalledWith(sample.id, 'grade', {});
+    expect(table(root).dataSource).toEqual([]);
+    if (hint) expect(find(root, 'alert').props).toMatchObject({ type: 'info', message: hint });
+    else expect(find(root, 'alert')).toBeUndefined();
+    expect(api.save).not.toHaveBeenCalled();
+  });
+  it('款码候选按来源尺码展示，手录同码、已存快照和写入内容均不附加档案字段', async () => {
+    const root = await setupMeasure();
+    const field = all(root).find((el) => el.type === 'select' && el.props.placeholder === '选择款码')!;
+    field.props.onDropdownVisibleChange(true);
+    await settle();
+    expect(field.props.options).toEqual([
+      { label: 'S', value: 'S' },
+      { label: 'M', value: 'M', referenceText: '尺码·测试 尺码 #182' },
+      { label: 'L', value: 'L', referenceText: '尺码·测试 尺码 #183' },
+    ]);
+    expect(button(root, '保存尺寸推码').disabled).toBe(true);
+    field.props['onUpdate:value']('L');
+    field.props.onDropdownVisibleChange(false);
+    await settle();
+    expect(field.props.options[2]).toEqual({ label: 'L', value: 'L' });
+    await click(root, '保存尺寸推码');
+    expect(api.save).toHaveBeenCalledWith('77', 'grade', { version: 3, rows: [{ id: '51', styleSize: 'L' }] }, {});
+  });
   it('保存保持表头查排及勾选，只提交变更列并保留筛选隐藏的明细', async () => {
     const hidden = { ...base, name: '肩宽', id: '53', measureValue: '36' };
     const root = await setupMeasure([base, hidden, previous]);
