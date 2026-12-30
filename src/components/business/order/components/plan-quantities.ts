@@ -5,9 +5,13 @@ import { groupLines, planEdits, quantityOf, ratioEdits, type EditContext, type M
 export const planKey = (r: SheetRow) => JSON.stringify([r.itemId, r.planName, r.po || '', r.color || '']);
 
 // 浏览候选时同屏保留已有配比。只在实际带入时按所选新增行核对上限。
-export function appendPlanSizes(itemId: string, sizes: string[], lines: Line[], existing: SheetRow[], preview = false) {
-  const available = new Set(sizes);
-  if (!sizes.length || available.size !== sizes.length || sizes.some((value) => !value || value.length > 100))
+export function appendPlanSizes(
+  itemId: string, sizes: (string | { name: string; sizeId?: string })[], lines: Line[], existing: SheetRow[],
+  preview = false, sourceIds?: WeakMap<SheetRow, string>
+) {
+  const name = (size: (typeof sizes)[number]) => typeof size === 'string' ? size : size.name;
+  const available = new Set(sizes.map(name));
+  if (!sizes.length || available.size !== sizes.length || [...available].some((value) => !value || value.length > 100))
     throw new Error('请核对已启用的款码，尺码名称不可为空或重复');
   const groups = new Map<string, SheetRow>();
   for (const line of lines) {
@@ -20,13 +24,16 @@ export function appendPlanSizes(itemId: string, sizes: string[], lines: Line[], 
   const seen = new Map(existing.map((r) => [JSON.stringify([planKey(r), r.sizeName]), r]));
   const result: SheetRow[] = [];
   for (const [key, row] of groups) {
-    for (const sizeName of sizes) {
+    for (const size of sizes) {
+      const sizeName = name(size);
       const current = seen.get(JSON.stringify([key, sizeName]));
       if (current) {
         if (preview) result.push(current);
         continue;
       }
-      result.push({ ...row, sizeName, ratio: '1' });
+      const generated = { ...row, sizeName, ratio: '1' };
+      if (preview && typeof size !== 'string' && size.sizeId) sourceIds?.set(generated, size.sizeId);
+      result.push(generated);
       if (!preview && existing.length + result.length > 1000) throw new Error('生成后配比方案将超过 1000 行');
     }
   }

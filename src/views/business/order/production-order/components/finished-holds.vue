@@ -15,10 +15,14 @@
       <a-alert type="info" show-icon message="预留后可用库存和本配码的入库额度同时减少，账面库存不变。释放按原记录整笔撤销。" />
       <a-form v-if="adding" layout="vertical" class="selection" :disabled="saving">
         <a-form-item label="订单配码行" required>
-          <a-select v-model:value="draft.lineId" :options="lineOptions" show-search option-filter-prop="label" placeholder="选择款色尺码" />
+          <ArchiveSelect source="productItem" source-label="款号" :enabled="open && access.read && canShowStyle"
+            :resolve-id="(id: string) => lineItems.get(id)" v-model:value="draft.lineId" :options="lineOptions" show-search option-filter-prop="label" placeholder="选择款色尺码" />
+          <ReferenceValues v-if="draft.lineId && lineItems.get(draft.lineId)" source="productItem" label="款号" inline
+            :id="lineItems.get(draft.lineId)" :enabled="open && access.read && canShowStyle" />
         </a-form-item>
         <a-form-item label="成品仓库" required>
-          <a-select
+          <ArchiveSelect
+            source="basicWarehouse" source-label="仓库" :enabled="open && access.read && adding"
             v-model:value="draft.warehouseId"
             :options="warehouses"
             show-search
@@ -26,6 +30,8 @@
             placeholder="搜索仓库名称或编码"
             @search="findWarehouse"
           />
+          <ReferenceValues v-if="draft.warehouseId" source="basicWarehouse" label="仓库" :id="draft.warehouseId"
+            :enabled="open && access.read && adding" inline />
         </a-form-item>
         <a-form-item label="匹配批次" required>
           <a-select
@@ -56,9 +62,10 @@
       />
       <h3>已预留成品</h3>
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         :table-id="TABLE_ID_CONST.EMBEDDED.ORDER_HOLD_LOTS"
         row-key="id"
-        :columns="columns"
+        :columns="[...columns, ...styleFields]"
         :data-source="rows"
         :scroll="{ x: 'max-content' }"
         size="small"
@@ -83,6 +90,9 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import ArchiveSelect from '/@/components/business/order/components/archive-select.vue';
+  import { useLineItems, sourceVisible } from '/@/components/business/order/reference-columns';
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -90,8 +100,10 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { orderApi, type Order } from '/@/api/business/order/order-api';
   import { stockReportApi } from '/@/api/business/stock/stock-report-api';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { finishedHolds, type FinishedHold, holdAccess, holdLineLabel, validPieces } from '/@/api/business/order/finished-holds';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
   import type { SelectOption } from '/@/types/select-option';
@@ -223,10 +235,26 @@
         close();
         emit('reload');
       }
+    } catch (error) {
+      if (generation !== current || !isCurrentSession(session)) return;
+      const { code } = readSaveFailure(error);
+      if (code == null || code === 30004 || code === 30038 || code === 30002 || code === 30005) {
+        // 与执行成功时一致，只让用户从重新读取的订单和库存状态继续操作。
+        close();
+        emit('reload');
+      }
+      errorReporter.captureError(error);
     } finally {
       saving.value = false;
     }
   }
+  const canShowStyle = computed(() => sourceVisible(user, 'productItem') &&
+    ['itemCode', 'itemName'].some(key => user.canViewField('productionOrderLine', key)));
+  const lineItems = computed(() => new Map((order.value?.lines || []).flatMap(row =>
+    row.id && row.itemId && row.sizeName && row.color ? [[row.id, row.itemId] as const] : [])));
+  const rowAnchors = useReferenceAnchors();
+  const styleFields = useLineItems<FinishedHold>('productionOrder', () => rows.value, row => lineItems.value.get(row.lineId),
+    () => open.value && !loading.value && access.value.read && canShowStyle.value && rowAnchors.visible('line'));
 </script>
 
 <style scoped>

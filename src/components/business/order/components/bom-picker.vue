@@ -40,7 +40,9 @@
         </div>
         <div class="lookup" v-else-if="mode === 'order'">
           <label>生产单号</label>
-          <a-select
+          <ArchiveSelect
+            source="productionOrder" source-label="生产订单"
+            :enabled="visible && allowed && canOrder && view('productionNo')"
             show-search
             :filter-option="false"
             :disabled="!!review"
@@ -64,16 +66,20 @@
             :label="styleLabel"
             show-code
             show-name
-            @pick="pickStyle"
+            @pick="(id: string) => pickStyle(id)"
           />
-          <a-select
+          <ArchiveSelect
             v-else
+            source="productItem" source-label="款号"
+            :enabled="visible && allowed && canOrder && orderLineView('itemId') && (orderLineView('itemCode') || orderLineView('itemName'))"
             :disabled="!styleOptions.length || byExcess"
             :options="styleOptions"
             :value="style?.id"
-            @select="pickStyle"
+            @select="(id: string) => pickStyle(id)"
             placeholder="选择单内款号"
           />
+          <ReferenceValues v-if="style?.id && style.id === styleReference" source="productItem" label="款号" :id="style.id" inline
+            :enabled="visible && allowed && (mode === 'style' || (canOrder && orderLineView('itemId') && (orderLineView('itemCode') || orderLineView('itemName'))))" />
         </div>
         <div class="lookup" v-if="mode === 'order' && style && poOptions.length">
           <label>来源 PO · 可多选</label>
@@ -121,11 +127,12 @@
       </div>
       <a-alert v-if="notice" type="warning" show-icon :message="notice" />
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         ref="detailTable"
         :table-id="TABLE_ID_CONST.EMBEDDED.ORDER_BOM"
         row-key="key"
         :loading="working"
-        :columns="columns"
+        :columns="[...columns, ...itemFields]"
         :data-source="rows"
         :row-selection="rowSelection"
         size="small"
@@ -261,6 +268,8 @@
   }
 </script>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import ArchiveSelect from '/@/components/business/order/components/archive-select.vue';
   import { ref, computed, onBeforeUnmount, watch } from 'vue';
   import { useDetailPage } from '/@/components/business/design/detail-page';
   import { message } from 'ant-design-vue';
@@ -275,6 +284,8 @@
   import { cuttingApi } from '/@/api/business/cutting/plan/plan-api';
   import type { Excess } from '/@/api/business/cutting/plan/plan-model';
   import ItemPicker from '../item-picker.vue';
+  import { useLineItems } from '../reference-columns';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { compareNumber, displayDecimal } from '/@/lib/decimal';
@@ -295,6 +306,7 @@
   const notice = ref(''),
     pieces = ref<number | null>(1),
     includeLoss = ref(true);
+  const styleReference = ref<string>();
   const style = ref<Item>(),
     order = ref<Order>(),
     orders = ref<{ value: string; label: string }[]>([]);
@@ -429,6 +441,10 @@
   const rows = ref<TrialRow[]>([]),
     selection = ref<string[]>([]);
   const { detailTable, matched, syncRows } = useDetailPage(rows, selection, (row) => row.key);
+  const rowAnchors = useReferenceAnchors();
+  const itemFields = useLineItems<TrialRow>(props.kind, () => rows.value, row => row.line.itemId,
+    () => visible.value && allowed.value && !!styleReference.value && styleReference.value === style.value?.id &&
+      (mode.value === 'style' || canOrder.value) && !working.value && rowAnchors.visible('material'));
   const selectable = computed(() => new Set(matched.value.filter((row) => !row.error).map((row) => row.key)));
   const chosen = computed(() => {
     const keys = new Set(selection.value);
@@ -599,7 +615,8 @@
       if (!styleOptions.value.length) notice.value = '生产订单没有可读取的款号明细';
       else if (styleOptions.value.length === 1 || prior?.itemId) {
         const current = prior?.itemId;
-        await pickStyle(current || styleOptions.value[0].value);
+        // 旧单可能按款号文字预选。只保留原试算，不将文字匹配当作来源档案关联。
+        await pickStyle(current || styleOptions.value[0].value, !previous || !!previous.sourceLineIds?.length);
         if (previous && order.value?.id === id && visible.value) {
           const po = prior?.values || [];
           selectedPo.value = poOptions.value.filter((o) => po.includes(o.value)).map((o) => o.value);
@@ -612,7 +629,8 @@
       if (seq === generation) working.value = false;
     }
   }
-  async function pickStyle(id: string) {
+  async function pickStyle(id: string, linked = true) {
+    styleReference.value = undefined;
     style.value = undefined;
     resetTrial();
     const seq = generation;
@@ -626,6 +644,7 @@
         return;
       }
       style.value = data;
+      if (linked) styleReference.value = id;
       selectedPo.value = byExcess.value
         ? [order.value?.lines?.find((line) => line.id === excess.value?.productionLineId)?.po || '']
         : poOptions.value.map((o) => o.value);

@@ -25,9 +25,10 @@
           <template #action><a-button :disabled="checking" @click="refresh(false)">重新预览</a-button></template>
         </a-alert>
         <RecordTable
+          @column-visibility="rowAnchors.changed"
           ref="detailTable"
           :table-id="(byRate ? TABLE_ID_CONST.ORDER_RATE_REVIEW : TABLE_ID_CONST.ORDER_PRICE_REVIEW)[source.kind]"
-          :columns="columns"
+          :columns="[...columns, ...itemFields]"
           :data-source="rows"
           :local-page="localPage"
           row-key="key"
@@ -92,6 +93,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useLineItems } from '/@/components/business/order/reference-columns';
   import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -246,6 +249,9 @@
       checking.value = false;
     }
   }
+  const rowAnchors = useReferenceAnchors();
+  const itemFields = useLineItems<ReviewRow>(source.kind, () => rows.value, row => row.itemId,
+    () => source.active() && rowAnchors.visible('item') && source.view('itemId') && (source.view('itemCode') || source.view('itemName')));
 </script>
 
 <style scoped>

@@ -1,5 +1,9 @@
 <template>
-  <a-select
+  <ArchiveSelect
+    :key="kind"
+    :source="itemSource(kind)"
+    :source-label="kind === 'productionOrder' ? '款号' : '物料'"
+    :enabled="showCode || showName"
     :options="options"
     :value="value && label ? value : undefined"
     placeholder="输入编码或名称"
@@ -16,6 +20,8 @@
 </template>
 <script setup lang="ts">
   import { computed, ref, onBeforeUnmount, watch } from 'vue';
+  import { itemSource } from './reference-columns';
+  import ArchiveSelect from './components/archive-select.vue';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
@@ -99,7 +105,7 @@
     const selected = rows.value.find((o) => o.value === id);
     if (selected) emit('pick', id, selected.code, selected.name);
   }
-  watch(() => props.supplyArchiveId, () => {
+  watch([() => props.supplyArchiveId, () => props.kind, () => props.showCode, () => props.showName], () => {
     opened(false);
     rows.value = [];
   });

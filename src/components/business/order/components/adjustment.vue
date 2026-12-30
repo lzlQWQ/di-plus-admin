@@ -1,5 +1,6 @@
 <template>
   <section class="adjust">
+    <a-alert v-if="notice" type="warning" show-icon :message="notice" />
     <header>
       <strong>{{ priceKind ? '采购单价调整' : 'PO 与数量调整' }}</strong
       ><a-tag v-if="!priceKind" :color="pending ? 'gold' : 'default'">{{
@@ -81,6 +82,7 @@
           :show-fullscreen="false"
           :refresh="resetView"
           @update:model-value="setColumns"
+          @columns-state="referenceSettingsChanged"
         />
       </div>
     </div>
@@ -92,7 +94,7 @@
       :local-page="localPage"
       @query-change="queryChanged"
       @local-rows="syncRows"
-      :columns="columns"
+      :columns="personalListColumns"
       :data-source="rows"
       row-key="id"
       :pagination="false"
@@ -163,6 +165,8 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useLineItems } from '/@/components/business/order/reference-columns';
   import { ref, computed, reactive, watch, onBeforeUnmount } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -177,7 +181,7 @@
   import { permittedColumns } from '/@/components/business/design/company-order';
   import { errorReporter } from '/@/lib/error-reporter';
   import Decimal from 'decimal.js';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { updatePurchasePrices, purchasePriceHistory, type PriceKind, getAdjustmentHistory, type AdjustmentLog, adjustmentApi, type Order, type Line } from '/@/api/business/order/order-api';
   const props = defineProps<{
     order: Order;
@@ -192,7 +196,8 @@
   const user = useUserStore(),
     reason = ref(''),
     saving = ref(false);
-  const locked = computed(() => props.busy || saving.value);
+  const notice = ref('');
+  const locked = computed(() => props.busy || saving.value || !!notice.value);
   const pending = computed(() => props.order.adjustmentStatus === 'PENDING');
   const active = computed(() => props.order.status === 'APPROVED' && props.view('adjustmentReason'));
   const lineEdit = (field: string, newKey: string) =>
@@ -435,9 +440,22 @@
         try {
           if (props.priceKind) await updatePurchasePrices(props.priceKind, { ...data, changes: edits.map(({ id, price }) => ({ id, price })) });
           else await adjustmentApi[op](data);
-          if (!disposed && isCurrentSession(session) && props.order.id === data.id) {
+          if (!disposed && isCurrentSession(session) && props.order.id === data.id && props.order.version === data.version) {
+            changes.clear();
+            reason.value = '';
             message.success('操作成功');
             emit('saved');
+          }
+        } catch (error) {
+          if (disposed || !isCurrentSession(session) || props.order.id !== data.id || props.order.version !== data.version) return;
+          const { code } = readSaveFailure(error);
+          const denied = code === 30005 || (error as { response?: { status?: number } })?.response?.status === 403;
+          if (denied || code == null || code === 30004 || code === 30038) {
+            if (denied) {
+              changes.clear();
+              reason.value = '';
+            }
+            notice.value = denied || code === 30038 ? '订单或权限已变化，请刷新后重新核对。' : '提交结果未知，请核对原单和调整历史，勿重复提交。';
           }
         } finally {
           saving.value = false;
@@ -446,6 +464,12 @@
       },
     });
   }
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => [...columns.value, ...itemFields.value],
+  );
+  const itemFields = useLineItems<Line>(props.priceKind || 'productionOrder', () => rows.value, row => row.itemId,
+    () => props.activeTab && props.can('query') && props.view('lines') && props.lineView('itemId') &&
+      referenceVisible('itemCode', 'itemName', 'item'));
 </script>
 <style scoped>
   .adjust {

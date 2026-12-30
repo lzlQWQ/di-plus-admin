@@ -24,9 +24,10 @@
         <a-button @click="reset">重置</a-button>
       </form>
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         ref="detailTable"
         :table-id="TABLE_ID_CONST.ORDER_SHEET_PICK[group]"
-        :columns="columns"
+        :columns="[...columns, ...referenceFields, ...sizeFields]"
         :data-source="filtered"
         :local-page="localPage"
         row-key="key"
@@ -87,6 +88,8 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useSheetColumns, useOrderColumns } from '/@/components/business/order/reference-columns';
   import { computed, ref } from 'vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -94,6 +97,7 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import { displayDecimal } from '/@/lib/decimal';
+  import { useUserStore } from '/@/store/modules/system/user';
   import { childLabel, sheets, type PickSheet, type SheetCandidate, type SheetRow } from '/@/components/business/order/components/production-sheets';
 
   const props = defineProps<{
@@ -242,6 +246,20 @@
         selected.value.map((row) => row.key)
       );
   }
+  const user = useUserStore();
+  const rowAnchors = useReferenceAnchors();
+  const referenceFields = useSheetColumns<SheetCandidate>(() => filtered.value, entry => entry.row, () => props.group,
+    key => props.visible(key) && (!['materialId', 'childItemId'].includes(key) || rowAnchors.visible(key)),
+    () => !props.loading && rowAnchors.ready.value);
+  const sizeFields = useOrderColumns<SheetCandidate>({
+    source: 'productSize', label: '尺码', slot: 'planSize', rows: () => filtered.value,
+    id: candidate => candidate.kind === '新增' ? candidate.sizeId : undefined,
+    enabled: () => !props.loading && props.group === 'ratioPlans' && props.visible('sizeName') && props.visible('itemId') &&
+      rowAnchors.visible('sizeName') &&
+      user.hasPermission('order:productionorder:query') && user.canViewField('productionOrder', 'ratioPlans') &&
+      user.hasPermission('product:item:query') && user.canViewField('productItem', 'sizes') &&
+      user.canViewField('productItemSize', 'name') && filtered.value.some(entry => entry.kind === '新增' && !!entry.sizeId),
+  });
 </script>
 <style scoped>
   .sheet-browser {

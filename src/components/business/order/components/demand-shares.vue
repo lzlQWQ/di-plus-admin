@@ -2,8 +2,9 @@
   <section class="shares">
     <a-space wrap>
       <strong>生产订单</strong>
-      <a-select
-        v-if="orders.length > 1"
+      <ArchiveSelect
+        v-if="orders.length > 1" source="productionOrder" source-label="生产订单"
+        :enabled="lineView('demandShares') && lineView('productionNo')"
         v-model:value="orderId"
         :options="orders"
         show-search
@@ -15,11 +16,12 @@
     </a-space>
     <a-alert v-if="failed" type="warning" message="无法读取生产订单明细，请核对权限或稍后重试。" show-icon />
     <RecordTable
+      @column-visibility="rowAnchors.changed"
       :table-id="TABLE_ID_CONST.EMBEDDED.ORDER_DEMAND"
       v-else
       row-key="key"
       :data-source="shares"
-      :columns="columns"
+      :columns="[...columns, ...materialFields, ...styleFields]"
       :loading="loading"
       size="small"
       bordered
@@ -34,6 +36,9 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import ArchiveSelect from '/@/components/business/order/components/archive-select.vue';
+  import { useLineItems } from '/@/components/business/order/reference-columns';
   import { computed, ref, watch } from 'vue';
   import { orderApi, type Line } from '/@/api/business/order/order-api';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -43,7 +48,8 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import type { Id } from '/@/types/id';
 
-  const props = defineProps<{ rows: Line[]; lineView: (key: string) => boolean }>();
+  import type { Kind } from '/@/api/business/order/order-api';
+  const props = defineProps<{ kind: Kind; rows: Line[]; lineView: (key: string) => boolean }>();
   const user = useUserStore(),
     api = orderApi('productionOrder');
   const sourceView = (key: string) => user.canViewField('productionOrderLine', key);
@@ -121,6 +127,8 @@
           {
             key: index + '-' + id,
             position: index + 1,
+            materialId: props.lineView('itemId') ? row.itemId : undefined,
+            styleId: props.lineView('styleCode') && sourceView('itemId') ? line.itemId : undefined,
             itemCode: row.itemCode,
             itemName: row.itemName,
             spec: row.spec,
@@ -136,6 +144,14 @@
       });
     })
   );
+  type Share = (typeof shares.value)[number];
+  const rowAnchors = useReferenceAnchors();
+  const materialFields = useLineItems<Share>(props.kind, () => shares.value, row => row.materialId,
+    () => props.lineView('demandShares') && props.lineView('itemId') && !loading.value && !failed.value &&
+      rowAnchors.visible('itemCode', 'itemName'));
+  const styleFields = useLineItems<Share>('productionOrder', () => shares.value, row => row.styleId,
+    () => props.lineView('demandShares') && props.lineView('styleCode') && sourceView('itemCode') && !loading.value && !failed.value &&
+      rowAnchors.visible('productionStyle'));
 </script>
 <style scoped>
   .shares {

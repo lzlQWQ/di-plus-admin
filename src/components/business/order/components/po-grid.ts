@@ -9,6 +9,9 @@ type Write = (field: string, line: Line) => boolean;
 export type VariantField = 'color' | 'colorCode' | 'sizeName' | 'spec';
 export type DictRecord = { dataValue: string; dataLabel: string; disabledFlag?: boolean; dictDisabledFlag?: boolean };
 type VariantRow = {
+  // 只存在于选项，订单明细仍保存原有名称和色号。
+  sizeId?: string;
+  colorId?: string;
   name?: string;
   code?: string;
   customerColor?: string;
@@ -45,6 +48,7 @@ export function productVariants(data: Pick<Item, 'colors' | 'sizes'>, source: Vi
       ? (data.colors || [])
           .filter((row) => !row.disabledFlag && (row.name || row.code))
           .map((row) => ({
+            ...(row.colorId ? { colorId: row.colorId } : {}),
             name: view('color') ? row.name : undefined,
             code: view('colorCode') ? row.code : undefined,
             customerColor: view('customerColor') ? row.customerColorName : undefined,
@@ -53,7 +57,7 @@ export function productVariants(data: Pick<Item, 'colors' | 'sizes'>, source: Vi
       : [];
   const sizes =
     source('sizes') && view('sizeName')
-      ? (data.sizes || []).filter((row) => !row.disabledFlag && (row.name || row.code)).map(({ code, name }) => ({ code, name }))
+      ? (data.sizes || []).filter((row) => !row.disabledFlag && (row.name || row.code)).map(({ code, name, sizeId }) => ({ code, name, ...(sizeId ? { sizeId } : {}) }))
       : [];
   return { colors, sizes, color: uniqueNames(colors), sizeName: uniqueNames(sizes) };
 }
@@ -210,6 +214,38 @@ export function groupLines(lines: Line[], identify: boolean, poCodes: string[] =
     group.cells.set(size, line);
   }
   return groups;
+}
+
+// 仅用来还原表格勾选与配码当前行。提交和回填始终使用详情原行，重复维度不猜测选中目标。
+export function retainedLines(before: Line[], after: Line[]) {
+  const result = new Map<Line, Line>();
+  const byId = new Map(after.filter(row => row.id).map(row => [row.id, row]));
+  const known = new Set(before.map(row => row.id).filter(Boolean));
+  const key = (row: Line) => JSON.stringify([
+    row.itemId, row.requisitionLineId, row.processingLineId, row.sourceBomId, row.po || '', row.color || '',
+    row.colorCode || '', row.sizeName || '', row.spec || '', displayDecimal(row.quantity),
+  ]);
+  const candidates = new Map<string, Line | undefined>();
+  for (const row of after) {
+    if (!row.id || !row.itemId || known.has(row.id)) continue;
+    const fingerprint = key(row);
+    candidates.set(fingerprint, candidates.has(fingerprint) ? undefined : row);
+  }
+  const added = new Map<string, Line | undefined>();
+  for (const row of before) {
+    if (row.id) {
+      const match = byId.get(row.id);
+      if (match) result.set(row, match);
+    } else if (row.itemId) {
+      const fingerprint = key(row);
+      added.set(fingerprint, added.has(fingerprint) ? undefined : row);
+    }
+  }
+  for (const [fingerprint, row] of added) {
+    const match = candidates.get(fingerprint);
+    if (row && match) result.set(row, match);
+  }
+  return result;
 }
 
 export function quantityOf(value: string) {

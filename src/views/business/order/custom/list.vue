@@ -62,6 +62,7 @@
             :model-value="columns"
             :refresh="refresh"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -71,7 +72,7 @@
         v-bind="list.table"
         row-key="id"
         :query="query"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="records"
         :loading="loading"
         :pagination="false"
@@ -102,11 +103,13 @@
         />
       </div>
     </a-card>
-    <CustomForm ref="editor" :navigation="list.navigation" @reload-list="refresh" />
+    <CustomForm ref="editor" :navigation="list.navigation" @reload-list="reloadOrder" />
   </section>
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useOrderColumns } from '/@/components/business/order/reference-columns';
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -147,7 +150,11 @@
     disabled: () => blocked.value,
     open: (row) => (company.value ? company.value.detail(row.id, () => editor.value?.showModal(row.id)) : editor.value?.showModal(row.id)),
     isOpen: () => !!editor.value?.visible,
-    beforeLeave: () => editor.value?.leave() ?? true,
+    beforeLeave: async () => {
+      if (editor.value?.visible && !(await editor.value.leave())) return false;
+      await savingRefresh;
+      return true;
+    },
   });
   const aliases: Record<string, string> = { customerId: 'customerName', salesId: 'salesNumber' };
   const initial = computed(() =>
@@ -198,10 +205,23 @@
     query.pageSize = size;
     void refresh();
   }
-  async function refresh() {
+  let savingRefresh: Promise<void> | undefined;
+  async function reloadOrder() {
+    const request = list.refreshAfterSave(load, editor.value?.activeId);
+    savingRefresh = request;
+    try {
+      await request;
+    } finally {
+      if (savingRefresh === request) savingRefresh = undefined;
+    }
+  }
+  function refresh() {
+    list.clear();
+    return load();
+  }
+  async function load() {
     const ticket = ++epoch,
       session = captureSession();
-    list.clear();
     if (!can('query')) return;
     loading.value = true;
     failed.value = false;
@@ -247,6 +267,13 @@
   );
   onBeforeUnmount(() => {
     epoch++;
+  });
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => [...(company.value?.arranged ?? columns.value), ...customerFields.value],
+  );
+  const customerFields = useOrderColumns<CustomOrder>({
+    source: 'customer', label: '客户', slot: 'customer', view: 'list', rows: () => records.value, id: row => row.customerId,
+    enabled: () => view('customerId') && !!design.schema.value && referenceVisible('customerName'),
   });
 </script>
 

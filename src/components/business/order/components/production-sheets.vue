@@ -4,8 +4,10 @@
       <RowSettings :group="group" />
       <strong>{{ def.title }} · {{ rows.length }} 行</strong>
       <a-space wrap v-if="editable">
-        <a-select
+        <ArchiveSelect
           v-if="group !== 'milestones' && canItem"
+          source="productItem" source-label="款号"
+          :enabled="user.hasPermission('order:productionorder:query') && user.canViewField('productionOrder', group) && lineView('itemId')"
           v-model:value="styleId"
           style="width: min(240px, 68vw)"
           :options="styles"
@@ -14,14 +16,14 @@
         <a-button v-if="canBringSizes" :loading="loading" :disabled="!styleId || busy" data-design-trigger="saved"
           :data-design-button="def.title + '·按款号生成尺码组'" @click="bringSizes">按款号生成尺码组</a-button>
         <template v-if="canVersion">
-          <a-select v-model:value="versionId" placeholder="审核版本 / 替代方案" allow-clear show-search
+          <ArchiveSelect source="supplyBom" source-label="BOM 版本" :enabled="canVersion" v-model:value="versionId" placeholder="审核版本 / 替代方案" allow-clear show-search
             option-filter-prop="label" style="width:min(260px,68vw)" :options="versions" :disabled="!styleId || busy"
             @dropdown-visible-change="loadVersions" />
           <a-button :loading="loading" :disabled="!styleId || !versionId || busy" data-design-trigger="saved" :data-design-button="def.title + '·按版本带入'" @click="pullVersion">按版本带入</a-button>
         </template>
         <a-button v-if="canPull" :disabled="!styleId || busy || !!sizeWarning" :loading="loading" data-design-trigger="saved" :data-design-button="def.title + '·从款号带入'" @click="pull">从款号带入</a-button>
         <a-space-compact v-if="canPullChild && styleId">
-          <a-select v-model:value="sourceChild" allow-clear show-search option-filter-prop="label"
+          <ArchiveSelect source="productItem" source-label="领料子款" :enabled="canPullChild" v-model:value="sourceChild" allow-clear show-search option-filter-prop="label"
             placeholder="选择领料子款" style="width:min(180px,45vw)" :disabled="busy || loading"
             :loading="loadingChildren.has(styleId)" :options="children.get(styleId) || []"
             :not-found-content="loadingChildren.has(styleId) ? '正在读取套装组成' : '当前款号没有可选子款'"
@@ -90,10 +92,11 @@
       @cancel="cancelBrowser"
     />
     <RecordTable
+      @column-visibility="rowAnchors.changed"
       ref="sheetTable"
       class="sheet-table"
       :table-id="TABLE_ID_CONST.ORDER_SHEET[group]"
-      :columns="columns"
+      :columns="[...columns, ...referenceFields]"
       :data-source="rows"
       :local-page="group !== 'milestones' ? localPage : undefined"
       :row-key="keyOf"
@@ -177,8 +180,10 @@
         </template>
         <template v-else-if="column.dataIndex === 'itemId'">{{ styleText(record) }}</template>
         <template v-else-if="column.dataIndex === 'childItemId'">
-          <a-select
+          <ArchiveSelect
             v-if="writable('childItemId', record) && record.itemId"
+            source="productItem" source-label="领料子款"
+            :enabled="visible('childItemId') && user.canViewField('productionOrder', 'productionBom')"
             :value="record.childItemId"
             :options="childChoices(record)"
             :loading="loadingChildren.has(record.itemId)"
@@ -384,6 +389,9 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import ArchiveSelect from '/@/components/business/order/components/archive-select.vue';
+  import { useSheetColumns } from '/@/components/business/order/reference-columns';
   import { computed, ref, onBeforeUnmount, watch, reactive, nextTick, shallowRef, toRaw } from 'vue';
   import { message } from 'ant-design-vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -590,10 +598,12 @@
       if (offset < 0 || offset + line.offsetHeight > body.clientHeight) body.scrollTop += offset - (body.clientHeight - line.offsetHeight) / 2;
     });
   }
-  function planCandidates(item: string, sizes: string[]) {
+  function planCandidates(item: string, sizes: { name: string; sizeId?: string }[]) {
     const existing = new Set(props.rows);
-    return appendPlanSizes(item, sizes, props.order.lines || [], props.rows, true).map((row): SheetCandidate => ({
+    const sourceIds = new WeakMap<SheetRow, string>();
+    return appendPlanSizes(item, sizes, props.order.lines || [], props.rows, true, sourceIds).map((row): SheetCandidate => ({
       key: JSON.stringify([planKey(row), row.sizeName]),
+      sizeId: sourceIds.get(row),
       kind: existing.has(row) ? '已有' : '新增',
       row,
     }));
@@ -610,7 +620,7 @@
         const { data } = await itemApi.detail(item);
         return () => {
           if (data?.id !== item || data.disabledFlag !== false) throw new Error('款号已停用或不可用');
-          const sizes = (data.sizes || []).filter((s) => s.disabledFlag === false).map((s) => s.name?.trim() || '');
+          const sizes = (data.sizes || []).filter(s => s.disabledFlag === false).map(s => ({ name: s.name?.trim() || '', sizeId: s.sizeId }));
           return planCandidates(item, sizes);
         };
       },
@@ -1209,6 +1219,12 @@
     emit('applyReschedule', result, basisKey);
     onChange('按交期排节点');
   }
+  const rowAnchors = useReferenceAnchors();
+  const referenceFields = useSheetColumns<SheetRow>(
+    () => props.rows, row => row, () => props.group,
+    key => visible(key) && (!['itemId', 'childItemId', 'materialId', 'nodeName'].includes(key) || rowAnchors.visible(key)),
+    () => rowAnchors.ready.value
+  );
 </script>
 <style scoped lang="less">
   .sheet {

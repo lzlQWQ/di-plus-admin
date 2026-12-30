@@ -19,6 +19,9 @@ export const planTargets: PlanTarget[] = ['Hold', 'Transit', 'Issue'];
 
 export function hasSupplyTarget(user: Access, kind: PlanTarget | PurchaseTarget | 'Schedule' | 'Outsource' | 'Extra') {
   const resource = 'supply' + kind;
+  // 收货必须指定仓库。转单入口与收货表单的仓库选项使用相同的查询和字段权限。
+  if (kind === 'Receipt' && (!user.hasPermission('basic:warehouse:query') ||
+    !['code', 'name'].every((key) => user.canViewField('basicWarehouse', key)))) return false;
   if ((kind === 'FabricDelivery' || kind === 'AccessoryDelivery') &&
     (!deliverySourceWritable(user, kind) || !user.canViewField(resource, 'status'))) return false;
   return (

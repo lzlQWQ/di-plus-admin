@@ -25,10 +25,11 @@
         <span>已选 {{ keys.length }} 行</span>
       </a-space>
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         :table-id="TABLE_ID_CONST.EMBEDDED.ORDER_TRANSFER"
         @local-rows="filtered = $event"
         @query-change="keys = []"
-        :columns="columns"
+        :columns="[...columns, ...itemFields]"
         :data-source="rows"
         :row-selection="selection"
         :custom-row="customRow"
@@ -61,6 +62,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useLineItems } from '/@/components/business/order/reference-columns';
   import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { kinds, orderApi, previewProductionTransfer, type Kind, type Line, type Order } from '/@/api/business/order/order-api';
@@ -324,6 +327,10 @@
     }
   }
   defineExpose({ locked });
+  const rowAnchors = useReferenceAnchors();
+  const itemFields = useLineItems<Line>(props.kind, () => rows.value, line => line.itemId,
+    () => selecting.value && available.value && !!target.value && targets.value.includes(target.value) &&
+      rowAnchors.visible('itemCode', 'itemName'));
 </script>
 
 <style scoped>

@@ -35,7 +35,7 @@
     <RecordTable
       class="po-sheet"
       row-key="key"
-      :columns="columns"
+      :columns="[...columns, ...itemFields]"
       :data-source="groups"
       :pagination="false"
       :custom-row="rowAttrs"
@@ -84,7 +84,9 @@
           </div>
         </template>
         <template v-else-if="!writable(group, column.key)">
-          <span class="cell-text">{{ cellText(group.lines[0], column.key) }}</span>
+          <span class="cell-text" :class="{ 'wrap-code': column.key === 'colorCode' }" :title="column.key === 'colorCode' ? group.lines[0].colorCode : undefined">
+            {{ cellText(group.lines[0], column.key) }}
+          </span>
         </template>
         <PoInput
           v-else-if="column.key === 'po'"
@@ -171,6 +173,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useLineItems } from '/@/components/business/order/reference-columns';
   import { computed, ref, watch, toRaw, nextTick, onBeforeUnmount, reactive } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { PlusOutlined, ArrowUpOutlined, ArrowDownOutlined } from '@ant-design/icons-vue';
@@ -184,6 +187,7 @@
   import {
     changeVariant,
     groupLines,
+    retainedLines,
     pastedEdits,
     planEdits,
     ratioEdits,
@@ -245,10 +249,15 @@
   // 只在载入新单据时按完整属性归组，已分组的行用稳定行号。新增和复制的空行必须始终独立。
   watch(
     () => props.lines.slice(),
-    (lines) => {
+    (lines, previous) => {
       const incoming = lines.filter((l) => !owner.has(toRaw(l)));
       if (incoming.length) {
-        for (const group of groupLines(incoming, props.lineView('itemId') && props.lineView('sizeName'), rowColumns.fields('poRows').map(f => f.field.code))) assign(group.lines);
+        const selectedBefore = previous?.find(line => owner.get(toRaw(line)) === active.value && (focused.value == null || viewSize(line) === focused.value));
+        const selectedAfter = previous && selectedBefore && incoming.length === lines.length ? retainedLines(previous, incoming).get(selectedBefore) : undefined;
+        for (const group of groupLines(incoming, props.lineView('itemId') && props.lineView('sizeName'), rowColumns.fields('poRows').map(f => f.field.code))) {
+          const key = assign(group.lines);
+          if (selectedAfter && group.lines.includes(selectedAfter)) active.value = key;
+        }
       }
     },
     { immediate: true, flush: 'sync' }
@@ -331,7 +340,7 @@
       { title: '行', key: 'index', width: 48, fixed: wide ? 'left' : undefined },
       { title: '款号 · 款名', key: 'itemId', width: 226 },
       { title: 'PO', key: 'po', width: 158 },
-      { title: '色号', key: 'colorCode', width: 124 },
+      { title: '色号', key: 'colorCode', width: 224 },
       { title: '颜色', key: 'color', width: 133 },
       { title: '英文颜色', key: 'colorNameEn', width: 164 },
       ...rowColumns.columns('poRows'),
@@ -678,6 +687,10 @@
       message.warning((err as Error).message);
     }
   }
+  const itemFields = useLineItems<PoGroup>('productionOrder', () => groups.value, group => {
+    const item = group.lines[0]?.itemId;
+    return item && group.lines.every(line => line.itemId === item) ? item : undefined;
+  }, () => props.lineView('itemId') && (props.lineView('itemCode') || props.lineView('itemName')));
 </script>
 <style scoped lang="less">
   .po-matrix {
@@ -733,23 +746,23 @@
   .warn {
     color: var(--di-link);
   }
-  .po-sheet {
+  .po-matrix :deep(.po-sheet) {
     min-width: 0;
     max-width: 100%;
   }
-  .po-sheet :deep(.ant-input-number),
-  .po-sheet :deep(.ant-select),
-  .po-sheet :deep(.ant-picker) {
+  .po-matrix :deep(.po-sheet .ant-input-number),
+  .po-matrix :deep(.po-sheet .ant-select),
+  .po-matrix :deep(.po-sheet .ant-picker) {
     width: 100%;
     min-width: 0;
   }
-  .po-sheet :deep(.ant-table-cell) {
+  .po-matrix :deep(.po-sheet .ant-table-cell) {
     vertical-align: middle;
   }
-  .po-sheet :deep(.po-selected > td) {
+  .po-matrix :deep(.po-sheet .po-selected > td) {
     background-color: color-mix(in srgb, var(--di-link) 6%, var(--di-surface));
   }
-  .po-sheet :deep(.po-selected > td:first-child) {
+  .po-matrix :deep(.po-sheet .po-selected > td:first-child) {
     box-shadow: inset 3px 0 var(--di-link);
   }
   .row-index {
@@ -773,6 +786,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .cell-text.wrap-code {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .ratio-tools {
     margin: 8px 0 16px;

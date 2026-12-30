@@ -38,6 +38,7 @@
         :model-value="columns"
         :refresh="refresh"
         @update:model-value="setColumns"
+        @columns-state="referenceSettingsChanged"
       />
     </div>
     <div class="guide">
@@ -56,7 +57,7 @@
     :custom-row="list.customRow"
     :row-selection="selection"
     :row-key="rowKey"
-    :columns="columns"
+    :columns="personalListColumns"
     :loading="loading"
     :data-source="displayed"
     :local-value="localValue"
@@ -84,10 +85,12 @@
     <a-button v-if="table?.hasQuery" type="link" @click="table?.reset()">清空明细筛选</a-button>
     <span v-if="grouped">同一 BOM 行内汇总</span>
   </div>
-  <OrderForm v-if="targetKind" :key="targetKind" ref="editor" :kind="targetKind" :navigation="{}" @saved="emit('saved')" />
+  <OrderForm v-if="targetKind" :key="targetKind" ref="editor" :kind="targetKind" :navigation="{}" @saved="orderSaved = true" />
   <SupplyList v-if="supplyKind" :key="supplyKind" ref="supply" :kind="supplyKind" embedded @close="finishSupply" @saved="supplySaved = true" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useMaterialColumns } from '/@/components/business/order/reference-columns';
   import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
   import Decimal from 'decimal.js';
   import { message } from 'ant-design-vue';
@@ -118,6 +121,14 @@
   const supply = ref<InstanceType<typeof SupplyList>>();
   const supplyKind = ref<PlanTarget>();
   const supplySaved = ref(false);
+  // 已开单的计划可能从筛选结果中消失。订单仍开着时不可让父列表刷新卸载编辑器。
+  const orderSaved = ref(false);
+  watch(() => editor.value?.open, (opened, wasOpen) => {
+    if (wasOpen && !opened && orderSaved.value) {
+      orderSaved.value = false;
+      emit('saved');
+    }
+  });
   const editing = computed(() => creating.value || !!editor.value?.open || !!supplyKind.value);
   const blocked = computed(() => props.loading || editing.value);
   watch(editing, (value) => emit('busy', value), { flush: 'sync' });
@@ -345,6 +356,13 @@
       creating.value = false;
     }
   }
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => [...columns.value, ...materialFields.value],
+  );
+  const materialFields = useMaterialColumns<PlanLine>(() => displayed.value, row => row.itemId, row => row.accessoryFlag,
+    () => !props.loading && user.hasPermission('order:materialplan:query') && user.canViewField('materialPlan', 'lines') &&
+      user.canViewField('productionOrder', 'productionBom') && view('accessoryFlag') && view('itemId') &&
+      ['itemCode', 'itemName'].some(key => view(key) && referenceVisible(key)));
 </script>
 <style scoped>
   .guide {

@@ -3,17 +3,18 @@
     ref="panel"
     :open="visible"
     :title="title"
-    :navigation="original ? navigation : undefined"
+    :navigation="original && !saveNotice && navigation?.recordKey === original.id ? navigation : undefined"
     :busy="busy"
     :draft="tracked"
     :dirty="dirty"
     :change-labels="titles"
-    :tracking-ready="extra.ready.value"
+    :tracking-ready="extra.ready.value && !saveNotice"
     :save-changes="editable ? save : undefined"
     save-label="保存草稿"
     @close="reset"
   >
-    <RecordSection title="单据信息">
+    <a-alert v-if="saveNotice" type="warning" show-icon :message="saveNotice" />
+    <RecordSection v-else title="单据信息">
       <template #meta>
         <a-tag v-if="draft.status">{{ states[draft.status] }}</a-tag>
         <a-button type="link" @click="collapsed = !collapsed">{{ collapsed ? '展开单头' : '收起单头' }}</a-button>
@@ -37,7 +38,11 @@
               aria-label="客户"
               :disabled="busy"
             />
-            <span v-else>{{ draft.customerName || '—' }}</span>
+            <template v-else>
+              <span>{{ draft.customerName || '—' }}</span>
+              <ReferenceValues v-if="draft.customerId" source="customer" label="客户" :id="draft.customerId" inline
+                :enabled="visible && !collapsed && !saveNotice && view('customerId') && extra.design.shown('customerId')" />
+            </template>
           </a-form-item>
           <a-form-item v-if="view('dueDate')" label="交货日期" data-design-field="dueDate" required>
             <a-date-picker v-if="!notice && write('dueDate')" v-model:value="draft.dueDate" value-format="YYYY-MM-DD" :disabled="busy" />
@@ -50,7 +55,7 @@
         <InlineFields :disabled="!editable || busy" :unsaved="dirty || busy" />
       </div>
     </RecordSection>
-    <RecordSection v-if="view('lines')" title="单据明细">
+    <RecordSection v-if="!saveNotice && view('lines')" title="单据明细">
       <a-tabs v-if="showTechnical" v-model:active-key="section" size="small">
         <a-tab-pane key="lines" tab="款色码与件数" />
         <a-tab-pane key="technical" tab="款号技术资料" />
@@ -131,9 +136,10 @@
       </div>
       <div v-else ref="lineArea" class="line-area">
         <RecordTable
+          @column-visibility="lineAnchors.changed"
           ref="lineTable"
           :table-id="TABLE_ID_CONST.BUSINESS.ORDER_CUSTOM_LINE"
-          :columns="columns"
+          :columns="[...columns, ...skuFields]"
           :loading="busy"
           :row-key="rowKey"
           :data-source="draft.lines || []"
@@ -209,7 +215,7 @@
     </RecordSection>
     <template #footer="{ close }">
       <a-space wrap>
-        <a-button :disabled="busy" @click="close">{{ editable ? '取消' : '关闭' }}</a-button>
+        <a-button :disabled="busy" @click="close">{{ editable && (!original || dirty) ? '取消' : '关闭' }}</a-button>
         <a-button v-if="editable" type="primary" :loading="busy" :disabled="!!original && !dirty" @click="save">保存草稿</a-button>
         <a-button
           v-for="op in operations"
@@ -219,7 +225,7 @@
           @click="confirmAction(op)"
           >{{ actions[op].title }}</a-button
         >
-        <a-button v-if="original && view('status') && user.hasPermission('support:dataChangeLog:query')" :disabled="busy" @click="history"
+        <a-button v-if="!saveNotice && original && view('status') && user.hasPermission('support:dataChangeLog:query')" :disabled="busy" @click="history"
           >变更记录</a-button
         >
       </a-space>
@@ -245,8 +251,9 @@
         :loading="loadingSource"
         @search="findSales()"
       />
-      <a-select
-        v-if="!salesLocked"
+      <ArchiveSelect
+        v-if="!salesLocked" source="salesOrder" source-label="销售订单"
+        :enabled="activeSales() && view('salesId') && sales.can('query')"
         style="width: min(260px, 74vw)"
         :value="source?.id"
         placeholder="请选择销售订单"
@@ -267,9 +274,10 @@
       />
     </a-space>
     <RecordTable
+      @column-visibility="salesAnchors.changed"
       ref="detailTable"
       :table-id="TABLE_ID_CONST.BUSINESS.ORDER_CUSTOM_SOURCE"
-      :columns="sourceColumns"
+      :columns="[...sourceColumns, ...salesSkuFields]"
       row-key="id"
       :loading="loadingSource"
       :data-source="candidates"
@@ -299,6 +307,9 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import ArchiveSelect from '/@/components/business/order/components/archive-select.vue';
+  import { useOrderColumns } from '/@/components/business/order/reference-columns';
   import { computed, nextTick, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { Modal, message } from 'ant-design-vue';
@@ -320,7 +331,7 @@
   import { useInlineFields } from '/@/components/business/design/inline';
   import { provideRowSheet, useRowColumns } from '/@/components/business/design/row-columns';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -343,6 +354,7 @@
   } from '/@/api/business/order/custom/custom-model';
   import { salesApi } from '/@/api/business/sales/order/order-api';
   import type { SalesOrder } from '/@/api/business/sales/order/order-model';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { customerParams, skuParams, useSalesAccess, numberIssue } from '/@/views/business/sales/order/access';
 
   defineProps<{ navigation?: RecordNavigation }>();
@@ -355,6 +367,7 @@
   const cooperationPanel = ref<InstanceType<typeof CooperationForm>>();
   const visible = ref(false),
     busy = ref(false),
+    saveNotice = ref(''),
     collapsed = ref(false);
   const draft = ref<Partial<CustomOrder>>({}),
     original = ref<CustomOrder>(),
@@ -365,6 +378,7 @@
   const canCooperate = computed(
     () =>
       visible.value &&
+      !saveNotice.value &&
       notice.value &&
       original.value?.status === 'PRODUCED' &&
       view('status') &&
@@ -377,7 +391,7 @@
   );
   const title = computed(() => (draft.value.kind ? kinds[draft.value.kind] : '单据') + (draft.value.number ? ' · ' + draft.value.number : ''));
   const editable = computed(
-    () => view('status') && view('kind') && (original.value ? can('update') && original.value.status === 'DRAFT' : can('add'))
+    () => !saveNotice.value && view('status') && view('kind') && (original.value ? can('update') && original.value.status === 'DRAFT' : can('add'))
   );
   const writable = (key: string, add: boolean) => view(key) && user.canEditField(add ? resource + 'Create' : resource, key);
   const write = (key: string) =>
@@ -481,7 +495,7 @@
     set: (key: string) => (preferredGroup.value = key),
   });
   const operations = computed(() =>
-    original.value && view('status') && view('kind')
+    !saveNotice.value && original.value && view('status') && view('kind')
       ? allowedActions(original.value, (op) => {
           if (op === 'technical') return can(op) && showTechnical.value && ['measurements', 'crafts', 'operations', 'attachments'].every(sourceView);
           if (op !== 'produce' && op !== 'reverse') return can(op);
@@ -496,7 +510,7 @@
       : []
   );
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
-  const dirty = computed(() => visible.value && (initial.value !== draftValue(draft.value) || extra.dirty.value));
+  const dirty = computed(() => visible.value && !saveNotice.value && (initial.value !== draftValue(draft.value) || extra.dirty.value));
   const labels = (id?: Id, label?: string) => (id && label ? { [id]: label } : {});
   const salesLocked = computed(() => !!original.value || !!draft.value.lines?.length);
   const canReadPo = computed(() =>
@@ -722,6 +736,9 @@
   }
   function reset() {
     epoch++;
+    extra.discardLoad?.();
+    extra.design.reset?.({}, false);
+    saveNotice.value = '';
     salesPoByLine.value = new Map();
     selectedProduction.value = undefined;
     section.value = 'lines';
@@ -742,6 +759,7 @@
   async function showModal(id?: Id, kind: Kind = 'CUSTOM') {
     if (busy.value || !(await leave()) || !can('query')) return;
     if (!id) {
+      if (!can('add')) return;
       const missing = [
         'kind',
         'customerId',
@@ -763,37 +781,95 @@
     session = captureSession();
     busy.value = true;
     try {
-      const doc = id ? (await api.detail(id)).data : undefined;
-      if (ticket !== epoch || !isCurrentSession(session)) return;
-      original.value = doc;
-      draft.value = doc ? structuredClone(doc) : { kind, lines: kind === 'NOTICE' ? [] : [{}] };
-      if (doc?.salesId && write('lines')) {
-        const sale = (await salesApi.detail(doc.salesId)).data;
-        if (ticket !== epoch || !isCurrentSession(session)) return;
-        if (sale.id !== doc.salesId) return message.warning('销售来源不匹配，请重新打开核对');
-        draft.value.salesVersion = sale.version;
-        rememberSalesPo(sale);
+      if (await loadRecord(ticket, id, kind)) {
+        if (ticket === epoch && isCurrentSession(session)) visible.value = true;
+      } else if (ticket === epoch && isCurrentSession(session)) {
+        message.warning(extra.problem.value || '单据或销售来源已变化，请刷新后重新打开');
       }
-      await extra.load(doc?.id, doc?.version, false, doc, editable.value);
-      if (ticket !== epoch || !isCurrentSession(session)) return;
-      if (!extra.ready.value || extra.problem.value) return message.warning(extra.problem.value || '请刷新页面配置');
-      initial.value = draftValue(draft.value);
-      visible.value = true;
-      if (doc?.salesId && doc.lines?.length && !write('lines') && canReadPo.value) void readSalesPo(doc.salesId, ticket);
     } finally {
       if (ticket === epoch) busy.value = false;
     }
   }
+  async function loadRecord(ticket: number, id: Id | undefined, kind: Kind, saved?: Partial<CustomOrder>) {
+    const current = () => ticket === epoch && isCurrentSession(session) && can('query');
+    if (!current() || (saved && !id)) return false;
+    const doc = id ? (await api.detail(id)).data : undefined;
+    if (!current()) return false;
+    if (id && (!doc || doc.id !== id || !Number.isSafeInteger(doc.version) || doc.version < 0 ||
+        (saved?.version != null && doc.version <= saved.version) ||
+        (saved && view('kind') && doc.kind !== kind) ||
+        (saved && doc.lines?.some(line => !line.id)) ||
+        (saved?.salesId && saved.salesId !== doc.salesId))) return false;
+
+    const selected = styles.current;
+    const previous = overview.value;
+    original.value = doc;
+    draft.value = doc ? structuredClone(doc) : { kind, lines: kind === 'NOTICE' ? [] : [{}] };
+    salesPoByLine.value = new Map();
+    if (selected && previous.filter(item => item.itemCode === selected.itemCode).length === 1) {
+      const matching = technical.value.filter(item => item.itemCode === selected.itemCode);
+      if (matching.length === 1) snapshotKeys.set(matching[0], selected.id);
+    }
+    if (doc?.salesId && write('lines')) {
+      if (!view('salesId') || !sales.can('query')) return false;
+      const sale = (await salesApi.detail(doc.salesId)).data;
+      if (!current() || !sales.can('query') || !write('lines') || sale.id !== doc.salesId || sale.version == null) return false;
+      draft.value.salesVersion = sale.version;
+      rememberSalesPo(sale);
+    }
+    await extra.load(doc?.id, doc?.version, false, doc, editable.value);
+    if (!current() || !extra.ready.value || extra.problem.value) return false;
+    initial.value = draftValue(draft.value);
+    if (section.value === 'technical' && !showTechnical.value) section.value = 'lines';
+    if (doc?.salesId && doc.lines?.length && !write('lines') && canReadPo.value) void readSalesPo(doc.salesId, ticket);
+    return true;
+  }
+  function lockRecord(notice: string) {
+    saveNotice.value = notice;
+    extra.discardLoad?.();
+    extra.design.reset?.({}, false);
+    salesPoByLine.value = new Map();
+    selectedProduction.value = undefined;
+    original.value = undefined;
+    draft.value = {};
+    closeSales();
+    message.warning(notice);
+  }
+  async function afterWrite(ticket: number, returnedId: Id | undefined, saved: Partial<CustomOrder>, success: string) {
+    const current = () => ticket === epoch && visible.value && isCurrentSession(session);
+    if (!current()) return false;
+    let ready = false;
+    const id = saved.id ?? returnedId;
+    try {
+      if (saved.kind && typeof id === 'string' && id.trim() && (!returnedId || returnedId === id)) {
+        ready = await loadRecord(ticket, id, saved.kind, saved);
+      }
+    } catch {
+      // 主单已成功，任何来源或动态字段的回读失败均不得触发重复新增。
+    }
+    if (!current()) return false;
+    if (ready) {
+      await nextTick();
+      if (!current()) return false;
+      panel.value?.resetChanges();
+      message.success(success);
+    } else lockRecord(success + '，但未能读取最新单据或销售来源。请关闭后刷新列表核对，勿重复提交。');
+    emit('reloadList');
+    return ready;
+  }
   function failed(error: unknown) {
-    const e = error as { data?: { code?: number }; response?: { status?: number } };
-    if ([30004, 30038].includes(e?.data?.code ?? 0) || (e?.data?.code == null && e?.response?.status !== 403)) {
-      message.warning('请求结果未知，请刷新核对后再操作');
-      reset();
+    const { code } = readSaveFailure(error);
+    const status = (error as { response?: { status?: number } })?.response?.status;
+    if (code === 30005 || code === 30038 || status === 403) {
+      lockRecord('单据或权限已变化，请关闭后刷新列表核对。');
+      emit('reloadList');
+    } else if (code === 30004 || code == null) {
+      saveNotice.value = '请求结果未知，请刷新列表核对后再操作。';
       emit('reloadList');
     }
   }
   async function save() {
-    if (!visible.value || busy.value || !editable.value || !isCurrentSession(session) || !extra.validate()) return;
+    if (!visible.value || busy.value || !editable.value || !isCurrentSession(session) || (original.value && !dirty.value) || !extra.validate()) return false;
     const doc = draft.value;
     if (!doc.customerId || !doc.dueDate) return message.warning('请确认客户和交货日期');
     const body = headerBody(doc, write);
@@ -813,16 +889,21 @@
       rows.prepare('lines', doc, original.value, output);
       body.lines = output;
     }
-    const ticket = epoch;
+    const ticket = ++epoch;
+    const restore = panel.value?.captureScroll?.();
+    const input = extra.attach(body);
     busy.value = true;
     try {
-      await api.save(extra.attach(body));
-      if (ticket !== epoch || !isCurrentSession(session)) return;
-      message.success('已保存草稿');
-      reset();
-      emit('reloadList');
-    } catch (error) {
-      if (ticket === epoch) failed(error);
+      let result;
+      try {
+        result = await api.save(input);
+      } catch (error) {
+        if (ticket === epoch && isCurrentSession(session)) failed(error);
+        return false;
+      }
+      const ready = await afterWrite(ticket, result?.data, doc, '已保存草稿');
+      if (ready && ticket === epoch && isCurrentSession(session)) await restore?.();
+      return ready;
     } finally {
       if (ticket === epoch) busy.value = false;
     }
@@ -862,28 +943,47 @@
           : undefined,
       async onOk() {
         if (ticket !== epoch || !isCurrentSession(session) || busy.value || dirty.value || !operations.value.includes(op)) return;
+        const restore = panel.value?.captureScroll?.();
         busy.value = true;
         try {
-          await api.transition(op, doc);
+          const result = await api.transition(op, doc);
           if (ticket !== epoch || !isCurrentSession(session)) return;
+          if (op === 'technical') {
+            if (await afterWrite(ticket, result?.data, doc, '已' + actions[op].title)) {
+              if (ticket !== epoch || !isCurrentSession(session)) return;
+              if (showTechnical.value) section.value = 'technical';
+              await restore?.();
+            }
+            return;
+          }
           message.success('已' + actions[op].title);
           reset();
           emit('reloadList');
-          if (op === 'technical') {
-            await showModal(doc.id);
-            if (original.value?.id === doc.id && showTechnical.value) section.value = 'technical';
-          }
         } catch (error) {
-          if (ticket === epoch) failed(error);
+          if (ticket === epoch && isCurrentSession(session)) failed(error);
         } finally {
           if (ticket === epoch) busy.value = false;
         }
       },
     });
   }
-  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap], reset);
+  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query')], reset, { flush: 'sync' });
   onBeforeUnmount(reset);
-  defineExpose({ visible, busy, showModal, leave });
+  const activeId = computed(() => original.value?.id);
+  defineExpose({ visible, busy, showModal, leave, activeId });
+  const lineAnchors = useReferenceAnchors();
+  const salesAnchors = useReferenceAnchors();
+  const skuFields = useOrderColumns<Line>({
+    source: 'productBarcode', label: '款号', slot: 'sku', rows: () => draft.value.lines ?? [], id: row => row.skuId,
+    enabled: () => visible.value && !saveNotice.value && section.value === 'lines' && view('lines') && view('skuId') &&
+      extra.design.shown('lines') && extra.design.shown('skuId') && lineAnchors.visible('skuId'),
+  });
+  const salesSkuFields = useOrderColumns({
+    source: 'productBarcode', label: '款号', slot: 'salesSku', rows: () => candidates.value, id: row => row.skuId,
+    enabled: () => activeSales() && !loadingSource.value && view('lines') && view('skuId') && extra.design.shown('lines') &&
+      extra.design.shown('skuId') && salesAnchors.visible('skuLabel') && sales.can('query') &&
+      sales.view('lines') && sales.view('skuId'),
+  });
 </script>
 
 <style scoped>

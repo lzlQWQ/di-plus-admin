@@ -1,5 +1,6 @@
 <template>
   <RecordPanel
+    ref="panel"
     :open="visible"
     :title="title"
     :dialog-width="1160"
@@ -10,8 +11,9 @@
     <div class="pick">
       <a-space wrap>
         <span v-if="fixed">{{ current?.orderNo }}</span>
-        <a-select
+        <ArchiveSelect
           v-else
+          :source="source" source-label="申购单" :enabled="visible && allowed && viewHeader('orderNo')"
           :value="current?.id"
           :options="options"
           show-search
@@ -45,17 +47,19 @@
         </div>
         <a-button v-if="split && !srm" :disabled="!batchParty || !chosen.length || saving || uncertain" @click="assignBatch">应用到勾选行</a-button>
       </a-space>
-      <a-alert v-if="failure" type="error" show-icon :message="failure" />
+      <a-alert v-if="failure" :type="uncertain ? 'warning' : 'error'" show-icon :message="failure" />
+      <a-alert v-else-if="savedCount" type="success" show-icon :message="'已保存 ' + savedCount + ' 张采购草稿，已更新申购余量。继续拆单请重新勾选。'" />
       <div v-else-if="split" class="hint">
         <template v-if="srm">行建议优先于单头建议，点供应商逐行复核，或勾选多行统一选商。无共同供方时请分组选商。</template>
         同一供应商合并成一张采购草稿。保存后占用本次采购量，剩余量可另选供应商。采购价按公司带价设置处理。
       </div>
       <div v-else class="hint">按申购行分批转入，同一行可分给不同供应商。保存采购单后才占用本次采购量。</div>
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         ref="detailTable"
         :table-id="TABLE_ID_CONST.EMBEDDED.ORDER_REQUISITION"
         row-key="id"
-        :columns="columns"
+        :columns="[...columns, ...itemFields, ...supplierFields]"
         :data-source="rows"
         :loading="loading || saving"
         :row-selection="{ selectedRowKeys: selected, onChange: selectRows }"
@@ -111,7 +115,7 @@
     </div>
     <template #footer="{ close: requestClose }">
       <a-space wrap class="actions">
-        <a-button :disabled="saving" @click="requestClose">取消</a-button>
+        <a-button :disabled="saving" @click="requestClose">{{ savedCount && !dirty ? '关闭' : '取消' }}</a-button>
         <a-button
           v-if="split"
           type="primary"
@@ -130,7 +134,10 @@
   <SupplierPicker v-if="visible && srm && split && canReview" ref="suppliers" @select="applySupplier" />
 </template>
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import ArchiveSelect from '/@/components/business/order/components/archive-select.vue';
+  import { useLineItems, useOrderColumns } from '/@/components/business/order/reference-columns';
+  import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import { message, theme } from 'ant-design-vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -181,6 +188,8 @@
   type Supplier = { id: Id; name: string };
   const batchParty = ref<Supplier>();
   const split = ref(false);
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const savedCount = ref(0);
   const saving = ref(false);
   const uncertain = ref(false);
   const rows = ref<PurchaseChoice[]>([]);
@@ -238,7 +247,7 @@
         ['itemName', '物料名称', 170],
         ['spec', '规格', 112],
         ['color', '颜色', 110],
-        ['colorCode', '色号', 108],
+        ['colorCode', '色号', 192],
         ['unitName', '单位', 84],
         ['quantity', '申购量', 104],
         ['purchasedQuantity', '已转采购', 116],
@@ -290,13 +299,14 @@
     picking = undefined;
     srm.value = false;
     split.value = saving.value = uncertain.value = false;
+    savedCount.value = 0;
   }
   watch(allowed, (value) => {
     if (!value) close();
   });
-  watch(() => user.permissionVersion, () => {
-    if (visible.value && !saving.value) close();
-  });
+  watch([() => user.permissionVersion, () => user.loginStamp, () => user.fieldPermissionMap], () => {
+    if (visible.value) close();
+  }, { flush: 'sync' });
   onBeforeUnmount(close);
   function open(id?: Id) {
     if (!allowed.value || visible.value) return;
@@ -337,26 +347,38 @@
     const el = e.target as HTMLElement;
     if (!searching.value && !done && el.scrollHeight - el.scrollTop - el.clientHeight < 40) void fetchPage();
   }
-  async function pick(id: Id) {
-    if (!active()) return;
-    const token = ++seq;
-    detailTable.value?.reset?.();
+  function pick(id: Id) {
+    if (!active() || saving.value) return;
+    return readRequisition(id);
+  }
+  async function readRequisition(id: Id, submitted?: Set<Id>) {
+    const token = submitted ? seq : ++seq;
+    const previous = new Map(rows.value.map(row => [row.id, row]));
+    const version = current.value?.version;
+    const wasSrm = srm.value;
+    const previousParties = new Map(initialParties);
     picking = undefined;
     loading.value = true;
-    current.value = undefined;
-    selected.value = [];
-    rows.value = [];
-    initialParties.clear();
+    if (!submitted) {
+      detailTable.value?.reset?.();
+      current.value = undefined;
+      selected.value = [];
+      rows.value = [];
+      initialParties.clear();
+    }
     failure.value = '';
     try {
       const [{ data }, status] = await Promise.all([api.detail(id), fixed.value ? selectionApi.status('PURCHASE') : undefined]);
       if (!active() || seq !== token) return;
+      if (submitted && (data.version == null || version == null || !Number.isSafeInteger(data.version) ||
+          data.version <= version || !Array.isArray(data.lines) || typeof status?.data !== 'boolean')) return false;
       srm.value = status?.data === true;
       if (data.id !== id || !['APPROVED', 'FINANCED'].includes(data.status || '') || !data.orderNo) {
         failure.value = '请重新选择已审核的申购单';
         return;
       }
       current.value = data;
+      initialParties.clear();
       // 详情返回前可能已搜索另一页，选中项仍必须显示授权的申购单号。
       if (!fixed.value && !options.value.some((option) => option.value === id)) options.value.unshift({ value: id, label: data.orderNo });
       const entries: PurchaseChoice[] = [];
@@ -376,11 +398,25 @@
           user.canViewField(source + 'Line', 'suggestedSupplierId') && row.suggestedSupplierId && row.suggestedSupplierName
             ? { partyId: row.suggestedSupplierId, partyName: row.suggestedSupplierName }
             : suggested;
-        entries.push({ ...row, ...party, id: row.id, remaining, take: remaining, selection: undefined, grade: undefined });
+        const entry: PurchaseChoice = { ...row, ...party, id: row.id, remaining, take: remaining, selection: undefined, grade: undefined };
+        const previousRow = previous.get(row.id);
+        if (submitted && !submitted.has(row.id) && previousRow && previousRow.itemId === row.itemId) {
+          // 未参加本次拆单的录入按原行保留。切换选商模式后不能继续使用旧凭证。
+          if (previousRow.take !== previousRow.remaining) entry.take = previousRow.take;
+          if (wasSrm === srm.value && (previousRow.selection || previousRow.partyId !== previousParties.get(row.id))) {
+            entry.partyId = previousRow.partyId;
+            entry.partyName = previousRow.partyName;
+            entry.selection = previousRow.selection;
+            entry.grade = previousRow.grade;
+          }
+        }
+        entries.push(entry);
         initialParties.set(row.id, party.partyId);
       }
+      if (submitted) selected.value = [];
       rows.value = entries;
       if (fixed.value && entries.some((row) => row.suggestedSupplierId && row.partyId !== data.partyId)) split.value = true;
+      return true;
     } catch {
       if (active() && token === seq) failure.value = '读取申购明细失败，请重试';
     } finally {
@@ -433,6 +469,15 @@
       if (token === seq) loading.value = false;
     }
   }
+  function lockSplit(reason: string) {
+    uncertain.value = true;
+    failure.value = reason;
+    selected.value = [];
+    rows.value = [];
+    current.value = undefined;
+    batchParty.value = undefined;
+    initialParties.clear();
+  }
   async function saveSplit(order: Order) {
     if (!fixed.value || !props.creating || missingParty.value || unconfirmed.value || saving.value || uncertain.value) return;
     if (srm.value && (!mayPick.value || chosen.value.some(r =>
@@ -440,22 +485,42 @@
       return message.warning('选商权限已变化，请重新核对');
     const input = splitPurchaseInput(order, chosen.value);
     const token = seq;
+    const restore = panel.value?.captureScroll?.();
+    const expected = supplierCount.value;
     saving.value = true;
+    let written = false;
     try {
-      const { data } = await purchaseBySupplier(source, input);
+      const result = await purchaseBySupplier(source, input);
       if (!active() || token !== seq) return;
-      message.success('已保存 ' + data.length + ' 张采购草稿');
-      close();
-      emit('saved');
+      written = true;
+      const ids = result?.data;
+      if (!Array.isArray(ids) || ids.length !== expected || new Set(ids).size !== expected ||
+          ids.some(id => typeof id !== 'string' || !id.trim()) ||
+          !(await readRequisition(input.id, new Set(input.lines.map(line => line.id))))) {
+        if (!active() || token !== seq) return;
+        lockSplit('采购草稿已保存，未能核对最新申购余量。请关闭后刷新申购单及采购单，勿重复提交。');
+      } else {
+        if (!active() || token !== seq) return;
+        savedCount.value = ids.length;
+        message.success('已保存 ' + ids.length + ' 张采购草稿');
+        await nextTick();
+        if (active() && token === seq) panel.value?.resetChanges?.();
+      }
     } catch (error) {
       if (!active() || token !== seq) return;
       const { code } = readSaveFailure(error);
-      if (code === 30004 || code === 30038 || code == null) {
-        uncertain.value = true;
-        failure.value = '未能确认保存结果，请先核对采购单和申购已转量，再重新选单。';
-      }
+      const status = (error as { response?: { status?: number } })?.response?.status;
+      if (written) lockSplit('采购草稿已保存，未能核对最新申购余量，请关闭后刷新检查。');
+      else if (code === 30005 || code === 30038 || status === 403) lockSplit('申购单或权限已变化，请关闭后刷新核对。');
+      else if (code === 30004 || code == null) lockSplit('未能确认保存结果，请先核对采购单和申购已转量，再重新选单。');
     } finally {
-      if (token === seq) saving.value = false;
+      if (token === seq) {
+        saving.value = false;
+        if (written && active()) {
+          emit('saved');
+          await restore?.();
+        }
+      }
     }
   }
   async function append() {
@@ -492,6 +557,16 @@
     }
   }
   defineExpose({ open });
+  const rowAnchors = useReferenceAnchors();
+  const itemFields = useLineItems<PurchaseChoice>(source, () => rows.value, row => row.itemId,
+    () => visible.value && allowed.value && !uncertain.value && view('itemId') &&
+      (view('itemCode') || view('itemName')) && rowAnchors.visible('itemCode', 'itemName'));
+  const supplierFields = useOrderColumns<PurchaseChoice>({
+    source: 'partnerSupplier', label: '采购供应商', slot: 'purchaseSupplier', rows: () => rows.value,
+    id: row => row.partyId,
+    enabled: () => visible.value && allowed.value && !uncertain.value && split.value &&
+      user.canViewField(target, 'partyId') && rowAnchors.visible('partyId'),
+  });
 </script>
 <style scoped>
   .pick {

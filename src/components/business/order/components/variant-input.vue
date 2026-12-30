@@ -4,17 +4,26 @@
     :disabled="disabled"
     :options="choices"
     :filter-option="filter"
-    :dropdown-match-select-width="260"
+    :dropdown-match-select-width="optionFields.length ? 400 : 260"
+    @dropdown-visible-change="expanded = $event"
     @focus="$emit('focus')"
     @update:value="change"
     @blur="checkColor"
   >
-    <a-input allow-clear :placeholder="title" :aria-label="title" :maxlength="limit" />
+    <template #option="{ label, row }">
+      <div class="variant-option">
+        <span>{{ label }}</span>
+        <span v-for="column in optionFields" :key="column.key">{{ column.title }} · {{ column.companyDisplay(row) }}</span>
+      </div>
+    </template>
+    <a-input allow-clear :title="lines[0]?.[field]" :placeholder="title" :aria-label="title" :maxlength="limit" />
   </a-auto-complete>
 </template>
 
 <script setup lang="ts">
-  import { computed } from 'vue';
+  import { computed, ref } from 'vue';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { useOrderColumns } from '../reference-columns';
   import { message } from 'ant-design-vue';
   import type { Line } from '/@/api/business/order/order-api';
   import { changeVariant, variantChoices, type ArchiveVariant, type VariantField } from '/@/components/business/order/components/po-grid';
@@ -29,6 +38,20 @@
   const title = computed(() => ({ color: '颜色', colorCode: '色号', spec: '规格', sizeName: '尺码' })[props.field]);
   const limit = computed(() => (['sizeName', 'colorCode'].includes(props.field) ? 100 : 180));
   const choices = computed(() => variantChoices(props.catalog, props.field).filter((o) => o.raw.length <= limit.value));
+  const user = useUserStore();
+  const expanded = ref(false);
+  const isSize = computed(() => props.field === 'sizeName');
+  const optionFields = useOrderColumns<ArchiveVariant['sizes'][number]>({
+    source: () => isSize.value ? 'productSize' : 'productColor',
+    label: props.field === 'sizeName' ? '尺码' : '颜色',
+    slot: 'variant', view: 'list',
+    rows: () => choices.value.map(choice => choice.row),
+    id: row => isSize.value ? row?.sizeId : row?.colorId,
+    enabled: () => expanded.value && !props.disabled && props.field !== 'spec' &&
+      props.lines.every(line => props.lineWrite(props.field, line)) &&
+      user.hasPermission('product:item:query') && user.canViewField('productItem', isSize.value ? 'sizes' : 'colors') &&
+      choices.value.some(choice => isSize.value ? !!choice.row.sizeId : !!choice.row.colorId),
+  });
   function filter(input: string, option?: { label?: string }) {
     return !!option?.label?.toLowerCase().includes(input.trim().toLowerCase());
   }
@@ -49,3 +72,16 @@
     for (const line of props.lines) changeVariant(line, props.field, raw, props.catalog, props.lineWrite, chosen?.row);
   }
 </script>
+<style scoped>
+  .variant-option {
+    display: flex;
+    gap: 2px 12px;
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .variant-option span + span {
+    color: var(--di-secondary);
+    font-size: 12px;
+  }
+</style>

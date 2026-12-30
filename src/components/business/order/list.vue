@@ -139,6 +139,7 @@
             :model-value="columns"
             :refresh="load"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -148,7 +149,7 @@
         v-bind="list.table"
         :query="query"
         @query-change="search"
-        :columns="companyTools?.arranged ?? columns"
+        :columns="personalListColumns"
         :loading="loading"
         :data-source="rows"
         :pagination="false"
@@ -188,8 +189,8 @@
         />
       </div>
     </a-card>
-    <OrderForm ref="editor" :kind="kind" :navigation="list.navigation" @saved="load" @action="act" @transfer="transfer" />
-    <OrderForm v-if="requisition" ref="purchaseEditor" :kind="transferKinds(kind).target" @saved="load" />
+    <OrderForm ref="editor" :kind="kind" :navigation="list.navigation" @saved="reloadOrder(editor?.activeId)" @action="act" @transfer="transfer" />
+    <OrderForm v-if="requisition" ref="purchaseEditor" :kind="transferKinds(kind).target" @saved="reloadOrder(target?.id)" />
     <ExcelImport
       v-if="can('import') && canImport"
       ref="importer"
@@ -223,6 +224,8 @@
   <a-result v-else status="403" title="请检查单据查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useOrderColumns } from '/@/components/business/order/reference-columns';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
@@ -395,7 +398,11 @@
     disabled: () => blocked.value,
     open: (r) => editor.value?.start(r),
     isOpen: () => !!editor.value?.open,
-    beforeLeave: async () => !editor.value?.open || !!(await editor.value?.leave()),
+    beforeLeave: async () => {
+      if (editor.value?.open && !(await editor.value.leave())) return false;
+      await savingRefresh;
+      return true;
+    },
   });
   const target = computed(() => (list.selected.length ? list.single : list.current));
   import { useUsageLink } from '/@/components/business/product/usage-link';
@@ -557,6 +564,17 @@
   watch(() => schema.value?.revision, (revision, prior) => {
     if (prior !== undefined && revision !== undefined && prior !== revision) search();
   });
+  let savingRefresh: Promise<void> | undefined;
+  async function reloadOrder(id?: Id) {
+    const request = list.refreshAfterSave(load, id);
+    savingRefresh = request;
+    try {
+      await request;
+    } finally {
+      if (savingRefresh === request) savingRefresh = undefined;
+    }
+  }
+  defineExpose({ reloadOrder });
   async function load() {
     if (!can('query') || !user.permissionsReady) return;
     const token = ++generation,
@@ -714,6 +732,24 @@
   }
   onMounted(() => {
     if (can('query')) void load();
+  });
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => [...(companyTools.value?.arranged ?? columns.value), ...partyFields.value, ...companyFields.value, ...currencyFields.value],
+  );
+  const shownHeader = (key: string, source: string) => can('query') && !!schema.value && columnVisible(key, source) &&
+    referenceVisible(key);
+  const partyFields = useOrderColumns<Order>({
+    source: production ? 'customer' : 'partnerSupplier', label: production ? '客户' : requisition ? '建议供应商' : '供应商',
+    slot: 'party', view: 'list', rows: () => rows.value, id: row => row.partyId,
+    enabled: () => shownHeader('partyName', 'partyId'),
+  });
+  const companyFields = useOrderColumns<Order>({
+    source: 'basicCompany', label: '公司', slot: 'company', view: 'list', rows: () => rows.value, id: row => row.companyId,
+    enabled: () => shownHeader('companyName', 'companyId'),
+  });
+  const currencyFields = useOrderColumns<Order>({
+    source: 'basicCurrency', label: '币种', slot: 'currency', view: 'list', rows: () => rows.value, id: row => row.currencyId,
+    enabled: () => shownHeader('currencyName', 'currencyId'),
   });
 </script>
 <style scoped>

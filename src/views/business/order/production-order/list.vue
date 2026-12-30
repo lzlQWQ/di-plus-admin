@@ -1,5 +1,5 @@
 <template>
-  <OrderList kind="productionOrder">
+  <OrderList ref="orders" kind="productionOrder">
     <template #related="{ target, blocked }">
       <a-button v-if="canPlan" :disabled="blocked || !available(target)" @click="openPlan(target)">物料计划</a-button>
       <a-button v-if="track.view('orderNo')" :disabled="blocked || !canTrack(target)" @click="openProgress(target)">订单进度</a-button>
@@ -10,7 +10,7 @@
       <ProductionFiles :target="target" :targets="targets" :blocked="blocked" @reload="reload" />
       <FinishedHolds :target="target" :blocked="blocked" @reload="reload" />
       <ProductionReview :target="target" :targets="targets" :blocked="blocked" @reload="reload" />
-      <BomAdjustment :target="target" :blocked="blocked || issuing || !!editor?.visible" @reload="reload" />
+      <BomAdjustment :target="target" :blocked="blocked || issuing || !!editor?.visible" @reload="orders?.reloadOrder(target?.id)" />
       <BatchIssue v-if="batchIssue()" :sources="targets" :blocked="blocked || issuing || !!editor?.visible" @reload="reload" />
       <SuitIssue
         v-if="splitSuit()"
@@ -20,7 +20,7 @@
       />
     </template>
   </OrderList>
-  <MpsForm v-if="mounted && transfer()" ref="editor" />
+  <MpsForm v-if="mounted && transfer()" ref="editor" @reload-list="reloadIssueSource" />
 </template>
 <script setup lang="ts">
   import { computed, nextTick, ref } from 'vue';
@@ -36,6 +36,7 @@
   import ProductionReview from './production-review.vue';
   import BomAdjustment from './components/bom-adjustment.vue';
   import type { Order } from '/@/api/business/order/order-api';
+  import type { Id } from '/@/types/id';
   import { useUserStore } from '/@/store/modules/system/user';
   import { access, canTrack, trackPath } from '/@/api/business/track/track-model';
   import { taskAccess, taskPath } from '/@/api/business/tasks/tasks-model';
@@ -50,9 +51,15 @@
     if (track.view('orderNo') && canTrack(row)) void router.push({ path: trackPath, query: { orderId: row?.id } });
   }
   const { transfer, splitSuit, batchIssue } = useMpsAccess();
+  const orders = ref<InstanceType<typeof OrderList>>();
   const editor = ref<InstanceType<typeof MpsForm>>();
   const mounted = ref(false);
   const issuing = ref(false);
+  let issueSource: { id: Id; session: ReturnType<typeof captureSession> } | undefined;
+  function reloadIssueSource() {
+    // 制单保存事件携带的是制单主键，生产订单列表仍按发起下达的源单定位。
+    if (issueSource && isCurrentSession(issueSource.session)) return orders.value?.reloadOrder(issueSource.id);
+  }
   async function issue(row?: Order) {
     if (!canIssue(row) || !row?.id || !transfer() || issuing.value || editor.value?.visible) return;
     const session = captureSession();
@@ -60,7 +67,10 @@
     try {
       mounted.value = true;
       await nextTick();
-      if (isCurrentSession(session) && transfer()) await editor.value?.showModal(undefined, row.id);
+      if (isCurrentSession(session) && transfer() && canIssue(row)) {
+        issueSource = { id: row.id, session };
+        await editor.value?.showModal(undefined, row.id);
+      }
     } finally {
       issuing.value = false;
     }

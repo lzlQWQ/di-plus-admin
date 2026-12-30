@@ -85,6 +85,8 @@ export type Sheet = keyof typeof sheets;
 export type PickSheet = Exclude<Sheet, 'milestones'>;
 export type SheetCandidate = {
   key: string;
+  /** 仅新生成候选保留款码行的来源键。确认只取 row，既有方案不靠名称补键。 */
+  sizeId?: Id;
   kind: '新增' | '更新' | '相同' | '已有' | '已审核';
   before?: SheetRow;
   row: SheetRow;

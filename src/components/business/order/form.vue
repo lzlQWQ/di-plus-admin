@@ -3,7 +3,7 @@
     ref="panel"
     :initial-dock-width="1024"
     :open="open"
-    :title="reverseMps ? '独立制单并生成生产订单' : draft.id ? meta.title + ' · ' + (draft.orderNo || '详情') : '新建' + meta.title"
+    :title="saveNotice ? meta.title : reverseMps && !draft.id ? '独立制单并生成生产订单' : draft.id ? meta.title + ' · ' + (draft.orderNo || '详情') : '新建' + meta.title"
     :draft="{
       ...draft,
       extensions: extensionValues,
@@ -26,15 +26,16 @@
       reviewedSupplier: '采购选商复核',
     }"
     :busy="busy"
-    :navigation="draft.id ? navigation : undefined"
-    :tracking-ready="!loading"
+    :navigation="!saveNotice && draft.id && navigation?.recordKey === draft.id ? navigation : undefined"
+    :tracking-ready="!loading && !saveNotice"
     :save-changes="canSave ? save : undefined"
     @close="close"
   >
-    <section ref="body" class="order-body">
+    <a-alert v-if="saveNotice" type="warning" show-icon :message="saveNotice" />
+    <section v-else ref="body" class="order-body" :inert="saving || undefined">
       <a-alert v-if="production && draft.status === 'DRAFT' && draft.productionReview?.submitted" show-icon type="info"
         message="此生产单已提交，撤回提交后才可编辑。已审核分区需分别撤审。" />
-      <a-alert v-if="reverseMps" show-icon :type="reverseUncertain ? 'warning' : 'info'"
+      <a-alert v-if="reverseMps && !draft.id" show-icon :type="reverseUncertain ? 'warning' : 'info'"
         :message="reverseUncertain ? '提交结果未确认，请关闭后核对生产订单和制单。' : '请填写客户、唯一外部单号和单款配码。提交将同时新建并审核生产订单与制单。已有订单请从订单下达。'" />
       <a-alert v-if="processingUncertain" show-icon type="warning" message="提交结果未确认，请关闭并核对采购单和加工进度，再决定是否重新办理。" />
       <a-alert v-else-if="processingSource && editable && !processingWritable" show-icon type="warning" message="加工来源或转采购权限不足，单头和明细业务字段只读。" />
@@ -142,8 +143,11 @@
               :disabled="!write(field) || !available(field)"
               @update:value="set(field, $event)"
             />
-            <a-select
+            <ArchiveSelect
               v-else-if="choices[field]"
+              :source="field === 'contractTitleId' ? 'basicContractTitle' : 'partnerSupplierAddress'"
+              :source-label="labels[field]"
+              :enabled="open && view(field) && available(field) && (field !== 'supplierAddressId' || (view('partyId') && available('partyId')))"
               :value="choiceValue(field)"
               :options="choices[field]"
               :disabled="!write(field) || !available(field)"
@@ -227,6 +231,10 @@
               :disabled="!write(field)"
               @update:value="set(field, $event)"
             />
+            <ReferenceValues v-if="headerReference(field)" :source="sources[field][1]" :id="headerReference(field)"
+              :label="field === 'partyId' ? party : labels[field]" :enabled="open && !saveNotice" inline />
+            <ReferenceValues v-if="field === 'periodName' && draft.periodId && !write(field)" source="apsPeriod" label="周期方案"
+              :id="draft.periodId" :enabled="open && canSelectPeriod && view('periodName')" inline />
             <div v-if="editable && !write(field)" class="denied">【无修改权限】</div>
             <div v-else-if="editable && production && field === 'periodName' && !canSelectPeriod" class="denied">缺少选择排产方案或来源查看权限</div>
             <div v-else-if="editable && sources[field] && !available(field)" class="denied">缺少来源查询或字段权限</div>
@@ -378,12 +386,13 @@
           </div>
           <a-alert v-if="!production && minWarning" type="warning" show-icon :message="minWarning" style="margin-bottom: 8px" />
           <RecordTable
+            @column-visibility="rowAnchors.changed"
             ref="lineTable"
             :table-id="TABLE_ID_CONST.ORDER_LINES[kind]"
             class="line-grid"
             size="small"
             bordered
-            :columns="lineColumns"
+            :columns="[...lineColumns, ...itemFields, ...suggestedFields]"
             :data-source="draft.lines || []"
             :row-key="production ? keyOf : reviewLineKey"
             :row-selection="lineSelection"
@@ -458,9 +467,9 @@
                 <span v-else class="readonly">{{ displayDecimal(line.price) }}</span>
                 <a-button type="link" size="small" :disabled="busy || !line.itemId" title="试算供应商价、查询历史采购价" @click="previewPrice(line)">查价</a-button>
               </div>
-              <div v-else :data-change-field="'lines'">
+              <div v-else data-change-field="lines">
                 <template v-if="!lineWrite(column.dataIndex, line) || sourceLocked(line, column.dataIndex)">
-                  <span class="readonly" :title="lineText(line, column.dataIndex)">{{ lineText(line, column.dataIndex) }}</span>
+                  <span class="readonly" :class="{ 'wrap-code': column.dataIndex === 'colorCode' }" :title="lineText(line, column.dataIndex)">{{ lineText(line, column.dataIndex) }}</span>
                 </template>
                 <a-auto-complete
                   v-else-if="choiceCodes[column.dataIndex]"
@@ -529,6 +538,8 @@
                   v-else-if="['unitName', 'supplierUnit', 'countryName', 'transportName'].includes(column.dataIndex)"
                   v-model:value="line[column.dataIndex]"
                   :options="optionsFor(column.dataIndex, line)"
+                  :dropdown-match-select-width="180"
+                  :title="line[column.dataIndex]"
                   :disabled="busy"
                   :placeholder="labels[column.dataIndex]"
                   :aria-label="labels[column.dataIndex]"
@@ -561,7 +572,7 @@
         :remaining="500 - (draft.lines?.filter((r: Line) => r.itemId).length || 0)"
         @append="appendBom"
       />
-      <DemandShares v-if="tab === 'shares' && hasShares" :rows="initial.lines || []" :line-view="lineView" />
+      <DemandShares :kind="kind" v-if="tab === 'shares' && hasShares" :rows="initial.lines || []" :line-view="lineView" />
       <OrderSummary v-if="tab === 'summary'" :rows="draft.lines || []" :production="production" :line-view="lineView" :view="view" />
       <SelectionReport v-if="canReadHistory && tab === 'selectionHistory'" :key="draft.id" embedded :params="historyParams" />
       <Adjustment
@@ -577,10 +588,7 @@
         :can="can"
         :view="view"
         :line-view="lineView"
-        @saved="
-          close();
-          emit('saved');
-        "
+        @saved="afterAdjustment"
       />
       <a-space v-if="activeSheet === 'ratioPlans' && canApplyPlan && planOptions.length" wrap style="margin-bottom: 12px">
         <a-select v-model:value="selectedPlan" :options="planOptions" placeholder="选择配比方案" style="width: min(320px, 70vw)" />
@@ -627,8 +635,11 @@
       <a-form v-if="tab === 'terms'" layout="vertical" class="terms">
         <a-form-item label="条款模板" :required="configured('covenantId')" v-if="view('covenantId')">
           <a-input v-if="!write('covenantId') || !available('covenantId')" :value="draft.covenantName" disabled placeholder="—" />
-          <a-select
+          <ArchiveSelect
             v-else
+            source="basicCovenant"
+            source-label="条款模板"
+            :enabled="open && view('covenantId') && available('covenantId')"
             style="width: min(460px, 100%)"
             :value="draft.covenantId"
             :options="choices.covenantId"
@@ -636,7 +647,10 @@
             allow-clear
             placeholder="选择适用条款，带入正文"
             @change="set('covenantId', $event)"
-        /></a-form-item>
+          />
+          <ReferenceValues v-if="draft.covenantId" source="basicCovenant" label="条款模板" :id="draft.covenantId"
+            :enabled="open && can('query') && available('covenantId')" inline />
+        </a-form-item>
         <a-form-item v-for="k in textFields" :key="k" :label="labels[k]" :required="configured(k)" :data-change-field="k"
           ><a-textarea
             v-model:value="draft[k]"
@@ -674,6 +688,9 @@
     <template #footer="{ close: leavePanel }">
       <a-space wrap
         ><a-button @click="leavePanel" :disabled="busy">关闭</a-button>
+        <a-button v-if="saveNotice && reverseRead && can('query')" :loading="saving" :disabled="busy" @click="retryReverseRead">
+          重试读取
+        </a-button>
         <a-button
           v-if="canSave"
           type="primary"
@@ -682,13 +699,13 @@
           data-design-button="保存" @click="save"
           >{{ reverseMps ? '确认审核制单及生产订单' : '保存' }}</a-button
         >
-        <template v-if="!referenceOnly && (design.rights.value.fields || design.rights.value.required || design.rights.value.layout)">
+        <template v-if="!saveNotice && !referenceOnly && (design.rights.value.fields || design.rights.value.required || design.rights.value.layout)">
           <a-button type="dashed" :disabled="busy || !design.schema.value" @click="fieldEditor?.openEditor()">字段管理</a-button>
         </template>
-        <DesignTools v-if="!referenceOnly" ref="fieldEditor"
+        <DesignTools v-if="!saveNotice && !referenceOnly" ref="fieldEditor"
           :id="draft.id" :disabled="busy || !!panel?.dirty" :anchors="[{ value: 'record', label: '单头 · 动态字段' }]" />
         <a-button
-          v-if="!referenceOnly && requisition && ['APPROVED', 'FINANCED'].includes(draft.status || '') && canTransfer(kind, user)"
+          v-if="!saveNotice && !referenceOnly && requisition && ['APPROVED', 'FINANCED'].includes(draft.status || '') && canTransfer(kind, user)"
           type="primary"
           :disabled="busy"
           @click="emit('transfer', draft)"
@@ -696,18 +713,18 @@
           转采购单
         </a-button>
         <TransferDialog
-          v-if="!referenceOnly && open && draft.id && !requisition"
+          v-if="!saveNotice && !referenceOnly && open && draft.id && !requisition"
           ref="transferDialog"
           :kind="kind"
           :source="draft"
           :disabled="busy || !!panel?.dirty"
-          @refresh="start(draft)"
+          @refresh="refreshSource"
         />
-        <template v-if="draft.id && !panel?.dirty"
+        <template v-if="!saveNotice && draft.id && !panel?.dirty"
           ><a-button v-for="op in operations" :key="op" :data-design-button="actions[op]" :data-design-key="op === 'approve' ? '审核' : undefined" :disabled="busy" @click="emit('action', draft, op)">{{ actions[op] }}</a-button></template
         >
       </a-space>
-      <div class="totals">
+      <div v-if="!saveNotice" class="totals">
         <a-tag v-if="draft.status">{{ statusNames[draft.status] }}</a-tag
         ><span v-if="view('totalQty')"
           >数量 <b>{{ total('quantity') }}</b></span
@@ -727,12 +744,20 @@
       class="line-grid"
       size="small"
       bordered
-      :columns="matrixColumns"
+      :columns="[...matrixColumns, ...matrixColorFields]"
       :data-source="matrixRows"
       row-key="index"
       :pagination="false"
       :scroll="{ y: '55vh' }"
     >
+      <template #action>
+        <div v-if="matrixSizeFields.length" class="matrix-size-references">
+          <div v-for="size in matrixSizeOptions" :key="size.sizeId">
+            <strong>{{ size.name || size.code }}</strong>
+            <span v-for="column in matrixSizeFields" :key="column.key">{{ column.title }} · {{ column.companyDisplay(size) }}</span>
+          </div>
+        </div>
+      </template>
       <template #bodyCell="{ column, record }">
         <template v-if="column.dataIndex === 'color'">{{ record.color }}</template>
         <a-input-number
@@ -748,6 +773,10 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import ArchiveSelect from '/@/components/business/order/components/archive-select.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useLineItems, useOrderColumns } from '/@/components/business/order/reference-columns';
   import { warningPurchaseApi, type WarningPurchase } from '/@/api/business/stock/warning-purchase-api';
   import { canCreateWarning, warningLine } from '/@/components/business/stock/warning-purchase';
   import { mainViolation } from '/@/components/business/design/value-rule';
@@ -758,7 +787,7 @@
   import ArchiveFill from './components/archive-fill.vue';
   import { applyDefaultCovenant, type FillRow } from './components/archive-fill';
   import ArchiveText from '/@/components/business/archive-text.vue';
-  import { ref, shallowRef, computed, reactive, nextTick, watch, inject } from 'vue';
+  import { ref, shallowRef, computed, reactive, nextTick, watch, inject, onBeforeUnmount, toRaw } from 'vue';
   import { message, Modal, theme } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
   import dayjs from 'dayjs';
@@ -830,6 +859,7 @@
   import PartnerSelect from '../partner/reference-select.vue';
   import {
     changeVariant,
+    retainedLines,
     defaultVariants,
     materialVariants,
     productVariants,
@@ -913,10 +943,12 @@
   const archiveFill = ref<InstanceType<typeof ArchiveFill>>();
   const panel = ref<InstanceType<typeof RecordPanel>>(),
     open = ref(false),
+    saveNotice = ref(''),
     saving = ref(false),
     loading = ref(false),
     pending = ref(0),
     tab = ref('main');
+  const reverseRead = shallowRef<{ id: Id; token: number; restore?: () => Promise<void> }>();
   const activeSheet = computed(() => sheetKeys.find((k) => k === tab.value && production && view(k)));
   const availableSheets = computed(() => (production ? sheetKeys.filter((k) => view(k)) : []));
   const grant = (resource: string, key: string) =>
@@ -1062,7 +1094,7 @@
     body.value?.closest('.record-panel-body')?.scrollTo(0, 0);
   });
   const lineView = (k: string) => user.canViewField(props.kind + 'Line', k);
-  const editable = computed(() => !sampleUncertain.value && !reverseUncertain.value && !warningUncertain.value && !processingUncertain.value && can('query') &&
+  const editable = computed(() => !saveNotice.value && !(props.reverseMps && draft.value.id) && !sampleUncertain.value && !reverseUncertain.value && !warningUncertain.value && !processingUncertain.value && can('query') &&
     !(production && draft.value.productionReview?.submitted) && (draft.value.id ? draft.value.status === 'DRAFT' && can('update') : can('add')));
   const inlineLimit = 5;
   const extraFields = computed(() => design.fields.value.filter(f => design.shown(f.field.code) && (draft.value.id || f.create)));
@@ -1083,7 +1115,7 @@
   const write = (k: string) => !frozenSection(k) &&
     editable.value && processingWritable.value && view(k) && user.canEditField(props.kind + (draft.value.id ? '' : 'Create'), k) &&
     (k !== 'autoCloseOddments' || (purchase && user.hasPermission(meta.perm + ':autoClose')));
-  const canSave = computed(() => editable.value && (headerKeys.some(write) || availableSheets.value.some(write) || design.writable.value));
+  const canSave = computed(() => editable.value && processingWritable.value && (headerKeys.some(write) || availableSheets.value.some(write) || design.writable.value));
   const pricing = pricingAccess(user);
   const pricingPreview = ref<InstanceType<typeof PricingPreview>>();
   const canAdjust = (row: Line) => !purchase || canChangePrice(row, pricing.can('adjust'));
@@ -1775,13 +1807,17 @@
           ? 160
           : k === 'note'
           ? 184
-          : k === 'sizeName' || k === 'unitName' || k === 'rolls'
+          : k === 'unitName' || k === 'supplierUnit'
+          ? 116
+          : k === 'sizeName' || k === 'rolls'
           ? 86
           : k === 'requisitionNo' || k === 'processingNo' || k === 'suggestedSupplierId'
           ? 216
           : k === 'po'
           ? 170
-          : ['color', 'colorCode', 'colorNameEn', 'spec'].includes(k)
+          : k === 'colorCode'
+          ? 224
+          : ['color', 'colorNameEn', 'spec'].includes(k)
           ? 132
           : 114,
         headerValue: (line: Line) => lineText(line, k),
@@ -1800,7 +1836,11 @@
         ]
       : []),
   ]);
-  const matrixRows = computed(() => colors.value.map((color, index) => ({ color, index })));
+  const matrixColorOptions = ref<ArchiveVariant['colors']>([]);
+  const matrixSizeOptions = ref<ArchiveVariant['sizes']>([]);
+  const matrixRows = computed(() => matrixColorOptions.value.map((entry, index) => ({
+    color: entry.name || entry.code, colorId: entry.colorId, index,
+  })));
   const matrixColumns = computed(() => [
     { title: '颜色 / 尺码', dataIndex: 'color', width: 118, headerQuery: false, fixed: 'left' },
     ...sizes.value.map((s, i) => ({ title: s, dataIndex: 'size' + i, position: i, width: 120, headerQuery: false })),
@@ -1897,6 +1937,15 @@
   function available(k: string) {
     const [permission, res, ...keys] = sources[k];
     return user.hasPermission(permission + ':query') && keys.every((v) => user.canViewField(res, v));
+  }
+  function headerReference(field: string) {
+    if (!sources[field] || sources[field][1] === 'systemUser' || !view(field) || !can('query') || !available(field) ||
+        design.shown?.(field) === false) return;
+    if (field === 'supplierAddressId' && (!view('partyId') || !available('partyId'))) return;
+    // 可编辑的公共选择器已有已选档案预览。此处只补快照、原生选项及选商入口。
+    if (write(field) && !choices[field] && !(field === 'partyId' && (sampleSource.value || srm.value))) return;
+    const value = Reflect.get(draft.value, field);
+    return typeof value === 'string' ? value : undefined;
   }
   function choiceValue(field: keyof Order) {
     return choices[field]?.find((option) => option.value === draft.value[field])?.value;
@@ -2109,7 +2158,7 @@
     return '已复核各行供货范围及等级。' + (reviewed.value.limited ? '本次含限制合作。' : '');
   });
   const scope = computed(() => open.value && maySelect.value ? JSON.stringify([
-    user.permissionVersion, view('partyId') && draft.value.partyId,
+    user.permissionVersion, draft.value.id, draft.value.version, view('partyId') && draft.value.partyId,
     draft.value.lines?.map(r => [r.itemId, supplyParty(r)]),
   ]) : '');
   let picking: { scope: string; line?: Line; archiveId?: string } | undefined;
@@ -2571,6 +2620,8 @@
     if (!v.color.length || !v.sizeName.length) return message.warning('请确认款号已维护款色和款码，并有查看权限');
     if (v.colors.length !== v.color.length) return message.warning('款色重名，请在横向配码中按色号分别选择');
     target = line;
+    matrixColorOptions.value = v.colors;
+    matrixSizeOptions.value = v.sizes.filter(size => !!size.sizeId);
     colors.value = v.color;
     sizes.value = v.sizeName;
     matrixQty.value = v.color.map(() => v.sizeName.map(() => 0));
@@ -2707,14 +2758,19 @@
     ] as const)
       if (write(key) && source[key]) draft.value[key] = source[key];
   }
+  // 新增、复制和首次打开共用相同的原值复制方式。子行的动态字段也要与表单隔离。
+  function installRecord(source: Order, creating: boolean) {
+    initial = creating ? {} : structuredClone(toRaw(source));
+    draft.value = creating ? { lines: [] } : source;
+    design.reset(source, creating);
+    attachments.value = creating ? [] : source.attachmentFiles ?? [];
+  }
   async function start(row?: Order, copy = false, seed?: { lines: Line[]; source?: Order; sample?: SampleOrigin }, sandbox = false) {
+    if (open.value && (busy.value || !(await leave()))) return;
     if (sandbox && (!production || !copy || !row?.id || !can('sandboxImport') || !can('import'))) return;
     if (busy.value || !can('query') || ((!row || copy) && !can('add'))) return;
     if (props.reverseMps && (!production || row || copy || seed || !props.canReverseMps?.())) return;
     if (seed?.sample && (!production || row || copy || !canTransferSample(user))) return;
-    sampleSeed.value = seed?.sample;
-    sampleUncertain.value = false;
-    reverseUncertain.value = false;
     if (!row || copy) {
       if (!canPick.value)
         return message.warning('新单需要' + (production ? '款号' : '物料') + '查询权及编码、名称查看权，并需查看明细的档案编码或名称');
@@ -2723,6 +2779,11 @@
       if (missing.length) return message.warning('缺少新增权限：' + missing.map((k) => labels[k]).join('、'));
       if (!requisition && !available('partyId')) return message.warning('新单需要' + party + '查询及名称查看权限');
     }
+    sampleSeed.value = seed?.sample;
+    sampleUncertain.value = false;
+    reverseUncertain.value = false;
+    reverseRead.value = undefined;
+    saveNotice.value = '';
     selectedPlan.value = undefined;
     processingUncertain.value = false;
     processingLimits.value.clear();
@@ -2752,7 +2813,8 @@
     picking = undefined;
     try {
       const source: Order = row?.id ? (await (sandbox ? sandboxSource(row.id) : api.detail(row.id))).data : {};
-      if (token !== generation || !isCurrentSession(session)) return;
+      if (token !== generation || !isCurrentSession(session) || !can('query') || ((!row || copy) && !can('add'))) return;
+      if (row?.id && (!source || source.id !== row.id || (!copy && source.version == null))) return message.warning('单据或版本不匹配，请刷新后重新打开');
       if (!production && (copy || !source.id || (source.status === 'DRAFT' && can('update')))) {
         const { data } = await selectionApi.status('PURCHASE');
         if (token !== generation || !isCurrentSession(session)) return;
@@ -2772,22 +2834,7 @@
         source.lines?.some((line) => (line.requisitionLineId || line.requisitionNo) && (!line.requisitionLineId || !canTransfer(props.kind, user)))
       )
         return message.warning('来源申购未授权，无法复制关联采购单');
-      initial =
-        source.id && !copy
-          ? {
-              ...source,
-              expenses: source.expenses?.map((r) => ({ ...r })),
-              installments: source.installments?.map((r) => ({ ...r })),
-              attachmentIds: source.attachmentIds?.slice(),
-              orderPictures: source.orderPictures?.slice(),
-              orderPictureNotes: source.orderPictureNotes?.slice(),
-              orderPictureSort: source.orderPictureSort?.slice(),
-              lines: source.lines?.map((line) => ({ ...line })),
-            }
-          : {};
-      for (const key of availableSheets.value) if (initial[key]) initial[key] = initial[key]?.map((r) => ({ ...r }));
-      draft.value = !copy && row ? source : { lines: [] };
-      design.reset(source, !draft.value.id);
+      installRecord(source, !row || copy);
       if (copy)
         for (const key of availableSheets.value)
           if (write(key) && source[key]) {
@@ -2850,7 +2897,6 @@
         if (write('orderDate')) draft.value.orderDate = dayjs().format('YYYY-MM-DD');
         if (!draft.value.lines?.length) add(undefined, true);
       }
-      attachments.value = source.id && !copy ? source.attachmentFiles || [] : [];
       try {
         await options(token);
       } catch {
@@ -2864,30 +2910,37 @@
       if (token === generation) {
         loading.value = false;
         await nextTick();
-        panel.value?.resetChanges();
+        if (token === generation && isCurrentSession(session) && open.value) panel.value?.resetChanges();
       }
     }
   }
-  function close() {
+  function clearRecord() {
     lineReview.value = undefined;
     checkedLines.value = [];
     priceDefaults.clear();
-    generation++;
     periodLoadToken++;
     periodCandidates.value = [];
     periodCandidateError.value = '';
     periodCandidateLoading.value = false;
     removedMilestoneIds.value = [];
     rescheduleSnapshot.value = null;
-    open.value = false;
     srm.value = false;
     picking = undefined;
     showMatrix.value = false;
+    matrixColorOptions.value = [];
+    matrixSizeOptions.value = [];
     draft.value = {};
     design.reset({}, false);
     initial = {};
     adjustDraft.value = '';
-    openingSession = undefined;
+    reviewed.value = undefined;
+    reviewedPrices.value = [];
+    supplyDetails.value.clear();
+    for (const key in lookup) delete lookup[key];
+    for (const key in choices) choices[key] = [];
+    terms.value = [];
+    brought.clear();
+    autoTerm = undefined;
     processingUncertain.value = false;
     processingLimits.value.clear();
     warningSeed.value = undefined;
@@ -2896,6 +2949,19 @@
     sampleUncertain.value = false;
     attachments.value = [];
   }
+  function close() {
+    generation++;
+    open.value = false;
+    openingSession = undefined;
+    reverseRead.value = undefined;
+    saving.value = loading.value = adjustSaving.value = false;
+    saveNotice.value = '';
+    clearRecord();
+  }
+  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => user.permissionsReady, () => can('query')], () => {
+    if (openingSession) close();
+  }, { flush: 'sync' });
+  onBeforeUnmount(close);
   async function leave() {
     return panel.value?.requestClose();
   }
@@ -2973,8 +3039,9 @@
     return data;
   }
   async function save() {
-    if (!editable.value || busy.value || !openingSession || !isCurrentSession(openingSession)) return;
+    if (!open.value || !canSave.value || busy.value || !openingSession || !isCurrentSession(openingSession)) return false;
     const row = draft.value;
+    const revision = design.schema.value?.revision;
     if (props.reverseMps && !row.externalNo?.trim()) {
       tab.value = 'main';
       return message.warning('独立制单请填写外部单号');
@@ -3011,7 +3078,7 @@
     }
     // 只改单头扩展时，不要求用户补录旧单的 PO、结算资料或历史明细。
     const input = payload();
-    if (row.id && input.extensions && Object.keys(input).length === 3 && !reviewed.value) return persist(input, true);
+    if (row.id && input.extensions && Object.keys(input).length === 3 && !reviewed.value) return persist(input, true, revision);
     const invalid = (s: string) => {
       tab.value = 'main';
       collapsed.value = false;
@@ -3107,53 +3174,220 @@
       message.info('没有可保存的修改');
       return;
     }
-    return persist(input, !!row.id);
+    return persist(input, !!row.id, revision);
   }
-  async function persist(input: Record<string, unknown>, update: boolean) {
-    const token = generation,
-      session = openingSession;
-    if (!session || !isCurrentSession(session)) return;
+  function lockAfterSave(notice: string) {
+    // 写入已经生效。即使详情不再可读也不能回到可提交的新增态。
+    saveNotice.value = notice;
+    clearRecord();
+    message.warning(notice);
+    return false;
+  }
+  async function readSavedOrder(id: Id | undefined, before: Order, current: () => boolean, requireNewVersion: boolean) {
+    if (!id || !can('query')) return false;
+    const source = (await api.detail(id)).data;
+    if (!current() || !can('query') || !source || source.id !== id || source.version == null ||
+        !Number.isSafeInteger(source.version) || source.version < 0 ||
+        (requireNewVersion && before.version != null && source.version <= before.version)) return false;
+    if ((sampleSource.value && !source.sampleLinked) || (warningSource.value && !source.warningLinked) ||
+        (processingSource.value && !source.lines?.some(line => line.processingLineId || line.processingNo))) return false;
+    // 服务端按当前权限回传原生行键。缺键不能当作新行再次提交。
+    for (const group of ['lines', 'installments', 'expenses', ...availableSheets.value] as const) {
+      const rows = source[group] ?? [];
+      if (rows.some(row => !row.id) || new Set(rows.map(row => row.id)).size !== rows.length) return false;
+    }
+    const checkSelection = !production && source.status === 'DRAFT' && can('update');
+    const [status] = await Promise.all([
+      checkSelection ? selectionApi.status('PURCHASE') : undefined,
+      design.schema.value ? design.refresh() : undefined,
+    ]);
+    if (!current() || !can('query') || (checkSelection && typeof status?.data !== 'boolean')) return false;
+
+    const selected = new Set(checkedLines.value);
+    const matches = selected.size ? retainedLines(before.lines ?? [], source.lines ?? []) : new Map<Line, Line>();
+    priceDefaults.clear();
+    sampleSeed.value = undefined;
+    warningSeed.value = undefined;
+    processingLimits.value.clear();
+    removedMilestoneIds.value = [];
+    rescheduleSnapshot.value = null;
+    periodLoadToken++;
+    periodCandidates.value = [];
+    periodCandidateError.value = '';
+    periodCandidateLoading.value = false;
+    adjustDraft.value = '';
+    reviewed.value = undefined;
+    reviewedPrices.value = [];
+    picking = undefined;
+    brought.clear();
+    autoTerm = undefined;
+    srm.value = status?.data === true;
+    installRecord(source, false);
+    checkedLines.value = [...matches].flatMap(([line, saved]) => selected.has(reviewLineKey(line)) && saved.id ? [saved.id] : []);
+    if (tab.value === 'shares' && !hasShares.value || tab.value === 'selectionHistory' && !canReadHistory.value ||
+        tab.value === 'adjustment' && source.status !== 'APPROVED' && !source.adjustmentStatus) tab.value = 'main';
+    if (!enabledGroups.value.some(group => group.key === lineGroup.value)) lineGroup.value = enabledGroups.value[0]?.key ?? 'base';
+    await options(generation);
+    await nextTick();
+    if (!current() || !can('query') || draft.value.id !== id) return false;
+    panel.value?.resetChanges();
+    return true;
+  }
+  async function syncAfterSave(id: Id | undefined, before: Order, current: () => boolean, requireNewVersion = true) {
+    let ready = false;
+    try {
+      ready = await readSavedOrder(id, before, current, requireNewVersion);
+    } catch {
+      // 读取失败与保存失败分开处理。不能重试原来的写请求。
+    }
+    if (!current()) return false;
+    if (!ready) lockAfterSave('已保存，未能读取最新单据。请关闭后刷新列表核对，勿重复提交。');
+    emit('saved');
+    return ready;
+  }
+  // 反向制单的成功回执给出生产订单主键。只重读该订单，不重新触发双单审核。
+  async function retryReverseRead() {
+    const receipt = reverseRead.value;
+    const session = openingSession;
+    if (!receipt || !session || !production || !props.reverseMps || !saveNotice.value || busy.value) return;
+    const current = () => receipt === reverseRead.value && receipt.token === generation && open.value &&
+      isCurrentSession(session) && can('query');
+    if (!current()) return;
     saving.value = true;
     try {
+      const ready = await readSavedOrder(receipt.id, {}, current, false);
+      if (!current()) return;
+      if (!ready) throw new Error('生产订单回读结果不可用');
+      saveNotice.value = '';
+      reverseRead.value = undefined;
+      await nextTick();
+      if (receipt.token === generation && open.value && isCurrentSession(session) && can('query')) {
+        panel.value?.resetChanges?.();
+        await receipt.restore?.();
+      }
+    } catch {
+      if (current()) {
+        clearRecord();
+        message.warning('仍未能读取已保存的生产订单，请核对权限或稍后重试。');
+      }
+    } finally {
+      if (receipt.token === generation) saving.value = false;
+    }
+  }
+  async function refreshSource(changed = false) {
+    const token = generation, session = openingSession, before = draft.value;
+    if (!open.value || !session || !isCurrentSession(session) || !before.id || saving.value || saveNotice.value) return;
+    const current = () => token === generation && open.value && isCurrentSession(session);
+    const restore = panel.value?.captureScroll?.();
+    saving.value = true;
+    try {
+      await syncAfterSave(before.id, before, current, changed);
+      if (current()) await restore?.();
+    } finally {
+      if (token === generation) saving.value = false;
+    }
+  }
+  function afterAdjustment() {
+    return refreshSource(true);
+  }
+  async function persist(input: Record<string, unknown>, update: boolean, revision?: number) {
+    const token = generation, session = openingSession, before = draft.value;
+    if (!open.value || !session || !isCurrentSession(session) || busy.value || !canSave.value || update !== !!before.id) return false;
+    if (revision !== design.schema.value?.revision) {
+      message.warning('页面设置已变化，请核对当前字段后再保存');
+      return false;
+    }
+    const current = () => token === generation && open.value && isCurrentSession(session);
+    const restore = panel.value?.captureScroll?.();
+    saving.value = true;
+    try {
+      let result: unknown;
       const config = design.actionConfig();
-      if (props.reverseMps) {
-        if (!production || update || fixedSource.value || !props.canReverseMps?.()) return message.warning('独立制单授权或来源已变化，请重新核对');
-        await props.reverseMps(input, config);
-      } else if (sampleSeed.value) {
-        if (!production || update || !canTransferSample(user)) return message.warning('样单转产权限已变化，请重新核对');
-        await transferSampleOrder(sampleSeed.value, input, config);
-      } else if (warningSeed.value) {
-        if (update || !warningSeed.value.every((row) => canCreateWarning(user, props.kind, row))) return message.warning('预警转采购权限已变化，请重新测算');
-        const [first, ...additional] = warningSeed.value;
-        await warningPurchaseApi.save(first, input, config, additional);
-      } else if (config) await api.save(input, update, config);
-      else await api.save(input, update);
-      if (token !== generation || !isCurrentSession(session)) return;
-      message.success(sampleSeed.value ? '已生成生产订单草稿，可到生产订单列表核对。' : '保存成功');
-      close();
-      emit('saved');
-    } catch (error) {
-      if ((props.reverseMps || sampleSeed.value || warningSeed.value || processingSource.value) && token === generation && isCurrentSession(session)) {
+      try {
+        if (props.reverseMps) {
+          if (!production || update || fixedSource.value || !props.canReverseMps?.()) return message.warning('独立制单授权或来源已变化，请重新核对');
+          result = await props.reverseMps(input, config);
+        } else if (sampleSeed.value) {
+          if (!production || update || !canTransferSample(user)) return message.warning('样单转产权限已变化，请重新核对');
+          result = await transferSampleOrder(sampleSeed.value, input, config);
+        } else if (warningSeed.value) {
+          if (update || !warningSeed.value.every((row) => canCreateWarning(user, props.kind, row))) return message.warning('预警转采购权限已变化，请重新测算');
+          const [first, ...additional] = warningSeed.value;
+          result = await warningPurchaseApi.save(first, input, config, additional);
+        } else result = config ? await api.save(input, update, config) : await api.save(input, update);
+      } catch (error) {
+        if (!current()) return false;
         const { code } = readSaveFailure(error);
         const status = (error as { response?: { status?: number } })?.response?.status;
-        if (code === 30004 || code === 30038 || (code == null && status !== 403)) {
+        if (code === 30005 || status === 403) return lockAfterSave('权限已变化，请刷新列表后重新核对。');
+        if (code === 30004 || code === 30038 || code == null) {
           if (props.reverseMps) reverseUncertain.value = true;
           else if (sampleSeed.value) sampleUncertain.value = true;
           else if (processingSource.value) processingUncertain.value = true;
-          else warningUncertain.value = true;
+          else if (warningSeed.value) warningUncertain.value = true;
+          else saveNotice.value = code === 30038 ? '单据或权限已变化，请刷新后重新核对。' : '提交结果未确认，请先核对单据，勿重复提交。';
         }
+        return false;
       }
-      // 接口层展示校验结果，留在当前草稿供用户纠正。
-      return;
+      if (!current()) return false;
+      const added = (result as { data?: unknown } | undefined)?.data;
+      const id = update ? before.id : typeof added === 'string' && added.trim() ? added : undefined;
+      const success = sampleSeed.value ? '已生成生产订单草稿' : '保存成功';
+      const ready = await syncAfterSave(id, before, current);
+      if (!current()) return false;
+      if (!ready) {
+        if (production && props.reverseMps && !update && can('query') && id && /^[1-9]\d{0,18}$/.test(id) &&
+            (id.length < 19 || id <= '9223372036854775807')) {
+          reverseRead.value = { id, token, restore };
+          saveNotice.value = '已保存，未能读取最新生产订单。可重试读取或关闭后核对双单，勿重复提交。';
+        }
+        return false;
+      }
+      message.success(success);
+      await restore?.();
+      return current();
     } finally {
-      saving.value = false;
+      if (token === generation) saving.value = false;
     }
   }
-  defineExpose({ start, startFromProcessing, startFromPlan, startWarning, startTransfer, close, leave, open });
+  const activeId = computed(() => draft.value.id);
+  defineExpose({ start, startFromProcessing, startFromPlan, startWarning, startTransfer, close, leave, open, activeId });
   import { provideRowSheet } from '/@/components/business/design/row-columns';
   provideRowSheet(()=>draft.value, key=>!busy.value && write(key));
+  const matrixVisible = () => open.value && showMatrix.value && production && can('query') && view('lines') &&
+    lineView('itemId') && !saveNotice.value && !!target.itemId && !!draft.value.lines?.includes(target);
+  const matrixColorFields = useOrderColumns({
+    source: 'productColor', label: '颜色', slot: 'matrixColor', rows: () => matrixRows.value, id: row => row.colorId,
+    enabled: () => matrixVisible() && orderVariantAccess('colors') && lineView('color') && matrixRows.value.some(row => !!row.colorId),
+  });
+  const matrixSizeFields = useOrderColumns({
+    source: 'productSize', label: '尺码', slot: 'matrixSize', rows: () => matrixSizeOptions.value, id: row => row.sizeId,
+    enabled: () => matrixVisible() && orderVariantAccess('sizes') && lineView('sizeName') && !!matrixSizeOptions.value.length,
+  });
+  const showingLines = () => open.value && !saveNotice.value && view('lines') && design.shown?.('lines') !== false &&
+    (tab.value === 'vertical' || (!production && tab.value === 'main'));
+  const rowAnchors = useReferenceAnchors();
+  const itemFields = useLineItems<Line>(props.kind, () => draft.value.lines || [], line => line.itemId,
+    () => showingLines() && visibleLine.value.includes('itemId') && rowAnchors.visible('itemId'));
+  const suggestedFields = useOrderColumns<Line>({
+    source: 'partnerSupplier', label: '建议供应商', slot: 'suggestedSupplier', rows: () => draft.value.lines || [],
+    id: line => line.suggestedSupplierId,
+    enabled: () => showingLines() && requisition && can('query') && visibleLine.value.includes('suggestedSupplierId') &&
+      lineView('suggestedSupplierId') && rowAnchors.visible('suggestedSupplierId') && available('partyId'),
+  });
 </script>
 <style scoped lang="less">
+  .matrix-size-references {
+    display: grid;
+    gap: 4px;
+    max-height: 132px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    span {
+      margin-inline-start: 14px;
+      color: var(--di-secondary);
+    }
+  }
   .supplier-choice {
     display: flex;
     gap: 8px;
@@ -3265,7 +3499,7 @@
     opacity: 0.78;
     font-size: 13px;
   }
-  .line-grid {
+  .order-body :deep(.line-grid) {
     min-width: 0;
     width: 100%;
   }
@@ -3278,10 +3512,10 @@
   .order-body .archive-summary {
     margin-block-start: 0;
   }
-  .line-grid :deep(.ant-table-cell) {
+  .order-body :deep(.line-grid .ant-table-cell) {
     vertical-align: middle;
   }
-  .line-grid :deep(.ant-table-cell .ant-space) {
+  .order-body :deep(.line-grid .ant-table-cell .ant-space) {
     white-space: nowrap;
   }
   .order-grid.lower .wide {
@@ -3294,9 +3528,9 @@
     display: none;
   }
 
-  .line-grid :deep(.ant-input-number),
-  .line-grid :deep(.ant-select),
-  .line-grid :deep(.ant-picker) {
+  .order-body :deep(.line-grid .ant-input-number),
+  .order-body :deep(.line-grid .ant-select),
+  .order-body :deep(.line-grid .ant-picker) {
     width: 100%;
   }
   .readonly {
@@ -3304,6 +3538,10 @@
     text-overflow: ellipsis;
     overflow: hidden;
     white-space: nowrap;
+  }
+  .readonly.wrap-code {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .denied {
     font-size: 12px;
