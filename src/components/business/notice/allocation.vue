@@ -16,6 +16,7 @@
       </template>
     </template>
     <RecordTable
+      @column-visibility="overviewAnchors.changed"
       v-if="showOverview"
       ref="overviewTable"
       :table-id="TABLE_ID_CONST.BUSINESS.NOTICE_ALLOCATION_OVERVIEW"
@@ -24,7 +25,7 @@
       row-key="id"
       size="small"
       bordered
-      :columns="overviewColumns"
+      :columns="overviewDisplayColumns"
       :data-source="overview"
       :custom-row="overviewRow"
       :pagination="false"
@@ -72,13 +73,14 @@
       <a-alert v-if="failed" type="error" show-icon message="批次读取失败，请重新查询。" />
       <a-alert v-else-if="lots.length >= 100" type="info" show-icon message="单次最多返回 100 批，可输入关键字缩小范围。" />
       <RecordTable
+        @column-visibility="stockAnchors.changed"
         :table-id="TABLE_ID_CONST.NOTICE_PICK[kind]"
         :key="lineId"
         row-key="value"
         size="small"
         bordered
         :loading="loading"
-        :columns="pickColumns"
+        :columns="stockDisplayColumns"
         :data-source="available"
         :pagination="false"
         :scroll="{ x: 'max-content', y: 'max(176px, 100dvh - 690px)' }"
@@ -114,13 +116,14 @@
       </RecordTable>
     </template>
     <RecordTable
+      @column-visibility="historyAnchors.changed"
       v-else-if="!editable && historyColumns.length"
       ref="historyTable"
       :table-id="TABLE_ID_CONST.NOTICE_HISTORY[kind]"
       row-key="key"
       size="small"
       bordered
-      :columns="historyColumns"
+      :columns="historyDisplayColumns"
       :data-source="visibleHistory"
       :pagination="false"
       :scroll="{ x: 'max-content', y: showOverview ? 'max(180px, 100dvh - 590px)' : 'max(240px, 100dvh - 450px)' }"
@@ -140,6 +143,8 @@
   </div>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, nextTick, ref, watch, onBeforeUnmount } from 'vue';
   import Decimal from 'decimal.js';
   import { SearchOutlined } from '@ant-design/icons-vue';
@@ -157,7 +162,7 @@
   import { allocationPlan, fillLine, scanLine } from './allocation-plan';
   import { useAccess, lotTags, titles } from './access';
 
-  const props = defineProps<{ kind: Kind; notice: Notice; busy: boolean }>();
+  const props = defineProps<{ kind: Kind; notice: Notice; busy: boolean; active?: boolean }>();
   const panel = ref<HTMLElement>();
   type LocalTable = { hasQuery: boolean; reset: () => void };
   const overviewTable = ref<LocalTable>();
@@ -195,6 +200,9 @@
       return {
         key: fields.has('lotId') && row.lotId ? row.lineId + '/' + row.lotId : 'allocation-' + index,
         lineId: row.lineId,
+        lotId: fields.has('lotId') ? row.lotId : undefined,
+        materialId: fields.has('materialId') ? line?.materialId : undefined,
+        targetId: fields.has('targetId') ? row.targetId : undefined,
         demandLabel: fields.has('demand') ? line?.demandLabel : undefined,
         materialIdLabel: fields.has('materialId') ? line?.materialIdLabel : undefined,
         unit: fields.has('unit') ? line?.unit : undefined,
@@ -305,6 +313,7 @@
       return {
         id,
         idx: index + 1,
+        materialId: fields.has('materialIdLabel') ? line.materialId : undefined,
         materialIdLabel: fields.has('materialIdLabel') ? line.materialIdLabel : undefined,
         spec: fields.has('spec') ? line.spec : undefined,
         color: fields.has('color') ? line.color : undefined,
@@ -491,6 +500,48 @@
     return entries.value.map((row) => ({ ...row }));
   }
   defineExpose({ dirty: computed(() => entries.value.length > 0 || pendingScan.value), submit });
+
+  const overviewAnchors = useReferenceAnchors();
+  const stockAnchors = useReferenceAnchors();
+  const historyAnchors = useReferenceAnchors();
+  const overviewReferences = useProductionReferences(() => overview.value, [
+    {
+      source: () => props.kind === 'fabric' ? 'materialItem' : 'materialAccessory', label: '物料', slot: 'materialId',
+      enabled: () => props.active !== false && view('materialId') && view('lines') && showOverview.value
+        && overviewAnchors.visible('materialIdLabel'), id: row => row.materialId,
+    },
+  ], 'detail');
+  const overviewDisplayColumns = computed(() => [...(overviewColumns.value), ...overviewReferences.value]);
+
+  const showingHistory = computed(() => props.active !== false && !editable.value && view('allocations') && !!historyColumns.value.length);
+  const historyReferences = useProductionReferences(() => visibleHistory.value, [
+    {
+      source: () => props.kind === 'fabric' ? 'materialItem' : 'materialAccessory', label: '物料', slot: 'materialId',
+      enabled: () => showingHistory.value && view('materialId') && view('lines') && historyAnchors.visible('materialIdLabel'),
+      id: row => row.materialId,
+    },
+    {
+      source: 'supplyInventory', label: '库存批次', slot: 'lotId',
+      enabled: () => showingHistory.value && view('lotId') && historyAnchors.visible('lotIdLabel'), id: row => row.lotId,
+    },
+    {
+      source: () => props.notice.sourceType === 'plan' ? 'supplyIssue'
+        : props.notice.sourceType === 'process' ? (props.kind === 'fabric' ? 'cooperationFabricpick' : 'cooperationAccessorypick')
+        : props.notice.sourceType === 'material' ? (props.kind === 'fabric' ? 'cooperationFabricissue' : 'cooperationAccessoryissue')
+        : undefined, label: '领料单', slot: 'targetId',
+      enabled: () => showingHistory.value && !!props.notice.sourceType && source(props.notice.sourceType) && canViewTarget(props.notice.sourceType)
+        && historyAnchors.visible('targetIdLabel'), id: row => row.targetId,
+    },
+  ], 'detail');
+  const historyDisplayColumns = computed(() => [...(historyColumns.value), ...historyReferences.value]);
+
+  const stockReferences = useProductionReferences(() => available.value, [
+    {
+      source: 'supplyInventory', label: '库存批次', slot: 'lotId',
+      enabled: () => props.active !== false && canPick.value && manual.value && stockAnchors.visible('label'), id: row => row.value,
+    },
+  ]);
+  const stockDisplayColumns = computed(() => [...(pickColumns.value), ...stockReferences.value]);
 </script>
 <style scoped>
   .allocation {

@@ -59,6 +59,7 @@
             :readonly="list.single?.canOperate !== true"
             :disabled="blocked"
             :save="saveNote"
+            :refresh-after-save="refreshNote"
             @saved="refresh"
           />
           <a-button
@@ -80,6 +81,7 @@
             :model-value="columns"
             :refresh="refresh"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -93,7 +95,7 @@
         size="small"
         bordered
         :query="paging"
-        :columns="columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :scroll="{ x: 'max-content' }"
         :pagination="false"
@@ -137,20 +139,24 @@
       </div>
     </a-card>
     <a-modal
-      v-if="replyTargets.length && rights.authorized(replyAction)"
+      v-if="(replyTargets.length || replyNotice) && rights.authorized(replyAction)"
       open
       :title="operations[replyAction]"
-      :ok-text="operations[replyAction]"
+      :ok-text="replyNotice ? '关闭' : operations[replyAction]"
       :confirm-loading="busy"
       :closable="!busy"
       :mask-closable="false"
       :cancel-button-props="{ disabled: busy }"
-      @cancel="!busy && (replyTargets = [])"
-      @ok="submit(replyAction, replyTargets)"
+      @cancel="closeReply"
+      @ok="replyNotice ? closeReply() : submit(replyAction, replyTargets)"
     >
-      <p v-if="replyAction === 'reply'">选中的 {{ replyTargets.length }} 条采购明细将按相同内容登记，扣分仅用于记录。</p>
+      <template v-if="replyNotice" #footer>
+        <a-space><a-button :disabled="busy" @click="closeReply">关闭</a-button></a-space>
+      </template>
+      <a-alert v-if="replyNotice" :message="replyNotice" :type="replyTargets.length ? 'success' : 'warning'" show-icon />
+      <p v-else-if="replyAction === 'reply'">选中的 {{ replyTargets.length }} 条采购明细将按相同内容登记，扣分仅用于记录。</p>
       <p v-else>确认结案 {{ replyTargets.length }} 条采购明细？结案后停止新增送货、直接收货和在途占用，保留已发生业务。</p>
-      <a-form layout="vertical" :model="reply" :disabled="busy">
+      <a-form v-if="replyTargets.length" layout="vertical" :model="reply" :disabled="busy || !!replyNotice">
         <a-form-item v-if="replyAction === 'closeLine'" label="行结案说明">
           <a-textarea v-model:value="reply.lineCloseReason" :maxlength="500" show-count :rows="3" />
         </a-form-item>
@@ -170,6 +176,7 @@
       :rows="selected"
       :navigation="selected.length === 1 ? list.navigation : undefined"
       :notes-first="notesFirst"
+      :source-module="source"
       :extension-fields="extensions?.fields"
       :display="extensions?.display"
       :busy="busy"
@@ -180,13 +187,14 @@
   <a-alert v-else-if="user.permissionsReady" show-icon type="warning" message="请检查采购进度、采购单和物料档案的查询及字段权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, nextTick, ref, shallowRef, reactive, watch, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import dayjs from 'dayjs';
   import { message, Modal } from 'ant-design-vue';
   import { ArrowLeftOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import { displayDecimal } from '/@/lib/decimal';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -214,6 +222,7 @@
   } from '/@/api/business/progress/progress-model';
   import { statusNames } from '/@/api/business/order/order-api';
   import SourceFilter from '/@/components/business/design/source-filter.vue';
+  import { useProgressReferences } from '/@/views/business/progress/references';
   import ReportNote from '/@/components/business/report-note/index.vue';
   import { useReportNote, type NoteValue } from '/@/components/business/report-note/notes';
   import ProgressDetail from './form.vue';
@@ -293,6 +302,9 @@
     if (!rights.allowed() || !row?.canOperate || !row.orderId || blocked.value) throw new Error('请重新选择可维护的采购行');
     return progressApi.saveNote({ ...body, id: row.id, orderId: row.orderId });
   }
+  function refreshNote() {
+    return list.refreshAfterSave(() => loadRows(true), list.single?.id);
+  }
   const first = [
     'orderNo',
     'itemName',
@@ -314,6 +326,18 @@
   const dynamic = computed(() => (source.value ? extensions.value?.columns || [] : []).map((column) =>
     column.headerFilterGroup === source.value ? { ...column, headerQuery: true as const } : column));
   const sourceKeys = computed(() => dynamic.value.filter((column) => column.headerFilterGroup === source.value).map((column) => column.dataIndex));
+  // 单类列表保留原有采购单筛选和排序，其余来源按各行主键独立读取。
+  const columns = ref<TableColumn[]>([]);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => undefined, () => [...columns.value, ...referenceColumns.value], () => false,
+  );
+  const { columns: referenceColumns } = useProgressReferences({
+    view: 'list',
+    rows: () => rows.value,
+    enabled: () => !loading.value && !failed.value && rights.allowed(),
+    visible: referenceVisible,
+    includePurchase: () => kind.value === 'all',
+  });
   const base = computed<TableColumn[]>(() => {
     const keys = Array.from(new Set([...first, ...Object.keys(titles)])).filter(view);
     const built = keys.map((key) => ({
@@ -332,24 +356,28 @@
     }));
     return [...built, ...dynamic.value, ...reportNotes.columns.value];
   });
-  const columnKey = computed(() => [kind.value, ...base.value.map((c) => c.dataIndex)].join('/'));
-  const columns = ref<TableColumn[]>([]);
+  const columnKey = computed(() => [kind.value, ...base.value.map((c) => c.dataIndex + ':' + c.title)].join('/'));
   function setColumns(next: TableColumn[]) {
     columns.value = permittedColumns(next, (c) => base.value.some((col) => col.dataIndex === c.dataIndex));
   }
   watch(columnKey, () => setColumns(base.value), { immediate: true });
-  let generation = 0;
+  let generation = 0, submission = 0;
   async function refresh() {
     if (busy.value || (selected.value.length && !(await detail.value?.requestClose()))) return;
+    return loadRows(false);
+  }
+  async function loadRows(retain: boolean) {
     const token = ++generation,
       session = captureSession();
     const current = () => token === generation && isCurrentSession(session) && rights.allowed();
-    list.clear();
-    list.locate(undefined);
+    if (!retain) {
+      list.clear();
+      list.locate(undefined);
+      rows.value = [];
+      total.value = 0;
+    }
     failed.value = false;
     loading.value = false;
-    rows.value = [];
-    total.value = 0;
     if (!rights.allowed() || !base.value.length || !applied.value) return;
     const query = queryFor({
       ...applied.value, sourceSort: undefined, noteFilter: undefined, noteSort: undefined, headerSort: undefined,
@@ -363,13 +391,15 @@
       const last = Math.max(1, Math.ceil(total.value / paging.pageSize));
       if (paging.pageNum > last) {
         paging.pageNum = last;
-        await refresh();
+        await loadRows(retain);
         return;
       }
       rows.value = data.list;
       applied.value = query;
     } catch {
       if (!current()) return;
+      rows.value = [];
+      total.value = 0;
       failed.value = true;
       errorReporter.captureError(new Error('采购明细进度查询失败'));
     } finally {
@@ -426,6 +456,13 @@
   const replyAction = ref<'reply' | 'closeLine'>('reply');
   const reply = ref<Reply>({ replyOverDays: 2 });
   const replyTargets = ref<ProgressRow[]>([]);
+  const replyNotice = ref('');
+  function closeReply() {
+    if (busy.value) return;
+    replyTargets.value = [];
+    replyNotice.value = '';
+    reply.value = {};
+  }
   const actions = computed(() => (['remark', 'review', 'unreview', 'reply', 'cancelReply', 'remind', 'closeLine', 'reopenLine'] as const).filter(rights.authorized));
   const reason = (op: Operation) => blockedReason(op, list.targets, rights);
   async function act(op: Operation) {
@@ -437,6 +474,7 @@
       return;
     }
     if (op === 'reply' || op === 'closeLine') {
+      replyNotice.value = '';
       replyAction.value = op;
       reply.value = { replyOverDays: 2 };
       replyTargets.value = [...list.targets];
@@ -444,13 +482,13 @@
     }
     await submit(op, [...list.targets]);
   }
-  async function submit(op: Operation, targets: ProgressRow[], notes?: Record<string, Notes>) {
-    if (busy.value || loading.value || blockedReason(op, targets, rights)) return;
+  async function submit(op: Operation, targets: ProgressRow[], notes?: Record<string, Notes>): Promise<ProgressRow[] | string | void> {
+    if (busy.value || loading.value || (op === 'reply' && replyNotice.value) || blockedReason(op, targets, rights)) return;
     busy.value = true;
     const session = captureSession(),
-      token = generation;
-    const current = () => token === generation && isCurrentSession(session) && rights.allowed();
-    let reload = false;
+      token = ++submission;
+    const current = () => token === submission && isCurrentSession(session) && rights.allowed();
+    let reload = false, saved = false;
     try {
       if (op !== 'remark' && op !== 'reply' && op !== 'closeLine') {
         const confirmed = await new Promise<boolean>((resolve) =>
@@ -481,14 +519,59 @@
       }
       await progressApi[op](params);
       if (!current()) return;
+      saved = true;
+      if (op === 'remark' || op === 'reply') {
+        await list.refreshAfterSave(() => loadRows(true), targets.length === 1 ? targets[0].id : undefined);
+        if (!current()) return;
+        const changed = new Set(params.map(({ id }) => id));
+        // 批量按原始行键回填。仅单行追溯、筛选后移出当前页的明细需要按主键补查。
+        const byId = new Map(rows.value.map((row) => [row.id, row]));
+        const latest: ProgressRow[] = [];
+        if (targets.length > 1 && failed.value) throw new Error('未能刷新采购明细');
+        for (const row of targets) {
+          const pageRow = targets.length > 1 ? byId.get(row.id) : undefined;
+          const fresh = pageRow ?? (await progressApi.detail(row.id)).data;
+          if (!current()) return;
+          if (
+            fresh?.id !== row.id ||
+            fresh.version == null || fresh.revision == null ||
+            row.version == null || row.revision == null ||
+            fresh.version < row.version || fresh.revision < row.revision ||
+            (row.orderId != null && fresh.orderId !== row.orderId) ||
+            (changed.has(row.id) && fresh.revision === row.revision)
+          ) throw new Error('采购明细或修订号不匹配');
+          latest.push(fresh);
+        }
+        if (op === 'reply') {
+          replyTargets.value = latest;
+          replyNotice.value = '已登记 ' + latest.length + ' 条采购明细。需要修改时请先撤销登记。';
+          const { replyOverDays, replyPoints, replyReason } = latest[0];
+          reply.value = { replyOverDays, replyPoints, replyReason };
+        }
+        message.success('已' + operations[op] + ' ' + params.length + ' 条');
+        return latest;
+      }
       message.success('已' + operations[op] + ' ' + params.length + ' 条');
       reload = true;
     } catch (error) {
       if (!current()) return;
-      // 业务校验失败保留输入。网络结果不明时退出并重新查询，禁止盲目重放。
-      reload = !(error && typeof error === 'object' && 'data' in error);
+      const { code } = readSaveFailure(error);
+      const unknown = code == null || code === 30004;
+      if (op === 'remark' || op === 'reply') {
+        if (!saved && !unknown && code !== 30038 && code !== 30005) return;
+        const notice = saved
+          ? (op === 'remark' ? '跟进备注已保存' : '回复超时已登记') + '，未能读取最新采购明细。请关闭后查询核对，勿重复提交。'
+          : unknown ? '请求结果未知，请刷新核对后再操作。' : '记录或权限已变化，请重新查询核对。';
+        if (op === 'reply') {
+          replyNotice.value = notice;
+          replyTargets.value = [];
+          reply.value = {};
+        }
+        return notice;
+      }
+      reload = unknown;
     } finally {
-      busy.value = false;
+      if (token === submission) busy.value = false;
       if (reload && current()) {
         replyTargets.value = [];
         selected.value = [];
@@ -542,7 +625,9 @@
     [() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, rights.allowed],
     () => {
       ++generation;
+      ++submission;
       sessionKey.value++;
+      replyNotice.value = '';
       replyTargets.value = [];
       reply.value = { replyOverDays: 2 };
       selected.value = [];
@@ -558,6 +643,7 @@
   );
   onBeforeUnmount(() => {
     ++generation;
+    ++submission;
   });
 </script>
 <style scoped>

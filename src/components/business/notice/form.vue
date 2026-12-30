@@ -3,18 +3,19 @@
     ref="panel"
     class="notice-panel"
     :open="visible"
-    :title="title"
-    :navigation="original ? navigation : undefined"
+    :title="savedIssue ? '保存结果' : title"
+    :navigation="savedIssue ? undefined : original && (navigation?.recordKey == null || navigation.recordKey === original.id) ? navigation : undefined"
     :busy="locked"
-    :dirty="dirty"
+    :dirty="!savedIssue && dirty"
     :draft="tracked"
     :change-labels="titles"
-    :tracking-ready="extra.ready.value"
-    :save-changes="editable ? save : undefined"
+    :tracking-ready="!savedIssue && extra.ready.value"
+    :save-changes="savedIssue ? undefined : editable ? save : undefined"
     save-label="保存草稿"
     @close="reset"
   >
-    <div class="notice-sheet">
+    <a-alert v-if="savedIssue" type="warning" show-icon :message="savedIssue" />
+    <div v-else class="notice-sheet">
       <RecordSection class="sheet-card" title="单据信息">
         <template #meta>
           <a-tag v-if="status" :color="colors[status]">{{ states[status] }}</a-tag>
@@ -30,8 +31,10 @@
           <p v-if="view('applicationId') && original?.applicationIdLabel">
             原领料申请
             <a-button type="link" :disabled="locked" @click="openParent">{{ original.applicationIdLabel }}</a-button>
+            <ReferenceValues inline :source="meta.resource" label="原领料申请" :id="original.applicationId" :enabled="!collapsed && view('number')" />
           </p>
           <p v-if="view('countId') && original?.countIdLabel">余料盘点单 {{ original.countIdLabel }}</p>
+          <ReferenceValues v-if="original?.countIdLabel" source="stockCount" label="余料盘点" :id="original.countId" :enabled="!collapsed && view('countId')" />
           <p v-if="view('forceReason') && original?.forceReason">强制出库原因 {{ original.forceReason }}</p>
           <a-form :model="draft" class="header-grid" layout="vertical">
             <a-form-item
@@ -50,6 +53,9 @@
                   >{{ label(key) }}</router-link
                 >
                 <span v-else class="readonly">{{ label(key) }}</span>
+                <ReferenceValues v-if="key === 'sourceId' && draft.sourceType" inline :source="noticeDocuments[draft.sourceType]" label="来源单" :id="draft.sourceId" :enabled="!collapsed && shown(key) && source(draft.sourceType)" />
+                <ReferenceValues v-else-if="key === 'mpsId'" inline source="mpsOrder" label="制单" :id="draft.mpsId" :enabled="!collapsed && shown(key)" />
+                <ReferenceValues v-else-if="key === 'warehouseId'" inline source="basicWarehouse" label="发料仓" :id="draft.warehouseId" :enabled="!collapsed && shown(key)" />
                 <span v-if="editable" class="blocked">无修改权限</span>
               </template>
               <a-select
@@ -133,9 +139,10 @@
             在「配库明细」中自动分配或按批次拆分数量。配库只预占可用库存。
           </p>
           <RecordTable
+            @column-visibility="rowAnchors.changed"
             :table-id="TABLE_ID_CONST.NOTICE_LINES[kind]"
             :row-key="rowKey"
-            :columns="columns"
+            :columns="sourceDisplayColumns"
             ref="detailTable"
             :data-source="lines"
             :local-page="localPage"
@@ -203,6 +210,7 @@
           ref="allocation"
           :kind="kind"
           :notice="original"
+            :active="tab === 'allocations'"
           :busy="busy"
         />
         <a-form v-if="tab === 'plan' && original" :model="plan" layout="vertical">
@@ -210,7 +218,13 @@
             <p class="hint">拆出一批后，本申请保留待审余量。最后一批直接审核本单。</p>
             <div class="header-grid">
               <a-form-item label="申请明细" required>
-                <a-select v-model:value="plan.splitLineId" :disabled="locked" :options="planLines" placeholder="选择待拆批的申请行" />
+                <a-select v-model:value="plan.splitLineId" :disabled="locked" :options="planLines" placeholder="选择待拆批的申请行">
+                    <template #option="{ value, label }">
+                      {{ label }}
+                      <small v-if="describeSplit(splitMaterials.get(value))" style="display:block;white-space:normal">{{ describeSplit(splitMaterials.get(value)) }}</small>
+                    </template>
+                  </a-select>
+                  <ReferenceValues v-if="plan.splitLineId" inline :source="materialSource()" label="物料" :id="splitMaterials.get(plan.splitLineId)" :enabled="showSplitMaterial" />
               </a-form-item>
               <a-form-item label="本批数量" required>
                 <DecimalNumber v-model:value="plan.splitQuantity" :disabled="locked" :controls="false" />
@@ -228,6 +242,7 @@
             <div class="header-grid">
               <a-form-item v-for="lot in residueLots" :key="lot.id" :label="lot.label">
                 <DecimalNumber v-model:value="residues[lot.id]" :disabled="locked" :controls="false" />
+                  <ReferenceValues inline source="supplyInventory" label="库存批次" :id="lot.id" :enabled="view('allocations') && view('lotId')" />
               </a-form-item>
             </div>
           </template>
@@ -256,7 +271,8 @@
       <ArchiveSummary :fields="audit" />
     </div>
     <template #footer="{ close }">
-      <div class="notice-actions">
+      <a-button v-if="savedIssue" @click="requestClose">关闭</a-button>
+      <div v-else class="notice-actions">
         <a-space wrap>
           <a-button :disabled="locked" @click="close">{{ editable ? '取消' : '关闭' }}</a-button>
           <a-button v-if="editable" type="primary" data-design-button="保存" :loading="busy" :disabled="locked || planDirty || (!!original && !dirty)" @click="save"
@@ -286,7 +302,11 @@
   <DemandPicker v-if="picking" :draft="draft" :kind="kind" @close="picking = false" @add="append" />
 </template>
 <script setup lang="ts">
-  import { ref, computed, watch, onBeforeUnmount } from 'vue';
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useProductionReferences, noticeDocuments } from '/@/components/business/mps/reference-columns';
+  import { nextTick, ref, computed, watch, onBeforeUnmount } from 'vue';
   import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import dayjs from 'dayjs';
@@ -340,9 +360,10 @@
   import AllocationPanel from './allocation.vue';
   const { kind } = defineProps<{ kind: Kind; navigation?: RecordNavigation }>();
   const api = noticeApi(kind);
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore();
   const { meta, can, view, write: canWrite, missing, allowed, hasSources, availableSources, source, canChoose, mayUseDemand, canViewAllot } = useAccess(kind);
+  const savedIssue = ref('');
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const extra = useInlineFields(meta.resource);
   const rows = useRowColumns(extra.design);
@@ -544,7 +565,7 @@
   function copyLine(row: Line) {
     const result: Line = {};
     for (const key of lineKeys.filter(write)) if (row[key] != null) result[key] = row[key];
-    for (const key of ['demandLabel', 'materialIdLabel', 'spec', 'color', 'unit'] as const)
+    for (const key of ['demandLabel', 'materialId', 'materialIdLabel', 'spec', 'color', 'unit'] as const)
       if (view(key.replace('Label', ''))) result[key] = row[key];
     rows.copy('lines', row, result);
     return result;
@@ -573,6 +594,7 @@
     );
   }
   function reset() {
+    savedIssue.value = '';
     detailTable.value?.reset?.();
     epoch++;
     confirm?.destroy();
@@ -734,18 +756,20 @@
     }
     return extra.attach(patch);
   }
-  function writeFailed(error: unknown) {
+  function writeFailed(error: unknown, retain = false) {
     const e = error as { data?: { code?: number }; response?: { status?: number } };
     const code = e?.data?.code;
     if (code === 30004 || code === 30038 || (code == null && e?.response?.status !== 403)) {
       if (code === 30004) message.warning('请求结果未知，请刷新核对后再操作');
-      reset();
+      if (retain) savedIssue.value = '保存结果或版本待核对。请关闭后从列表重新打开，确认后再操作。';
+      else reset();
       emit('reloadList');
     }
   }
   async function save() {
-    if (!editable.value || locked.value || planDirty.value || !visible.value || !isCurrentSession(session) || (original.value && !dirty.value)) return;
+    if (savedIssue.value || !editable.value || locked.value || planDirty.value || !visible.value || !isCurrentSession(session) || (original.value && !dirty.value)) return;
     const token = epoch;
+    const restore = panel.value?.captureScroll?.();
     busy.value = true;
     try {
       if (!extra.validate()) {
@@ -754,14 +778,43 @@
       }
       const body = payload();
       if (!body || !editable.value || !isCurrentSession(session)) return;
+      let id = original.value?.id;
       try {
-        await api.save(body, extra.design.actionConfig());
-        if (token !== epoch || !isCurrentSession(session)) return;
-        message.success('已保存草稿');
-        reset();
-        emit('reloadList');
+        const result = await api.save(body, extra.design.actionConfig());
+        id ??= result.data;
       } catch (error) {
-        if (token === epoch && isCurrentSession(session)) writeFailed(error);
+        if (token === epoch && isCurrentSession(session)) writeFailed(error, true);
+        return false;
+      }
+      if (token !== epoch || !isCurrentSession(session)) return false;
+      message.success('已保存草稿');
+      const current = () => token === epoch && visible.value && isCurrentSession(session) && can('query');
+      try {
+        if (!id || !current()) throw new Error('无法回读已保存草稿');
+        const record = (await api.detail(id)).data;
+        if (!current()) return false;
+        if (!record || record.id !== id || record.version == null) throw new Error('草稿版本不可用');
+        await extra.load(record.id, record.version, false, undefined, undefined, true);
+        if (!current()) return false;
+        if (!extra.ready.value || extra.problem.value) throw new Error('扩展资料不可用');
+        const previous = selected.value;
+        original.value = record;
+        draft.value = JSON.parse(JSON.stringify(record));
+        checked.value = write('lines') ? previous.flatMap((before) => {
+          const matches = lines.value.filter((item) => before.id ? item.id === before.id : before.demand && item.demand === before.demand);
+          return matches.length === 1 ? [rowKey(matches[0])] : [];
+        }) : [];
+        initial.value = draftValue(draft.value);
+        await nextTick();
+        if (!current()) return false;
+        panel.value?.resetChanges?.();
+        await restore?.();
+        return current();
+      } catch {
+        if (token === epoch && isCurrentSession(session)) savedIssue.value = '已保存，暂时无法读取最新记录。请关闭后从列表重新打开。';
+        return false;
+      } finally {
+        if (token === epoch && isCurrentSession(session)) emit('reloadList', id);
       }
     } finally {
       if (token === epoch) busy.value = false;
@@ -836,6 +889,25 @@
   watch([() => user.loginStamp, () => user.permissionsReady, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query')], reset);
   onBeforeUnmount(reset);
   defineExpose({ visible, busy: locked, showModal, requestClose });
+
+  const materialSource = () => kind === 'fabric' ? 'materialItem' as const : 'materialAccessory' as const;
+  const showSplitMaterial = computed(() => visible.value && tab.value === 'plan' && available.value.includes('split')
+    && shown('materialId') && view('lines') && view('demand'));
+  const splitMaterials = computed(() => new Map((original.value?.lines ?? []).map(line => [line.id, line.materialId])));
+  const describeSplit = useReferenceOptions({
+    source: materialSource, label: '物料',
+    rows: () => planLines.value.map(line => ({ value: splitMaterials.value.get(line.value) })),
+    enabled: () => showSplitMaterial.value,
+  });
+  const rowAnchors = useReferenceAnchors();
+  const sourceReferences = useProductionReferences(() => lines.value, [
+    {
+      source: materialSource, label: '物料', slot: 'materialId',
+      enabled: () => visible.value && tab.value === 'lines' && shown('materialId') && rowAnchors.visible('materialId'),
+      id: row => row.materialId,
+    },
+  ], 'detail');
+  const sourceDisplayColumns = computed(() => [...(columns.value), ...sourceReferences.value]);
 </script>
 <style scoped lang="less">
   :global(.record-panel.notice-panel .record-panel-body) {

@@ -1,19 +1,21 @@
 <template>
   <RecordPanel
+    ref="panel"
     v-model:open="visible"
     title="公司自动化配置"
     :navigation="navigation"
     :busy="busy"
     :draft="draft"
-    :dirty="!!changes.length"
+    :dirty="!blocked && !!changes.length"
     :change-labels="labels"
     :save-changes="canSave ? save : undefined"
     save-label="保存并生效"
     @close="clear"
   >
-    <a-alert type="info" show-icon message="保存后影响全公司。自动执行时仍会核对来源、目标、仓库和操作权限，任一环节失败整单回滚。" />
+    <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
+    <a-alert v-else type="info" show-icon message="保存后影响全公司。自动执行时仍会核对来源、目标、仓库和操作权限，任一环节失败整单回滚。" />
     <template #sections><ArchiveTabBar v-model="group" :tabs="groups" /></template>
-    <a-form layout="vertical" :model="draft">
+    <a-form v-if="!blocked" layout="vertical" :model="draft">
       <a-form-item
         v-for="item in fields"
         :key="item.code"
@@ -61,7 +63,12 @@
             option-filter-prop="label"
             placeholder="请选择"
             @update:value="setValue(item, $event)"
-          />
+          >
+            <template #option="{ label, value }">
+              {{ label }}
+              <small v-if="optionNote(item, value)" style="display: block; white-space: normal; overflow-wrap: anywhere">{{ optionNote(item, value) }}</small>
+            </template>
+          </a-select>
           <span>默认值 {{ displayValue(item, item.defaultValue) }}</span>
           <a-button
             v-if="item.editable && !sameValue(item, draft[item.code], item.defaultValue)"
@@ -72,6 +79,7 @@
           >
         </div>
         <template #extra>
+          <div v-if="optionNote(item, draft[item.code])">{{ optionNote(item, draft[item.code]) }}</div>
           <div>{{ item.description }}</div>
           <div v-if="item.requires.length">前置条件 {{ item.requires.map(requirement).join('、') }}</div>
           <div v-if="item.type === 'DECIMAL'">{{ range(item) }}</div>
@@ -88,6 +96,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useOptionNotes } from '/@/components/business/workforce/references';
   import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue';
   import { message } from 'ant-design-vue';
   import Decimal from 'decimal.js';
@@ -112,6 +121,9 @@
   const props = defineProps<{ config: AutomationConfig; navigation?: RecordNavigation }>();
   const emit = defineEmits<{ reloadList: [saved?: AutomationConfig] }>();
   const user = useUserStore();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const blocked = ref('');
+  let savedVersion: number | undefined;
   const visible = ref(false);
   const busy = ref(false);
   const group = ref('');
@@ -120,9 +132,9 @@
   const fields = computed(() => props.config.items.filter((item) => item.group === group.value));
   const byCode = computed(() => new Map(props.config.items.map((item) => [item.code, item])));
   const labels = computed(() => Object.fromEntries(props.config.items.map((item) => [item.code, item.title])));
-  const writable = computed(() => props.config.items.some(canWrite));
+  const writable = computed(() => !blocked.value && props.config.items.some(canWrite));
   const changes = computed(() => props.config.items.filter((item) => !sameValue(item, draft.value[item.code], item.value)));
-  const canSave = computed(() => visible.value && !busy.value && !!changes.value.length && changes.value.every(canWrite));
+  const canSave = computed(() => visible.value && !busy.value && !blocked.value && !!changes.value.length && changes.value.every(canWrite));
   let session = captureSession();
   const elements = new Map<string, Element>();
   function register(code: string, element: Element | ComponentPublicInstance | null) {
@@ -135,24 +147,33 @@
     elements.get(item.code)?.scrollIntoView?.({ block: 'nearest' });
   }
   function showModal(code?: string) {
-    if (busy.value || !user.permissionsReady || !user.hasPermission('automation:query')) return;
+    if (busy.value || blocked.value || !user.permissionsReady || !user.hasPermission('automation:query')) return;
     const item = code ? props.config.items.find((item) => item.code === code) : props.config.items[0];
     if (!item || !canView(user, item)) return;
     if (!visible.value) {
       session = captureSession();
-      draft.value = Object.fromEntries(props.config.items.map((item) => [item.code, item.value]));
+      fill();
       visible.value = true;
     }
     void locate(item);
   }
   defineExpose({ visible, showModal });
-  // 重新授权、离开或换版本后，不保留上一份可编辑快照。
+  function fill() {
+    draft.value = Object.fromEntries(props.config.items.map((item) => [item.code, item.value]));
+  }
   function clear() {
+    savedVersion = undefined;
+    blocked.value = '';
     visible.value = false;
     draft.value = {};
     busy.value = false;
   }
-  watch(() => props.config, clear);
+  watch(() => props.config, (config) => {
+    // 仅本次写入的响应可以替换编辑基线。权限变化等外部刷新仍清空窗口。
+    if (!visible.value || !busy.value || savedVersion !== config.version || !isCurrentSession(session)) return clear();
+    fill();
+    if (!groups.value.includes(group.value)) group.value = groups.value[0] ?? '';
+  });
   onBeforeUnmount(clear);
 
   function canWrite(item: AutomationItem) {
@@ -213,15 +234,29 @@
       version: props.config.version,
       changes: changes.value.map(({ code }) => ({ code, value: draft.value[code] })),
     };
+    const restore = panel.value?.captureScroll?.();
     const snapshot = session;
+    const origin = props.config;
     const valid = () => visible.value && session === snapshot && isCurrentSession(snapshot) && changes.value.every(canWrite);
     busy.value = true;
     try {
       const { data } = await automationApi.update(payload);
       if (!valid()) return;
-      clear();
-      emit('reloadList', data);
+      if (data && Number.isSafeInteger(data.version) && data.version > payload.version && Array.isArray(data.items)) {
+        savedVersion = data.version;
+        emit('reloadList', data);
+        await nextTick();
+      }
+      if (!visible.value || session !== snapshot || !isCurrentSession(snapshot)) return false;
+      if (props.config === origin || props.config.version !== savedVersion) {
+        blocked.value = '配置已保存，未取得最新版本，请关闭后刷新核对';
+        message.warning(blocked.value);
+        return false;
+      }
+      panel.value?.resetChanges?.();
       message.success('公司自动化配置已保存');
+      await restore?.();
+      return true;
     } catch (error) {
       if (!valid()) return;
       const { code } = readSaveFailure(error);
@@ -231,8 +266,28 @@
         message.warning('请核对最新配置后再操作');
       }
     } finally {
-      if (session === snapshot) busy.value = false;
+      if (session === snapshot) {
+        savedVersion = undefined;
+        busy.value = false;
+      }
     }
+  }
+
+  function useLocationNotes(location: boolean) {
+    const matching = computed(() => fields.value.filter((item) =>
+      item.type === 'REFERENCE' && !!item.parentCode === location && canView(user, item)));
+    const rows = computed(() => matching.value.flatMap((item) => item.editable ? options(item) :
+      options(item).filter((choice) => choice.value === draft.value[item.code])));
+    return useOptionNotes(() => rows.value, () => visible.value && !blocked.value && !!rows.value.length, [
+      { source: location ? 'basicLocation' : 'basicWarehouse', slot: location ? 'location' : 'warehouse',
+        label: location ? '库位' : '仓库', id: (option) => option.value },
+    ]);
+  }
+  const warehouseNote = useLocationNotes(false);
+  const locationNote = useLocationNotes(true);
+  function optionNote(item: AutomationItem, value: unknown) {
+    if (item.type !== 'REFERENCE' || !canView(user, item) || !options(item).some((option) => option.value === value)) return;
+    return item.parentCode ? locationNote(value) : warehouseNote(value);
   }
 </script>
 

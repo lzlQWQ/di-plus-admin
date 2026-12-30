@@ -56,6 +56,7 @@
             :readonly="list.single?.canOperate !== true"
             :disabled="blocked"
             :save="saveNote"
+            :refresh-after-save="refreshNote"
             @saved="refresh"
           />
           <a-button
@@ -265,18 +266,29 @@
       if (count && !old && applied.value && !loading.value) void refresh();
     }
   );
-  async function refresh() {
+  const refreshNote = () => list.refreshAfterSave(() => loadPage(true));
+  function refresh() {
+    return loadPage(false);
+  }
+  async function loadPage(keepSelection: boolean) {
     const token = ++sequence;
     const session = captureSession();
     const current = () => token === sequence && isCurrentSession(session) && rights.allowed();
-    rows.value = [];
-    target.value = undefined;
-    list.clear();
-    list.locate(undefined);
-    total.value = 0;
+    if (!keepSelection) {
+      rows.value = [];
+      target.value = undefined;
+      total.value = 0;
+      list.clear();
+      list.locate(undefined);
+    }
     loading.value = false;
     failed.value = false;
-    if (!rights.allowed() || !base.value.length || !applied.value) return;
+    if (!rights.allowed() || !base.value.length || !applied.value) {
+      rows.value = [];
+      target.value = undefined;
+      total.value = 0;
+      return;
+    }
     const params = queryFor({
       ...applied.value, sourceSort: undefined, noteFilter: undefined, noteSort: undefined, headerSort: undefined,
       ...reportNotes.params(paging),
@@ -289,13 +301,17 @@
       const last = Math.max(1, Math.ceil(total.value / paging.pageSize));
       if (paging.pageNum > last) {
         paging.pageNum = last;
-        await refresh();
+        await loadPage(keepSelection);
         return;
       }
       rows.value = data.list;
+      if (keepSelection && target.value) target.value = data.list.find(row => row.id === target.value?.id);
       applied.value = params;
     } catch {
       if (!current()) return;
+      rows.value = [];
+      total.value = 0;
+      target.value = undefined;
       failed.value = true;
       errorReporter.captureError(new Error('订单进度查询失败'));
     } finally {

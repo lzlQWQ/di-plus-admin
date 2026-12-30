@@ -73,6 +73,10 @@ export type Trace = { id: Id } & Partial<Record<keyof typeof traceFields, string
 export type ProgressRow = NoteRow & {
   id: Id;
   orderId?: Id;
+  supplierId?: Id;
+  materialId?: Id;
+  productionId?: Id;
+  requisitionId?: Id;
   version?: number;
   revision?: number;
   accessoryFlag?: boolean;

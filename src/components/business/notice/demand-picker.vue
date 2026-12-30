@@ -13,11 +13,12 @@
       <span>已在通知中的来源行不可重复选择</span>
     </div>
     <RecordTable
+      @column-visibility="rowAnchors.changed"
       :table-id="TABLE_ID_CONST.NOTICE_DEMAND[kind]"
       row-key="value"
       size="small"
       bordered
-      :columns="columns"
+      :columns="sourceDisplayColumns"
       :loading="loading"
       :data-source="choices"
       :pagination="false"
@@ -43,6 +44,8 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
   import { message } from 'ant-design-vue';
   import { displayDecimal } from '/@/lib/decimal';
@@ -130,6 +133,16 @@
   onBeforeUnmount(() => {
     generation++;
   });
+
+  const rowAnchors = useReferenceAnchors();
+  const sourceReferences = useProductionReferences(() => choices.value, [
+    {
+      source: () => props.kind === 'fabric' ? 'materialItem' : 'materialAccessory', label: '物料', slot: 'materialId',
+      enabled: () => view('materialId') && view('demand') && source(props.draft.sourceType)
+        && !loading.value && !failed.value && rowAnchors.visible('materialIdLabel'), id: row => row.materialId,
+    },
+  ]);
+  const sourceDisplayColumns = computed(() => [...(columns.value), ...sourceReferences.value]);
 </script>
 <style scoped>
   .find,

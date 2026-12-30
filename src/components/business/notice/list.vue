@@ -105,7 +105,14 @@
           />
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="columnKey" :table-id="meta.tableId" :model-value="columns" :refresh="refresh" @update:model-value="setColumns" />
+          <TableOperator
+            :key="columnKey"
+            :table-id="meta.tableId"
+            :model-value="columns"
+            :refresh="refresh"
+            @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="failed" message="加载失败，请刷新重试" type="error" show-icon />
@@ -114,7 +121,7 @@
         v-bind="list.table"
         row-key="id"
         :query="query"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :loading="loading"
         :pagination="false"
@@ -153,7 +160,7 @@
         />
       </div>
     </a-card>
-    <NoticeForm :kind="kind" ref="editor" :navigation="list.navigation" @reload-list="refresh" />
+    <NoticeForm :kind="kind" ref="editor" :navigation="list.navigation" @reload-list="list.refreshAfterSave(refresh, $event)" />
     <ExcelImport
       v-if="canImport"
       :key="epoch"
@@ -181,6 +188,8 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { DownOutlined, UpOutlined, SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -545,6 +554,34 @@
     generation++;
     epoch.value++;
   });
+
+  const displayedColumns = computed(() => company.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: includesColumn, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => recordColumns.value
+  );
+  const referenceColumns = useProductionReferences(() => rows.value, [
+    {
+      source: 'materialPlan', label: '生产订单', slot: 'planSource',
+      enabled: () => view('sourceId') && availableSources().includes('plan') && rows.value.some(row => row.sourceType === 'plan') && includesColumn('sourceIdLabel'), id: row => row.sourceType === 'plan' ? row.sourceId : undefined,
+    },
+    {
+      source: 'cooperationProcess', label: '外协加工', slot: 'processSource',
+      enabled: () => view('sourceId') && availableSources().includes('process') && rows.value.some(row => row.sourceType === 'process') && includesColumn('sourceIdLabel'), id: row => row.sourceType === 'process' ? row.sourceId : undefined,
+    },
+    {
+      source: 'cooperationMaterial', label: '外发物料', slot: 'materialSource',
+      enabled: () => view('sourceId') && availableSources().includes('material') && rows.value.some(row => row.sourceType === 'material') && includesColumn('sourceIdLabel'), id: row => row.sourceType === 'material' ? row.sourceId : undefined,
+    },
+    {
+      source: 'mpsOrder', label: '制单', slot: 'mpsId',
+      enabled: () => view('mpsId') && includesColumn('mpsIdLabel'), id: row => row.mpsId,
+    },
+    {
+      source: 'basicWarehouse', label: '发料仓', slot: 'warehouseId',
+      enabled: () => view('warehouseId') && includesColumn('warehouseIdLabel'), id: row => row.warehouseId,
+    },
+  ]);
+  const recordColumns = computed(() => [...displayedColumns.value, ...referenceColumns.value]);
 </script>
 <style scoped>
   .notice-list {

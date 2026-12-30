@@ -5,7 +5,7 @@
     :initial-dock-width="batch ? 1380 : 970"
     :title="batch ? '跟进备注 · ' + rows.length + ' 条采购明细' : title"
     :navigation="navigation"
-    :busy="busy"
+    :busy="busy || saving"
     :tracking-ready="ready"
     :draft="{ notes }"
     :dirty="dirty"
@@ -15,7 +15,8 @@
     @close="emit('close')"
   >
     <a-spin :spinning="loading">
-      <a-alert v-if="failed" type="error" show-icon message="采购明细加载失败">
+      <a-alert v-if="saveNotice" type="warning" show-icon :message="saveNotice" />
+      <a-alert v-else-if="failed" type="error" show-icon message="采购明细加载失败">
         <template #action><a-button size="small" @click="load">重新加载</a-button></template>
       </a-alert>
       <BatchGrid
@@ -28,6 +29,9 @@
         data-change-field="notes"
       >
         <template #context="{ index }">
+          <div v-for="field in batchRows[index].references" :key="field.key" class="batch-reference">
+            {{ field.label }} {{ field.value }}
+          </div>
           <details v-if="batchRows[index].metrics.length" class="batch-metrics">
             <summary>{{ batchRows[index].summary }}</summary>
             <dl>
@@ -43,7 +47,7 @@
             v-if="editable && rights.write(field)"
             :value="noteValue(id, field)"
             :aria-label="label"
-            :disabled="busy"
+            :disabled="busy || saving"
             :maxlength="500"
             :rows="2"
             :placeholder="'填写' + title"
@@ -78,7 +82,7 @@
         </a-tabs>
         <template v-if="tab === 'notes'">
           <p v-if="view('reviewed') && current.reviewed">已复核，取消复核后可继续跟进。</p>
-          <a-form :key="current.id" layout="vertical" :model="notes[current.id]" :disabled="busy" class="notes">
+          <a-form :key="current.id" layout="vertical" :model="notes[current.id]" :disabled="busy || saving" class="notes">
             <a-form-item v-for="field in visibleNotes" :key="field" :name="field" data-change-field="notes">
               <template #label
                 >{{ remarks[field]
@@ -114,12 +118,13 @@
             </div>
             <div class="table-setting-block">
               <TableOperator
-                :key="tab"
+                :key="columnKey"
                 :table-id="tab === 'traces' ? TABLE_ID_CONST.BUSINESS.PURCHASE_PROGRESS_SOURCE : TABLE_ID_CONST.BUSINESS.PURCHASE_PROGRESS_HISTORY"
                 :model-value="columns"
                 :show-fullscreen="false"
                 :refresh="reloadTab"
                 @update:model-value="setColumns"
+                @columns-state="referenceSettingsChanged"
               />
             </div>
           </div>
@@ -129,7 +134,7 @@
             v-else
             :key="tab"
             :row-key="tab === 'traces' ? 'id' : 'revision'"
-            :columns="columns"
+            :columns="personalListColumns"
             :data-source="entries"
             :loading="tabBusy"
             size="small"
@@ -150,14 +155,14 @@
     </a-spin>
     <template #footer="{ close }">
       <a-space wrap>
-        <a-button :disabled="busy" @click="close">关闭</a-button>
-        <a-button v-if="editable" type="primary" :disabled="busy || !dirty" :loading="busy && dirty" @click="saveNotes"
+        <a-button :disabled="busy || saving" @click="close">关闭</a-button>
+        <a-button v-if="editable" type="primary" :disabled="busy || saving || !dirty" :loading="saving" @click="saveNotes"
           >保存备注</a-button
         >
         <a-button
           v-if="reviewAction"
           :type="editable ? 'default' : 'primary'"
-          :disabled="busy || dirty"
+          :disabled="busy || saving || dirty"
           :title="dirty ? '请先保存跟进备注' : undefined"
           @click="save(reviewAction, targets)"
           >{{ operations[reviewAction] }}</a-button
@@ -167,9 +172,12 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, ref, watch, onBeforeUnmount } from 'vue';
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { computed, nextTick, ref, watch, onBeforeUnmount } from 'vue';
   import { useRouter } from 'vue-router';
   import { modules } from '/@/components/business/design/modules';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import { useProgressReferences } from '/@/views/business/progress/references';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import BatchGrid from '/@/components/business/report-note/batch-grid.vue';
@@ -208,10 +216,11 @@
     rows: ProgressRow[];
     navigation?: RecordNavigation;
     notesFirst: boolean;
+    sourceModule?: 'fabricPurchase' | 'accessoryPurchase';
     busy: boolean;
     extensionFields?: Visible[];
     display?: (key: string, row: ProgressRow) => string;
-    save: (op: Operation, targets: ProgressRow[], notes?: Record<string, Notes>) => Promise<void>;
+    save: (op: Operation, targets: ProgressRow[], notes?: Record<string, Notes>) => Promise<ProgressRow[] | string | void>;
   }>();
   const emit = defineEmits<{ close: [] }>();
   const panel = ref<InstanceType<typeof RecordPanel>>();
@@ -225,10 +234,19 @@
   const rights = access(user, () => batch.value ? undefined : current.value?.accessoryFlag),
     { view } = rights;
   const loading = ref(false),
+    saving = ref(false),
+    saveNotice = ref(''),
     failed = ref(false),
     ready = ref(false),
     expanded = ref(true);
   const visibleNotes = computed(() => remarkKeys.filter(view));
+  const tab = ref('');
+  const { fields: referenceFields } = useProgressReferences({
+    view: 'detail',
+    rows: () => targets.value,
+    enabled: () => ready.value && (batch.value || tab.value === 'order'),
+    includePurchase: () => batch.value || !props.sourceModule,
+  });
   const patch = computed(() => updates('remark', targets.value, rights, notes.value));
   const changed = useChangedNoteIds(() => patch.value);
   const dirty = computed(() => !!patch.value.length);
@@ -244,6 +262,7 @@
       id: row.id, index,
       label: text('orderNo', 'itemName') || '采购明细',
       detail: text('itemCode', 'spec', 'color', 'supplierName'),
+      references: referenceFields(row),
       metrics, summary: pending ? pending + (text('unitName') || '') : '查看数量',
       original: Object.fromEntries(remarkKeys.filter(view).map((key) => [key, row[key] || ''])),
     };
@@ -251,7 +270,7 @@
   const editable = computed(() => ready.value && !blockedReason('remark', targets.value, rights));
   const noteValue = (id: string, field: keyof Notes) => notes.value[id][field];
   function editNote(id: string, field: keyof Notes, value: string) {
-    if (!props.busy && editable.value && rights.write(field)) notes.value[id][field] = value;
+    if (!props.busy && !saving.value && editable.value && rights.write(field)) notes.value[id][field] = value;
   }
   const reviewAction = computed(() =>
     !batch.value && ready.value ? (['review', 'unreview'] as const).find((op) => !blockedReason(op, targets.value, rights)) : undefined
@@ -285,6 +304,7 @@
     });
     for (const { field } of props.extensionFields || [])
       items.push({ key: field.code, label: field.name, value: props.display?.(field.code, row) || '—' });
+    items.push(...referenceFields(row));
     return items;
   });
   const hasTrace = computed(() => Object.keys(traceFields).some(rights.trace));
@@ -297,21 +317,7 @@
       { key: 'history', name: '进度记录', show: !batch.value && hasHistory.value },
     ].filter((t) => t.show)
   );
-  const tab = ref('');
   const columns = ref<TableColumn[]>([]);
-  const base = computed(() => {
-    const history = tab.value === 'history';
-    return Object.entries(history ? historyFields : traceFields)
-      .filter(([key]) => (history ? view(key) : rights.trace(key)))
-      .map(([key, title]) => ({
-        dataIndex: key,
-        title,
-        width: ['operationTime', 'reviewTime', 'number'].includes(key) || key.startsWith('remark') ? 190 : 130,
-      }));
-  });
-  function setColumns(next: TableColumn[]) {
-    columns.value = permittedColumns(next, (c) => base.value.some((b) => b.dataIndex === c.dataIndex));
-  }
   const history = ref<ProgressRow[]>([]),
     traces = ref<Trace[]>([]);
   function purchasePath() {
@@ -351,6 +357,44 @@
     const meta = modules[resource];
     if (user.hasPermission(meta.permission + ':query') && user.canViewField(resource, 'number')) return meta.path;
   }
+  const tabBusy = ref(false),
+    tabFailed = ref(false);
+  // 追溯表渲染时 kind 已转换为中文。按原始来源记录验证业务类型，不按显示名推断。
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => [...columns.value, ...referenceColumns.value],
+  );
+  const traceReferences = linkedKinds.map((kind) => {
+    const source = `supply${kind}` as const;
+    const id = (row: Trace) => traceIndex.value.get(row.id)?.kind === kind && tracePath(row.id) ? row.id : undefined;
+    return useReferenceFields<Trace>({
+      source,
+      slot: 'progressTrace',
+      label: modules[source].title,
+      view: 'detail',
+      rows: () => traces.value,
+      id,
+      enabled: () => ready.value && !batch.value && tab.value === 'traces' && !tabFailed.value &&
+        !tabBusy.value && rights.trace('kind') && rights.trace('number') && referenceVisible('number') &&
+        traces.value.some((row) => !!id(row)),
+    });
+  });
+  const referenceColumns = computed(() => traceReferences.flatMap((field) => field.columns.value));
+  const base = computed<TableColumn[]>(() => {
+    const history = tab.value === 'history';
+    const fields = Object.entries(history ? historyFields : traceFields)
+      .filter(([key]) => (history ? view(key) : rights.trace(key)))
+      .map(([key, title]) => ({
+        dataIndex: key,
+        title,
+        width: ['operationTime', 'reviewTime', 'number'].includes(key) || key.startsWith('remark') ? 190 : 130,
+      }));
+    return fields;
+  });
+  const columnKey = computed(() => [tab.value, ...base.value.map((c) => c.dataIndex + ':' + c.title)].join('/'));
+  function setColumns(next: TableColumn[]) {
+    columns.value = permittedColumns(next, (c) => base.value.some((b) => b.dataIndex === c.dataIndex));
+  }
+  watch(columnKey, () => setColumns(base.value), { immediate: true });
   async function openSource(id?: string) {
     const path = id ? tracePath(id) : purchasePath(),
       usageId = id || current.value?.orderId;
@@ -375,8 +419,6 @@
           rejected: displayDecimal(row.rejected),
         }))
   );
-  const tabBusy = ref(false),
-    tabFailed = ref(false);
   let sequence = 0,
     tabSequence = 0;
   async function reloadTab() {
@@ -406,15 +448,27 @@
     ++tabSequence;
     tabBusy.value = false;
     tabFailed.value = false;
-    setColumns(base.value);
     if (key === 'history') void reloadTab();
   });
+  function fillNotes(rows: ProgressRow[]) {
+    targets.value = rows;
+    traces.value = rows[0]?.traces || [];
+    const drafts: Record<string, Notes> = {};
+    for (const row of rows) {
+      const draft: Notes = {};
+      for (const key of visibleNotes.value) if (rights.write(key)) draft[key] = row[key] ?? '';
+      drafts[row.id] = draft;
+    }
+    notes.value = drafts;
+  }
   async function load() {
     const token = ++sequence,
       session = captureSession();
     ++tabSequence;
     const active = () => token === sequence && isCurrentSession(session) && rights.allowed();
     ready.value = false;
+    saving.value = false;
+    saveNotice.value = '';
     loading.value = false;
     failed.value = false;
     tab.value = '';
@@ -427,13 +481,8 @@
     try {
       const rows = batch.value ? props.rows : [(await progressApi.detail(props.rows[0].id)).data];
       if (!active()) return;
-      targets.value = rows;
-      traces.value = rows[0]?.traces || [];
-      for (const row of rows) {
-        const draft: Notes = {};
-        for (const key of visibleNotes.value) if (rights.write(key)) draft[key] = row[key] ?? '';
-        notes.value[row.id] = draft;
-      }
+      if (rows[0]?.id !== props.rows[0].id) throw new Error('采购明细不匹配');
+      fillNotes(rows);
       expanded.value = !batch.value;
       tab.value = props.notesFirst && visibleNotes.value.length ? 'notes' : tabs.value[0]?.key || '';
       ready.value = true;
@@ -453,11 +502,43 @@
     ++tabSequence;
   });
   async function saveNotes() {
-    if (!editable.value || !patch.value.length) return;
-    await props.save('remark', targets.value, notes.value);
+    if (saving.value || props.busy || !editable.value || !patch.value.length) return false;
+    const token = sequence, session = captureSession(), opened = props.rows;
+    const active = () => token === sequence && isCurrentSession(session) && opened === props.rows && rights.allowed();
+    const restore = panel.value?.captureScroll?.();
+    saving.value = true;
+    try {
+      const result = await props.save('remark', targets.value, notes.value);
+      if (!active() || !result) return false;
+      ++tabSequence;
+      tabBusy.value = false;
+      history.value = [];
+      if (typeof result === 'string') {
+        ready.value = false;
+        saveNotice.value = result;
+        fillNotes([]);
+        return false;
+      }
+      fillNotes(result);
+      await nextTick();
+      if (!active()) return false;
+      panel.value?.resetChanges?.();
+      if (tab.value === 'history') await reloadTab();
+      if (!active()) return false;
+      await restore?.();
+      return active() && !dirty.value;
+    } finally {
+      if (token === sequence) saving.value = false;
+    }
   }
 </script>
 <style scoped>
+  .batch-reference {
+    font-size: 12px;
+    color: var(--di-secondary);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
   .sheet {
     min-width: 0;
     display: grid;

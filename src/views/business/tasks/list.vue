@@ -80,8 +80,9 @@
               v-if="view('warehouseId') && view('status') && (can('warehouse') || can('issue') || can('receipt'))"
               ref="stock"
               :rows="list.targets"
+              :refresh-rows="refreshStockRows"
               :disabled="blocked || editing"
-              @reload-list="refresh"
+              @reload-list="refreshStockRows"
             />
             <a-button v-for="op in operations" :key="op" :danger="op === 'cancel'" :disabled="!executable(op)" @click="execute(op)">
               {{ list.targets.length > 1 && batchAction(op) ? '批量' : '' }}{{ actions[op] }}
@@ -116,6 +117,7 @@
               :model-value="columns"
               :refresh="refresh"
               @update:model-value="setColumns"
+              @columns-state="referenceSettingsChanged"
             />
           </div>
         </div>
@@ -123,10 +125,11 @@
         <a-empty v-else-if="!base.length" description="请申请任务字段查看权限" />
         <a-empty v-else-if="!(company?.arranged ?? columns).length" description="请在列设置中恢复已隐藏的列" />
         <RecordTable
+          ref="table"
           v-else
           v-bind="list.table"
           row-key="id"
-          :columns="company?.arranged ?? columns"
+          :columns="personalListColumns"
           :data-source="rows"
           :query="query"
           :loading="loading"
@@ -160,12 +163,14 @@
           />
         </div>
       </a-card>
-      <TaskForm ref="editor" :navigation="list.navigation" @reload-list="refresh" />
+      <TaskForm ref="editor" :navigation="list.navigation" @reload-list="reloadTask" />
       <a-modal
         v-if="batch"
         open
         :title="'批量' + actions[batch] + '订单任务'"
         :ok-text="'确认' + actions[batch]"
+        :ok-button-props="{ disabled: !!batchReceipt }"
+        :cancel-text="batchReceipt ? '关闭' : '取消'"
         :confirm-loading="working"
         :cancel-button-props="{ disabled: working }"
         :mask-closable="false"
@@ -173,9 +178,10 @@
         @ok="submitBatch"
         @cancel="!working && closeBatch()"
       >
-        <p>确认{{ actions[batch] }}已选的 {{ batchRows.length }} 条任务？其中任一条无法办理时，本批全部取消。</p>
+        <p v-if="batchReceipt" role="status">{{ batchReceipt }}</p>
+        <p v-else>确认{{ actions[batch] }}已选的 {{ batchRows.length }} 条任务？其中任一条无法办理时，本批全部取消。</p>
         <p v-if="batch === 'remind'">每条任务都会向当前责任人发送一条站内提醒。</p>
-        <a-form-item v-if="batch === 'complete' && rights.write('result')" label="共同完成说明">
+        <a-form-item v-if="!batchReceipt && batch === 'complete' && rights.write('result')" label="共同完成说明">
           <a-textarea v-model:value="result" :maxlength="500" :rows="3" show-count :disabled="working" />
         </a-form-item>
       </a-modal>
@@ -194,17 +200,19 @@
   <a-alert v-else-if="user.permissionsReady" type="warning" show-icon message="请申请订单任务查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, ref, reactive, watch, nextTick, onActivated, onBeforeUnmount, defineAsyncComponent } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { message } from 'ant-design-vue';
   import { DownOutlined, UpOutlined, SearchOutlined, ReloadOutlined, PlusOutlined, DownloadOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
-  import { useRecordList } from '/@/components/framework/record-list';
+  import { useRecordList, type RecordTableHandle } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { permittedColumns } from '/@/components/business/design/company-order';
   import CommonSelect from '/@/components/system/common-select/index.vue';
@@ -303,14 +311,21 @@
     company = ref<InstanceType<typeof CompanyTools>>();
   const batch = ref<BatchAction>(),
     batchRows = ref<Task[]>([]),
+    batchReceipt = ref(''),
     result = ref('');
   const editing = computed(() => !!editor.value?.visible || !!batch.value || !!stock.value?.active || !!approvalList.value?.editing);
   const blocked = computed(() => loading.value || working.value || !!batch.value || !!editor.value?.busy || !!stock.value?.active || !can('query'));
+  const table = ref<RecordTableHandle>();
+  let savedRefresh: Promise<void> | undefined;
   const list = useRecordList<Task>(() => rows.value, {
     disabled: () => blocked.value,
     open: (row) => (company.value ? company.value.detail(row.id, () => editor.value?.showModal(row.id)) : editor.value?.showModal(row.id)),
     isOpen: () => editing.value,
-    beforeLeave: async () => !editing.value || !!(await editor.value?.requestClose()),
+    beforeLeave: async () => {
+      if (editing.value && !(await editor.value?.requestClose())) return false;
+      await savedRefresh;
+      return true;
+    },
   });
   function create() {
     if (!blocked.value && !editing.value && rights.create()) void editor.value?.showModal(undefined, query.productionId);
@@ -335,11 +350,12 @@
   function closeBatch() {
     batch.value = undefined;
     batchRows.value = [];
+    batchReceipt.value = '';
     result.value = '';
   }
   async function submitBatch() {
     const op = batch.value;
-    if (working.value || loading.value || !op) return;
+    if (working.value || loading.value || !op || batchReceipt.value) return;
     const body = batchPatch(batchRows.value, op, result.value, rights);
     if (!body) {
       closeBatch();
@@ -349,13 +365,34 @@
       session = captureSession();
     working.value = true;
     try {
-      await taskApi.batch(op, body);
-      if (token === generation && isCurrentSession(session)) message.success(`已${actions[op]} ${body.tasks.length} 条任务`);
-    } catch {
-      if (token === generation && isCurrentSession(session)) message.warning('请核对整批办理结果后再操作');
+      const response = await taskApi.batch(op, body);
+      if (token !== generation || !isCurrentSession(session)) return;
+      const text = `已${actions[op]} ${body.tasks.length} 条任务`;
+      if (op === 'complete') {
+        const ids = new Set(response?.data);
+        batchReceipt.value = ids.size === body.tasks.length && body.tasks.every((row) => ids.has(row.id))
+          ? text : '批量完成已提交，请关闭后重新查询办理结果。';
+        result.value = '';
+        if (batchReceipt.value !== text) return message.warning(batchReceipt.value);
+      }
+      message.success(text);
+    } catch (error) {
+      if (token !== generation || !isCurrentSession(session)) return;
+      const { code } = readSaveFailure(error);
+      if (op === 'complete') {
+        const denied = code === 30005 || (error as { response?: { status?: number } })?.response?.status === 403;
+        if (!denied && code != null && code !== 30004 && code !== 30038) return;
+        batchReceipt.value = denied ? '任务权限已变化，请关闭后重新查询。' : '批量完成结果待核对，请关闭后重新查询任务。';
+        if (denied) batchRows.value = [];
+        result.value = '';
+      }
+      message.warning('请核对整批办理结果后再操作');
     } finally {
       working.value = false;
-      if (token === generation && isCurrentSession(session)) await refresh();
+      if (token === generation && isCurrentSession(session)) {
+        if (batchReceipt.value) await refreshSaved();
+        else if (op !== 'complete') await refresh();
+      }
     }
   }
   const widths: Record<string, number> = {
@@ -381,6 +418,24 @@
   const baseKeys = computed(() => new Set(base.value.map((col) => col.dataIndex)));
   const columnKey = computed(() => [...baseKeys.value].join(','));
   const columns = ref([...base.value]);
+  const arranged = computed(() => company.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => taskColumns.value
+  );
+  const showSource = (key: 'productionId' | 'warehouseId') =>
+    tab.value === 'tasks' && !loading.value && !failed.value && view(key) &&
+      referenceVisible(displayKey[key] ?? key);
+  const { columns: productionFields } = useReferenceFields<Task>({
+    source: 'productionOrder', label: '生产订单', slot: 'productionId',
+    enabled: () => showSource('productionId'),
+    rows: () => rows.value, id: (row) => row.productionId,
+  });
+  const { columns: warehouseFields } = useReferenceFields<Task>({
+    source: 'basicWarehouse', label: '办理仓库', slot: 'warehouseId',
+    enabled: () => showSource('warehouseId'),
+    rows: () => rows.value, id: (row) => row.warehouseId,
+  });
+  const taskColumns = computed(() => [...arranged.value, ...productionFields.value, ...warehouseFields.value]);
   function setColumns(next: typeof columns.value) {
     columns.value = permittedColumns(next, (col) => baseKeys.value.has(col.dataIndex));
     const allowed = new Set<string>(columns.value.filter((col) => col.headerQuery === true).map((col) => col.dataIndex));
@@ -458,20 +513,42 @@
     }
   }
   function refresh() {
+    return reloadPage(false);
+  }
+  function reloadPage(keepSelection: boolean) {
     void loadReminder();
-    return load({ ...(applied.value ?? conditions()), pageNum: query.pageNum, pageSize: query.pageSize });
+    return load({ ...(applied.value ?? conditions()), pageNum: query.pageNum, pageSize: query.pageSize }, keepSelection);
+  }
+  function reloadTask(id?: Task['id']) {
+    return id ? refreshSaved(id) : refresh();
+  }
+  function refreshSaved(id?: Id) {
+    const restore = table.value?.captureScroll?.();
+    const session = captureSession();
+    const pending = list.refreshAfterSave(() => reloadPage(true), id);
+    const token = generation;
+    savedRefresh = pending.then(async () => {
+      if (token === generation && isCurrentSession(session) && !failed.value) await restore?.();
+    });
+    return savedRefresh;
+  }
+  async function refreshStockRows() {
+    await refreshSaved();
+    return failed.value || !can('query') ? [] : rows.value;
   }
   function page(num: number, size: number) {
     query.pageNum = size === query.pageSize ? num : 1;
     query.pageSize = size;
     void refresh();
   }
-  async function load(params: TaskQuery) {
+  async function load(params: TaskQuery, keepSelection = false) {
     const token = ++generation,
       session = captureSession();
-    list.clear();
-    list.locate(undefined);
-    closeBatch();
+    if (!keepSelection) {
+      list.clear();
+      list.locate(undefined);
+    }
+    if (!keepSelection) closeBatch();
     historyOpen.value = false;
     events.value = [];
     if (!can('query')) {
@@ -487,7 +564,7 @@
       const last = Math.max(1, Math.ceil(total.value / query.pageSize));
       if (query.pageNum > last) {
         query.pageNum = last;
-        await load({ ...params, pageNum: last });
+        await load({ ...params, pageNum: last }, keepSelection);
         return;
       }
       applied.value = params;

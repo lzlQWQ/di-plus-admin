@@ -32,7 +32,7 @@
           <span class="scope">全公司共享，开关默认禁用。自动审核、过账需分别启用，联动失败整单回滚。</span>
         </div>
         <div class="table-setting-block">
-          <TableOperator v-model="columns" :table-id="TABLE_ID_CONST.BUSINESS.AUTOMATION" :refresh="() => reload()" />
+          <TableOperator v-model="columns" :table-id="TABLE_ID_CONST.BUSINESS.AUTOMATION" :refresh="() => reload()" @columns-state="referenceSettingsChanged" />
         </div>
       </div>
       <a-alert v-if="failed" type="error" show-icon message="配置加载失败，请刷新重试。" />
@@ -44,7 +44,7 @@
           size="small"
           bordered
           row-key="code"
-          :columns="columns"
+          :columns="personalListColumns"
           :loading="loading"
           :data-source="rows"
           :pagination="false"
@@ -81,6 +81,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useSourceColumns } from '/@/components/business/workforce/references';
   import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { useRouter } from 'vue-router';
   import { ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
@@ -196,9 +198,11 @@
 
   let generation = 0;
   async function reload(saved?: AutomationConfig) {
-    if (!allowed.value || loading.value || (source.value && editor.value?.visible)) return;
+    if (!allowed.value || loading.value || (!saved && source.value && editor.value?.visible)) return;
     if (saved) {
-      source.value = saved;
+      await list.refreshAfterSave(() => {
+        source.value = saved;
+      });
       return;
     }
     const session = captureSession();
@@ -231,6 +235,20 @@
     { immediate: true }
   );
   onBeforeUnmount(() => generation++);
+
+  // 仓库与库位的主键空间独立，仅当前配置仍可见且存在于服务端选项中时关联。
+  const activeReference = (item: AutomationItem) => item.type === 'REFERENCE' && canView(user, item) &&
+    item.options.some((choice) => choice.value === item.value) ? item.value : undefined;
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => undefined, () => [...columns.value, ...sourceFields.value], () => false,
+  );
+  const sourceFields = useSourceColumns<AutomationItem>(() => pageRows.value, () =>
+    allowed.value && !loading.value && referenceVisible('current'), [
+    { source: 'basicWarehouse', slot: 'warehouse', label: '仓库', id: (row) => !row.parentCode ? activeReference(row) : undefined,
+      enabled: () => pageRows.value.some((item) => !item.parentCode && !!activeReference(item)) },
+    { source: 'basicLocation', slot: 'location', label: '库位', id: (row) => row.parentCode ? activeReference(row) : undefined,
+      enabled: () => pageRows.value.some((item) => !!item.parentCode && !!activeReference(item)) },
+  ]);
 </script>
 
 <style scoped>

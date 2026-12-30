@@ -10,6 +10,7 @@
   >
     <a-alert v-if="blocked" type="warning" message="请关闭窗口，刷新原单和审批记录后再办理。" show-icon />
     <template v-else-if="history">
+      <ReferenceValues :source="kind" label="原单" :id="row.id" :enabled="rights.visible() && !blocked" />
       <a-alert v-if="readonly" type="info" message="抄送仅供查阅。如需办理，请在审批待办或原单中操作。" show-icon />
       <a-alert v-else-if="history.retryable" type="warning" message="上次审核写回失败。请先核对原单，重试时仍会重新检查全部权限和联动条件。" show-icon />
       <a-alert v-else-if="history.restartable" type="info" message="审批已驳回。重启后重新进入审批，不会直接通过审核。" show-icon />
@@ -62,6 +63,7 @@
   import { taskApi } from '/@/api/business/tasks/tasks-api';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
 
   const props = defineProps<{ kind: Kind; readonly?: boolean }>();
   const emit = defineEmits<{ reloadList: [] }>();

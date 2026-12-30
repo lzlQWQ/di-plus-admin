@@ -2,7 +2,7 @@
   <RecordPanel
     ref="panel"
     :open="visible"
-    :title="title"
+    :title="saveIssue ? '订单任务' : title"
     :navigation="original ? navigation : undefined"
     :busy="locked"
     :dirty="dirty"
@@ -13,7 +13,8 @@
     :save-label="original ? '保存' : '保存并指派'"
     @close="reset"
   >
-    <RecordSection title="任务信息">
+    <p v-if="saveIssue" role="alert">{{ saveIssue }}</p>
+    <RecordSection v-else title="任务信息">
       <template #meta>
         <a-tag v-if="shown('status') && original?.status" :color="colors[original.status]">{{ states[original.status] }}</a-tag>
         <a-tag v-if="shown('overdue') && original?.overdue" color="error">已逾期</a-tag>
@@ -31,6 +32,10 @@
           <template v-if="!write(key)">
             <a v-if="key === 'productionId' && draft.productionNo && draft.productionId" @click="openOrder">{{ draft.productionNo }}</a>
             <span v-else class="readonly">{{ draft[displayKey[key] ?? key] || '—' }}</span>
+            <ReferenceValues
+              v-if="key === 'productionId' && draft.productionId" source="productionOrder" label="生产订单"
+              :id="draft.productionId" :enabled="visible && shown('productionId')"
+            />
             <span v-if="editable && !fixed(key)" class="denied">【无修改权限】</span>
           </template>
           <CommonSelect
@@ -78,6 +83,10 @@
       <a-descriptions bordered size="small" :column="{ xs: 1, sm: 1, md: 2 }">
         <a-descriptions-item v-for="key in auditFields" :key="key" :label="labels[key]">
           <span class="readonly">{{ original[displayKey[key] ?? key] ?? '—' }}</span>
+          <ReferenceValues
+            v-if="key === 'warehouseId' && original.warehouseId" source="basicWarehouse" label="办理仓库"
+            :id="original.warehouseId" :enabled="visible && shown('warehouseId')"
+          />
         </a-descriptions-item>
       </a-descriptions>
     </RecordSection>
@@ -113,13 +122,20 @@
     :confirm-loading="saving"
     :mask-closable="false"
     :ok-text="command && '确认' + actions[command]"
-    :ok-button-props="{ danger: command === 'cancel' }"
+    :ok-button-props="{ danger: command === 'cancel', disabled: !!saveIssue || !!actionReceipt }"
     :cancel-button-props="{ disabled: saving }"
     @ok="execute"
-    @cancel="!saving && (command = undefined)"
+    :cancel-text="saveIssue || actionReceipt ? '关闭' : '取消'"
+    @cancel="closeCommand"
   >
-    <p v-if="shown('number') || shown('title')">{{ title }}</p>
-    <a-form v-if="command" :model="input" layout="vertical" :disabled="saving">
+    <p v-if="!saveIssue && (shown('number') || shown('title'))">{{ title }}</p>
+    <p v-if="saveIssue" role="alert">{{ saveIssue }}</p>
+    <div v-else-if="actionReceipt" role="status">
+      <p>{{ actionReceipt }}</p>
+      <p v-if="command === 'assign' && shown('assigneeId') && original?.assigneeName">当前责任人 {{ original.assigneeName }}</p>
+      <p v-if="command === 'complete' && shown('result') && original?.result">完成说明 {{ original.result }}</p>
+    </div>
+    <a-form v-else-if="command" :model="input" layout="vertical" :disabled="saving">
       <template v-if="command === 'assign'">
         <p>改派后任务将回到待接收，新责任人会收到站内提醒。</p>
         <a-form-item label="新责任人" required>
@@ -147,11 +163,11 @@
   </a-modal>
 </template>
 <script setup lang="ts">
-  import { ref, computed, onBeforeUnmount, watch } from 'vue';
+  import { ref, computed, nextTick, onBeforeUnmount, watch } from 'vue';
   import { useRouter } from 'vue-router';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { orderApi, type Order } from '/@/api/business/order/order-api';
   import { taskApi } from '/@/api/business/tasks/tasks-api';
   import {
@@ -176,13 +192,14 @@
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import CommonSelect from '/@/components/system/common-select/index.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { modules } from '/@/components/business/design/modules';
   import { mainViolation } from '/@/components/business/design/value-rule';
 
   defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const router = useRouter();
   const user = useUserStore(),
     rights = taskAccess(user);
@@ -197,8 +214,10 @@
     source = ref<Order>();
   const command = ref<Action>(),
     input = ref<ActionFields>({});
+  const actionReceipt = ref('');
   const locked = computed(() => busy.value || saving.value || !!command.value);
-  const editable = computed(() => (original.value ? rights.edit(original.value) : rights.create()));
+  const saveIssue = ref('');
+  const editable = computed(() => !saveIssue.value && (original.value ? rights.edit(original.value) : rights.create()));
   const fixed = (key: Field) => !!original.value && ['productionId', 'milestoneId', 'assigneeId'].includes(key);
   const write = (key: Field) => editable.value && !fixed(key) && rights.write(key, !original.value);
   const required = (key: Field) =>
@@ -244,16 +263,32 @@
   const valid = (token: number) => token === epoch && isCurrentSession(session) && rights.can('query');
   function reset() {
     epoch++;
+    saveIssue.value = '';
+    actionReceipt.value = '';
     visible.value = busy.value = saving.value = false;
     command.value = original.value = source.value = undefined;
     draft.value = {};
     input.value = {};
   }
-  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap], reset);
+  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => rights.can('query')], reset);
   onBeforeUnmount(reset);
   async function requestClose() {
     if (locked.value) return false;
     return !visible.value || !!(await panel.value?.requestClose());
+  }
+  async function fill(row: Task | undefined, token: number, keepDesigner = false) {
+    // 跨部门责任人可办理本人任务，但没有工作簿读取权，只能使用任务接口的授权投影。
+    if (!row || rights.edit(row)) {
+      await extra.load(row?.id, row?.version, false, undefined, undefined, keepDesigner);
+      if (!valid(token) || !extra.ready.value || extra.problem.value) return false;
+    } else {
+      extra.design.reset(row, false, keepDesigner);
+    }
+    source.value = undefined;
+    original.value = row;
+    draft.value = { ...row };
+    initial.value = draftValue(draft.value);
+    return true;
   }
   async function showModal(id?: Id, productionId?: Id, op?: Action) {
     if (locked.value || !rights.can('query') || (visible.value && !(await requestClose()))) return;
@@ -264,17 +299,11 @@
     try {
       const row = id ? (await taskApi.detail(id)).data : undefined;
       if (!valid(token) || (id && (!row || row.id !== id || row.version == null))) return;
-      // 跨部门责任人可办理本人任务，但没有工作簿的记录读取权限。只读详情直接使用任务接口的授权投影。
-      if (!row || rights.edit(row)) {
-        await extra.load(row?.id, row?.version);
-        if (!valid(token)) return;
-        if (!extra.ready.value || extra.problem.value) return message.warning(extra.problem.value || '请稍后重新打开任务');
-      } else {
-        extra.design.reset(row, false);
+      if (!(await fill(row, token))) {
+        if (valid(token)) message.warning(extra.problem.value || '请稍后重新打开任务');
+        return;
       }
-      original.value = row;
-      draft.value = { ...row };
-      initial.value = draftValue(draft.value);
+      if (!valid(token)) return;
       visible.value = true;
     } catch {
       if (valid(token)) reset();
@@ -313,22 +342,74 @@
     if (locked.value || dirty.value || !original.value || !valid(epoch)) return;
     if (!rights.allowed(original.value, op)) return message.warning('任务状态或权限已变化，请重新核对');
     input.value = {};
+    actionReceipt.value = '';
     command.value = op;
   }
-  async function submit(send: () => Promise<unknown>, success: string) {
+  function closeCommand() {
+    if (saving.value) return;
+    command.value = undefined;
+    input.value = {};
+    actionReceipt.value = '';
+  }
+  function blockSavedTask(text: string, id?: Id) {
+    saveIssue.value = text;
+    original.value = source.value = undefined;
+    draft.value = {};
+    input.value = {};
+    extra.design.reset({}, false);
+    emit('reloadList', id);
+    return false;
+  }
+  async function submit(send: () => ReturnType<typeof taskApi.save>, success: string, keep = false) {
     const token = epoch;
+    const old = original.value;
+    const restore = keep ? panel.value?.captureScroll?.() : undefined;
+    let written = false;
     saving.value = true;
     try {
-      await send();
+      const result = await send();
       if (!valid(token)) return;
+      if (keep) {
+        written = true;
+        // 修改经服务端归一化后无实际变化时，任务接口明确返回 null 并保持原版本。
+        const unchanged = !command.value && !!old && result?.data === null;
+        const id = unchanged ? old?.id : result?.data;
+        const failed = () => blockSavedTask('任务已保存，未能核对最新详情。请关闭后重新查询。', old?.id);
+        if (typeof id !== 'string' || !/^[1-9]\d*$/.test(id) || (old && id !== old.id)) return failed();
+        const { data } = await taskApi.detail(id);
+        if (!valid(token)) return false;
+        if (data?.id !== id || !Number.isSafeInteger(data.version) || data.version < 0 ||
+          (old && (data.version < old.version || (!unchanged && data.version === old.version)))) return failed();
+        const loaded = await fill(data, token, true);
+        if (!valid(token)) return false;
+        if (!loaded) return failed();
+        if (command.value) {
+          actionReceipt.value = success;
+          input.value = {};
+        }
+        await nextTick();
+        if (!valid(token)) return false;
+        panel.value?.resetChanges?.();
+        await restore?.();
+        if (!valid(token)) return false;
+        message.success(success);
+        emit('reloadList', id);
+        return true;
+      }
       message.success(success);
       reset();
       emit('reloadList');
       return true;
     } catch (error) {
       if (!valid(token)) return;
-      const code = (error as { data?: { code?: number } })?.data?.code;
+      if (written) return blockSavedTask('任务已保存，读取最新详情失败。请关闭后重新查询。', old?.id);
+      const { code } = readSaveFailure(error);
+      if (code === 30005 || (error as { response?: { status?: number } })?.response?.status === 403) {
+        return blockSavedTask('任务权限已变化，请关闭后重新查询。', old?.id);
+      }
+      if (keep && code === 30038) return blockSavedTask('任务已变化，请关闭后重新查询。', old?.id);
       if (code == null || code === 30004 || code === 30038) {
+        if (keep) return blockSavedTask('任务保存结果待核对，请关闭后重新查询。', old?.id);
         message.warning('请刷新并核对办理结果后再操作');
         reset();
         emit('reloadList');
@@ -374,15 +455,15 @@
       message.info('没有需要保存的修改');
       return;
     }
-    return submit(() => taskApi.save(extra.attach(patch), extra.design.actionConfig()), old ? '已保存任务' : '已指派任务');
+    return submit(() => taskApi.save(extra.attach(patch), extra.design.actionConfig()), old ? '已保存任务' : '已指派任务', true);
   }
   async function execute() {
     const row = original.value,
       op = command.value;
-    if (!row || !op || busy.value || saving.value || dirty.value || !valid(epoch)) return;
+    if (!row || !op || busy.value || saving.value || dirty.value || actionReceipt.value || !valid(epoch)) return;
     const body = actionPatch(row, op, input.value, rights);
     if (!body) return message.warning(op === 'assign' ? '请选择其他责任人' : op === 'cancel' ? '请填写撤销原因' : '请重新核对任务状态和权限');
-    await submit(() => taskApi.action(op, body), '已' + actions[op]);
+    await submit(() => taskApi.action(op, body), '已' + actions[op], op === 'assign' || op === 'complete');
   }
   defineExpose({ showModal, requestClose, visible, busy: locked });
 </script>
