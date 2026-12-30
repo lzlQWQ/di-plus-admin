@@ -4,7 +4,7 @@ import * as VueRuntime from 'vue';
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { all, node, renderer, settle, click } from '/@/test-utils/renderer';
+import { all, node, renderer, settle, click, container, content } from '/@/test-utils/renderer';
 import {
   sourceChoices,
   sizeMatrix,
@@ -16,7 +16,6 @@ import {
   outputAmount,
 } from '/@/components/business/cooperation/components/detail-lines';
 import SizeMatrix from '/@/components/business/cooperation/components/size-matrix.vue';
-import { PAGE_SIZE } from '/@/constants/common-const';
 import Form from '/@/components/business/cooperation/form.vue';
 import { configs, type Kind } from '/@/api/business/cooperation/cooperation-api';
 
@@ -28,6 +27,7 @@ const api = vi.hoisted(() => ({
   suggest: vi.fn(),
   confirm: vi.fn(),
   denied: new Set<string>(),
+  requiredLine: false,
 }));
 vi.mock('/@/lib/axios', () => api);
 vi.mock('/@/api/business/basic/warehouse-rule/warehouse-rule-api', () => ({ recommendWarehouse: api.suggest }));
@@ -42,15 +42,19 @@ vi.mock('/@/store/modules/system/user', () => ({
   }),
 }));
 vi.mock('/@/components/business/design/inline', () => ({
-  useInlineFields: () => ({
+  useInlineFields: (resource: string) => ({
     design: {
+      resource,
       schema: {},
       values: { value: {} },
       shown: () => true,
       reset: vi.fn(),
       queue: vi.fn(),
       actionConfig: () => undefined,
-      rowFields: { value: [] },
+      rowFields: { value: api.requiredLine ? [{
+        field: { anchor: 'rows.lines', code: 'lot', name: '领用批号', kind: 'TEXT', active: true, required: true },
+        create: true, edit: true,
+      }] : [] },
     },
     ready: { value: true },
     problem: { value: '' },
@@ -97,6 +101,7 @@ vi.mock('/@/components/business/cooperation/components/entry-field.vue', () => (
 vi.mock('/@/components/business/cooperation/components/ProcessingBomPicker.vue', () => ({
   default: defineComponent({ setup: (_, { attrs }) => () => h('processing-picker', attrs) }),
 }));
+vi.mock('/@/components/business/cooperation/components/price-template.vue', () => ({ default: container('price-picker') }));
 vi.mock('/@/components/business/cooperation/components/source-picker.vue', () => ({
   default: defineComponent({
     setup:
@@ -182,6 +187,7 @@ function mount(kind: Kind) {
 }
 beforeEach(() => {
   api.denied.clear();
+  api.requiredLine = false;
   vi.clearAllMocks();
 });
 afterEach(() => {
@@ -497,34 +503,66 @@ describe('外协单据明细', () => {
     await click(root, '保存草稿');
     expect(api.postRequest.mock.calls[0][1]).toMatchObject({ productionId: '89', lines: [output] });
   });
-  it('同厂同工序模板按款色码套用工价，冲突多价不得改写任何行', async () => {
+  it('仅可勾选产出后浏览工价，取消、隐藏行和过期核对均不覆盖草稿', async () => {
     const { editor, root, panel } = mount('process');
     await editor.open();
-    const output = { lineType: 'OUTPUT', styleId: '88', color: '蓝', size: 'L', price: '2' };
     const field = (key: string) => all(root).find((el) => el.type === 'field' && el.props.field === key)!.props;
     field('factoryId').onChange('16', { value: '16', label: '示例工厂' });
     field('processId').onChange('91', { value: '91', label: '绣花' });
     await click(root, '添加明细');
-    Object.assign(panel().draft.lines[0], output);
+    await click(root, '添加明细');
+    const [first, second] = panel().draft.lines;
+    Object.assign(first, { styleId: '88', styleName: '款一', color: '蓝', size: 'L', price: '2' });
+    Object.assign(second, { styleId: '88', styleName: '款一', color: '蓝', size: 'L', price: '1' });
     await settle();
-    const search = () => all(root).find((el) => el.props.placeholder === '已审核的外协加工单号')!.props.onSearch('WX-03');
-    const row = { number: 'WX-03', id: '83', factoryId: '16', processId: '91', status: 'APPROVED' };
-    const page = { data: { list: [row] } };
-    const price = { ...output, price: '3.5' };
-    api.getRequest.mockResolvedValueOnce(page).mockResolvedValueOnce({ data: { ...row, lines: [price, output] } });
-    await search();
-    expect(api.confirm).not.toHaveBeenCalled();
-    expect(panel().draft.lines[0].price).toBe('2');
-    const similar = Array.from({ length: PAGE_SIZE }, (_, i) => ({ ...row, number: 'WX-03-' + i, id: String(i + 100) }));
-    api.getRequest
-      .mockResolvedValueOnce({ data: { list: similar, total: PAGE_SIZE + 1 } })
-      .mockResolvedValueOnce({ data: { list: [row], total: PAGE_SIZE + 1 } })
-      .mockResolvedValueOnce({ data: { ...row, lines: [price, { ...output, size: 'M' }] } });
-    await search();
-    expect(api.getRequest.mock.calls.at(-2)?.[1]).toMatchObject({ pageNum: 2, pageSize: PAGE_SIZE, keyword: 'WX-03' });
-    expect(api.getRequest.mock.calls.at(-1)?.[0]).toBe('/admin/cooperation/process/83');
+    const table = () => all(root).find((el) => el.type === 'table')!.props;
+    const picker = () => all(root).find((el) => el.type === 'price-picker')!.props;
+    const button = () => all(root).find((el) => el.type === 'a-button' && content(el).trim() === '套用工价')!.props;
+    expect(button().disabled).toBe(true);
+    button().onClick();
+    await settle();
+    expect(all(root).some((el) => el.type === 'price-picker')).toBe(false);
+    const [one, two] = [first, second].map(table()['row-key']);
+    table()['row-selection'].onChange([one, two]);
+    table().onLocalRows([second]);
+    await settle();
+    expect(table()['row-selection'].selectedRowKeys).toEqual([two]);
+    await click(root, '套用工价');
+    expect(picker().targets).toMatchObject([{ lineNo: 2, key: two, styleName: '款一', price: '1' }]);
+    picker().onClose();
+    await settle();
+    expect(second.price).toBe('1');
+    await click(root, '套用工价');
+    second.price = '2.1';
+    picker().onApply([{ key: two, price: '3.5' }]);
+    await settle();
+    expect(second.price).toBe('2.1');
+    await click(root, '套用工价');
+    picker().onApply([{ key: two, price: '0' }]);
+    await settle();
+    expect(first.price).toBe('2');
+    expect(second.price).toBe('0');
+  });
+
+  it('确认移除时重新校验可见勾选，编辑后隐藏的明细不被误删', async () => {
+    const { editor, root, panel } = mount('process');
+    await editor.open();
+    await click(root, '添加明细');
+    await click(root, '添加明细');
+    const table = () => all(root).find((el) => el.type === 'table')!.props;
+    const [first, second] = panel().draft.lines;
+    const keys = [first, second].map(table()['row-key']);
+    table()['row-selection'].onChange(keys);
+    await settle();
+    await click(root, '移除所选');
+    table().onLocalRows([first]);
     api.confirm.mock.calls[0][0].onOk();
-    expect(panel().draft.lines[0].price).toBe('3.5');
+    await settle();
+    expect(panel().draft.lines).toHaveLength(2);
+    expect(table()['row-selection'].selectedRowKeys).toEqual([keys[0]]);
+    table().onLocalRows([]);
+    await settle();
+    expect(table()['row-selection'].selectedRowKeys).toEqual([]);
   });
 
   it('两厂按同工序分配只发一笔，第二厂修改工价不覆盖已加入的草稿', async () => {
@@ -718,6 +756,26 @@ describe('外协单据明细', () => {
     await editor.open({ sourceId: '300' });
     expect(editor.visible).toBe(false);
   });
+  it('加工单动态列缺失时跳转用料页签，提示用料组内行号而非混排位置', async () => {
+    api.requiredLine = true;
+    const { editor, root, panel } = mount('process');
+    await editor.open();
+    await settle();
+    const field = (key: string) => all(root).find((el) => el.type === 'field' && el.props.field === key)!.props;
+    field('factoryId').onChange('8', { value: '8', label: '示例工厂' });
+    field('dueDate').onChange('2099-01-01');
+    await click(root, '添加明细');
+    Object.assign(panel().draft.lines[0], { styleId: item.styleId, quantity: '1', rowExtensions: { lot: ['A'] } });
+    panel().draft.lines.push(
+      { lineType: 'BOM', materialId: '300', quantity: '2', rowExtensions: { lot: ['B'] } },
+      { lineType: 'BOM', materialId: '300', quantity: '3' }
+    );
+    await click(root, '保存草稿');
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(api.warning).toHaveBeenCalledWith('用料 BOM 第 2 行，请填写「领用批号」');
+    expect(all(root).find((el) => el.type === 'a-tabs')!.props.activeKey).toBe('BOM');
+  });
+
   it('加工单手填产出与用料切页，分组录入后原子保存', async () => {
     const { editor, root, panel } = mount('process');
     await editor.open();

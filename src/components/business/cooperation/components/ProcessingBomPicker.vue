@@ -6,11 +6,12 @@
     :mask-closable="false"
     :style="{ top: '4dvh' }"
     :body-style="{ maxHeight: '72dvh', overflow: 'auto' }"
-    @cancel="emit('close')"
+    @cancel="close"
   >
     <div class="table-btn-block">
       <div class="table-operate-block">
         <a-input-search
+          v-if="!reviewing"
           v-model:value.trim="keyword"
           allow-clear
           placeholder="搜索生产单号"
@@ -19,48 +20,57 @@
           :maxlength="100"
           @search="search"
         />
-        <a-radio-group v-model:value="summary" button-style="solid" :disabled="busy">
+        <a-button v-if="!reviewing" :disabled="busy" @click="reset">重置</a-button>
+        <a-radio-group v-model:value="summary" button-style="solid" :disabled="busy || count > 0">
           <a-radio-button :value="false">按款色尺码</a-radio-button>
           <a-radio-button :value="true">按 BOM 汇总</a-radio-button>
         </a-radio-group>
+        <a-button :disabled="busy || !count" @click="review">{{ reviewing ? '返回候选' : '查看已选（' + count + '）' }}</a-button>
+        <a-button :disabled="busy || !count" @click="clear">清空选择</a-button>
       </div>
-      <div class="table-setting-block">
+      <div class="table-setting-block" :style="{ display: reviewing ? 'none' : undefined }">
         <TableOperator
           :table-id="TABLE_ID_CONST.BUSINESS.COOPERATION_MATERIAL_BOM_PICKER"
           :model-value="columns"
           :refresh="load"
+          :show-fullscreen="false"
           @update:model-value="setColumns"
         />
       </div>
     </div>
     <p>
-      明细按款色尺码分页，汇总按同单同一 BOM
-      合并后分页。表头筛选和排序覆盖全部可见结果。
+      <template v-if="count">切换明细和汇总前请先清空选择。</template>
+      <template v-else>按 BOM 汇总时，同一订单的同一条 BOM 合并为一行。</template>
       <template v-if="output">请选择同一订单的加工产出。审核时按原 BOM 汇总已审加工量，工艺与采购单位不同时按档案换算为采购单位。</template>
       <template v-else>带入毛需求后可调整用量，不占用生产需求。工艺单位与采购单位不一致时，需按采购单位填写用量。</template>
     </p>
     <a-alert v-if="failure" :message="failure" type="error" show-icon />
     <RecordTable
+      :key="reviewing ? 'review' : 'candidates'"
       ref="table"
-      v-bind="list.table"
+      v-bind="tableBinding"
       :row-key="keyOf"
-      :columns="columns"
+      :columns="reviewing ? reviewColumns : columns"
       :data-source="rows"
       :loading="busy"
-      :query="headers"
+      :query="reviewing ? undefined : headers"
       size="small"
       bordered
       :pagination="false"
       :scroll="{ x: 'max-content', y: 'min(44dvh,440px)' }"
-      @query-change="search"
+      @query-change="page(1, pageSize)"
     >
       <template #bodyCell="{ record, column }">{{ localValue(record, column.dataIndex) ?? '—' }}</template>
       <template #emptyText>未找到可用的用料计划，请核对生产单号、订单 BOM 和物料权限</template>
     </RecordTable>
     <div class="query-table-page">
-      <span>本页 {{ rows.length }} 行</span>
-      <a-button v-if="table?.hasQuery" type="link" @click="clearHeaders">清空明细筛选</a-button>
+      <span aria-live="polite">
+        已选 {{ count }} 行，最多可带入 {{ capacity }} 行
+        <template v-if="output && count"> · 生产单 {{ targets[0].row.orderNo }}</template>
+      </span>
+      <a-button v-if="!reviewing && table?.hasQuery" type="link" :disabled="busy" @click="clearHeaders">清空明细筛选</a-button>
       <a-pagination
+        v-if="!reviewing"
         :current="pageNum"
         :page-size="pageSize"
         :total="total"
@@ -74,50 +84,47 @@
       />
     </div>
     <template #footer>
-      <a-space wrap>
-        <a-button @click="emit('close')">取消</a-button>
-        <a-button type="primary" :disabled="busy || !list.targets.length" :loading="appending" @click="append"
-          >带入所选（{{ list.targets.length }}）</a-button
-        >
+      <a-space wrap style="display: flex">
+        <a-button @click="close">取消</a-button>
+        <a-button type="primary" :disabled="busy || !allowed || !targets.length" :loading="appending" @click="append">
+          {{ needsReview ? '核对已选（' + count + '）' : count ? '带入所选（' + count + '）' : '带入当前行' }}
+        </a-button>
       </a-space>
     </template>
   </a-modal>
 </template>
 
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+  import { computed, onMounted, reactive, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import type { Id } from '/@/types/id';
   import { displayDecimal } from '/@/lib/decimal';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { permittedColumns } from '/@/components/business/design/company-order';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import { useRecordList } from '/@/components/framework/record-list';
+  import { useSourceSelection } from '/@/components/business/source-selection';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { Line, Option } from '/@/api/business/cooperation/cooperation-api';
   import { queryPlan } from '/@/api/business/order/material-plan/material-plan-api';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
-  import type { PlanLine, PlanOrder } from '/@/api/business/order/material-plan/material-plan-model';
+  import type { PlanLine, PlanQuery } from '/@/api/business/order/material-plan/material-plan-model';
   import { canUsePlan, copyPlan, planView, planVisible } from '/@/components/business/cooperation/components/processing';
   import { resolveMaterials } from '/@/components/business/cooperation/components/processing-archive';
 
-  const props = defineProps<{ write: (key: string) => boolean; output?: boolean; order?: string }>();
+  const props = defineProps<{ write: (key: string) => boolean; output?: boolean; order?: string; orderId?: Id; remaining?: number }>();
   const emit = defineEmits<{ close: []; append: [rows: Line[], production?: Option] }>();
   const user = useUserStore();
   const keyword = ref(props.output ? props.order ?? '' : ''),
+    applied = ref(keyword.value),
     summary = ref(!!props.output),
     pageNum = ref(1),
-    pageSize = ref(PAGE_SIZE),
-    total = ref(0);
-  const orders = ref<PlanOrder[]>([]),
-    loading = ref(false),
-    appending = ref(false),
-    failure = ref('');
-  const busy = computed(() => loading.value || appending.value);
+    pageSize = ref(PAGE_SIZE);
+  const capacity = computed(() => Math.max(0, props.remaining ?? 500));
+  const allowed = computed(() => canUsePlan(user, props.write) && (!props.output || ['productionId', 'sourceBomId', 'spec'].every(props.write)));
   const headers = reactive<HeaderQuery>({});
-  const table = ref<{ hasQuery: boolean; reset: () => void }>();
+  const table = ref<{ hasQuery: boolean }>();
   const initial = [
     { dataIndex: 'orderNo', title: '生产单号', width: 190 },
     ...(
@@ -143,87 +150,75 @@
       .map(([dataIndex, title]) => ({ dataIndex, title, width: 112 })),
   ];
   const columns = ref(initial);
+  const reviewColumns = initial.map((col) => ({ ...col, headerQuery: 'resize' }));
   function setColumns(next: typeof initial) {
     columns.value = permittedColumns(next, (col) => initial.some((item) => item.dataIndex === col.dataIndex));
     if (table.value?.hasQuery) clearHeaders();
   }
   function clearHeaders() {
-    table.value?.reset();
+    Object.assign(headers, { headerFilters: [], headerSort: undefined });
+    page(1, pageSize.value);
+  }
+  function reset() {
+    keyword.value = props.output && props.orderId ? props.order ?? '' : '';
+    Object.assign(headers, { headerFilters: [], headerSort: undefined });
     search();
   }
   type Row = PlanLine & { orderNo?: string };
-  const rows = computed(() =>
-    orders.value.flatMap((order) => {
-      const lines = (order.lines || []).filter((line) => planVisible(user, line));
-      return lines.map((line) => ({ ...line, orderNo: order.orderNo }));
-    })
-  );
   function localValue(row: Row, key: string) {
     if (key === 'accessoryFlag') return row.accessoryFlag ? '辅料' : '面料';
     if (key === 'plannedQty') return displayDecimal(row.plannedQty);
     return row[key as keyof Row];
   }
-  const keyOf = (row: Row) => row.sourceOrderId + '/' + row.sourceBomId + '/' + row.sourceLineIds.join('/');
-  const list = useRecordList(() => rows.value, { key: keyOf, disabled: () => busy.value, open: () => {} });
-  const session = captureSession();
-  let epoch = 0;
-  const current = (token: number) => epoch === token && isCurrentSession(session) && canUsePlan(user, props.write);
+  const keyOf = (row: Row) => row.sourceOrderId + '/' + row.sourceBomId + '/' + (summary.value ? 'BOM' : row.sourceLineIds.join('/'));
+  const selection = useSourceSelection<Row, PlanQuery>({
+    title: '加工用料',
+    allowed: () => allowed.value,
+    key: keyOf,
+    version: (row) => [row.sourceOrderVersion, [...row.sourceLineIds].sort(), row.itemId, ...initial.map((column) => row[column.dataIndex as keyof Row])],
+    eligible: (row) => planVisible(user, row) && (!props.output || (!!row.orderNo && (!props.orderId || row.sourceOrderId === props.orderId))),
+    validate: (items) => {
+      if (items.length > capacity.value) return '产出和用料合计最多 500 行，请减少选择或按 BOM 汇总';
+      if (props.output && items.some((row) => row.sourceOrderId !== items[0].sourceOrderId)) return '同一加工单请选同一张生产订单的用料';
+    },
+    fetch: async (params) => {
+      const { data } = await queryPlan(params);
+      const list = (data.list ?? []).flatMap((order) => (order.lines ?? [])
+        .filter((row) => planVisible(user, row) && row.sourceOrderId === order.id && row.sourceOrderVersion != null &&
+          (order.version == null || order.version === row.sourceOrderVersion) && (!params.orderId || order.id === params.orderId))
+        .map((row) => ({ ...row, orderNo: order.orderNo })));
+      return { list, total: data.total };
+    },
+  });
+  const { busy, appending, failure, rows, tableBinding, targets, total, count, reviewing, needsReview, review, clear } = selection;
   function search() {
-    pageNum.value = 1;
-    void load();
+    applied.value = keyword.value;
+    page(1, pageSize.value);
   }
   function page(num: number, size: number) {
+    if (reviewing.value || appending.value) return;
     pageNum.value = pageSize.value === size ? num : 1;
     pageSize.value = size;
     void load();
   }
-  async function load() {
-    if (appending.value || !current(epoch)) return;
-    const token = ++epoch;
-    loading.value = true;
-    orders.value = [];
-    list.clear();
-    list.locate(undefined);
-    failure.value = '';
-    try {
-      const { data } = await queryPlan({
-        pageNum: pageNum.value,
-        pageSize: pageSize.value,
-        keyword: keyword.value || undefined,
-        processingMode: summary.value ? 'BOM' : 'LINES',
-        ...headers,
-      });
-      if (!current(token)) return;
-      total.value = Number(data.total);
-      const last = Math.max(1, Math.ceil(total.value / pageSize.value));
-      if (pageNum.value > last) {
-        pageNum.value = last;
-        await load();
-        return;
-      }
-      orders.value = data.list ?? [];
-    } catch {
-      if (current(token)) {
-        failure.value = '用料计划读取失败，请刷新重试';
-        total.value = 0;
-      }
-    } finally {
-      if (token === epoch) loading.value = false;
-    }
+  function load() {
+    return selection.load({
+      ...headers,
+      pageNum: pageNum.value,
+      pageSize: pageSize.value,
+      orderId: props.output ? props.orderId : undefined,
+      keyword: applied.value || undefined,
+      processingMode: summary.value ? 'BOM' : 'LINES',
+    }, (last) => { pageNum.value = last; });
   }
-  async function append() {
-    const selected = list.targets;
-    if (!current(epoch) || busy.value || !selected.length) return;
-    const token = ++epoch;
-    appending.value = true;
-    failure.value = '';
-    try {
+  function append() {
+    return selection.confirm(async (selected, active) => {
       const archives = await resolveMaterials(
         selected,
         (row) => ({ id: row.itemId!, accessory: !!row.accessoryFlag }),
-        () => current(token)
+        active
       );
-      if (!current(token) || !archives) return;
+      if (!active() || !archives) return;
       const copied = selected.map((row, i) => copyPlan(user, row, props.write, archives[i].unitName));
       // 原料仍可自行核实用量。按订单加工需要可校验的单位，换算失败不得默认一比一。
       if (props.output && user.hasPermission('material:conversion:query') && planView(user, 'unitName')) {
@@ -232,7 +227,7 @@
           const archive = archives[i];
           if (!copied[i].quantity && archive.convert && row.unitName && archive.processName === row.unitName) {
             copied[i].quantity = displayDecimal(await archive.convert(displayDecimal(row.plannedQty)));
-            if (!current(token)) return;
+            if (!active()) return;
           }
         }
       }
@@ -255,15 +250,18 @@
       }
       if (missing) message.warning(missing + ' 行单位不一致或未知，请核对采购单位并手工填写用量');
       emit('append', copied);
-    } catch {
-      if (current(token)) failure.value = '加工用料带入失败，请核对档案、权限和物料状态';
-    } finally {
-      if (token === epoch) appending.value = false;
-    }
+    });
   }
-  watch(summary, search);
+  function close() {
+    selection.reset();
+    emit('close');
+  }
+  watch(summary, () => {
+    selection.reset();
+    page(1, pageSize.value);
+  });
+  watch([allowed, () => user.permissionVersion, () => user.loginStamp, () => props.output, () => props.orderId, () => props.order], close);
   onMounted(load);
-  onBeforeUnmount(() => ++epoch);
 </script>
 <style scoped>
   .table-btn-block,

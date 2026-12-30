@@ -171,16 +171,11 @@
                 :disabled="busy || checkedRows.length < 2"
                 @click="copyPrice"
               >按首行填工价</a-button>
-              <a-input-search
+              <a-button
                 v-if="mayUsePriceTemplate"
-                v-model:value="priceNumber"
-                :maxlength="100"
-                placeholder="已审核的外协加工单号"
-                enter-button="套用工价"
-                :disabled="busy || !outputs.length || !draft.factoryId || !draft.processId"
-                style="width: min(270px, 100%)"
-                @search="applyPrices"
-              />
+                :disabled="busy || !!priceHint"
+                @click="choosePrices"
+              >套用工价</a-button>
               <RowSettings group="lines" :disabled="busy || dirty" />
             </div>
             <div class="table-setting-block">
@@ -193,14 +188,16 @@
               >
             </div>
           </div>
-          <p v-if="hint" class="hint">{{ hint }}</p>
+          <p v-if="hint || priceHint" class="hint">{{ hint }} {{ priceHint }}</p>
           <div v-if="!editable && !activeRows.length" class="line-empty" role="status">
             {{ tab === 'BOM' ? '暂无用料明细' : '暂无明细' }}
           </div>
           <RecordTable
             v-else
+            ref="detailTable"
             :table-id="detailTableId"
-            @query-change="checked = []"
+            @query-change="queryChanged"
+            @local-rows="syncRows"
             :key="tab"
             :row-key="rowKey"
             :columns="columns"
@@ -212,8 +209,8 @@
             bordered
             data-change-field="lines"
           >
-            <template #bodyCell="{ record, column, index }">
-              <span v-if="column.dataIndex === 'idx'">{{ index + 1 }}</span>
+            <template #bodyCell="{ record, column }">
+              <span v-if="column.dataIndex === 'idx'">{{ lineNumbers.get(rowKey(record)) }}</span>
               <span v-else-if="column.dataIndex === 'amount'">{{ displayDecimal(editable ? lineAmount(record) : record.amount) }}</span>
               <RowCell v-else-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="lines" :editable="write('lines') && !busy" />
               <template v-else>
@@ -286,10 +283,20 @@
     :write="write"
     :output="tab === 'OUTPUT'"
     :order="text(draft.productionName)"
+    :order-id="source"
+    :remaining="500 - lines.length"
     @append="appendBom"
     @close="pickingBom = false"
   />
   <ProcessingApproval v-if="approval" :key="approval.row.id" :job="approval" />
+  <PriceTemplate
+    v-if="visible && priceScope && mayUsePriceTemplate"
+    :factory-id="priceScope.factoryId"
+    :process-id="priceScope.processId"
+    :targets="priceScope.targets"
+    @apply="applyPrices"
+    @close="priceScope = undefined"
+  />
   <SourcePicker
     v-if="visible && picking && source && sourced && mayAppend"
     :kind="kind"
@@ -310,8 +317,7 @@
 </template>
 
 <script setup lang="ts">
-  import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
-  import { PAGE_SIZE } from '/@/constants/common-const';
+  import { ref, shallowRef, computed, watch, nextTick, onBeforeUnmount } from 'vue';
   import dayjs from 'dayjs';
   import { Modal, message } from 'ant-design-vue';
   import { DownOutlined, UpOutlined, ImportOutlined, PlusOutlined } from '@ant-design/icons-vue';
@@ -319,7 +325,7 @@
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
-  import { detailHeader } from '/@/components/business/design/detail-page';
+  import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
@@ -359,6 +365,8 @@
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import SourcePicker from '/@/components/business/cooperation/components/source-picker.vue';
+  import PriceTemplate from '/@/components/business/cooperation/components/price-template.vue';
+  import { decimalIssue, type PriceTarget, type PriceChange } from '/@/components/business/cooperation/components/price-template';
   import ProcessingBomPicker from '/@/components/business/cooperation/components/ProcessingBomPicker.vue';
   import ProcessingApproval from '/@/components/business/cooperation/components/processing-approval.vue';
   import { ApprovalStopped, useProcessingApproval } from '/@/components/business/cooperation/components/processing-approval';
@@ -534,7 +542,16 @@
     if (tab.value !== 'BOM') return TABLE_ID_CONST.COOPERATION_LINES[kind];
     return kind === 'process' ? TABLE_ID_CONST.EMBEDDED.COOPERATION_PROCESS_BOM : TABLE_ID_CONST.EMBEDDED.COOPERATION_MATERIAL_BOM;
   });
-  const checkedRows = computed(() => activeRows.value.filter((row) => checked.value.includes(rowKey(row))));
+  const { detailTable, matched, syncRows, queryChanged } = useDetailPage(activeRows, checked, rowKey);
+  const lineNumbers = computed(() => new Map(activeRows.value.map((row, index) => [rowKey(row), index + 1])));
+  // 表头排序决定“首行”，原单行号不随排序变化。编辑后离开筛选结果的记录立即取消勾选。
+  const checkedRows = computed(() => {
+    const keys = new Set(checked.value);
+    return matched.value.filter((row) => keys.has(rowKey(row)) && lineNumbers.value.has(rowKey(row)));
+  });
+  function sameSelection(rows: Line[]) {
+    return rows.length === checkedRows.value.length && rows.every((row, index) => row === checkedRows.value[index]);
+  }
   const sourced = computed(() => tab.value === 'OUTPUT' && (!!config.source || !!source.value));
   const lineKeys = (bom: boolean) =>
     config.columns.filter((key) => {
@@ -641,6 +658,7 @@
     () => {
       checked.value = [];
       picking.value = false;
+      priceScope.value = undefined;
     },
     { flush: 'sync' }
   );
@@ -662,7 +680,9 @@
   });
 
   function select(keys: string[]) {
-    checked.value = keys;
+    if (busy.value || !write('lines')) return;
+    const available = new Set(matched.value.map(rowKey));
+    checked.value = keys.filter((key) => available.has(key));
   }
   function setValue(row: Line, key: string, value?: string, option?: Option) {
     row[key] = value;
@@ -853,11 +873,15 @@
   function remove() {
     if (!write('lines') || !checkedRows.value.length || busy.value) return;
     if (!removable(checkedRows.value)) return message.warning('移除已保存明细需要原行已填字段的修改权限');
-    const removing = new Set(checkedRows.value);
+    const rows = checkedRows.value;
+    const removing = new Set(rows);
     ask(
       '确认移除选中的 ' + removing.size + ' 行？',
       () => {
-        if (!write('lines')) return;
+        if (!write('lines') || !sameSelection(rows) || !removable(rows)) {
+          message.warning('勾选明细或权限已变化，请重新选择');
+          return;
+        }
         draft.value.lines = lines.value.filter((row) => !removing.has(row));
         if (kind === 'material' && !outputs.value.length && write('productionId')) setValue(draft.value, 'productionId');
         checked.value = [];
@@ -867,7 +891,7 @@
     );
   }
   function reset() {
-    priceNumber.value = '';
+    priceScope.value = undefined;
     queued.value = [];
     ++epoch;
     stopApproval();
@@ -887,7 +911,7 @@
     suggested.value = false;
   }
   async function requestClose() {
-    if (busy.value || picking.value || pickingBom.value || confirm) return false;
+    if (busy.value || picking.value || pickingBom.value || priceScope.value || confirm) return false;
     if (!visible.value) return true;
     return (await panel.value?.requestClose()) ?? false;
   }
@@ -1033,11 +1057,10 @@
   }
   function lineIssue(row: Line, issue: string) {
     tab.value = row.lineType === 'BOM' ? 'BOM' : 'OUTPUT';
-    const index = activeRows.value.indexOf(row);
-    message.warning((tab.value === 'BOM' ? '用料' : '明细') + '第 ' + (index + 1) + ' 行，' + issue);
-  }
-  function decimalIssue(value: unknown) {
-    return value != null && value !== '' && !/^\d{1,18}(?:\.\d{1,8})?$/.test(displayDecimal(value));
+    if (detailTable.value?.hasQuery) detailTable.value.reset();
+    const number = lineNumbers.value.get(rowKey(row));
+    const group = tab.value === 'BOM' ? '用料 BOM' : outputTitle;
+    message.warning((number ? group + ' 第 ' + number + ' 行，' : '') + issue);
   }
   function buildPayload() {
     const old = original.value;
@@ -1120,9 +1143,9 @@
       }
       const missing = rowFields.missing(draft.value, old, () => write('lines'));
       if (missing) {
-        const number = /第 (\d+) 行/.exec(missing.message);
-        if (number) tab.value = lines.value[Number(number[1]) - 1]?.lineType === 'BOM' ? 'BOM' : 'OUTPUT';
-        message.warning(missing.message);
+        const row = lines.value[missing.index];
+        if (row) lineIssue(row, missing.reason);
+        else message.warning(missing.message);
         return;
       }
       rowFields.prepare('lines', draft.value, old, result);
@@ -1173,71 +1196,60 @@
   function removeQueued(i: number) {
     ask('将第 ' + (i + 1) + ' 张草稿移出本次分配？', () => { queued.value.splice(i, 1); }, true);
   }
-  const priceNumber = ref('');
+  const priceScope = shallowRef<{ factoryId: string; processId: string; targets: PriceTarget[]; rows: Line[] }>();
   const mayUsePriceTemplate = computed(() =>
     kind === 'process' && tab.value === 'OUTPUT' && cellWrite('price') &&
     ['number', 'status', 'factoryId', 'processId', 'lines', 'lineType', 'styleId', 'color', 'size', 'price'].every(view)
   );
-  function priceKey(row: Line) {
-    return JSON.stringify([text(row.styleId), text(row.color), text(row.size)]);
+  const priceHint = computed(() => {
+    if (!mayUsePriceTemplate.value) return '';
+    if (!draft.value.factoryId || !draft.value.processId) return '套用工价前请选择加工厂和外发工序。';
+    return checkedRows.value.length ? '' : '勾选产出行后可套用工价。';
+  });
+  function priceTarget(row: Line): PriceTarget {
+    const key = rowKey(row);
+    return {
+      key,
+      lineNo: lineNumbers.value.get(key)!,
+      styleId: text(row.styleId),
+      styleName: text(row.styleName),
+      color: text(row.color),
+      size: text(row.size),
+      price: text(row.price),
+    };
   }
-  async function applyPrices(number: string) {
-    const keyword = number.trim();
-    const { factoryId, processId } = draft.value;
-    if (busy.value || !mayUsePriceTemplate.value || !isCurrentSession(session)) return;
-    if (!keyword || !factoryId || !processId) return message.warning('请先填写加工厂、外发工序和工价来源单号');
-    const rows = [...(checkedRows.value.length ? checkedRows.value : outputs.value)];
-    const token = epoch;
-    const current = () => token === epoch && isCurrentSession(session) && mayUsePriceTemplate.value &&
-      draft.value.factoryId === factoryId && draft.value.processId === processId;
-    const prices = new Map<string, string>();
-    busy.value = true;
-    try {
-      // 只复用用户可查看的已审模板。精确核对单号、加工厂与工序，明细按款色码匹配。
-      let candidate: DocumentRow | undefined;
-      for (let pageNum = 1; current(); pageNum++) {
-        const { data } = await api.page({ pageNum, pageSize: PAGE_SIZE, factoryId, status: 'APPROVED', keyword });
-        if (!current()) return;
-        candidate = data.list.find((row) => row.number === keyword);
-        // 单号搜索允许部分匹配，可能需要翻页才能找到完整单号。
-        if (candidate || !data.list.length || !(pageNum * PAGE_SIZE < Number(data.total))) break;
-      }
-      if (!current()) return;
-      if (!candidate?.id) return message.warning('未找到该加工厂的已审核外协单，请核对完整单号和权限');
-      const { data: template } = await api.detail(candidate.id);
-      if (!current()) return;
-      if (template.status !== 'APPROVED' || template.number !== keyword ||
-          template.factoryId !== factoryId || template.processId !== processId) {
-        return message.warning('请核对来源单的审核状态、加工厂和外发工序');
-      }
-      for (const source of template.lines ?? []) {
-        if (source.lineType !== 'OUTPUT' || !source.styleId) continue;
-        const price = text(source.price);
-        if (!price || decimalIssue(price)) continue;
-        const key = priceKey(source);
-        if (prices.has(key) && prices.get(key) !== price) prices.set(key, '');
-        else prices.set(key, price);
-      }
-    } finally {
-      if (token === epoch) busy.value = false;
+  function choosePrices() {
+    if (busy.value || priceScope.value || !mayUsePriceTemplate.value || !isCurrentSession(session)) return;
+    const factoryId = text(draft.value.factoryId);
+    const processId = text(draft.value.processId);
+    const rows = checkedRows.value;
+    if (!factoryId || !processId || !rows.length) return;
+    priceScope.value = { factoryId, processId, rows, targets: rows.map(priceTarget) };
+  }
+  function applyPrices(changes: PriceChange[]) {
+    const scope = priceScope.value;
+    if (!scope || !changes.length || busy.value || !mayUsePriceTemplate.value || !isCurrentSession(session)) return;
+    priceScope.value = undefined;
+    const targets = new Map(scope.rows.map((row) => [rowKey(row), row]));
+    if (scope.factoryId !== draft.value.factoryId || scope.processId !== draft.value.processId || !sameSelection(scope.rows) ||
+      JSON.stringify(scope.targets) !== JSON.stringify(scope.rows.map(priceTarget)) ||
+      changes.some(({ key, price }) => !targets.has(key) || !price || decimalIssue(price))) {
+      return message.warning('加工厂、工序或所选产出已变化，请重新核对');
     }
-    if (!current()) return;
-    const matches = rows.map((row) => ({ row, key: priceKey(row), price: prices.get(priceKey(row)) }));
-    if (!rows.length || matches.some(({ price }) => !price)) {
-      return message.warning('存在未匹配的款色码、缺失工价或同款色码多价，请勾选匹配行后套用');
-    }
-    ask('用 ' + keyword + ' 的同款色码工价覆盖' + (checkedRows.value.length ? '已选' : '全部') + rows.length + ' 行？', () => {
-      if (current() && matches.every(({ row, key }) => outputs.value.includes(row) && priceKey(row) === key)) {
-        matches.forEach(({ row, price }) => setLine(row, 'price', price));
-      }
-    });
+    changes.forEach(({ key, price }) => setLine(targets.get(key)!, 'price', price));
+    message.success('已套用 ' + changes.length + ' 行工价，保存草稿后生效');
   }
   function copyPrice() {
-    const rows = [...checkedRows.value];
+    const rows = checkedRows.value;
     const price = text(rows[0]?.price);
     if (rows.length < 2 || !price || decimalIssue(price)) return message.warning('请先填写所选首行的工价');
-    ask('将所选首行工价应用到所选的 ' + rows.length + ' 行？', () => {
-      if (cellWrite('price') && tab.value === 'OUTPUT') rows.forEach((row) => setLine(row, 'price', price));
+    const prices = rows.map((row) => row.price);
+    ask('将所选首行的工价 ' + displayDecimal(price) + ' 填到其余 ' + (rows.length - 1) + ' 行？', () => {
+      if (!cellWrite('price') || tab.value !== 'OUTPUT' || !sameSelection(rows) || rows.some((row, i) => row.price !== prices[i])) {
+        message.warning('所选产出或工价已变化，请重新选择');
+        return;
+      }
+      rows.slice(1).forEach((row) => setLine(row, 'price', price));
     });
   }
   function writeFailed(error: unknown) {

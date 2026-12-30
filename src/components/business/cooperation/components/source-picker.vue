@@ -15,10 +15,11 @@
       </a-space>
       <a-alert v-if="failed" message="来源明细读取失败，请重新查询" type="error" show-icon />
       <span class="hint">
-        {{ withLoss ? '按领料行填写本次实耗和损耗。仅登记损耗时，实耗填 0。' : '勾选要带入的行，可改本次数量。' }}
+        {{ withLoss ? '勾选领料行并填写本次实耗和损耗。仅登记损耗时，实耗填 0。' : '勾选要带入的行，可改本次数量。' }}
         保存草稿即占用，剩余数量可下次转入。重新查询会清空勾选。
       </span>
       <RecordTable
+        ref="detailTable"
         :table-id="TABLE_ID_CONST.EMBEDDED.COOPERATION_SOURCE"
         :loading="loading"
         row-key="value"
@@ -29,7 +30,12 @@
         :scroll="{ x: 'max-content', y: 'min(48dvh,480px)' }"
         size="small"
         bordered
+        @local-rows="syncRows"
       >
+        <template #action>
+          <span v-if="matched.length < choices.length" role="status">显示 {{ matched.length }} / {{ choices.length }} 行</span>
+          <a-button v-if="detailTable?.hasQuery" :disabled="loading" @click="detailTable.reset()">清除筛选与排序</a-button>
+        </template>
         <template #bodyCell="{ column, record }">
           <DecimalNumber
             v-if="column.dataIndex === 'take' || column.dataIndex === 'lossQuantity'"
@@ -44,7 +50,7 @@
           <template v-else-if="column.dataIndex === 'available'">{{ displayDecimal(record.available) }}</template>
           <template v-else>{{ record[column.dataIndex] || '—' }}</template>
         </template>
-        <template #emptyText>没有可带入的明细，请核对可用量、物料类别和来源权限</template>
+        <template #emptyText>{{ choices.length ? '没有匹配的来源行，请调整筛选条件' : '没有可带入的明细，请核对可用量、物料类别和来源权限' }}</template>
       </RecordTable>
       <a-alert
         v-if="invalid"
@@ -67,7 +73,7 @@
 <script setup lang="ts">
   import { ref, computed, onBeforeUnmount, watch } from 'vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
-  import { detailHeader } from '/@/components/business/design/detail-page';
+  import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { cooperationApi, captions, type Kind, type Option, type Line } from '/@/api/business/cooperation/cooperation-api';
@@ -95,12 +101,17 @@
   const loading = ref(false),
     failed = ref(false);
   const choices = ref<ReturnType<typeof sourceChoices>>([]);
-  const chosen = computed(() => choices.value.filter((row) => selected.value.includes(row.value)));
+  const { detailTable, matched, syncRows } = useDetailPage(choices, selected, (row) => row.value);
+  const inScope = computed(() => new Map(matched.value.map((row) => [row.value, row])));
+  const chosen = computed(() => {
+    const ids = new Set(selected.value);
+    return choices.value.filter((row) => ids.has(row.value) && inScope.value.get(row.value) === row);
+  });
   const valid = (row: Option) =>
     props.withLoss ? validConsumption(row.take, row.lossQuantity, row.available) : validQuantity(row.take, row.available);
   const invalid = computed(() => chosen.value.some((row) => !valid(row)));
   const columns = computed(() => [
-    { dataIndex: 'label', title: '来源明细', width: 205 },
+    { dataIndex: 'label', title: '来源明细', width: 205, configurable: false },
     ...['styleId', 'skuId', 'materialId', 'po', 'color', 'size', 'spec', 'stockId', 'available']
       .filter((key) => props.fields.includes(key) && (key !== 'skuId' || choices.value.some((row: Option) => row.skuName)))
       .map((key) => ({
@@ -115,9 +126,11 @@
       ...detailHeader(true, (row: Option) => row.lossQuantity) }] : []),
   ]);
   let epoch = 0;
+  const session = captureSession();
   async function load() {
-    const token = ++epoch,
-      session = captureSession();
+    if (!isCurrentSession(session)) return;
+    const token = ++epoch;
+    detailTable.value?.reset();
     loading.value = true;
     failed.value = false;
     choices.value = [];
@@ -138,23 +151,22 @@
       // 外协加工及入库服务端已排除本草稿，再次加回旧明细会高估可用量。
       choices.value = sourceChoices(options, props.lines, props.field, props.editingId ? [] : props.previous);
     } catch {
-      if (token === epoch) failed.value = true;
+      if (token === epoch && isCurrentSession(session)) failed.value = true;
     } finally {
       if (token === epoch) loading.value = false;
     }
   }
   function select(ids: string[]) {
-    selected.value = ids;
+    if (!loading.value && isCurrentSession(session)) selected.value = ids.filter((id) => inScope.value.has(id));
   }
   function change(row: Option, key: 'take' | 'lossQuantity', value: string | null) {
-    if (key === 'lossQuantity' && !props.withLoss) return;
+    if (loading.value || !isCurrentSession(session) || inScope.value.get(row.value) !== row || (key === 'lossQuantity' && !props.withLoss)) return;
     row[key] = value ?? undefined;
-    if (!selected.value.includes(row.value)) selected.value.push(row.value);
   }
   function confirm() {
-    if (!loading.value && chosen.value.length && !invalid.value) emit('append', chosen.value);
+    if (isCurrentSession(session) && !loading.value && chosen.value.length && !invalid.value) emit('append', chosen.value);
   }
-  watch(() => [props.kind, props.source, props.process, props.editingId, props.mpsId], load, { immediate: true });
+  watch(() => [props.kind, props.field, props.source, props.process, props.editingId, props.mpsId], load, { immediate: true });
   onBeforeUnmount(() => ++epoch);
 </script>
 <style scoped>
