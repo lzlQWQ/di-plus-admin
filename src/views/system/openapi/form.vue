@@ -68,7 +68,20 @@
           </a-tab-pane>
           <a-tab-pane key="check" tab="核对变更">
             <a-empty v-if="!diff.length" description="没有待保存的修改" />
-            <div class="changes" v-for="(line, i) in changes" :key="i">{{ line }}</div>
+            <div v-if="changes.length > 1" class="tools review-filter">
+              <a-input
+                v-model:value="reviewKeyword"
+                placeholder="搜索变更内容，多个词用空格分隔"
+                aria-label="搜索变更内容"
+                allow-clear
+                style="width: min(100%, 320px)"
+              />
+              <span role="status">显示 {{ visibleChanges.length }} / {{ changes.length }} 项，保存时应用全部变更。</span>
+            </div>
+            <a-empty v-if="changes.length && !visibleChanges.length" description="没有匹配的变更">
+              <a-button @click="reviewKeyword = ''">清除筛选</a-button>
+            </a-empty>
+            <div class="changes" v-for="(line, i) in visibleChanges" :key="i">{{ line }}</div>
           </a-tab-pane>
         </a-tabs>
       </template>
@@ -129,7 +142,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
-  import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+  import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -230,6 +243,19 @@
       ];
     })
   );
+  const reviewKeyword = ref('');
+  const visibleChanges = computed(() => {
+    const query = reviewKeyword.value.trim().toLowerCase();
+    if (!query || changes.value.length < 2) return changes.value;
+    const terms = query.split(/\s+/);
+    return changes.value.filter((line) => {
+      const text = line.toLowerCase();
+      return terms.every((term) => text.includes(term));
+    });
+  });
+  watch(tab, () => {
+    reviewKeyword.value = '';
+  });
   onMounted(async () => {
     const r = props.row;
     let value: Draft = {};
@@ -368,6 +394,10 @@
     padding: 8px;
     border-bottom: 1px solid var(--di-border);
     overflow-wrap: anywhere;
+  }
+  .review-filter {
+    margin-bottom: 12px;
+    color: var(--di-secondary);
   }
   p {
     color: var(--di-secondary);

@@ -98,6 +98,29 @@ async function mount(routeFields: RouteFields[]) {
 }
 
 describe('开放应用逐接口授权', () => {
+  it('核对时可按多个词搜索或清空，保存仍提交完整变更', async () => {
+    const { root, nodes, endpoints } = await mount([]);
+    const routes = [get, 'POST /openapi/material', 'GET /openapi/material'];
+    endpoints()['onUpdate:modelValue'](routes);
+    await settle();
+    await click(root, '核对变更');
+    const filter = nodes('a-input').find((el) => el.props['aria-label'] === '搜索变更内容')!;
+    const search = async (value: string) => {
+      filter.props['onUpdate:value'](value);
+      await settle();
+    };
+    await search('未匹配内容');
+    expect(content(root)).toContain('显示 0 / 3 项');
+    await click(root, '清除筛选');
+    expect(content(root)).toContain('显示 3 / 3 项');
+    await search('  post   MATERIAL ');
+    expect(content(root)).toContain('显示 1 / 3 项');
+    expect(content(root)).toContain('新增 · POST /openapi/material');
+    expect(content(root)).not.toContain('移除 · ' + put);
+    await click(root, '保存');
+    expect(api.assign).toHaveBeenCalledWith('1001', { version: 6, routes });
+  });
+
   it('单模块搜索只匹配字段名称或编码，批量选择只作用于匹配项，重置恢复完整列表', async () => {
     const product = { resourceName: '款号主档', resourceCode: 'productItem' };
     api.fieldResources.mockResolvedValueOnce({ data: [product] });
