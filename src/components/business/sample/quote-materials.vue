@@ -95,9 +95,11 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import type { Line } from '/@/api/business/sample/sample-api';
+  import { uniqueChoices } from './quote-variants';
   const props = defineProps<{
     loss: boolean;
     id: string;
+    styleVersion?: number;
     spec: boolean;
     note: boolean;
     disabled: boolean;
@@ -257,7 +259,10 @@
     checked.value = [];
     table.value?.reset();
   });
-  watch(() => [props.id, props.colorName, props.sizeName, props.loss, props.spec, props.note, allowed.value, user.permissionVersion], close);
+  watch(
+    () => [props.id, props.styleVersion, props.colorName, props.sizeName, props.loss, props.spec, props.note, allowed.value, user.permissionVersion],
+    close
+  );
   onBeforeUnmount(close);
   async function show() {
     close();
@@ -273,6 +278,10 @@
         problem.value = '款号已停用或不可访问，请核对来源后重新读取。';
         return;
       }
+      if (props.styleVersion != null && (data.version !== props.styleVersion || data.ownerSetId)) {
+        problem.value = '款号已变化，请关闭批量报价，重新查询款号档案。';
+        return;
+      }
       source.value = { ...data, materials: data.materials?.filter((row) => usable.has(row.materialId)) };
       const row = source.value.materials?.find(
         (r) =>
@@ -284,14 +293,15 @@
           (!r.styleColor || colors.value.some((c) => c.value === r.styleColor)) &&
           (!r.styleSize || sizes.value.some((s) => s.value === r.styleSize))
       );
-      const matchingColors = data.colors?.filter((c) => c.name === props.colorName && c.code && !c.disabledFlag) ?? [];
-      const matchingSizes = data.sizes?.filter((s) => s.name === props.sizeName && s.code && !s.disabledFlag) ?? [];
-      if ((props.colorName && matchingColors.length !== 1) || (props.sizeName && matchingSizes.length !== 1)) {
+      const matchColor = uniqueChoices(data.colors).find((c) => c.name === props.colorName);
+      const matchSize = uniqueChoices(data.sizes).find((s) => s.name === props.sizeName);
+      if ((props.colorName && !matchColor) || (props.sizeName && !matchSize)) {
         close();
         return message.warning('无法唯一匹配该款色或款码，请核对款号档案');
       }
-      color.value = props.colorName ? matchingColors[0].code : row?.styleColor || colors.value[0]?.value;
-      size.value = props.sizeName ? matchingSizes[0].code : row?.styleSize || sizes.value[0]?.value;
+      // 只分色或只分码时，另一维初始仅取通用行，用户仍可主动指定筛选。
+      color.value = matchColor?.code || (props.sizeName ? undefined : row?.styleColor || colors.value[0]?.value);
+      size.value = matchSize?.code || (props.colorName ? undefined : row?.styleSize || sizes.value[0]?.value);
     } catch {
       if (t === token && isCurrentSession(session)) problem.value = '无法读取款号用料，请检查网络和档案权限后重试。';
     } finally {

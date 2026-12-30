@@ -11,7 +11,7 @@
     save-label="生成报价草稿"
     @close="close"
   >
-    <div v-if="current" ref="batch" class="batch">
+    <div v-if="current" ref="batch" class="batch" :inert="checking ? '' : undefined">
       <a-alert v-if="uncertain" type="warning" show-icon :message="uncertain" />
       <div class="shared">
         <a-form layout="vertical" class="fields">
@@ -21,12 +21,12 @@
               :field="k"
               :label="captions[k]"
               :row="common"
-              :readonly="locked"
+              :readonly="unavailable"
               @change="(v?: string, label?: string) => assign(common, k, v, label)"
             />
           </a-form-item>
         </a-form>
-        <span>共 {{ entries.length }} 款，每款生成一张独立草稿。客户、日期和单头动态字段共用。</span>
+        <span>共 {{ styleCount }} 款，{{ entries.length }} 张草稿。客户、日期和单头动态字段共用。</span>
       </div>
       <InlineFields v-if="extra.visible.value.length || extra.problem.value" :disabled="locked" :unsaved="true" />
       <RecordTable
@@ -46,15 +46,28 @@
       >
         <template #action>
           <strong>款号对照</strong>
-          <span class="hint">选中款号维护下方用料。已带入用料的款色、尺码需先清空用料再改。</span>
+          <a-button v-if="axes.length" :disabled="locked || !currentVisible || !remaining" @click="pickVariants">追加色码报价</a-button>
+          <a-popconfirm
+            v-if="entries.length > 1 && currentVisible"
+            :key="'remove-' + current.key"
+            :title="'从本批移除「' + entryTitle(current) + '」及其用料？'"
+            ok-text="移除"
+            cancel-text="取消"
+            :disabled="locked"
+            @confirm="removeEntry"
+          >
+            <a-button danger :disabled="locked">移除当前报价</a-button>
+          </a-popconfirm>
+          <span v-if="checking" role="status"><a-spin size="small" /> 正在核对款色和尺码</span>
+          <span v-else class="hint">每行生成一张草稿。更改色码前请先清空该行用料。</span>
           <a-button v-if="styleTable?.hasQuery" @click="styleTable.reset()">清除筛选和排序</a-button>
           <span v-if="visibleStyles.length !== entries.length" role="status"
-            >当前显示 {{ visibleStyles.length }} 款，仍按全部 {{ entries.length }} 款生成</span
+            >当前显示 {{ visibleStyles.length }} 行，仍按全部 {{ entries.length }} 行生成</span
           >
         </template>
-        <template #bodyCell="{ column, record, index }">
+        <template #bodyCell="{ column, record }">
           <template v-if="column.dataIndex === 'code'">
-            <strong>{{ record.code }}</strong>
+            <strong>{{ entryNumber(record) }} · {{ record.code }}</strong>
             <div class="hint">{{ record.name }}</div>
           </template>
           <template v-else-if="column.dataIndex === 'count'">{{ record.quote.lines.length }}</template>
@@ -64,7 +77,7 @@
           </template>
           <div
             v-else
-            :title="['color', 'size'].includes(column.dataIndex) && record.quote.lines.length ? '请先移除本款用料，再改款色或尺码' : undefined"
+            :title="['color', 'size'].includes(column.dataIndex) && record.quote.lines.length ? '请先移除该行用料，再改款色或尺码' : undefined"
             @focusin="selectStyle(record)"
             @click="selectStyle(record)"
           >
@@ -72,9 +85,9 @@
               kind="quote"
               :field="column.dataIndex"
               :row="record.quote"
-              :label="(record.code || '第 ' + (index + 1) + ' 款') + ' ' + captions[column.dataIndex]"
+              :label="entryTitle(record) + ' ' + captions[column.dataIndex]"
               :parent="record.quote.styleId"
-              :readonly="locked || (['color', 'size'].includes(column.dataIndex) && !!record.quote.lines.length)"
+              :readonly="unavailable || (['color', 'size'].includes(column.dataIndex) && !!record.quote.lines.length)"
               @change="(value?: string) => editStyle(record, column.dataIndex, value)"
             />
           </div>
@@ -84,10 +97,11 @@
       <p v-if="!currentVisible" class="hint">当前款号已被筛选隐藏，请选中其他可见款号或清除筛选。</p>
       <template v-else>
         <div class="section">
-          <strong>{{ current.code }} · {{ current.name }} · 用料 {{ current.quote.lines.length }} 行</strong>
+          <strong>{{ entryTitle(current) }} · {{ current.name }} · 用料 {{ current.quote.lines.length }} 行</strong>
           <QuoteMaterials
-            :key="current.quote.styleId"
+            :key="'materials-' + current.key"
             :id="current.quote.styleId"
+            :style-version="current.styleVersion"
             :loss="write('lossRate')"
             :color-name="String(current.quote.color || '')"
             :size-name="String(current.quote.size || '')"
@@ -95,8 +109,7 @@
             :lines="current.quote.lines"
             :spec="write('spec')"
             :note="write('lineRemark')"
-            @append="append"
-            @refresh="refreshMaterials"
+            v-on="materialEvents"
           />
           <a-button danger :disabled="locked || !selected.length" @click="removeSelected"
             >移除所选{{ selected.length ? '（' + selected.length + '）' : '' }}</a-button
@@ -109,7 +122,7 @@
           ref="lineTable"
           :table-id="TABLE_ID_CONST.EMBEDDED.SAMPLE_QUOTES"
           @local-rows="syncLines"
-          :key="'lines-' + current.quote.styleId"
+          :key="'lines-' + current.key"
           :columns="columns"
           :data-source="current.quote.lines"
           :row-key="rowKey"
@@ -128,12 +141,23 @@
               :field="column.dataIndex"
               :label="captions[column.dataIndex]"
               :row="record"
-              :readonly="locked"
-              @change="(v?: string) => (record[column.dataIndex] = v)"
+              :readonly="unavailable"
+              @change="(v?: string) => editLine(record, column.dataIndex, v)"
             />
           </template>
         </RecordTable>
       </template>
+      <QuoteVariants
+        v-if="picker"
+        :key="'picker-' + picker.entry.key"
+        :code="picker.entry.code"
+        :options="picker.options"
+        :required="axes.filter(required)"
+        :existing="existing"
+        :remaining="remaining"
+        :empty="empty"
+        v-on="pickerEvents"
+      />
     </div>
     <template #footer="{ close: leave }">
       <a-space wrap>
@@ -165,10 +189,18 @@
   import { mainViolation } from '../design/value-rule';
   import SampleField from './field.vue';
   import QuoteMaterials from './quote-materials.vue';
+  import QuoteVariants from './quote-variants.vue';
+  import { axisKeys, readVariants, validVariant, variantKey, type Axis, type QuoteVariant, type VariantOptions } from './quote-variants';
   import { invalidDecimal, previewAmount } from './quote-actions';
 
   const props = defineProps<{ targets: Item[]; disabled: boolean }>();
-  type Entry = { code?: string; name?: string; styleVersion: number; quote: DocumentRow & { styleId: string; lines: Line[] } };
+  type Entry = {
+    key: number;
+    code?: string;
+    name?: string;
+    styleVersion: number;
+    quote: DocumentRow & QuoteVariant & { styleId: string; lines: Line[] };
+  };
   const user = useUserStore();
   const sharedKeys = ['customerId', 'date'];
   const fixed = [...sharedKeys, 'styleId', 'lines', 'materialId', 'quantity', 'price'];
@@ -201,8 +233,17 @@
     observer.observe(node);
     cleanup(() => observer.disconnect());
   });
-  const styleKey = (entry: Entry) => entry.quote.styleId;
-  const styles = useRecordList(() => entries.value, { key: styleKey, disabled: () => busy.value });
+  let entrySequence = 0;
+  const styleKey = (entry: Entry) => entry.key;
+  const styleCount = computed(() => new Set(entries.value.map((e) => e.quote.styleId)).size);
+  const remaining = computed(() => 20 - entries.value.length);
+  const entryNumber = (entry: Entry) => entries.value.indexOf(entry) + 1;
+  const entryTitle = (entry: Entry) =>
+    ['第 ' + entryNumber(entry) + ' 行', entry.code, entry.quote.color, entry.quote.size].filter(Boolean).join(' · ');
+  const checking = shallowRef<Entry>();
+  const picker = shallowRef<{ entry: Entry; options?: VariantOptions }>();
+  const changing = computed(() => busy.value || !!checking.value || !!picker.value);
+  const styles = useRecordList(() => entries.value, { key: styleKey, disabled: () => changing.value });
   const styleTable = shallowRef<{ hasQuery: boolean; reset(): void }>();
   const lineTable = shallowRef<{ hasQuery: boolean; reset(): void }>();
   const visibleStyles = shallowRef<Entry[]>([]);
@@ -212,19 +253,28 @@
   const styleSelection = computed(() => ({
     type: 'radio' as const,
     selectedRowKeys: current.value ? [styleKey(current.value)] : [],
-    getCheckboxProps: (entry: Entry) => ({ disabled: busy.value, 'aria-label': '选择款号 ' + entry.code }),
+    getCheckboxProps: (entry: Entry) => ({ disabled: changing.value, 'aria-label': '选择 ' + entryTitle(entry) }),
     onSelect: selectStyle,
   }));
   function syncStyles(rows: Entry[]) {
     visibleStyles.value = rows;
   }
   function selectStyle(entry: Entry) {
-    if (!busy.value && visibleStyles.value.includes(entry)) styles.locate(styleKey(entry));
+    if (!changing.value && visibleStyles.value.includes(entry)) styles.locate(styleKey(entry));
   }
-  function editStyle(entry: Entry, key: string, value?: string) {
+  async function editStyle(entry: Entry, key: string, value?: string) {
     if (locked.value || !styleKeys.value.includes(key) || !visibleStyles.value.includes(entry)) return;
-    if (['color', 'size'].includes(key) && entry.quote.lines.length) return;
+    const axis = axes.value.find((axis) => axis === key);
+    if (axis && entry.quote.lines.length) return;
     selectStyle(entry);
+    if (axis && value) {
+      checking.value = entry;
+      const options = await verifyOptions(entry, [axis]);
+      if (checking.value !== entry) return;
+      checking.value = undefined;
+      if (!options || !canChange(entry) || !axes.value.includes(axis) || entry.quote.lines.length) return;
+      if (!validVariant(options, { [axis]: value })) return message.warning(ambiguous);
+    }
     entry.quote[key] = value;
   }
   const extra = useInlineFields('sampleQuote'),
@@ -236,12 +286,112 @@
   const dirty = computed(
     () => open.value && !uncertain.value && (extra.dirty.value || initial.value !== JSON.stringify([common.value, entries.value]))
   );
-  const locked = computed(() => !open.value || props.disabled || busy.value || !!uncertain.value || !allowed.value || !extra.ready.value);
+  const unavailable = computed(() => !open.value || props.disabled || busy.value || !!uncertain.value || !allowed.value || !extra.ready.value);
+  const locked = computed(() => unavailable.value || !!checking.value || !!picker.value);
   const appearance = computed(() => extra.design.schema.value?.appearance);
   const required = (key: string) => fixed.includes(key) || !!appearance.value?.requiredFields?.includes(key);
-  const styleKeys = computed(() =>
-    ['color', 'size', 'laborCost', 'otherCost', 'profitRate', 'remark'].filter((k) => write(k) && extra.design.shown(k))
+  const styleKeys = computed(() => [...axisKeys, 'laborCost', 'otherCost', 'profitRate', 'remark'].filter((k) => write(k) && extra.design.shown(k)));
+  const axes = computed(() => axisKeys.filter((axis) => styleKeys.value.includes(axis)));
+  const ambiguous = '款色或尺码名称、编码重复或不可用，请核对款号档案';
+  const existing = computed(
+    () => new Set(entries.value.filter((e) => e.quote.styleId === current.value?.quote.styleId).map((e) => variantKey(e.quote)))
   );
+  const empty = computed(() => {
+    const row = current.value?.quote;
+    return !!row && !row.lines.length && Object.entries(row).every(([k, value]) => k === 'styleId' || k === 'lines' || value == null || value === '');
+  });
+  function canChange(entry: Entry) {
+    return current.value === entry && currentVisible.value && !unavailable.value && isCurrentSession(session);
+  }
+  async function verifyOptions(entry: Entry, axes: Axis[], stillOpen = () => true) {
+    try {
+      const options = await readVariants(entry.quote.styleId, entry.styleVersion, axes);
+      if (!options && stillOpen() && entries.value.includes(entry) && isCurrentSession(session))
+        message.warning(entry.code + ' · 款号已变化或停用，请重新查询');
+      return options;
+    } catch {
+      if (stillOpen() && entries.value.includes(entry) && isCurrentSession(session))
+        message.warning(entry.code + ' · 无法核对色码，请检查档案权限或网络后重试');
+    }
+  }
+  async function pickVariants() {
+    const entry = current.value;
+    if (!entry || locked.value || !canChange(entry) || !remaining.value || !axes.value.length) return;
+    const request = { entry };
+    picker.value = request;
+    const options = await verifyOptions(entry, axes.value, () => picker.value === request);
+    if (picker.value !== request) return;
+    picker.value = options && canChange(entry) ? { entry, options } : undefined;
+  }
+  const pickerEvents = computed(() => {
+    const request = picker.value;
+    return {
+      cancel: () => {
+        if (picker.value === request) picker.value = undefined;
+      },
+      apply: (rows: QuoteVariant[], reuse: boolean) => {
+        if (picker.value === request) applyVariants(rows, reuse);
+      },
+    };
+  });
+  function applyVariants(rows: QuoteVariant[], reuse: boolean) {
+    const { entry, options } = picker.value ?? {};
+    if (!entry || !options || !canChange(entry) || !rows.length || (reuse && !empty.value)) return;
+    if (rows.length > remaining.value + (reuse ? 1 : 0)) return message.warning('一次最多生成 20 张报价草稿');
+    const used = new Set(existing.value);
+    for (const row of rows) {
+      if (
+        (!row.color && !row.size) ||
+        !validVariant(options, row) ||
+        axisKeys.some((axis) => (row[axis] ? !axes.value.includes(axis) : required(axis) && axes.value.includes(axis)))
+      )
+        return message.warning(ambiguous);
+      const key = variantKey(row);
+      if (used.has(key)) return message.warning('本批已有相同款号、客户和色码的报价');
+      used.add(key);
+    }
+    const additions = rows.map(({ color, size }) => ({
+      key: ++entrySequence,
+      code: entry.code,
+      name: entry.name,
+      styleVersion: entry.styleVersion,
+      quote: { styleId: entry.quote.styleId, color, size, lines: [] },
+    }));
+    if (reuse) Object.assign(entry.quote, { color: additions[0].quote.color, size: additions[0].quote.size });
+    const next = reuse ? entry : additions[0];
+    entries.value.splice(entries.value.indexOf(entry) + 1, 0, ...additions.slice(reuse ? 1 : 0));
+    picker.value = undefined;
+    reveal(next);
+  }
+  const removeEntry = computed(() => {
+    const entry = current.value;
+    return () => {
+      if (!entry || locked.value || !canChange(entry) || entries.value.length <= 1) return;
+      const index = entries.value.indexOf(entry);
+      entries.value.splice(index, 1);
+      reveal(entries.value[index] ?? entries.value[index - 1]);
+    };
+  });
+  function reveal(entry: Entry) {
+    styleTable.value?.reset();
+    visibleStyles.value = entries.value;
+    styles.locate(styleKey(entry));
+    lineTable.value?.reset();
+    nextTick(() => batch.value?.querySelector?.<HTMLElement>('.quote-styles tr[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' }));
+  }
+  const materialEvents = computed(() => {
+    const owner = current.value;
+    const variant = owner && variantKey(owner.quote);
+    const active = () => owner && owner === current.value && variant === variantKey(owner.quote);
+    return {
+      append: (rows: Line[]) => {
+        if (active()) append(rows);
+      },
+      refresh: (rows: Line[]) => {
+        if (active()) refreshMaterials(rows);
+      },
+    };
+  });
   const showAmount = computed(() => user.canViewField('sampleQuote', 'amount'));
   // 每款独立试算。输入一项时不重复校验其他款号的全部用料和动态字段。
   function checkEntry(entry: Entry) {
@@ -338,10 +488,22 @@
     selected.value = [];
   }
   function assign(row: Line, key: string, value?: string, label?: string) {
+    if (locked.value || !isCurrentSession(session) || row !== common.value || !sharedKeys.includes(key)) return;
     row[key] = value;
     if (key.endsWith('Id')) row[labelKey(key)] = label;
   }
+  function editLine(row: Line, key: string, value?: string) {
+    if (
+      !locked.value &&
+      currentVisible.value &&
+      isCurrentSession(session) &&
+      lineKeys.value.includes(key) &&
+      current.value?.quote.lines.includes(row)
+    )
+      row[key] = value;
+  }
   function close() {
+    picker.value = checking.value = undefined;
     open.value = false;
     styles.locate(undefined);
     visibleStyles.value = [];
@@ -357,7 +519,13 @@
     if (props.targets.some((t) => t.ownerSetId || t.disabledFlag || t.version == null)) return message.warning('请选择已启用的独立款号或套装');
     session = captureSession();
     common.value = { date: dayjs().format('YYYY-MM-DD') };
-    entries.value = props.targets.map((t) => ({ code: t.code, name: t.name, styleVersion: t.version, quote: { styleId: t.id, lines: [] } }));
+    entries.value = props.targets.map((t) => ({
+      key: ++entrySequence,
+      code: t.code,
+      name: t.name,
+      styleVersion: t.version,
+      quote: { styleId: t.id, lines: [] },
+    }));
     visibleStyles.value = entries.value;
     styles.locate(styleKey(entries.value[0]));
     initial.value = JSON.stringify([common.value, entries.value]);
@@ -410,21 +578,52 @@
     }
     return cols.missing(quote, undefined, () => true)?.message;
   }
+  async function verifyBatch() {
+    // 同款共用一次档案读取，分组限制并发；读失败时仍可修正并重试，尚未请求制单。
+    const groups = new Map<string, Entry[]>();
+    for (const entry of entries.value) {
+      if (!entry.quote.color && !entry.quote.size) continue;
+      const id = entry.quote.styleId;
+      if (!groups.has(id)) groups.set(id, []);
+      groups.get(id)!.push(entry);
+    }
+    const grouped = [...groups.values()];
+    for (let i = 0; i < grouped.length; i += 3) {
+      const results = await Promise.all(
+        grouped.slice(i, i + 3).map(async (group) => {
+          const fields = axes.value.filter((key) => group.some((e) => e.quote[key]));
+          const options = await verifyOptions(group[0], fields);
+          if (!options) return false;
+          const problem = group.find((e) => e.styleVersion !== group[0].styleVersion || !validVariant(options, e.quote));
+          if (!problem) return true;
+          if (entries.value.includes(problem) && isCurrentSession(session)) {
+            reveal(problem);
+            message.warning(entryTitle(problem) + ' · ' + ambiguous);
+          }
+          return false;
+        })
+      );
+      if (results.includes(false) || !open.value || props.disabled || !allowed.value || !isCurrentSession(session)) return false;
+    }
+    return true;
+  }
   async function submit() {
     if (!open.value || !entries.value.length || locked.value || !isCurrentSession(session) || !extra.validate()) return;
+    if (entries.value.length > 20 || entries.value.reduce((n, e) => n + e.quote.lines.length, 0) > 500)
+      return message.warning('每批最多 20 张报价草稿，合计不超过 500 行用料');
     const body: QuoteDraft[] = [];
+    const submitted = new Map<string, number>();
     for (const entry of entries.value) {
       const row = { ...entry.quote, ...common.value };
-      const error = validate(row);
+      const key = JSON.stringify([row.styleId, row.customerId, variantKey(entry.quote)]);
+      const duplicate = submitted.get(key);
+      const error = duplicate ? '款号、客户和色码与第 ' + duplicate + ' 行重复' : validate(row);
       if (error) {
-        if (!visibleStyles.value.includes(entry)) styleTable.value?.reset();
-        styles.locate(styleKey(entry));
-        lineTable.value?.reset();
-        await nextTick();
-        batch.value?.querySelector?.<HTMLElement>('.quote-styles tr[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' });
-        message.warning(entry.code + ' · ' + error);
+        reveal(entry);
+        message.warning(entryTitle(entry) + ' · ' + error);
         return;
       }
+      submitted.set(key, entryNumber(entry));
       const lines = entry.quote.lines.map((line) => changes(line, undefined, lineKeys.value));
       cols.prepare('lines', row, undefined, lines);
       body.push({
@@ -434,6 +633,7 @@
     }
     busy.value = true;
     try {
+      if (!(await verifyBatch()) || !open.value || !allowed.value || props.disabled || !isCurrentSession(session)) return;
       const result = await quoteBatchApi.create(body);
       if (!isCurrentSession(session) || !open.value) return;
       message.success('已生成 ' + result.data.length + ' 张草稿，请到报价单核对并审核');

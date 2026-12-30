@@ -220,7 +220,7 @@ const button = {
   snapshot: { accessory: true, name: '纽扣', code: 'WL2', purchasePrice: '50.0', purchaseUnit: '包', processUnit: '粒' },
 };
 const source = { id: '50', version: 7, materials: [cotton, button] };
-async function pickMaterials(lines: Line[] = [], patch: Record<string, unknown> = {}, materials = source) {
+async function pickMaterials(lines: Line[] = [], patch: Record<string, unknown> = {}, materials: object = source) {
   api.detail.mockResolvedValue({ data: materials });
   api.getRequest.mockResolvedValue({ data: [{ id: '43' }, { id: '44' }] });
   const onAppend = vi.fn(),
@@ -248,6 +248,36 @@ describe('报价带入款号用料', () => {
     await click(root, '追加所选（1）');
     expect(onAppend).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ materialId: '44', quantity: '2.11' })]);
     expect(onAppend.mock.calls[0][0][0]).not.toHaveProperty('key');
+  });
+  it('只分色或只分码带入时，默认使用通用行和本维匹配行，不擅自补另一维', async () => {
+    const materials = {
+      ...source,
+      colors: [{ code: 'R', name: '红' }],
+      sizes: [{ code: 'S1', name: 'S' }],
+      materials: [
+        cotton,
+        { ...button, id: '81', styleColor: 'R' },
+        { ...button, id: '82', styleSize: 'S1' },
+        { ...button, id: '83', styleColor: 'R', styleSize: 'S1' },
+      ],
+    };
+    const byColor = await pickMaterials([], { colorName: '红', styleVersion: 7 }, materials);
+    expect(byColor.table().dataSource.map((r: Line) => r.key)).toEqual([cotton.id, '81']);
+    const bySize = await pickMaterials([], { sizeName: 'S', styleVersion: 7 }, materials);
+    expect(bySize.table().dataSource.map((r: Line) => r.key)).toEqual([cotton.id, '82']);
+    const both = await pickMaterials([], { colorName: '红', sizeName: 'S', styleVersion: 7 }, materials);
+    expect(both.table().dataSource.map((r: Line) => r.key)).toEqual([cotton.id, '81', '82', '83']);
+  });
+  it('过期款号版本或有歧义的色码禁止带入', async () => {
+    const stale = await pickMaterials([], { styleVersion: 6 });
+    expect(stale.find('alert').message).toContain('款号已变化');
+    expect(stale.find('table')).toBeUndefined();
+    const duplicate = await pickMaterials([], { colorName: '红' }, {
+      ...source,
+      colors: [{ id: '1', code: 'R', name: '红' }, { id: '2', code: 'R', name: '深红' }],
+    });
+    expect(warning).toHaveBeenCalledWith('无法唯一匹配该款色或款码，请核对款号档案');
+    expect(duplicate.find('table')).toBeUndefined();
   });
   it('同物料不同部位按原行保留，只有同单位的采购价可带入', async () => {
     const other = { ...cotton, id: '55', usageName: '前片' };

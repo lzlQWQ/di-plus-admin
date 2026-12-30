@@ -45,7 +45,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
           const rows = attrs['data-source'] as object[];
           const columns = attrs.columns as object[];
           const cells = styles ? rows.map((record, index) => h('tr', columns.map((column) => h('td', slots.bodyCell?.({ record, column, index }) ?? [])))) : [];
-          return h('record-table', attrs, cells);
+          return h('record-table', attrs, [...(slots.action?.() ?? []), ...cells]);
         };
       },
     }),
@@ -73,6 +73,7 @@ vi.mock('../../design/inline', () => ({
 }));
 vi.mock('../field.vue', () => ({ default: 'sample-field' }));
 vi.mock('../quote-materials.vue', () => ({ default: 'materials' }));
+vi.mock('../quote-variants.vue', () => ({ default: 'variants' }));
 
 const quote = {
   id: '9223372036854775801',
@@ -88,11 +89,19 @@ const styles = [
   { id: quote.styleId, version: 2, code: 'KH1' },
   { id: '124', version: 4, code: 'KH2' },
 ];
+const blue = { id: '9213372036854775711', name: '蓝', code: 'BU' };
+const red = { id: '9213372036854775712', name: '红', code: 'RD' };
+function sourceOptions(url: string) {
+  const style = styles.find((item) => url === '/admin/product/item/' + item.id);
+  if (style) return { ...style, colors: [blue, red], sizes: [{ name: 'M', code: 'M1' }] };
+  if (url.endsWith('/options/color')) return [blue, red].map(({ name }) => ({ id: name, label: name }));
+  if (url.endsWith('/options/size')) return [{ id: 'M', label: 'M' }];
+}
 const cleanup: (() => void)[] = [];
 beforeEach(() => {
   denied.clear();
   api.getRequest.mockImplementation(async (url: string) => ({
-    data: url.startsWith('/admin/sample/quote/') ? quote : { list: [url.endsWith('/page') ? { ...sku, outPrice: '0.0000' } : sku], total: 1 },
+    data: sourceOptions(url) ?? (url.startsWith('/admin/sample/quote/') ? quote : { list: [url.endsWith('/page') ? { ...sku, outPrice: '0.0000' } : sku], total: 1 }),
   }));
   api.postRequest.mockResolvedValue({ data: ['1'] });
 });
@@ -129,6 +138,7 @@ async function mount(batch: boolean | 'pricing') {
     'a-input',
     'a-modal',
     'a-pagination',
+    'a-popconfirm',
     'a-space',
     'a-spin',
     'a-tab-pane',
@@ -290,19 +300,167 @@ describe('款号批量报价', () => {
     expect(api.postRequest.mock.calls[0][1].entries.map((e: { quote: { styleId: string } }) => e.quote.styleId))
       .toEqual(styles.map((s) => s.id));
   });
+  it('同款追加色码用独立行键，旧行费用、用料和动态字段不丢失，迟到的带入不能串行', async () => {
+    const { root, field, props, table, switchTo } = await mount(true);
+    await click(root, '批量报价');
+    await field('color').onChange('蓝');
+    field('laborCost').onChange('1.250');
+    const line = { materialId: '45', price: '2', quantity: '3', rowExtensions: { old: ['本行'] } };
+    const previous = props('materials').onAppend;
+    previous([line]);
+    await settle();
+    await click(root, '追加色码报价');
+    const picker = props('variants');
+    expect(picker.empty).toBe(false);
+    expect(picker.remaining).toBe(18);
+    picker.onApply([{ color: '红', size: 'M' }], false);
+    await settle();
+    const entries = table(31906)['data-source'];
+    expect(entries).toHaveLength(3);
+    expect(new Set(entries.map(table(31906)['row-key'])).size).toBe(3);
+    expect(entries[0].quote).toMatchObject({ color: '蓝', laborCost: '1.250', lines: [line] });
+    expect(entries[1].quote).toEqual({ styleId: quote.styleId, color: '红', size: 'M', lines: [] });
+    expect(props('materials')['color-name']).toBe('红');
+    previous([line]);
+    expect(table(31623)['data-source']).toHaveLength(0);
+    props('materials').onAppend([{ materialId: '88', price: '5', quantity: '3' }]);
+    await settle();
+    const confirm = props('a-popconfirm').onConfirm;
+    switchTo(0);
+    await settle();
+    confirm();
+    expect(entries).toHaveLength(3);
+    expect(table(31623)['data-source']).toEqual([line]);
+    switchTo(1);
+    await settle();
+    props('a-popconfirm').onConfirm();
+    await settle();
+    expect(entries).toHaveLength(2);
+    expect(entries[0].quote.lines).toEqual([line]);
+  });
+  it('取消后旧请求迟到不覆盖新款，旧弹窗的回调也不能向新款追加同名色码', async () => {
+    const { root, field, props, switchTo, table } = await mount(true);
+    await click(root, '批量报价');
+    let fail!: (reason: Error) => void;
+    api.getRequest.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+    const pending = all(root).find((e) => content(e).trim() === '追加色码报价' && e.props.onClick)!.props.onClick();
+    await settle();
+    const first = props('variants');
+    expect(first.options).toBeUndefined();
+    first.onCancel();
+    switchTo(1);
+    await settle();
+    await click(root, '追加色码报价');
+    fail(new Error('迟到的请求'));
+    await pending;
+    await settle();
+    expect(notices.warning).not.toHaveBeenCalled();
+    expect(props('variants').code).toBe('KH2');
+    first.onApply([{ color: '蓝' }], false);
+    expect(table(31906)['data-source']).toHaveLength(2);
+    props('variants').onCancel();
+    await settle();
+    const stale = props('materials').onAppend;
+    await field('size', 1).onChange('M');
+    await settle();
+    stale([{ materialId: '45', quantity: '1', price: '1' }]);
+    expect(table(31623)['data-source']).toHaveLength(0);
+  });
+  it('首组填入空白行，可混用单色、单码以及色码组合，同款统一复核并提交三张独立草稿', async () => {
+    const { root, field, props, table, switchTo } = await mount(true);
+    await click(root, '批量报价');
+    field('customerId').onChange('853', '客户');
+    switchTo(1);
+    await settle();
+    props('a-popconfirm').onConfirm();
+    await settle();
+    await click(root, '追加色码报价');
+    expect(props('variants').empty).toBe(true);
+    props('variants').onApply([{ color: '蓝' }, { size: 'M' }, { color: '蓝', size: 'M' }], true);
+    await settle();
+    expect(table(31906)['data-source']).toHaveLength(3);
+    for (let i = 0; i < 3; i++) {
+      switchTo(i);
+      await settle();
+      props('materials').onAppend([{ materialId: '8' + i, quantity: '1', price: '2' }]);
+    }
+    await settle();
+    api.getRequest.mockClear();
+    await click(root, '生成 3 张报价草稿');
+    expect(api.getRequest.mock.calls.filter(([url]) => url.startsWith('/admin/product/item/'))).toHaveLength(1);
+    const entries = api.postRequest.mock.calls[0][1].entries;
+    expect(entries).toHaveLength(3);
+    expect(entries.map(({ quote }: { quote: object }) => quote)).toMatchObject([
+      { color: '蓝', lines: [{ materialId: '80' }] },
+      { size: 'M', lines: [{ materialId: '81' }] },
+      { color: '蓝', size: 'M', lines: [{ materialId: '82' }] },
+    ]);
+    for (const entry of entries) {
+      expect(entry).toMatchObject({ styleVersion: 2, quote: { styleId: quote.styleId, customerId: '853' } });
+      expect(entry).not.toHaveProperty('key');
+      expect(entry.quote).not.toHaveProperty('key');
+    }
+  });
+  it('输入和制单两次拒绝名称相同而主键不同的款色，读失败可重试，不误报已提交', async () => {
+    const { root, field, props, table, switchTo } = await mount(true);
+    await click(root, '批量报价');
+    field('customerId').onChange('853', '客户');
+    const repeated = { ...styles[0], colors: [blue, { ...red, name: '蓝' }] };
+    api.getRequest.mockResolvedValueOnce({ data: repeated });
+    await field('color').onChange('蓝');
+    expect(table(31906)['data-source'][0].quote.color).toBeUndefined();
+    expect(notices.warning).toHaveBeenCalledWith(expect.stringContaining('重复或不可用'));
+    await field('color').onChange('蓝');
+    props('materials').onAppend([{ materialId: '80', quantity: '1', price: '2' }]);
+    switchTo(1);
+    await settle();
+    props('materials').onAppend([{ materialId: '81', quantity: '2', price: '2' }]);
+    await settle();
+    api.getRequest.mockResolvedValueOnce({ data: repeated });
+    await click(root, '生成 2 张报价草稿');
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(props('materials').id).toBe(styles[0].id);
+    api.getRequest.mockRejectedValueOnce(new Error('离线'));
+    await click(root, '生成 2 张报价草稿');
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(content(root)).not.toContain('提交结果未确认');
+    await click(root, '生成 2 张报价草稿');
+    expect(api.postRequest).toHaveBeenCalledOnce();
+  });
+  it('禁写色码不请求对应候选，手动改成与隐藏行重复时拒绝整批提交', async () => {
+    denied.add('sampleQuoteCreate.size');
+    const { root, field, props, table } = await mount(true);
+    await click(root, '批量报价');
+    field('customerId').onChange('853', '客户');
+    await click(root, '追加色码报价');
+    expect(api.getRequest.mock.calls.some(([url]) => url.endsWith('/options/size'))).toBe(false);
+    props('variants').onApply([{ size: 'M' }], true);
+    await settle();
+    expect(table(31906)['data-source']).toHaveLength(2);
+    props('variants').onApply([{ color: '蓝' }, { color: '红' }], true);
+    await settle();
+    props('materials').onAppend([{ materialId: '80', quantity: '1', price: '2' }]);
+    await field('color', 1).onChange('蓝');
+    await settle();
+    table(31906).onLocalRows([table(31906)['data-source'][0]]);
+    await settle();
+    await click(root, '生成 3 张报价草稿');
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(notices.warning).toHaveBeenCalledWith(expect.stringContaining('与第 1 行重复'));
+  });
   it('两款分别选色、带入用料，避免提交只读字段和展示文本，缺少用料不部分制单', async () => {
     denied.add('sampleQuoteCreate.spec');
     const { root, field, props } = await mount(true);
     await click(root, '批量报价');
     field('date').onChange('2026-12-28');
     field('customerId').onChange('853', '客户');
-    field('color').onChange('蓝');
+    await field('color').onChange('蓝');
     props('materials').onAppend([{ materialId: '839', materialName: '棉布', quantity: '0.75', price: '16', spec: '禁止提交' }]);
     await settle();
     await click(root, '生成 2 张报价草稿');
     expect(api.postRequest).not.toHaveBeenCalled();
     expect(props('materials').id).toBe(styles[1].id);
-    field('size', 1).onChange('M');
+    await field('size', 1).onChange('M');
     props('materials').onAppend([{ materialId: '821', quantity: '1', price: '0' }]);
     await settle();
     await click(root, '生成 2 张报价草稿');
