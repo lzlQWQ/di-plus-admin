@@ -40,6 +40,7 @@
               show-search
               :filter-option="false"
               :disabled="!write('warehouseId') || !!draft.lines?.length"
+              :loading="warehouseLoading"
               placeholder="输入仓库名称"
               :options="warehouses"
               @focus="loadWarehouses()"
@@ -71,25 +72,9 @@
         <a-tab-pane v-if="hasLines" key="lines" tab="装运货品">
           <RecordSection title="来源与数量" :hint="hint">
             <template #meta><RowSettings group="lines" :disabled="busy || dirty" /></template>
-            <a-space v-if="canSelect" wrap class="selectors">
-              <a-select v-model:value="sourceType" :options="sourceOptions" :disabled="busy" style="width: 150px" @change="clearSelection" />
-              <a-select
-                v-model:value="selected"
-                show-search
-                :filter-option="false"
-                :options="options"
-                :loading="searching"
-                :disabled="busy || (warehouse && !draft.warehouseId)"
-                placeholder="按单号或批号搜索"
-                class="picker"
-                @focus="lookup()"
-                @search="lookup"
-              >
-                <template #option="item">{{ item.label }} · 来源量 {{ displayDecimal(item.available) }}</template>
-              </a-select>
-              <a-button :disabled="busy || !selected" @click="addLine">带入货品</a-button>
-            </a-space>
             <RecordTable
+              ref="lineTable"
+              v-bind="lineBindings"
               :table-id="TABLE_ID_CONST.BUSINESS.STOCK_TRANSPORT_LINES"
               row-key="rowKey"
               :columns="columns"
@@ -97,26 +82,45 @@
               :pagination="false"
               size="small"
               bordered
-              :scroll="{ x: 'max-content' }"
+              :scroll="{ x: 'max-content', y: 'max(230px, 42dvh)' }"
             >
-              <template #bodyCell="{ column, record, index }">
-                <RowCell v-if="column.dynamic" :rows="[record]" :item="column.dynamic" group="lines" :editable="write('lines')" />
+              <template #action>
+                <template v-if="canSelect">
+                  <a-select
+                    v-if="sourceOptions.length > 1"
+                    v-model:value="sourceType"
+                    aria-label="来源类型"
+                    :options="sourceOptions"
+                    :disabled="busy || picking"
+                    style="width: 150px"
+                    @change="clearSelection"
+                  />
+                  <a-button type="primary" :disabled="!scope || picking || lines.length >= lineLimit" @click="picking = true">
+                    选择装运货品
+                  </a-button>
+                  <a-button danger :disabled="busy || picking || !lineList.selected.length" @click="removeLines">移除所选</a-button>
+                  <span v-if="warehouse && !draft.warehouseId">请先选择成品仓库</span>
+                  <span v-else-if="draft.kind === 'BOOKING' && !write('capacity')">添加货品需整箱件数填写权</span>
+                  <span v-else>已加入 {{ lines.length }} / {{ lineLimit }} 行，勾选 {{ lineList.selected.length }} 行</span>
+                </template>
+                <a-button v-if="lineTable?.hasQuery" :disabled="busy" @click="lineTable.reset()">清除查排</a-button>
+              </template>
+              <template #bodyCell="{ column, record }">
+                <RowCell v-if="column.dynamic" :rows="[record]" :item="column.dynamic" group="lines" :editable="write('lines') && !busy" />
                 <template v-else-if="column.dataIndex === 'sourceType'">{{ sourceName(record.sourceType) }}</template>
                 <template v-else-if="column.dataIndex === 'quantity'">
-                  <DecimalNumber v-if="write('quantity')" v-model:value="record.quantity" :precision="6" :min="0" style="width: 140px" />
+                  <DecimalNumber v-if="editLine('quantity')" v-model:value="record.quantity" :disabled="busy" :precision="6" :min="0" style="width: 140px" />
                   <template v-else>{{ displayDecimal(record.quantity) }}</template>
                 </template>
                 <a-input-number
-                  v-else-if="column.dataIndex === 'capacity' && write('capacity')"
+                  v-else-if="column.dataIndex === 'capacity' && editLine('capacity')"
                   v-model:value="record.capacity"
+                  :disabled="busy"
                   :min="1"
                   :precision="0"
                   :max="2147483647"
                 />
-                <a-input v-else-if="column.dataIndex === 'lineRemark' && write('lineRemark')" v-model:value="record.lineRemark" :maxlength="240" />
-                <a-button v-else-if="column.dataIndex === 'remove'" type="link" danger :disabled="busy" @click="draft.lines?.splice(index, 1)"
-                  >移除</a-button
-                >
+                <a-input v-else-if="column.dataIndex === 'lineRemark' && editLine('lineRemark')" v-model:value="record.lineRemark" :disabled="busy" :maxlength="240" />
               </template>
             </RecordTable>
           </RecordSection>
@@ -144,7 +148,7 @@
           v-if="editable"
           type="primary"
           data-design-button="保存"
-          :disabled="(!!original && !dirty) || !!pending"
+          :disabled="(!!original && !dirty) || !!pending || picking"
           :loading="busy"
           @click="save"
           >保存草稿</a-button
@@ -152,12 +156,21 @@
       </a-space>
     </template>
   </RecordPanel>
+  <SourceBrowser
+    v-if="visible && picking && scope"
+    :context="scope"
+    :lines="lines"
+    :original="original?.lines ?? []"
+    @cancel="clearSelection"
+    @add="addLines"
+  />
 </template>
 <script setup lang="ts">
-  import { computed, ref, watch, onBeforeUnmount } from 'vue';
+  import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
   import { displayDecimal } from '/@/lib/decimal';
   import type { Id } from '/@/types/id';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -167,7 +180,9 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
+  import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { detailHeader } from '/@/components/business/design/detail-page';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
@@ -178,6 +193,8 @@
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import FilePreview from '/@/components/support/file-preview/index.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import SourceBrowser from './source-browser.vue';
+  import { available, lineLimit, sourceContext, sourceLine, type SourceContext } from './source-selection';
 
   const props = defineProps<{ ids: Id[] }>();
   const emit = defineEmits(['reloadList']);
@@ -211,14 +228,35 @@
       ? '已审报工按合格余量预约。转入库仅生成草稿，原单独立审核过账。'
       : '保存和审核重新核对来源与额度。'
   );
-  const canSelect = computed(() => ['lines', 'sourceType', 'sourceId', 'quantity'].every(write));
-  const sourceType = ref<Line['sourceType']>(),
-    selected = ref<Id>();
+  const editLine = (key: string) => write('lines') && write(key);
+  const canSelect = computed(() => hasLines.value && ['lines', 'sourceType', 'sourceId', 'quantity'].every(write));
+  const sourceType = ref<Line['sourceType']>();
+  const picking = ref(false);
+  const scope = computed(() => {
+    if (!canSelect.value || busy.value || (warehouse.value && !view('warehouseId'))) return;
+    if (draft.value.kind === 'BOOKING' && !write('capacity')) return;
+    return sourceContext(draft.value, sourceType.value);
+  });
   const sourceOptions = computed(() => (draft.value.kind ? allowedSources[draft.value.kind].map((value) => ({ value, label: sources[value] })) : []));
   const sourceName = (key: keyof typeof sources) => sources[key];
-  const warehouses = ref<Candidate[]>([]),
-    options = ref<Candidate[]>([]),
-    searching = ref(false);
+  const warehouses = ref<Candidate[]>([]);
+  const warehouseLoading = ref(false);
+  const lines = computed(() => draft.value.lines ?? []);
+  const lineTable = shallowRef<{ reset(): void; hasQuery: boolean }>();
+  const lineList = useRecordList<Line>(() => lines.value, {
+    key: (row) => row.rowKey!,
+    disabled: () => !canSelect.value || busy.value || picking.value,
+  });
+  function removable(row: Line) {
+    if (!row.rowKey || !canSelect.value || busy.value || picking.value) return false;
+    const saved = row.id && original.value?.lines?.find((item) => item.id === row.id);
+    if (!saved) return !row.id;
+    return (saved.capacity == null || write('capacity')) && (saved.lineRemark == null || write('lineRemark'));
+  }
+  const lineBindings = computed(() => canSelect.value ? {
+    ...lineList.table,
+    rowSelection: { ...lineList.table.rowSelection, getCheckboxProps: (row: Line) => ({ disabled: !removable(row) }) },
+  } : {});
   const columns = computed(() => [
     ...['sourceType', 'sourceId', 'quantity', 'capacity', 'boxes', 'lineRemark']
       .filter((k) => view(k) && (k !== 'boxes' || (view('quantity') && view('capacity'))))
@@ -226,9 +264,11 @@
         dataIndex: k === 'sourceId' ? 'sourceLabel' : k,
         title: names[k],
         width: k === 'sourceId' ? 260 : k === 'lineRemark' ? 200 : 160,
+        configurable: k !== 'sourceId' && k !== 'quantity' && !(k === 'capacity' && draft.value.kind === 'BOOKING'),
+        ...(k === 'sourceType' ? { headerValue: (row: Line) => row.sourceType ? sourceName(row.sourceType) : '' } : {}),
+        ...(['quantity', 'capacity', 'boxes'].includes(k) ? detailHeader<Line>(true, (row) => Reflect.get(row, k)) : {}),
       })),
     ...rowFields.columns('lines'),
-    ...(write('lines') ? [{ dataIndex: 'remove', title: '操作', width: 86 }] : []),
   ]);
   provideRowSheet(
     () => draft.value,
@@ -248,17 +288,14 @@
     };
   });
   let sequence = 0,
-    request = 0,
     warehouseRequest = 0,
     lineKey = 0;
   function clearSelection() {
-    request++;
-    options.value = [];
-    selected.value = undefined;
-    searching.value = false;
+    picking.value = false;
   }
   function changeKind() {
     warehouseRequest++;
+    warehouseLoading.value = false;
     clearSelection();
     warehouses.value = [];
     Object.assign(draft.value, {
@@ -278,47 +315,53 @@
     draft.value.fileId = items[0]?.id;
   }
   async function loadWarehouses(keyword = '') {
-    const kind = draft.value.kind,
-      session = captureSession(),
+    const kind = draft.value.kind;
+    if (!kind || !warehouse.value || !write('warehouseId') || busy.value || lines.value.length) return;
+    const session = captureSession(),
       seq = ++warehouseRequest;
-    if (!kind || !write('warehouseId')) return;
-    const { data } = await api.sources(kind, keyword);
-    if (seq === warehouseRequest && isCurrentSession(session) && visible.value) warehouses.value = data;
-  }
-  async function lookup(keyword = '') {
-    const type = sourceType.value,
-      session = captureSession(),
-      seq = ++request;
-    if (!type || !canSelect.value || (warehouse.value && !draft.value.warehouseId)) return;
-    searching.value = true;
+    warehouseLoading.value = true;
     try {
-      const { data } = await api.sources(type, keyword, draft.value.warehouseId);
-      if (seq === request && isCurrentSession(session) && visible.value) options.value = data;
+      const { data } = await api.sources(kind, keyword);
+      if (seq === warehouseRequest && isCurrentSession(session) && visible.value) warehouses.value = data;
+    } catch (error) {
+      if (seq !== warehouseRequest || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      warehouses.value = [];
+      errorReporter.captureError(error);
     } finally {
-      if (seq === request) searching.value = false;
+      if (seq === warehouseRequest) warehouseLoading.value = false;
     }
   }
-  function addLine() {
-    const item = options.value.find((x) => x.value === selected.value);
-    if (!item || !canSelect.value) return;
-    const rows = (draft.value.lines ??= []);
-    if (rows.length >= 50 || rows.some((x) => x.sourceType === sourceType.value && x.sourceId === item.value)) {
-      message.warning('每单最多 50 行，同一来源请合并数量');
+  function addLines(origin: SourceContext, items: Candidate[]) {
+    const current = scope.value;
+    if (!visible.value || !picking.value || !current || current !== origin || !items.length) return;
+    const rows = lines.value;
+    if (rows.length + items.length > lineLimit || new Set(items.map((item) => item.value)).size !== items.length ||
+      items.some((item) => !available(item) || sourceLine(rows, current.type, item.value))) {
+      message.warning('请核对来源数量，同一来源只可带入一次，每单最多 50 行');
       return;
     }
-    const prior = original.value?.lines?.find((x) => x.sourceType === sourceType.value && x.sourceId === item.value);
-    if (prior) {
-      rows.push({ ...JSON.parse(JSON.stringify(prior)), rowKey: prior.id });
-    } else {
-      rows.push({
+    const additions = items.map((item): Line => {
+      const prior = sourceLine(original.value?.lines ?? [], current.type, item.value);
+      if (prior) return { ...JSON.parse(JSON.stringify(prior)), rowKey: prior.id };
+      return {
         rowKey: 'new-' + ++lineKey,
-        sourceType: sourceType.value,
+        sourceType: current.type,
         sourceId: item.value,
         sourceLabel: item.label,
         quantity: item.available,
-      });
-    }
-    selected.value = undefined;
+      };
+    });
+    draft.value.lines = [...rows, ...additions];
+    lineTable.value?.reset();
+    lineList.clear();
+    clearSelection();
+  }
+  function removeLines() {
+    if (!lineList.selected.length || !lineList.selected.every(removable)) return;
+    const keys = new Set(lineList.selected.map((row) => row.rowKey));
+    draft.value.lines = lines.value.filter((row) => !keys.has(row.rowKey));
+    lineList.clear();
+    lineList.locate(undefined);
   }
   async function requestClose() {
     return !visible.value || !!(await panel.value?.requestClose());
@@ -326,7 +369,10 @@
   function reset() {
     sequence++;
     warehouseRequest++;
+    warehouseLoading.value = false;
     clearSelection();
+    lineList.clear();
+    lineList.locate(undefined);
     warehouses.value = [];
     visible.value = false;
     busy.value = false;
@@ -398,6 +444,7 @@
       const missing = rowFields.missing(doc, old, () => write('lines'));
       if (missing) {
         tab.value = 'lines';
+        lineTable.value?.reset();
         message.warning(missing.message);
         return;
       }
@@ -417,7 +464,7 @@
     return extra.attach(body);
   }
   async function save() {
-    if (!editable.value || busy.value || pending.value) return false;
+    if (!editable.value || busy.value || pending.value || picking.value) return false;
     busy.value = true;
     const session = captureSession(),
       seq = sequence;
@@ -466,11 +513,5 @@
   }
   .wide {
     grid-column: 1/-1;
-  }
-  .selectors {
-    margin-bottom: 12px;
-  }
-  .picker {
-    width: min(360px, 72vw);
   }
 </style>

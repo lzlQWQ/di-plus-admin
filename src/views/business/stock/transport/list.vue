@@ -58,11 +58,13 @@
         row-key="id"
         :columns="company?.arranged ?? columns"
         :data-source="rows"
+        :query="query"
         :loading="loading"
         :pagination="false"
         size="small"
         bordered
         :scroll="{ x: 'max-content' }"
+        @query-change="search"
       >
         <template #bodyCell="{ column, record, text }">
           <template v-if="column.dataIndex === 'kind'">{{ kindName(record.kind) }}</template>
@@ -123,6 +125,7 @@
   import { actions, availableActions, kinds, names, resource, states } from '/@/constants/business/stock/transport/transport-const';
   import { useUserStore } from '/@/store/modules/system/user';
   import { transportApi as api } from '/@/api/business/stock/transport/transport-api';
+  import type { PageParamModel } from '/@/api/base-model/page-param-model';
   import type { Persisted } from '/@/api/business/stock/transport/transport-model';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
@@ -146,7 +149,7 @@
   const choices = (dict: Record<string, string>) => Object.entries(dict).map(([value, label]) => ({ value, label }));
   const { searchable, filters, schema } = provideDesign(resource, true);
   const expanded = ref(false);
-  const query = reactive<{ pageNum: number; pageSize: number; number?: string; kind?: string; status?: string; extensionFilter?: string }>({
+  const query = reactive<PageParamModel & { number?: string; kind?: string; status?: string; extensionFilter?: string }>({
     pageNum: 1,
     pageSize: PAGE_SIZE,
   });
@@ -189,7 +192,13 @@
   const baseColumns = computed(() =>
     ['number', 'kind', 'status', 'date', 'destination', 'reference', 'crew', 'remark', 'createTime', 'updateTime']
       .filter(view)
-      .map((dataIndex) => ({ title: names[dataIndex], dataIndex, width: ['kind', 'status', 'date'].includes(dataIndex) ? 125 : 200, ellipsis: true }))
+      .map((dataIndex) => ({
+        title: names[dataIndex],
+        dataIndex,
+        width: ['kind', 'status', 'date'].includes(dataIndex) ? 125 : 200,
+        ellipsis: true,
+        headerQuery: true,
+      }))
   );
   const columns = ref([...baseColumns.value]);
   function setColumns(next: typeof columns.value) {
@@ -233,6 +242,8 @@
     search();
   }
   function reset() {
+    query.headerFilters = undefined;
+    query.headerSort = undefined;
     filters.value = {};
     query.extensionFilter = undefined;
     expanded.value = false;
@@ -266,11 +277,11 @@
   async function preview() {
     const row = list.single,
       session = captureSession();
-    if (!row || blocked.value) return;
+    if (!row || blocked.value || !ticketAllowed.value) return;
     busy.value = true;
     try {
       const { data } = await api.ticket(row.id);
-      if (isCurrentSession(session) && ticketAllowed.value) ticket.value = data;
+      if (isCurrentSession(session) && ticketAllowed.value && list.single === row) ticket.value = data;
     } finally {
       busy.value = false;
     }
@@ -281,11 +292,11 @@
   async function history() {
     const row = list.single,
       session = captureSession();
-    if (!row || blocked.value) return;
+    if (!row || blocked.value || !view('status') || !user.hasPermission('support:dataChangeLog:query')) return;
     busy.value = true;
     try {
       const { data } = await api.history(row.id);
-      if (isCurrentSession(session)) {
+      if (isCurrentSession(session) && list.single === row && view('status') && user.hasPermission('support:dataChangeLog:query')) {
         events.value = data;
         historyOpen.value = true;
       }
