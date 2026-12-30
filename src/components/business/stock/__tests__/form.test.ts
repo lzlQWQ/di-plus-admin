@@ -292,6 +292,48 @@ describe('库存单据', () => {
     expect(api.putRequest).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { denied: '', approve: true, upload: true, image: true },
+    { denied: 'stock:selfin:proofApprove', approve: false, upload: true, image: true },
+    { denied: 'support:file:upload', approve: true, upload: false, image: true },
+    { denied: 'stock:selfin:update', approve: true, upload: false, image: true },
+    { denied: 'stockSelfin.receiptImage', approve: false, upload: false, image: false },
+  ])('同屏核对审核按钮与上传控件互不影响，单独移除 $denied 后重开原单', async ({ denied, approve, upload, image }) => {
+    if (denied) api.denied.add(denied);
+    api.getRequest.mockResolvedValueOnce({
+      data: {
+        id: '880', version: 5, number: 'RK-DEMO-2', status: 'DRAFT', warehouseId: '33',
+        warehouseName: '演示成品仓', date: '2026-12-30', receiptImage: '88', receiptPreview: '/demo-inert/preview.png',
+        lines: [{ id: '11', progressId: '12', progressName: 'PG-DEMO', styleId: '13', styleName: 'DEMO-STYLE', quantity: '8', unit: '件' }],
+      },
+    });
+    const { editor, root } = mount('selfin');
+    await editor.open({ id: '880' });
+    await settle();
+    expect(editor.visible).toBe(true);
+    const approveButtons = all(root).filter((el) => el.type === 'a-button' && content(el).trim() === '审核');
+    expect(approveButtons).toHaveLength(approve ? 1 : 0);
+    if (approve) {
+      expect(approveButtons[0]!.props.disabled).not.toBe(true);
+      expect(typeof approveButtons[0]!.props.onClick).toBe('function');
+    }
+    const controls = all(root).filter((el) => el.type === 'proof-upload');
+    const formItems = all(root).filter((el) => el.type === 'a-form-item' && el.props.label === '入库凭图');
+    expect(controls).toHaveLength(image ? 1 : 0);
+    expect(formItems).toHaveLength(image ? 1 : 0);
+    if (image) {
+      expect(controls[0]!.props['show-upload-btn']).toBe(upload);
+      expect(controls[0]!.props['default-file-list']).toEqual([expect.objectContaining({
+        id: '88', fileName: '入库凭图', fileUrl: '/demo-inert/preview.png',
+      })]);
+    } else {
+      expect(content(root)).not.toContain('入库凭图');
+      expect(content(root)).not.toContain('/demo-inert/preview.png');
+    }
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(api.putRequest).not.toHaveBeenCalled();
+  });
+
   it.each(['product:barcode:query', 'productItem.skus', 'productBarcode.itemColorId', 'stockSelfin.skuId'])(
     '成品入库仅缺 %s，禁止发起新单报工和规格候选查询',
     async (denied) => {
@@ -1107,6 +1149,130 @@ describe('库存单据', () => {
     const apply = () => all(modal()).find((el) => el.type === 'a-button' && el.props.type === 'primary')!;
     return { modal, edit, apply };
   }
+  it.each(['stockSelfin.rollCount', 'stockSelfinCreate.rollCount'])('实收匹数独立授权，缺少 %s 不影响按箱试算', async (denied) => {
+    api.denied.add(denied);
+    const { root, panel } = await create('selfin');
+    await pick(root, [{ value: item.value, label: 'JG-021', styleId: '30', styleName: '工作服', unit: '件', take: '2' }]);
+    const cells = all(root).filter((el) => el.type === 'field' && el.props.field === 'rollCount');
+    const columns = all(root).find((el) => el.type === 'table')!.props.columns;
+    const visible = denied === 'stockSelfinCreate.rollCount';
+    expect(columns.some((column: { dataIndex: string }) => column.dataIndex === 'rollCount')).toBe(visible);
+    expect(cells).toHaveLength(visible ? 1 : 0);
+    if (visible) {
+      expect(cells[0].props.readonly).toBe(true);
+      cells[0].props.onChange('7');
+      await settle();
+    }
+    expect(field(root, 'quantity').readonly).toBe(false);
+    const { modal } = await receiptGrid(root, [0]);
+    expect(content(modal())).toContain('按每行的箱数 × 每箱件数计算。应用只改入库件数，保留其他明细内容。箱数和配比仅用于本次试算。');
+    expect(content(modal())).not.toContain('保留原批号、货位和实收匹数');
+    await click(modal(), '取消');
+    expect(panel().draft.lines[0].rollCount).toBeUndefined();
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(api.putRequest).not.toHaveBeenCalled();
+  });
+  it.each([
+    { label: '有修改权可改并仅提交新匹数', denied: '', linked: false, visible: true, readonly: false },
+    { label: '交接锁定只读回显且不提交旧匹数', denied: '', linked: true, visible: true, readonly: true },
+    { label: '缺修改操作权只读回显且无保存入口', denied: 'stock:selfin:update', linked: false, visible: true, readonly: true },
+    { label: '缺查看权整列隐藏且不提交旧匹数', denied: 'stockSelfin.rollCount', linked: false, visible: false, readonly: true },
+  ])('已有草稿实收匹数权限矩阵：$label', async ({ denied, linked, visible, readonly }) => {
+    if (denied) api.denied.add(denied);
+    api.getRequest.mockResolvedValueOnce({
+      data: {
+        id: '888', version: 4, status: 'DRAFT', date: '2026-12-29', warehouseId: '12',
+        ...(linked ? { receiptLinked: true } : {}),
+        lines: [{ id: '500', progressId: '200', progressName: 'JG-1', skuId: '3', batch: 'AA', quantity: '2', rollCount: '7' }],
+      },
+    });
+    const { editor, root, panel } = mount('selfin');
+    await editor.open({ id: '888' });
+    await settle();
+    const columns = all(root).find((el) => el.type === 'table')!.props.columns;
+    const cells = all(root).filter((el) => el.type === 'field' && el.props.field === 'rollCount');
+    expect(columns.some((column: { dataIndex: string }) => column.dataIndex === 'rollCount')).toBe(visible);
+    expect(cells).toHaveLength(visible ? 1 : 0);
+    if (visible) {
+      expect(cells[0].props.readonly).toBe(readonly);
+      expect(cells[0].props.row.rollCount).toBe('7');
+      cells[0].props.onChange('9');
+      await settle();
+    }
+    expect(panel().draft.lines[0].rollCount).toBe(readonly ? '7' : '9');
+    if (denied === 'stock:selfin:update') {
+      expect(all(root).some((el) => el.props.onClick && content(el).trim() === '保存草稿')).toBe(false);
+      expect(api.putRequest).not.toHaveBeenCalled();
+      return;
+    }
+    if (linked) field(root, 'lineRemark').onChange('核对备注');
+    else field(root, 'quantity').onChange('5');
+    await settle();
+    await click(root, '保存草稿');
+    await settle();
+    expect(api.putRequest).toHaveBeenCalledTimes(1);
+    const sentLine = api.putRequest.mock.calls[0][1].lines[0];
+    expect(sentLine.id).toBe('500');
+    if (!readonly && visible) expect(sentLine.rollCount).toBe('9');
+    else expect('rollCount' in sentLine).toBe(false);
+  });
+  it('实收匹数保存按正 Long 原文拦截非法值，超 JS 安全整数精确保留，留空与清空不误伤', async () => {
+    const { root, panel } = await create('selfin');
+    await pick(root, [
+      { value: item.value, label: 'JG-021', styleId: '30', styleName: '工作服', unit: '件', take: '2' },
+      { value: '889', label: 'JG-022', styleId: '30', styleName: '工作服', unit: '件', take: '2' },
+    ]);
+    Object.assign(panel().draft.lines[0], { skuId: '911' });
+    Object.assign(panel().draft.lines[1], { skuId: '912' });
+    const cellAt = (index: number) => all(root).filter((el) => el.type === 'field' && el.props.field === 'rollCount')[index]!.props;
+    for (const bad of ['0', '-1', '1.25', '1e2', '9223372036854775808', '9999999999999999999']) {
+      cellAt(0).onChange(bad);
+      await settle();
+      api.warning.mockClear();
+      await click(root, '保存草稿');
+      await settle();
+      expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('实收匹数'));
+      expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('正整数'));
+      expect(api.postRequest).not.toHaveBeenCalled();
+    }
+    cellAt(0).onChange('9007199254740993');
+    cellAt(1).onChange(undefined);
+    await settle();
+    await click(root, '保存草稿');
+    await settle();
+    expect(api.postRequest).toHaveBeenCalledTimes(1);
+    const sent = api.postRequest.mock.calls[0][1].lines;
+    expect(sent[0].rollCount).toBe('9007199254740993');
+    expect('rollCount' in sent[1]).toBe(false);
+
+    api.getRequest.mockResolvedValueOnce({
+      data: {
+        id: '889', version: 1, status: 'DRAFT', date: '2026-12-29', warehouseId: '12',
+        lines: [{ id: '600', progressId: '200', progressName: 'JG-1', skuId: '3', quantity: '3', rollCount: '7' }],
+      },
+    });
+    const existing = mount('selfin');
+    await existing.editor.open({ id: '889' });
+    await settle();
+    const existingCell = all(existing.root).filter((el) => el.type === 'field' && el.props.field === 'rollCount')[0]!.props;
+    expect(existingCell.readonly).toBe(false);
+    existingCell.onChange(undefined);
+    await settle();
+    expect(existing.panel().draft.lines[0].rollCount).toBeUndefined();
+    api.putRequest.mockResolvedValueOnce({ data: '889' });
+    api.getRequest.mockResolvedValueOnce({
+      data: {
+        id: '889', version: 2, status: 'DRAFT', date: '2026-12-29', warehouseId: '12',
+        lines: [{ id: '600', progressId: '200', progressName: 'JG-1', skuId: '3', quantity: '3', rollCount: null }],
+      },
+    });
+    api.warning.mockClear();
+    await click(existing.root, '保存草稿');
+    await settle();
+    expect(api.warning).not.toHaveBeenCalled();
+    expect(api.putRequest).toHaveBeenCalledTimes(1);
+    expect(api.putRequest.mock.calls[0][1].lines[0]).toMatchObject({ id: '600', rollCount: null });
+  });
   it('按箱试算保留同报工的原行和拆行，按稳定键回填，整单保存只传业务字段', async () => {
     const { root, panel } = await create('selfin');
     await pick(root, [
@@ -1114,7 +1280,23 @@ describe('库存单据', () => {
       { value: '889', label: 'JG-022', styleId: '30', styleName: '工作服', color: '红', size: 'L', take: '2', unit: '件' },
     ]);
     const lines = panel().draft.lines;
-    Object.assign(lines[0], { binId: '11', binName: 'A01', skuId: '911', batch: 'B-001', rollCount: '7' });
+    const cells = all(root).filter((el) => el.type === 'field' && el.props.field === 'rollCount');
+    expect(cells).toHaveLength(2);
+    expect(cells[0].props).toMatchObject({ label: '实收匹数', readonly: false });
+    // 将表格实际生成的属性、原行和回调交给真实单元格，避免直接写入草稿掩盖漏列或输入类型错误。
+    const { default: Entry } = await vi.importActual<typeof import('../components/entry-field.vue')>('../components/entry-field.vue');
+    renderVue(Entry, '../components/entry-field.vue');
+    const app = renderer.createApp(Entry, { ...cells[0].props });
+    app.provide(ssrContextKey, { modules: new Set() });
+    for (const tag of ['a-select', 'a-auto-complete', 'a-date-picker', 'a-input', 'a-checkbox']) app.component(tag, container(tag));
+    const cell = node('root');
+    app.mount(cell);
+    cleanups.push(() => app.unmount());
+    const input = all(cell).find((el) => el.type === 'quantity' && el.props['aria-label'] === '实收匹数')!;
+    input.props['onUpdate:value']('7');
+    await settle();
+    expect(lines.map((row: { rollCount?: string }) => row.rollCount)).toEqual(['7', undefined]);
+    Object.assign(lines[0], { binId: '11', binName: 'A01', skuId: '911', batch: 'B-001' });
     Object.assign(lines[1], { binId: '13', skuId: '912', batch: 'B-003' });
     const main = all(root).find((e) => e.type === 'table')!.props;
     (main.rowSelection ?? main['row-selection']).onChange([(main.rowKey ?? main['row-key'])(lines[0])]);

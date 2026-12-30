@@ -103,6 +103,12 @@ export function quantityTitle(kind: Kind) {
   }[kind];
 }
 export function numberIssue(kind: Kind, key: string, value: unknown) {
+  // 实收匹数保存为正 Long。按原文校验，不能把小数或越界值格式化后作为整数通过。
+  if (kind === 'selfin' && key === 'rollCount') {
+    const digits = String(value).replace(/^0+/, '');
+    if (!/^[1-9]\d{0,18}$/.test(digits) || new Exact(digits).gt('9223372036854775807')) return '须为不超过 9223372036854775807 的正整数';
+    return;
+  }
   const v = displayDecimal(value);
   if (!/^-?\d{1,26}(?:\.\d{1,10})?$/.test(v)) return '最多 26 位整数、10 位小数';
   const n = new Exact(v);

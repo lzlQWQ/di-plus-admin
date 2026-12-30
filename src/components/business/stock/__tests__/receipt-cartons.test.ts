@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cartonPreview, cartonSources, type CartonInput } from '/@/components/business/stock/components/receipt-cartons';
+import { numberIssue } from '/@/components/business/stock/components/detail-lines';
 import type { Line } from '/@/api/business/stock/stock-api';
 
 const lines: Line[] = [
@@ -13,6 +14,15 @@ const source = cartonSources(lines, keys, (row) => row.id!, () => true, limits);
 const valid: CartonInput[] = [{ key: '103', boxes: '2', perBox: '2' }, { key: '102', boxes: '9007199254740993', perBox: '1' }];
 
 describe('成品入库按箱试算', () => {
+  it('实收匹数按正整数原文校验，入库件数与试算仍使用各自的精度', () => {
+    for (const value of ['0', '00', '-0', '-1', '0.5', '1.25', '1.0', '1e2', '1E2', '9999999999999999999', '9223372036854775808', '10000000000000000000', '18446744073709551615']) {
+      expect(numberIssue('selfin', 'rollCount', value)).toContain('正整数');
+    }
+    for (const value of ['1', '007', '9007199254740993', '1000000000000000000', '9223372036854775807']) {
+      expect(numberIssue('selfin', 'rollCount', value)).toBeUndefined();
+    }
+    expect(numberIssue('selfin', 'quantity', '2.5')).toBeUndefined();
+  });
   it('按原行键匹配倒序输入，对超安全整数和十位小数保持精确值', () => {
     const plan = cartonPreview(source, valid);
     expect(plan.issue).toBe('');

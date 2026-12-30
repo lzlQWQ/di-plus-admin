@@ -169,6 +169,39 @@ describe('库存单据业务授权', () => {
     }
   );
 
+  it.each([
+    'stockSelfin.skuId',
+    'stockSelfin.color',
+    'stockSelfin.size',
+    'productItem.colors',
+    'productItem.sizes',
+    'productionOrderLine.color',
+    'productionOrderLine.sizeName',
+  ])('SKU 引用其余前置权限 %s 单独撤权也只停用 SKU 引用，报工引用与恢复重读正常', async (denied) => {
+    const { stockChoice } = await import('/@/components/business/stock/stock-references');
+    const line = { id: '9', progressId: '10', styleId: '11', skuId: '12', color: '红', size: 'M' };
+    const choice = { value: '13', label: 'DEMO-SKU' };
+    const selected = () => stockChoice('selfin', 'skuId', line);
+    const proposed = () => stockChoice('selfin', 'skuId', line, choice);
+    expect(selected()).toMatchObject({ source: 'productBarcode', id: '12' });
+    expect(proposed()).toMatchObject({ source: 'productBarcode', id: '13' });
+    user.denied.add(denied);
+    try {
+      expect(canView('selfin', 'progressId', line)).toBe(true);
+      expect(canView('selfin', 'skuId', line)).toBe(false);
+      expect(canWrite('selfin', 'skuId', true, line)).toBe(false);
+      expect(canWrite('selfin', 'skuId', false, line)).toBe(false);
+      expect(selected()).toBeUndefined();
+      expect(proposed()).toBeUndefined();
+      expect(stockChoice('selfin', 'progressId', line)).toMatchObject({ source: 'supplyProgress', id: '10' });
+    } finally {
+      user.denied.delete(denied);
+    }
+    expect(selected()).toMatchObject({ source: 'productBarcode', id: '12' });
+    expect(proposed()).toMatchObject({ source: 'productBarcode', id: '13' });
+    expect(line.skuId).toBe('12');
+  });
+
   it('子款报工带入唯一规格和只读标记，制单或规格撤权后不再带入，保存只传可写字段', () => {
     const choice = {
       value: '48',

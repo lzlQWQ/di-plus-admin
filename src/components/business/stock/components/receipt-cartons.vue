@@ -1,7 +1,7 @@
 <template>
   <a-modal open title="按箱试算入库件数" width="min(1160px, 96vw)" :mask-closable="false" @cancel="emit('close')">
     <div class="carton-preview">
-      <p>按每行的箱数 × 每箱件数计算。应用只改入库件数，保留原批号、货位和实收匹数。箱数和配比仅用于本次试算。</p>
+      <p>按每行的箱数 × 每箱件数计算。应用只改入库件数，保留其他明细内容。箱数和配比仅用于本次试算。</p>
       <RecordTable
         @column-visibility="rowAnchors.changed"
         ref="detailTable"

@@ -913,6 +913,7 @@
     'materialBarcode',
     'bookQuantity',
     'quantity',
+    'rollCount',
     'difference',
     'upperQuantity',
     'unit',
