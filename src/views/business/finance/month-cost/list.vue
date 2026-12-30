@@ -10,7 +10,7 @@
           <CommonSelect :key="draft.book" v-model:value="draft.warehouseId" remote-search :disabled="busy" width="200px"
             :type="draft.book === 'material' ? 'stockMaterialMonthWarehouse' : 'stockMonthWarehouse'" @change="search" />
         </a-form-item>
-        <a-form-item label="月份" class="query-form-item" required>
+        <a-form-item label="月份" class="query-form-item period" required>
           <a-date-picker v-model:value="draft.month" value-format="YYYY-MM" picker="month" :allow-clear="false"
             :disabled="busy" :disabled-date="future" @change="search" />
         </a-form-item>
@@ -23,7 +23,7 @@
       </a-row>
     </a-form>
     <a-card class="query-table-container" size="small" :bordered="false">
-      <a-space v-if="result" wrap class="summary">
+      <div v-if="result" class="summary">
         <strong>{{ result.warehouseName }} · {{ result.book }} · {{ result.month }}</strong>
         <a-tag :color="result.stockClosed ? 'green' : 'orange'">{{ result.stockClosed ? '数量已结' : '数量未结' }}</a-tag>
         <a-tag color="blue">{{ result.status }}</a-tag>
@@ -38,7 +38,7 @@
           </template>
           <a-button>操作记录</a-button>
         </a-popover>
-      </a-space>
+      </div>
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button :disabled="blocked || !list.single" @click="list.open(list.single)">详情</a-button>
@@ -304,7 +304,24 @@
 
 <style scoped>
   .month-cost { min-width: 0; }
-  .summary { margin-bottom: 12px; }
+  .summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+    overflow-wrap: anywhere;
+  }
+  .summary :deep(.ant-tag) { margin-inline-end: 0; }
+  @container query (min-width: 284px) and (max-width: 560px) {
+    /* 停靠详情时月份与查询同排，为表格和分页留出空间。 */
+    .query-form-row .period { flex: 1 1 176px; }
+    .period :deep(.ant-picker) { padding-inline: 6px; }
+    .query-form-row .period + .query-form-item { flex: 0 0 auto; }
+    .period + .query-form-item :deep(.ant-btn) { padding-inline: 8px; }
+    .period + .query-form-item :deep(.anticon) { display: none; }
+    .period + .query-form-item :deep(.anticon + span) { margin-inline-start: 0; }
+  }
   .history { max-height: min(420px, 60vh); overflow: auto; }
   .history p { margin: 4px 0; }
 </style>
