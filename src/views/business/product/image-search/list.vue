@@ -25,6 +25,7 @@
         <h3>相似图片</h3>
         <p aria-live="polite">
           <template v-if="running || searched">已比对 {{ scanned }} 张，跳过 {{ skipped }} 张缺失或无法解码的图片。</template>
+          <template v-if="searched && skipped">请在原档案中检查图片，补齐后再次检索。</template>
           按相似度排序，最多显示 50 张。{{ strict ? '已筛选相似度约 84.4% 及以上的图片。' : '' }}
         </p>
         <a-alert v-if="error" :message="error" show-icon type="error" />
@@ -147,28 +148,37 @@
         const batch = await imageSearchApi.candidates(key, afterId, session, controller.signal);
         if (!active()) return;
         const seen = new Set<string>();
-        for (const row of batch.data.rows) {
+        const rows = batch.data.rows.filter((row) => {
           const identity = row.id + '/' + row.fileId + '/' + row.kind;
-          if (seen.has(identity)) continue;
+          if (seen.has(identity)) return false;
           seen.add(identity);
-          const blob = await imageSearchApi.content(key, row, session, controller.signal);
+          return true;
+        });
+        // 网络请求限为三路，按返回前的候选顺序逐张解码，避免并行展开多张大图。
+        const limit = 3;
+        for (let offset = 0; offset < rows.length; offset += limit) {
+          const chunk = rows.slice(offset, offset + limit);
+          const blobs = await Promise.all(chunk.map((row) => imageSearchApi.content(key, row, session, controller.signal)));
           if (!active()) return;
-          if (!blob) {
-            skipped.value++;
-            continue;
-          }
-          let image;
-          try {
-            image = await readImage(blob);
-          } catch {
+          for (const [index, row] of chunk.entries()) {
+            const blob = blobs[index];
+            if (!blob) {
+              skipped.value++;
+              continue;
+            }
+            let image;
+            try {
+              image = await readImage(blob);
+            } catch {
+              if (!active()) return;
+              skipped.value++;
+              continue;
+            }
             if (!active()) return;
-            skipped.value++;
-            continue;
+            scanned.value++;
+            const match = { ...row, score: similarity(target, image.fingerprint), preview: image.preview };
+            results.value = [...results.value, match].sort((left, right) => right.score - left.score).slice(0, 50);
           }
-          if (!active()) return;
-          scanned.value++;
-          const match = { ...row, score: similarity(target, image.fingerprint), preview: image.preview };
-          results.value = [...results.value, match].sort((left, right) => right.score - left.score).slice(0, 50);
         }
         afterId = batch.data.nextId;
       } while (afterId);

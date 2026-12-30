@@ -74,7 +74,7 @@ describe('本地特征', () => {
   });
 });
 
-async function start() {
+async function start(waitForCompletion = true) {
   const component: Record<string, unknown> = Search;
   if (!component.render && component.ssrRender) {
     const filename = fileURLToPath(new URL('../list.vue', import.meta.url));
@@ -91,11 +91,28 @@ async function start() {
   app.mount(root);
   all(root).find((item) => item.type === 'section')!.props.onPaste({ preventDefault: vi.fn(), clipboardData: { files: [new Blob(['source'])] } });
   await settle();
-  await click(root, '开始检索');
-  return { root, unmount: () => app.unmount() };
+  const done = click(root, '开始检索');
+  if (waitForCompletion) await done;
+  else await settle();
+  return { root, done, unmount: () => app.unmount() };
 }
 
 describe('检索过程', () => {
+  it('并行读取至多三张，停止后不再读取后续图片或回填结果', async () => {
+    const rows = Array.from({ length: 5 }, (_, index) => ({ ...row, fileId: String(index + 1) }));
+    mocks.candidates.mockResolvedValue({ data: { rows } });
+    const pending = Promise.withResolvers<Blob>();
+    mocks.content.mockReturnValue(pending.promise);
+    const wrapper = await start(false);
+    expect(mocks.content).toHaveBeenCalledTimes(3);
+    await click(wrapper.root, '停止检索');
+    pending.resolve(new Blob(['late image']));
+    await wrapper.done;
+    expect(mocks.content).toHaveBeenCalledTimes(3);
+    expect(all(wrapper.root).filter((item) => item.type === 'article')).toHaveLength(0);
+    wrapper.unmount();
+  });
+
   it('跨空批次、按相似度排序，点击回到原档案，撤权清空', async () => {
     mocks.candidates.mockResolvedValueOnce({ data: { nextId: '100', rows: [] } })
       .mockResolvedValueOnce({ data: { rows: [{ ...row, fileId: '76', code: 'B002' }, row] } });

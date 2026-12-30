@@ -231,11 +231,12 @@ httpClient.interceptors.response.use(
       }
       return Promise.reject({ ...response, data: body });
     }
-    // 只有被动缩略图缺少原件时由图片占位提示。保留请求失败和其他权限、会话错误的统一处理。
+    // 缩略图和批量以图检索各自提示缺图。主动下载、权限变化及其他错误仍统一处理。
     if (
       mode === 'authenticated' && config.privateThumbnail === true && config.method === 'get' &&
-      config.responseType === 'blob' && config.url?.startsWith('/admin/support/file/content/private/common/') &&
-      body.code === 30002 && body.msg === '文件不存在'
+      config.responseType === 'blob' && body.code === 30002 &&
+      ((config.url?.startsWith('/admin/support/file/content/private/common/') && body.msg === '文件不存在') ||
+        (body.msg === '图片已失效' && /^\/admin\/product\/image-search\/(style|color|pattern|paper|fabric|accessory)\/\d+\/\d+\/content$/.test(config.url ?? '')))
     ) {
       return Promise.reject({ ...response, data: body, thumbnailMissing: true });
     }

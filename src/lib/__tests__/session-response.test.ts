@@ -186,6 +186,17 @@ function compileAppComponent(mockUserStore: {
 }
 
 describe('会话响应边界与清理重试', () => {
+  it('以图检索只汇总明确失效的候选图，主动读取及其他拒绝仍然提示', async () => {
+    const path = '/admin/product/image-search/style/100/200/content';
+    respond(30002, '图片已失效', true);
+    await expect(getRequest(path, undefined, { responseType: 'blob', privateThumbnail: true })).rejects.toMatchObject({ thumbnailMissing: true });
+    expect(effects.notify).not.toHaveBeenCalled();
+    await expect(getRequest(path, undefined, { responseType: 'blob' })).rejects.toMatchObject({ data: { code: 30002 } });
+    respond(30002, '图片不符合读取条件', true);
+    await expect(getRequest(path, undefined, { responseType: 'blob', privateThumbnail: true })).rejects.toMatchObject({ data: { code: 30002 } });
+    expect(effects.notify).toHaveBeenCalledTimes(2);
+  });
+
   it('只有被动缩略图缺原件时局部提示，主动读取及下载保留全局错误', async () => {
     const key = 'private/common/missing.png';
     respond(30002, '文件不存在', true);
