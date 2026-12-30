@@ -203,11 +203,12 @@ vi.mock('../../../../../components/framework/record-list/record-table.vue', () =
   default: defineComponent({
     name: 'RecordTableStub',
     props: ['columns', 'dataSource', 'rowSelection'],
-    setup(props, { slots }) {
+    setup(props, { slots, expose }) {
+      expose({ reset: vi.fn() });
       return () =>
         h(
           'record-table',
-          { columns: (props.columns || []).map((c: any) => c.dataIndex) },
+          { columns: (props.columns || []).map((c: any) => c.dataIndex), rows: props.dataSource, selection: props.rowSelection },
           (props.dataSource || []).map((record: any, idx: number) =>
             h(
               'table-row',
@@ -228,6 +229,8 @@ vi.mock('../../../../../components/framework/record-list/record-table.vue', () =
 
 // 正常挂载由款号列表向详情提供页面设计上下文。此处只提供无动态字段的空布局。
 vi.mock('/@/components/business/design/design-tools.vue', () => ({ default: { render: () => null } }));
+vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: container('row-settings') }));
+vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: container('inline-fields') }));
 vi.mock('/@/components/business/design/page-design', async (importOriginal) => ({
   ...await importOriginal<typeof import('/@/components/business/design/page-design')>(),
   useDesign: () => ({
@@ -341,7 +344,8 @@ function ensureClientRender(component: Record<string, any>, relativeVuePath: str
       ssr: false,
       compilerOptions: { mode: 'function', bindingMetadata: bindings },
     });
-    component.render = new Function('Vue', compiled.code)(VueRuntime);
+    // 内存渲染器没有 document，款色页签的 Teleport 只在原位承载子节点。
+    component.render = new Function('Vue', compiled.code)({ ...VueRuntime, Teleport: 'teleport' });
   }
   return component;
 }
@@ -351,7 +355,7 @@ ensureClientRender(CopyRouteModal as Record<string, any>, '../components/copy-ro
 ensureClientRender(ProductItemForm as Record<string, any>, '../../item/form.vue');
 
 function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
-  for (const name of ['a-spin', 'a-space', 'a-tag', 'a-card', 'a-form', 'a-form-item', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-empty', 'a-result', 'a-alert']) {
+  for (const name of ['a-spin', 'a-space', 'a-tag', 'a-card', 'a-form', 'a-form-item', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-checkbox-group', 'a-checkbox', 'a-empty', 'a-result', 'a-alert']) {
     app.component(name, container(name));
   }
   app.component(
@@ -594,6 +598,76 @@ describe('款工艺路线面板权限、汇率联动与受控预览', () => {
     app.mount(root);
     return { root, panelRef, unmount: () => app.unmount() };
   }
+
+  it('路线表头收窄后仅删除仍匹配的勾选行，隐藏行已填的修改仍随整份草稿提交', async () => {
+    const second = { ...sampleRoute, id: '90071992547409992', version: 8, sortOrder: 2, patternCode: '花型乙' };
+    routeApiMock.queryDetail.mockResolvedValueOnce({ data: { ...sampleDetail, routes: [sampleRoute, second] } });
+    const m = mountPanel();
+    try {
+      await settle();
+      const table = all(m.root).find((n) => n.type === 'record-table')!.props;
+      const [a, b] = table.rows;
+      expect(table['local-value'](a, 'outsourceId')).toContain('印花');
+      expect(table['local-value'](a, 'imageFileIds')).toBe('craft-front.png');
+      expect(table['local-value']({ ...a, colorNames: ['正红'], colorIds: ['7002'] }, 'colorIds')).toContain('炭黑');
+      a.remark = '保存隐藏行草稿';
+      table.onLocalRows([a, b]);
+      table.selection.onChange([a.rowKey, b.rowKey]);
+      await settle();
+      table.onLocalRows([b, a]);
+      await settle();
+      expect(table.selection.selectedRowKeys).toEqual([a.rowKey, b.rowKey]);
+      table.onLocalRows([b]);
+      await settle();
+      expect(table.selection.selectedRowKeys).toEqual([b.rowKey]);
+      table.selection.onChange([a.rowKey, b.rowKey]);
+      await settle();
+      await click(m.root, '删除');
+      expect(table.rows).toEqual([a]);
+      await click(m.root, '保存');
+      expect(routeApiMock.save).toHaveBeenCalledWith({
+        itemId: sampleDetail.itemId,
+        headerVersion: 3,
+        rows: [{ id: a.id, version: a.version, remark: '保存隐藏行草稿' }],
+        deleteItems: [{ id: second.id, version: second.version }],
+      });
+    } finally {
+      m.unmount();
+    }
+  });
+
+  it('外发工序选择器叠加表头和关键词，恢复显示不恢复已隐藏勾选，重复回调不能添加多余工序', async () => {
+    const first = { value: '3001', label: '印花' };
+    const second = { value: '90071992547409992', label: '绣花' };
+    outsourceApiMock.queryOptions.mockResolvedValueOnce({ data: [first, second] });
+    const m = mountPanel();
+    try {
+      await settle();
+      await click(m.root, '新增');
+      const [table, pick] = all(m.root).filter((n) => n.type === 'record-table').map((n) => n.props);
+      pick.onLocalRows(pick.rows);
+      pick.selection.onChange([first.value, second.value]);
+      await settle();
+      expect(pick.selection.selectedRowKeys).toHaveLength(2);
+      const search = all(m.root).find((n) => n.type === 'a-input-search')!.props;
+      search['onUpdate:value']('绣');
+      await settle();
+      expect(pick.rows).toEqual([second]);
+      pick.onLocalRows(pick.rows);
+      pick.selection.onChange([first.value, second.value]);
+      await settle();
+      expect(pick.selection.selectedRowKeys).toEqual([second.value]);
+      search['onUpdate:value']('');
+      await settle();
+      pick.onLocalRows(pick.rows);
+      await settle();
+      await click(m.root, '添加所选（1）');
+      expect(table.rows).toHaveLength(2);
+      expect(table.rows[1].outsourceId).toBe(second.value);
+    } finally {
+      m.unmount();
+    }
+  });
 
   it('独立删除按钮严格受 product:route:delete 控制，成衣颜色按 productItem.colors 独立授权（不混用 productColor）', async () => {
     // 撤销 productColor 查看权，但保留 productItem.colors -> 成衣颜色列仍可见

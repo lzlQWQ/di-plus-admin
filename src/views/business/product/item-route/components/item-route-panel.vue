@@ -52,7 +52,7 @@
           <a-button
             v-if="canSave"
             type="primary"
-            :disabled="busy || isAudited || !detail"
+            :disabled="!canAddOutsources"
             @click="openOutsourcePicker"
           >
             <template #icon><PlusOutlined /></template>
@@ -85,6 +85,8 @@
             <template #icon><DeleteOutlined /></template>
             删除
           </a-button>
+          <span v-if="selectedRowKeys.length" role="status">已选 {{ selectedRowKeys.length }} 行</span>
+          <a-button v-if="routeTable?.hasQuery" :disabled="busy" @click="routeTable?.reset()">清除筛选与排序</a-button>
           <a-button
             v-if="canAudit && !isAudited"
             :loading="auditing"
@@ -129,6 +131,8 @@
 
       <!-- 工艺路线行内维护表格 -->
       <RecordTable
+        ref="routeTable"
+        :key="itemId"
         :columns="[...columns,...rowColumns.columns('routes')]"
         :data-source="draftRows"
         :pagination="false"
@@ -137,6 +141,8 @@
         bordered
         row-key="rowKey"
         :row-selection="rowSelection"
+        :local-value="routeValue"
+        @local-rows="syncRoutes"
         :scroll="{ x: 'max-content' }"
       >
         <template #bodyCell="{ column, record }">
@@ -412,6 +418,7 @@
         style="margin-bottom: 12px"
       />
       <RecordTable
+        v-if="outsourcePickerOpen"
         :columns="outsourcePickerColumns"
         :data-source="filteredOutsourceList"
         :pagination="false"
@@ -420,13 +427,14 @@
         bordered
         row-key="value"
         :row-selection="outsourceRowSelection"
+        @local-rows="syncOutsources"
         :scroll="{ y: 340 }"
       />
       <template #footer>
         <div class="modal-left-footer">
           <a-space>
             <a-button @click="outsourcePickerOpen = false">取消</a-button>
-            <a-button type="primary" :disabled="!pickedOutsourceIds.length" @click="confirmAddOutsources">
+            <a-button type="primary" :disabled="!canAddOutsources || loadingOutsources || !pickedOutsourceIds.length" @click="confirmAddOutsources">
               添加所选（{{ pickedOutsourceIds.length }}）
             </a-button>
           </a-space>
@@ -622,6 +630,9 @@
   const draftRows = ref<ProductItemRouteDraftRow[]>([]);
   const deletedItems = ref<ProductItemRouteDeleteItemDTO[]>([]);
   const selectedRowKeys = ref<string[]>([]);
+  const routeTable = ref<{ hasQuery: boolean; reset(): void }>();
+  let matchedRoutes = new Set<string>();
+  let matchedOutsources = new Set<SelectOption['value']>();
 
   const isSetItem = computed(() => Boolean(detail.value?.setFlag));
   const isAudited = computed(
@@ -703,6 +714,7 @@
 
   watch(columnSignature, () => {
     columns.value = buildVisibleBaseColumns();
+    selectedRowKeys.value = [];
   });
 
   function handleColumnsChange(nextColumns: RouteTableColumn[]) {
@@ -710,10 +722,15 @@
     columns.value = nextColumns.filter((c) => allowedKeys.has(c.dataIndex));
   }
 
+  function syncRoutes(rows: ProductItemRouteDraftRow[]) {
+    matchedRoutes = new Set(rows.map((row) => row.rowKey));
+    selectedRowKeys.value = selectedRowKeys.value.filter((key) => matchedRoutes.has(key));
+  }
   const rowSelection = computed(() => ({
     selectedRowKeys: selectedRowKeys.value,
-    onChange: (keys: (string | number)[]) => {
-      selectedRowKeys.value = keys.map(String);
+    onChange: (keys: string[]) => {
+      if (busy.value || isAudited.value) return;
+      selectedRowKeys.value = keys.filter((key) => matchedRoutes.has(key));
     },
     getCheckboxProps: () => ({ disabled: busy.value || isAudited.value }),
   }));
@@ -837,11 +854,35 @@
     return list;
   }
 
+  const colorLabels = computed(() => new Map((detail.value?.colorOptions || []).map((c) => [c.id, formatCodeName(c.code, c.name)])));
   function formatColorNames(row: ProductItemRouteDraftRow): string {
-    if (!row.colorIds.length) return '—';
-    const map = new Map((detail.value?.colorOptions || []).map((c) => [c.id, formatCodeName(c.code, c.name, c.id)]));
-    if (row.colorNames?.length) return row.colorNames.join('、');
-    return row.colorIds.map((id) => map.get(id) || id).join('、');
+    if (!row.colorIds?.length) return '—';
+    // 已重新选色时优先采用当前行的选项，避免仍按加载时的旧颜色筛选。
+    const labels = row.colorIds.map((id) => colorLabels.value.get(id));
+    if (labels.every((label) => !label) && row.colorNames?.length) return row.colorNames.join('、');
+    return labels.map((label) => label || '—').join('、');
+  }
+
+  // 列头按当前可见的编码、名称查找，不要求输入关联主键。
+  function routeValue(row: ProductItemRouteDraftRow, field: string) {
+    switch (field) {
+      case 'subItemId': return formatSubItemLabel(row);
+      case 'outsourceId':
+        return (canQueryOutsource.value && outsourceOptions.value.find((o) => o.value === row.outsourceId)?.label)
+          || formatCodeName(row.outsourceCode, row.outsourceName);
+      case 'factoryId': return formatCodeName(row.factoryCode, row.factoryName);
+      case 'partId':
+        return row.partId ? (canQueryPart.value && partOptions.value.find((o) => o.value === row.partId)?.label)
+          || formatCodeName(row.partCode, row.partName) : '';
+      case 'currencyId': return formatCodeName(row.currencyCode, row.currencyName);
+      case 'colorIds': return formatColorNames(row);
+      case 'imageFileIds':
+      case 'colorImageFileIds':
+      case 'positionImageFileIds':
+      case 'attachmentFileIds':
+        return getRowFiles(row, field).map((file) => file.fileName).join('、');
+      default: return Reflect.get(row, field);
+    }
   }
 
   // -------------------- 联动计算 --------------------
@@ -1012,6 +1053,11 @@
   }
 
   // -------------------- 多选启用外发工序批量加行 --------------------
+  const canAddOutsources = computed(() => !!detail.value && !loadFailed.value && canQueryOutsource.value && isCellEditable('outsourceId'));
+  function syncOutsources(rows: SelectOption[]) {
+    matchedOutsources = new Set(rows.map((row) => row.value));
+    pickedOutsourceIds.value = pickedOutsourceIds.value.filter((key) => matchedOutsources.has(key));
+  }
   const filteredOutsourceList = computed(() => {
     const kw = outsourceKeyword.value.toLowerCase();
     return outsourceOptions.value.filter((item) => !kw || String(item.label || '').toLowerCase().includes(kw));
@@ -1019,16 +1065,14 @@
 
   const outsourceRowSelection = computed(() => ({
     selectedRowKeys: pickedOutsourceIds.value,
-    onChange: (keys: (string | number)[]) => {
-      pickedOutsourceIds.value = keys.map(String);
+    onChange: (keys: Id[]) => {
+      if (!outsourcePickerOpen.value || !canAddOutsources.value || loadingOutsources.value) return;
+      pickedOutsourceIds.value = keys.filter((key) => matchedOutsources.has(key));
     },
   }));
 
   function openOutsourcePicker() {
-    if (!canEdit('outsourceId')) {
-      message.warning('缺少必填字段修改权：外发工序');
-      return;
-    }
+    if (!canAddOutsources.value) return;
     outsourceKeyword.value = '';
     pickedOutsourceIds.value = [];
     outsourcePickerOpen.value = true;
@@ -1038,10 +1082,13 @@
   }
 
   function confirmAddOutsources() {
-    if (!pickedOutsourceIds.value.length) return;
+    if (!outsourcePickerOpen.value || !canAddOutsources.value || loadingOutsources.value || !pickedOutsourceIds.value.length) return;
+    const sources = new Map(filteredOutsourceList.value.map((option) => [option.value, option]));
+    if (!pickedOutsourceIds.value.every((id) => matchedOutsources.has(id) && sources.has(id))) return;
+    routeTable.value?.reset();
     let maxSort = draftRows.value.reduce((acc, row) => Math.max(acc, row.sortOrder ?? 0), 0);
     for (const outsourceId of pickedOutsourceIds.value) {
-      const opt = outsourceOptions.value.find((o) => String(o.value) === outsourceId);
+      const opt = sources.get(outsourceId);
       maxSort += 1;
       draftRows.value.push({
         rowKey: `new-${++tempRowCounter}`,
@@ -1061,6 +1108,9 @@
 
   // -------------------- 加载、草稿差异与保存 --------------------
   async function reload() {
+    outsourcePickerOpen.value = false;
+    pickedOutsourceIds.value = [];
+    selectedRowKeys.value = [];
     if (!props.itemId || !canQuery.value) {
       detail.value = null;
       originalRows.value = [];
@@ -1181,7 +1231,8 @@
 
   function handleDeleteSelected() {
     if (!canDelete.value || isAudited.value || busy.value || !selectedRowKeys.value.length) return;
-    const keySet = new Set(selectedRowKeys.value);
+    const keySet = new Set(selectedRowKeys.value.filter((key) => matchedRoutes.has(key)));
+    if (!keySet.size || keySet.size !== selectedRowKeys.value.length) return;
     const remaining: ProductItemRouteDraftRow[] = [];
     for (const row of draftRows.value) {
       if (keySet.has(row.rowKey)) {
