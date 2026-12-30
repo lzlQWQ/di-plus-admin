@@ -92,6 +92,7 @@
     <a-modal
       :open="!!pending"
       :title="caption(pending)"
+      centered
       :width="byLine ? 'min(960px, 94vw)' : undefined"
       :closable="!busy"
       :mask-closable="false"
@@ -175,7 +176,8 @@
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
   import { projectApi } from '/@/api/business/project/project-api';
   import {
     available,
@@ -365,6 +367,14 @@
       });
       if (!isCurrentSession(session)) return;
       message.success('操作成功');
+      pending.value = '';
+    } catch (error) {
+      if (!isCurrentSession(session)) return;
+      errorReporter.captureError(error);
+      const { code } = readSaveFailure(error);
+      // 业务校验失败保留输入，结果未明或版本冲突时退出旧确认框并重新核对列表。
+      if (code != null && code !== 30004 && code !== 30038) return;
+      if (code === 30004) message.warning('请求结果未知，请刷新核对后再操作');
       pending.value = '';
     } finally {
       busy.value = false;
