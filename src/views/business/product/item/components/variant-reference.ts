@@ -27,7 +27,7 @@ export function useItemSizes<Row extends object>(target: VariantTarget<Row>) {
   const user = useUserStore();
   return useReferenceFields<Row>({
     source: 'productSize', label: '尺码', slot: 'size', view: target.view ?? 'list',
-    rows: target.rows, id: target.id,
+    rows: target.rows, id: (row) => (row as { disabledFlag?: boolean }).disabledFlag === true ? undefined : target.id(row),
     enabled: () => (target.enabled?.() ?? true) && user.canViewField('productItem', 'sizes') && user.hasPermission('product:sizeGroup:query'),
   });
 }
@@ -36,7 +36,7 @@ export function useItemColors<Row extends object>(target: VariantTarget<Row>) {
   const user = useUserStore();
   return useReferenceFields<Row>({
     source: 'productColor', label: '颜色', slot: 'color', view: target.view ?? 'list',
-    rows: target.rows, id: target.id,
+    rows: target.rows, id: (row) => (row as { disabledFlag?: boolean }).disabledFlag === true ? undefined : target.id(row),
     enabled: () => (target.enabled?.() ?? true) && user.canViewField('productItem', 'colors') && user.hasPermission('product:color:query'),
   });
 }

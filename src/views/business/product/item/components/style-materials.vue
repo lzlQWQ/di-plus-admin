@@ -276,8 +276,8 @@
   }
 
   const design = useDesign();
-  type ColorChoice = Pick<ItemColor, 'code' | 'name' | 'colorId'>;
-  type SizeChoice = Pick<ItemSize, 'code' | 'name' | 'sizeId'>;
+  type ColorChoice = Pick<ItemColor, 'code' | 'name' | 'colorId' | 'disabledFlag'>;
+  type SizeChoice = Pick<ItemSize, 'code' | 'name' | 'sizeId' | 'disabledFlag'>;
   const props = withDefaults(defineProps<{
     readonly: boolean;
     active?: boolean;

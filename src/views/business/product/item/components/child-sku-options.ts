@@ -9,6 +9,8 @@ interface Choice {
   value: Id;
   colorId?: Id;
   sizeId?: Id;
+  colorDisabled?: boolean;
+  sizeDisabled?: boolean;
   brandId?: Id;
   color?: string;
   size?: string;
@@ -28,6 +30,7 @@ export function childChoices(item: Item, previous?: Id): Choice[] {
     const brand = sku.itemBrandId ? brands.get(sku.itemBrandId) : undefined;
     return {
       value: sku.id, colorId: color?.colorId, sizeId: size?.sizeId, brandId: brand?.brandId,
+      colorDisabled: color?.disabledFlag, sizeDisabled: size?.disabledFlag,
       color: color?.name || color?.code, size: size?.name || size?.code, brand: brand?.brandName, barcode: sku.barcode,
       barcodeId: !item.ownerSetId && sku.barcode ? sku.id : undefined,
     };
@@ -43,8 +46,8 @@ export function useChildChoices(enabled: () => boolean, showBarcode: () => boole
   const showBrand = () => user.canViewField('productItem', 'brands') && user.canViewField('productBrand', 'name') &&
     user.hasPermission('product:brand:query');
   const target = { rows: () => rows.value, enabled: () => visible() && !!rows.value.length };
-  const colors = useItemColors<Choice>({ ...target, id: (row) => row.colorId });
-  const sizes = useItemSizes<Choice>({ ...target, id: (row) => row.sizeId });
+  const colors = useItemColors<Choice>({ ...target, id: (row) => (row.colorDisabled ? undefined : row.colorId) });
+  const sizes = useItemSizes<Choice>({ ...target, id: (row) => (row.sizeDisabled ? undefined : row.sizeId) });
   const brands = useReferenceFields<Choice>({
     source: 'productBrand', label: '品牌', slot: 'brand', rows: target.rows, id: (row) => row.brandId,
     enabled: () => target.enabled() && showBrand() && rows.value.some((row) => !!row.brandId),
