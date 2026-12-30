@@ -1,5 +1,6 @@
 <template>
   <RecordPanel
+    ref="panel"
     title="产能维护"
     :open="visible"
     :draft="{ capacity: edits, ...labor }"
@@ -9,7 +10,8 @@
     :busy="busy"
     @close="close"
   >
-    <template v-if="visible && capacities()">
+    <a-alert v-if="problem" type="warning" show-icon :message="problem" />
+    <template v-else-if="visible && capacities()">
       <a-form layout="vertical" class="calendar-query" :disabled="busy || dirty" :model="{ factoryId, lineId, dates }" @finish="load">
         <a-form-item label="加工厂" name="factoryId" required>
           <CommonSelect
@@ -121,7 +123,7 @@
     </template>
     <template #footer="{ close: leave }">
       <a-space wrap>
-        <a-button :disabled="busy" @click="leave">{{ editable ? '取消' : '关闭' }}</a-button>
+        <a-button :disabled="busy" @click="leave">{{ dirty ? '取消' : '关闭' }}</a-button>
         <a-button v-if="editable" type="primary" :loading="saving" :disabled="busy || !dirty || (byLabor && !selected.length)" @click="save"
           >保存{{ dirty ? '（' + (byLabor ? selected.length : Object.keys(edits).length) + ' 天）' : '' }}</a-button
         >
@@ -130,7 +132,8 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { ref, computed, onBeforeUnmount, shallowRef, watch } from 'vue';
+  import { ref, computed, nextTick, onBeforeUnmount, shallowRef, watch } from 'vue';
+  import { readBackIssue, unknownIssue } from '/@/components/business/supply/saved-record';
   import { SearchOutlined } from '@ant-design/icons-vue';
   import { message } from 'ant-design-vue';
   import dayjs from 'dayjs';
@@ -148,6 +151,9 @@
   import { amountValid, capacityChanges, scheduleAccess, uncertain, laborFields, laborLimit, scheduleLabels } from '../access';
 
   const emit = defineEmits<{ saved: [] }>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const problem = ref('');
+  const laborBaseline = ref('');
   const user = useUserStore();
   const { capacities, capacityWrite, workload, view } = scheduleAccess(user);
   const byLabor = ref(false);
@@ -179,7 +185,7 @@
     saving = ref(false),
     failed = ref(false);
   const busy = computed(() => loading.value || saving.value);
-  const editable = computed(() => capacityWrite(true) || capacityWrite(false));
+  const editable = computed(() => !problem.value && (capacityWrite(true) || capacityWrite(false)));
   const factoryId = ref<Id>(),
     lineId = ref<Id>(),
     dates = ref<[string, string] | null>(),
@@ -197,8 +203,11 @@
   const table = ref<{ hasQuery: boolean; reset(): void }>();
   const matched = shallowRef(new Set<string>());
   const hiddenChanges = computed(() => Object.keys(edits.value).filter((day) => !matched.value.has(day)).length);
-  const dirty = computed(() => (byLabor.value ? Object.values(labor.value).some((v) => v != null) : Object.keys(edits.value).length > 0));
+  const laborDraft = computed(() => Object.values(labor.value).some(v => v != null)
+    ? JSON.stringify([laborFields.map(key => labor.value[key]), [...selected.value].sort()]) : '');
+  const dirty = computed(() => !problem.value && (byLabor.value ? !!laborDraft.value && laborDraft.value !== laborBaseline.value : Object.keys(edits.value).length > 0));
   function clearLabor() {
+    laborBaseline.value = '';
     labor.value = {};
     selected.value = [];
   }
@@ -268,6 +277,7 @@
     session = captureSession();
   function clear() {
     ++epoch;
+    problem.value = '';
     clearLabor();
     byLabor.value = false;
     historyVisible.value = false;
@@ -319,49 +329,78 @@
   async function save() {
     if (busy.value || !visible.value || !dirty.value || !editable.value || !isCurrentSession(session) || !range.value) return;
     const token = epoch;
+    const request = range.value;
+    const active = () => token === epoch && visible.value && capacities() && isCurrentSession(session);
+    const restore = panel.value?.captureScroll?.();
+    const { factoryId, lineId } = request;
+    let targets: Pick<CapacityDay, 'id' | 'version' | 'bizDate'>[];
+    let result: number | undefined;
     saving.value = true;
     try {
       if (byLabor.value) {
-        const targets = selectedDays();
+        targets = selectedDays();
         if (!limit.value || !targets.length || targets.length !== selected.value.length) {
           message.warning('请勾选允许维护的日期，并检查人数、人均小时与单件分钟数');
           return;
         }
-        const { factoryId, lineId } = range.value;
-        const { data } = await scheduleApi.workloads({
+        result = (await scheduleApi.workloads({
           factoryId,
           lineId,
           days: targets.map(({ id, version, bizDate }) => ({ id, version, bizDate, ...(labor.value as Labor) })),
-        });
-        if (token !== epoch || !isCurrentSession(session)) return;
-        message.success('已按工时设置 ' + data + ' 天产能');
-        close();
-        emit('saved');
-        return;
+        })).data;
+      } else {
+        const { changes, issue } = capacityChanges(days.value, edits.value, capacityWrite);
+        if (issue || !changes?.length) {
+          message.warning(issue || '没有需要保存的产能');
+          return;
+        }
+        targets = changes;
+        result = (await scheduleApi.saveCapacity({ factoryId, lineId, days: changes })).data;
       }
-      const { changes, issue } = capacityChanges(days.value, edits.value, capacityWrite);
-      if (issue || !changes?.length) {
-        message.warning(issue || '没有需要保存的产能');
-        return;
+      if (!active()) return false;
+      const { data } = await scheduleApi.capacities(request);
+      if (!active()) return false;
+      const updated = new Map(data.map(day => [day.bizDate, day]));
+      // 工时设置允许部分日期原值不变。已修改的日期必须取得新版本，新配置必须取得主键。
+      const previous = new Map(days.value.map(day => [day.bizDate, day]));
+      const valid = targets.every(({ id, version, bizDate }) => {
+        const day = updated.get(bizDate);
+        if (!day?.id || day.version == null || !Number.isSafeInteger(day.version) || day.version < 0) return false;
+        if (!id) return true;
+        const unchanged = byLabor.value && laborFields.every(key => displayDecimal(day[key]) === displayDecimal(labor.value[key]) &&
+          displayDecimal(previous.get(bizDate)?.[key]) === displayDecimal(day[key]));
+        return id === day.id && version != null && (day.version > version || (unchanged && day.version === version));
+      });
+      if (!valid || updated.size !== data.length) problem.value = readBackIssue;
+      else {
+        days.value = data;
+        edits.value = {};
+        selected.value = selected.value.filter(day => updated.has(day) && canWrite(updated.get(day)!));
+        await nextTick();
+        if (!active()) return false;
+        laborBaseline.value = laborDraft.value;
+        message.success((byLabor.value ? '已按工时设置 ' : '已保存 ') + result + ' 天产能');
       }
-      const { factoryId, lineId } = range.value;
-      const { data } = await scheduleApi.saveCapacity({ factoryId, lineId, days: changes });
-      if (token !== epoch || !isCurrentSession(session)) return;
-      message.success('已保存 ' + data + ' 天产能');
-      close();
-      emit('saved');
     } catch (error) {
-      if (token === epoch && isCurrentSession(session) && uncertain(error)) {
-        message.warning('请重新查询核对产能后再操作');
-        close();
-        emit('saved');
-      }
+      if (!active() || (result == null && !uncertain(error))) return false;
+      problem.value = result != null ? readBackIssue : unknownIssue;
     } finally {
       if (token === epoch) saving.value = false;
     }
+    if (problem.value) {
+      clearLabor();
+      days.value = [];
+      edits.value = {};
+    }
+    await nextTick();
+    if (!active()) return false;
+    panel.value?.resetChanges?.();
+    emit('saved');
+    await restore?.();
+    return !problem.value;
   }
   watch(
-    () => [user.permissionVersion, user.fieldPermissionMap],
+    [() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, capacities],
     () => {
       if (visible.value) close();
     }

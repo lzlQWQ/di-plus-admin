@@ -10,10 +10,10 @@
     :open="open"
     :draft="trackedDraft"
     :change-labels="CHANGE_LABELS"
-    :tracking-ready="open && !loadingDetail"
+    :tracking-ready="open && !loadingDetail && !loadFailed"
     :save-changes="canSubmit ? handleSave : undefined"
     :title="panelTitle"
-    :navigation="original ? navigation : undefined"
+    :navigation="original && (navigation?.recordKey == null || navigation.recordKey === original.id) ? navigation : undefined"
     :dirty="isPanelDirty"
     :busy="saving || loadingDetail"
     @close="close"
@@ -27,7 +27,7 @@
           show-icon
           message="当前生产周期已禁用，仅可查看；如需编辑主档或节点参数，请先在列表恢复启用"
         />
-        <a-alert v-if="loadFailed" type="error" show-icon message="生产周期详情加载失败，请关闭重试或刷新列表" />
+        <a-alert v-if="loadFailed && !submitBlocked" type="error" show-icon message="生产周期详情加载失败，请关闭重试或刷新列表" />
 
         <a-form
           v-if="open && !loadFailed"
@@ -179,7 +179,7 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
+  import { watch, computed, nextTick, onBeforeUnmount, ref } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
   import { message } from 'ant-design-vue';
   import { apsPeriodApi } from '/@/api/business/aps/period/period-api';
@@ -555,13 +555,45 @@
     return { payload: attached, hasStaticDiff };
   }
 
+  async function refreshSaved(id: Id | undefined, current: () => boolean, restore?: () => Promise<void>) {
+    try {
+      if (!id || !userStore.hasPermission('aps:period:query')) throw new Error('无法回读已保存记录');
+      const { data: detail } = await apsPeriodApi.queryDetail(id);
+      if (!current()) return false;
+      if (detail?.id !== id || detail.version == null || !userStore.hasPermission('aps:period:query')) throw new Error('记录已不可用');
+      original.value = detail;
+      selectedWorkflowVersion.value = detail.workflowVersion ?? undefined;
+      draft.value = mapVoToDraft(detail);
+      baseline.value = { ...draft.value, categoryIds: [...draft.value.categoryIds] };
+      await extra.load(id, detail.version, false, undefined, undefined, true);
+      if (!current()) return false;
+      if (!extra.ready.value || extra.problem.value) throw new Error('扩展资料不可用');
+      await nextTick();
+      if (!current()) return false;
+      formRef.value?.clearValidate?.();
+      panelRef.value?.resetChanges?.();
+      await restore?.();
+      return current();
+    } catch {
+      if (current()) {
+        loadFailed.value = true;
+        submitBlocked.value = '生产周期已保存，暂时无法读取最新记录。请关闭后从列表重新打开。';
+      }
+      return false;
+    } finally {
+      if (current()) emit('reloadList', id);
+    }
+  }
   async function handleSave(): Promise<boolean> {
-    if (saving.value || loadingDetail.value || !canSubmit.value || blocked.value || !extra.ready.value) {
+    if (!open.value || loadFailed.value || saving.value || loadingDetail.value || !canSubmit.value || blocked.value || !extra.ready.value) {
       return false;
     }
     // 校验前即进入提交锁，消除异步校验期间连点窗口
     saving.value = true;
     const session = captureSession();
+    const seq = loadSeq;
+    const current = () => open.value && seq === loadSeq && isCurrentSession(session);
+    const restore = panelRef.value?.captureScroll?.();
     try {
       if (!extra.validate()) {
         return false;
@@ -571,30 +603,26 @@
         await formRef.value?.validate();
       }
 
+      if (!current() || !canSubmit.value) return false;
       if (isCreate.value) {
         const payload = buildCreatePayload();
         const res = await apsPeriodApi.create(payload);
-        if (!isCurrentSession(session)) return false;
+        if (!current()) return false;
         message.success('生产周期新建成功');
-        open.value = false;
-        emit('reloadList', res.data);
-        return true;
+        return await refreshSaved(res.data, current, restore);
       }
 
       const { payload, hasStaticDiff } = buildUpdatePayload();
       if (!hasStaticDiff && !extra.dirty.value) {
         message.info('当前没有需要保存的修改');
-        open.value = false;
         return true;
       }
       await apsPeriodApi.update(payload);
-      if (!isCurrentSession(session)) return false;
+      if (!current()) return false;
       message.success('生产周期保存成功');
-      open.value = false;
-      emit('reloadList', original.value?.id);
-      return true;
+      return await refreshSaved(payload.id, current, restore);
     } catch (error) {
-      if (!isCurrentSession(session) || isStaleSessionError(error)) return false;
+      if (!current() || isStaleSessionError(error)) return false;
       if (error && typeof error === 'object' && 'errorFields' in error) return false;
       errorReporter.captureError(error);
       const { code, msg } = readSaveFailure(error);
@@ -621,6 +649,9 @@
     return (await panelRef.value?.requestClose()) ?? true;
   }
 
+  watch([() => userStore.loginStamp, () => userStore.permissionVersion, () => userStore.fieldPermissionMap], () => {
+    if (open.value) close();
+  });
   onBeforeUnmount(() => {
     loadSeq += 1;
   });

@@ -81,6 +81,7 @@
             :table-id="TABLE_ID_CONST.BUSINESS.SUPPLY_SCHEDULE"
             :refresh="refresh"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -90,7 +91,7 @@
         v-else
         v-bind="list.table"
         row-key="id"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :query="query"
         @query-change="search"
@@ -131,7 +132,7 @@
     <ScheduleForm v-if="split() || shift()" ref="planner" :key="'planner' + epoch" @saved="saved" />
     <CapacityCalendar v-if="capacities()" ref="calendar" :key="'capacity' + epoch" @saved="saved" />
     <MacroPlan v-if="macro()" ref="report" :key="'macro' + epoch" />
-    <ScheduleBoard v-if="chart() && chartRows.length" ref="board" :key="'board' + epoch" :rows="chartRows" @saved="saved" />
+    <ScheduleBoard v-if="chart()" ref="board" :key="'board' + epoch" :rows="chartRows" :refresh="saved" />
     <a-modal
       v-if="pending"
       :open="true"
@@ -162,6 +163,8 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useSupplyListReferences } from '/@/components/business/supply/references';
   import { ref, shallowRef, reactive, computed, watch, nextTick, onBeforeUnmount } from 'vue';
   import { SearchOutlined, ReloadOutlined, LockOutlined, UnlockOutlined, PlusOutlined, CloseOutlined } from '@ant-design/icons-vue';
   import { useRoute, useRouter } from 'vue-router';
@@ -263,6 +266,12 @@
     'updateTime',
   ];
   const keys = computed(() => orderedKeys.filter((key) => meta.read.includes(key) && view(key)));
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => [...(company.value?.arranged ?? columns.value), ...listReferences.value],
+  );
+  const listReferences = useSupplyListReferences('Schedule', () => rows.value, key =>
+    can('query') && !failed.value && orderId.value !== null && view(key) &&
+    referenceVisible(key));
   const signature = computed(() => epoch.value + keys.value.join(','));
   const list = useRecordList<SupplyRow>(() => rows.value, {
     disabled: () => busy.value,
@@ -370,6 +379,9 @@
   });
   let request = 0;
   async function reload() {
+    await fetchRows(false);
+  }
+  async function fetchRows(keep: boolean) {
     if (!can('query') || orderId.value === null) return;
     const token = ++request,
       session = captureSession();
@@ -389,25 +401,29 @@
     loading.value = true;
     failed.value = false;
     applied.value = undefined;
-    list.clear();
-    list.locate(undefined);
+    if (!keep) {
+      list.clear();
+      list.locate(undefined);
+    }
     try {
       const { data } = await api.page(params);
-      if (token !== request || !isCurrentSession(session)) return;
+      if (token !== request || !isCurrentSession(session)) return false;
       rows.value = data.list;
       total.value = Number(data.total);
       applied.value = params;
+      return true;
     } catch (error) {
-      if (token !== request || !isCurrentSession(session)) return;
+      if (token !== request || !isCurrentSession(session)) return false;
       failed.value = true;
       rows.value = [];
       total.value = 0;
       errorReporter.captureError(error);
+      return false;
     } finally {
       if (token === request) loading.value = false;
     }
   }
-  const saved = () => nextTick(reload);
+  const saved = (id?: string) => nextTick(() => list.refreshAfterSave(() => fetchRows(true), id));
   async function leave() {
     return (
       !exporting.value &&

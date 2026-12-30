@@ -1,5 +1,6 @@
 <template>
   <RecordPanel
+    ref="panel"
     title="排产甘特"
     :open="visible"
     :dirty="!!target"
@@ -8,7 +9,8 @@
     :save-changes="target ? save : undefined"
     @close="close"
   >
-    <template v-if="visible && chart()">
+    <a-alert v-if="problem" type="warning" show-icon :message="problem" />
+    <template v-else-if="visible && chart()">
       <a-space wrap>
         <a-button :disabled="saving" @click="navigate(-7)">前七天</a-button>
         <a-date-picker v-model:value="start" :disabled="saving" value-format="YYYY-MM-DD" :allow-clear="false" />
@@ -22,7 +24,10 @@
           <strong v-for="day in dates" :key="day">{{ dayjs(day).format('MM/DD') }} · {{ subtotal(day) }} 件</strong>
         </div>
         <div v-for="lane in lanes" :key="lane.lineId" class="row">
-          <div class="label">{{ lane.label }}<br />已排 {{ subtotal(undefined, lane.lineId) }} 件</div>
+          <div class="label">
+            {{ lane.label }}<br />已排 {{ subtotal(undefined, lane.lineId) }} 件
+            <small v-if="factoryReferences.length">{{ referenceText(factoryReferences, lane) }}</small>
+          </div>
           <div
             v-for="day in dates"
             :key="day"
@@ -42,6 +47,7 @@
               @click="pick(row)"
             >
               {{ row.number }}<br />{{ display(row, 'quantity') }} 件 · {{ row.scheduleLocked ? '锁排' : display(row, 'status') }}
+              <small v-if="planReferences.length">{{ referenceText(planReferences, row) }}</small>
             </button>
             <button v-if="selected && allowed(lane, day)" class="drop" type="button" :disabled="saving" @click="choose(lane, day)">移至此处</button>
           </div>
@@ -52,15 +58,17 @@
     </template>
     <template #footer="{ close: leave }">
       <a-space wrap>
-        <a-button :disabled="saving" @click="leave">取消</a-button>
+        <a-button :disabled="saving" @click="leave">{{ target ? '取消' : '关闭' }}</a-button>
         <a-button v-if="selected" :disabled="saving" @click="reset">撤回选择</a-button>
-        <a-button type="primary" :loading="saving" :disabled="!target" @click="save">确认调整</a-button>
+        <a-button v-if="!problem" type="primary" :loading="saving" :disabled="!target" @click="save">确认调整</a-button>
       </a-space>
     </template>
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
+  import { referenceText, supplyReference, useSupplyColumns } from '/@/components/business/supply/references';
+  import { computed, nextTick, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
+  import { readBackIssue, unknownIssue } from '/@/components/business/supply/saved-record';
   import dayjs from 'dayjs';
   import Decimal from 'decimal.js';
   import { message } from 'ant-design-vue';
@@ -74,8 +82,10 @@
   import { useUserStore } from '/@/store/modules/system/user';
 
   type Lane = Pick<Move, 'factoryId' | 'lineId'> & { label: string };
-  const props = defineProps<{ rows: SupplyRow[] }>();
-  const emit = defineEmits<{ saved: [] }>();
+  const props = defineProps<{ rows: SupplyRow[]; refresh: (id: Id) => Promise<unknown> }>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const problem = ref('');
+  let epoch = 0;
   const user = useUserStore();
   const { chart, move, writable } = scheduleAccess(user);
   const visible = ref(false);
@@ -94,6 +104,16 @@
     return [...seen.values()];
   });
   const destination = computed(() => lanes.value.find((lane) => lane.lineId === target.value?.lineId)?.label);
+  const showBoard = () => visible.value && chart() && !problem.value;
+  const factoryReferences = useSupplyColumns<Lane>(() => lanes.value, [{
+    source: 'partnerFactory', label: '加工厂', slot: 'factoryId', enabled: showBoard, id: lane => lane.factoryId,
+  }]);
+  const planReferences = useSupplyColumns<SupplyRow>(
+    () => props.rows.filter(row => dates.value.includes(String(row.bizDate)) && !!row.lineId && !!row.factoryId), [
+      { source: 'supplySchedule', label: '排产单', slot: 'plan', enabled: showBoard, id: row => row.id },
+      { source: 'productionOrder', label: '生产订单', slot: 'productionId', enabled: showBoard,
+        id: row => supplyReference('Schedule', 'productionId', row.productionId, row)?.id },
+    ]);
   const cells = computed(() => {
     const result = new Map<string, SupplyRow[]>();
     for (const row of props.rows) {
@@ -147,31 +167,52 @@
     visible.value = true;
   }
   function close() {
+    ++epoch;
+    problem.value = '';
+    saving.value = false;
     reset();
     visible.value = false;
   }
   async function save() {
     const body = target.value;
     const lane = lanes.value.find((item) => item.lineId === body?.lineId && item.factoryId === body?.factoryId);
-    if (saving.value || !visible.value || !isCurrentSession(session) || !body || !lane || !allowed(lane, body.bizDate)) return;
+    if (saving.value || problem.value || !visible.value || !isCurrentSession(session) || !body || !lane || !allowed(lane, body.bizDate)) return false;
+    const token = epoch;
+    const active = () => token === epoch && visible.value && chart() && isCurrentSession(session);
+    const restore = panel.value?.captureScroll?.();
+    let confirmed = false;
     saving.value = true;
     try {
-      await scheduleApi.move(body);
-      if (!visible.value || !isCurrentSession(session)) return;
-      message.success('排产已调整');
-      close();
-      emit('saved');
-    } catch (error) {
-      if (visible.value && isCurrentSession(session) && uncertain(error)) {
-        message.warning('请刷新核对排产位置后再操作');
-        close();
-        emit('saved');
+      const result = await scheduleApi.move(body);
+      if (!active()) return false;
+      confirmed = true;
+      const refreshed = await props.refresh(body.id);
+      if (!active()) return false;
+      const updated = props.rows.find(row => row.id === body.id);
+      if (!refreshed || result?.data !== body.id || !updated || !Number.isSafeInteger(updated.version) || updated.version <= body.version ||
+        updated.lineId !== body.lineId || updated.factoryId !== body.factoryId || updated.bizDate !== body.bizDate) {
+        problem.value = readBackIssue;
+      } else {
+        selected.value = updated;
+        message.success('排产已调整');
       }
+    } catch (error) {
+      if (!active() || (!confirmed && !uncertain(error))) return false;
+      problem.value = confirmed ? readBackIssue : unknownIssue;
+      if (!confirmed) await props.refresh(body.id);
     } finally {
-      saving.value = false;
+      if (token === epoch) saving.value = false;
     }
+    if (!active()) return false;
+    target.value = undefined;
+    if (problem.value) selected.value = undefined;
+    await nextTick();
+    if (!active()) return false;
+    panel.value?.resetChanges?.();
+    await restore?.();
+    return !problem.value;
   }
-  watch(() => [user.permissionVersion, user.fieldPermissionMap], close);
+  watch(() => [user.loginStamp, user.permissionVersion, user.fieldPermissionMap, chart()], close);
   onBeforeUnmount(close);
   defineExpose({ visible, showModal });
 </script>
@@ -208,6 +249,13 @@
     border-radius: 5px;
     padding: 6px;
     cursor: grab;
+  }
+  .row small:not(:empty) {
+    display: block;
+    margin-top: 4px;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+    line-height: 1.5;
   }
   .slot button:disabled {
     color: var(--di-text-secondary);

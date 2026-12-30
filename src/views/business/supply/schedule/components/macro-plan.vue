@@ -61,9 +61,10 @@
           点期间查看排产明细。全线占用含其他部门，草稿与已下达只计有权查看的排产及生产订单。工作日缺产能时，期间产能、余量和负载率显示为「—」。
         </p>
         <RecordTable
+          @column-visibility="rowAnchors.changed"
           :key="selected?.startDate ?? 'summary'"
           :table-id="selected ? TABLE_ID_CONST.EMBEDDED.SUPPLY_SCHEDULE_PLANS : TABLE_ID_CONST.EMBEDDED.SUPPLY_SCHEDULE_MACRO"
-          :columns="selected ? detailColumns : summaryColumns"
+          :columns="selected ? [...detailColumns, ...planReferences] : summaryColumns"
           :data-source="selected ? selected.plans : rows"
           :row-key="selected ? 'id' : 'startDate'"
           :local-page="page"
@@ -113,6 +114,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { productionOrderId, useSupplyColumns } from '/@/components/business/supply/references';
   import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
@@ -146,6 +149,13 @@
   const ready = computed(() => !!(factoryId.value && lineId.value && dates.value?.[0] && dates.value[1]));
   const rows = shallowRef<MacroPeriod[]>([]);
   const selected = shallowRef<MacroPeriod>();
+  const showPlans = () => visible.value && !!selected.value && macro() && !failed.value && !loading.value;
+  const rowAnchors = useReferenceAnchors();
+  const planReferences = useSupplyColumns<SchedulePlan>(() => selected.value?.plans ?? [], [
+    { source: 'supplySchedule', label: '排产单', slot: 'plan', enabled: () => showPlans() && rowAnchors.visible('number'), id: row => row.id },
+    { source: 'productionOrder', label: '生产订单', slot: 'productionId', enabled: () => showPlans() && rowAnchors.visible('productionIdLabel'),
+      id: row => row.productionIdLabel ? productionOrderId(row) : undefined },
+  ]);
   const page = reactive({ current: 1, pageSize: PAGE_SIZE });
   const total = ref(0);
   const quantity = (title: string, dataIndex: string) => ({ title, dataIndex, width: 116, headerCompare: compareNumber, align: 'right' });

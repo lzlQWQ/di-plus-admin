@@ -10,10 +10,10 @@
     :open="open"
     :draft="trackedDraft"
     :change-labels="CHANGE_LABELS"
-    :tracking-ready="open && !loadingDetail"
+    :tracking-ready="open && !loadingDetail && !loadFailed"
     :save-changes="canSubmit ? handleSave : undefined"
     :title="panelTitle"
-    :navigation="original ? navigation : undefined"
+    :navigation="original && (navigation?.recordKey == null || navigation.recordKey === original.id) ? navigation : undefined"
     :dirty="isPanelDirty"
     :busy="saving || loadingDetail"
     @close="close"
@@ -21,7 +21,7 @@
     <a-spin :spinning="loadingDetail">
       <div class="aps-node-form-body">
         <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
-        <a-alert v-if="loadFailed" type="error" show-icon message="生产节点详情加载失败，请关闭重试或刷新列表" />
+        <a-alert v-if="loadFailed && !blocked" type="error" show-icon message="生产节点详情加载失败，请关闭重试或刷新列表" />
 
         <a-form
           v-if="open && !loadFailed"
@@ -634,7 +634,7 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
+  import { watch, computed, nextTick, onBeforeUnmount, ref } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
   import { Modal, message } from 'ant-design-vue';
   import { apsNodeApi } from '/@/api/business/aps/node/node-api';
@@ -682,7 +682,7 @@
   defineOptions({ name: 'ApsNodeForm' });
 
   defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
 
   const RESOURCE = 'apsNode';
   const userStore = useUserStore();
@@ -1397,24 +1397,52 @@
     }
   }
 
+  async function refreshSaved(id: Id | undefined, current: () => boolean, restore?: () => Promise<void>) {
+    try {
+      if (!id || !userStore.hasPermission('aps:node:query')) throw new Error('无法回读已保存记录');
+      const { data: detail } = await apsNodeApi.queryDetail(id);
+      if (!current()) return false;
+      if (detail?.id !== id || detail.version == null || !userStore.hasPermission('aps:node:query')) throw new Error('记录已不可用');
+      hydrateFromDetail(detail);
+      await extra.load(id, detail.version, false, undefined, undefined, true);
+      if (!current()) return false;
+      if (!extra.ready.value || extra.problem.value) throw new Error('扩展资料不可用');
+      await nextTick();
+      if (!current()) return false;
+      formRef.value?.clearValidate?.();
+      panelRef.value?.resetChanges?.();
+      await restore?.();
+      return current();
+    } catch {
+      if (current()) {
+        loadFailed.value = true;
+        blocked.value = '生产节点已保存，暂时无法读取最新记录。请关闭后从列表重新打开。';
+      }
+      return false;
+    } finally {
+      if (current()) emit('reloadList', id);
+    }
+  }
   async function handleSave(): Promise<boolean> {
-    if (saving.value || formReadonly.value || loadFailed.value) return false;
+    if (!open.value || loadFailed.value || saving.value || formReadonly.value || !!blocked.value) return false;
     // 防连点：在校验开始前立即锁定，finally 释放
     saving.value = true;
     const session = captureSession();
+    const seq = openSeq;
+    const current = () => mounted && open.value && seq === openSeq && isCurrentSession(session);
+    const restore = panelRef.value?.captureScroll?.();
     try {
       if (!extra.validate()) return false;
       const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
       if (!onlyExtra) await formRef.value?.validate();
 
+      if (!current() || !canSubmit.value) return false;
       if (!original.value) {
         const payload = buildCreatePayload();
-        await apsNodeApi.create(payload);
-        if (!mounted || !isCurrentSession(session)) return false;
-        message.success('生产节点已创建');
-        emit('reloadList');
-        close();
-        return true;
+        const res = await apsNodeApi.create(payload);
+        if (!current()) return false;
+        message.success('生产节点新建成功');
+        return await refreshSaved(res.data, current, restore);
       }
 
       const { payload, hasChange } = buildUpdatePayload();
@@ -1424,13 +1452,11 @@
       }
       // 生产节点禁止走通用 /values 写入，纯动态字段与主字段改动统一经主档案更新接口提交
       await apsNodeApi.update(payload);
-      if (!mounted || !isCurrentSession(session)) return false;
-      message.success('生产节点已保存');
-      emit('reloadList');
-      close();
-      return true;
+      if (!current()) return false;
+      message.success('生产节点保存成功');
+      return await refreshSaved(payload.id, current, restore);
     } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return false;
+      if (!current() || isStaleSessionError(error)) return false;
       if (error && typeof error === 'object' && 'errorFields' in error) return false;
       errorReporter.captureError(error);
       const { code, msg } = readSaveFailure(error);
@@ -1462,6 +1488,9 @@
     draft.value = {};
   }
 
+  watch([() => userStore.loginStamp, () => userStore.permissionVersion, () => userStore.fieldPermissionMap], () => {
+    if (open.value) close();
+  });
   onBeforeUnmount(() => {
     mounted = false;
     openSeq += 1;

@@ -103,6 +103,7 @@
               :refresh="handleRefresh"
               :show-fullscreen="false"
               @update:model-value="handleLeftColumnsChange"
+              @columns-state="referenceSettingsChanged"
             />
           </div>
         </div>
@@ -110,7 +111,7 @@
         <a-alert v-if="leftFailed" type="error" show-icon message="生产周期列表加载失败，请刷新重试" style="margin-bottom: 12px" />
         <RecordTable
           v-else
-          :columns="companyTools?.arranged ?? leftColumns"
+          :columns="personalListColumns"
           :data-source="periods"
           :pagination="false"
           :loading="leftLoading"
@@ -216,7 +217,7 @@
                     v-if="canRowUpdate && rowExtDirty"
                     type="primary"
                     :loading="rightSaving"
-                    :disabled="isDisabledActive"
+                    :disabled="isDisabledActive || rightBusy"
                     @click="handleSaveRowExtensions"
                   >
                     保存动态列
@@ -230,7 +231,7 @@
               </div>
 
               <RecordTable
-                :columns="rowTableColumns"
+                :columns="nodeDisplayColumns"
                 :data-source="displayedRows"
                 :pagination="false"
                 size="small"
@@ -246,7 +247,7 @@
                       :rows="[record]"
                       :item="column.dynamic"
                       group="rows"
-                      :editable="canRowUpdate && !isDisabledActive"
+                      :editable="canRowUpdate && !isDisabledActive && !rightBusy"
                     />
                     <span v-else class="text-muted">待保存后填写</span>
                   </template>
@@ -290,6 +291,7 @@
 
             <!-- 页签 2：共用流程图（mode="period"，仅开编辑不开增删） -->
             <a-tab-pane v-if="canView('rows')" key="graph" tab="流程图">
+              <ReferenceValues v-if="selectedWorkflowRowId" source="apsNode" label="选中节点" :id="nodeForRow(selectedWorkflowRowId)" :enabled="referenceNodes && activeTab === 'graph'" />
               <WorkflowGraph
                 :rows="graphRows"
                 :readonly="isDisabledActive || !canRowUpdate"
@@ -314,13 +316,15 @@
                 <div class="table-btn-block">
                   <div class="table-operate-block">
                     <a-select
+                      option-label-prop="label"
                       v-model:value="selectedSubParentWfRowId"
                       style="width: 210px"
                       placeholder="选择子流程父节点"
                       @change="syncSubProcessDraft"
                     >
-                      <a-select-option v-for="r in subProcessRows" :key="r.workflowRowId" :value="r.workflowRowId">
+                      <a-select-option v-for="r in subProcessRows" :key="r.workflowRowId" :value="r.workflowRowId" :label="r.nodeName || r.workflowRowId">
                         {{ r.nodeName || r.workflowRowId }}
+                      <small v-if="describeNode(r.nodeId)" style="display:block;white-space:normal">{{ describeNode(r.nodeId) }}</small>
                       </a-select-option>
                     </a-select>
                     <a-radio-group
@@ -351,7 +355,7 @@
                 </div>
 
                 <RecordTable
-                  :columns="childTableColumns"
+                  :columns="childDisplayColumns"
                   :data-source="childDrafts"
                   :pagination="false"
                   size="small"
@@ -366,7 +370,7 @@
                         :rows="[record]"
                         :item="column.dynamic"
                         group="children"
-                        :editable="canChildUpdate && !isDisabledActive"
+                        :editable="canChildUpdate && !isDisabledActive && !rightBusy"
                       />
                       <span v-else class="text-muted">待保存后填写</span>
                     </template>
@@ -429,16 +433,19 @@
       :width="640"
       :mask-closable="false"
       :keyboard="!rightSaving"
+      :closable="!rightSaving"
       @cancel="rowModal.open = false"
     >
+      <ReferenceValues source="apsNode" label="生产节点" :id="nodeForRow(rowModal.workflowRowId)" :enabled="referenceNodes && rowModal.open && !rowSavedIssue" />
       <a-alert
-        v-if="rowModal.isSubProcess"
+        v-if="!rowSavedIssue && rowModal.isSubProcess"
         type="info"
         show-icon
         message="子流程父行的准备周期固定为 0、生产周期由已勾选子节点自动汇总，请前往“子流程节点设置”页签维护子节点天数。"
         style="margin-bottom: 12px"
       />
-      <a-form layout="vertical" :model="rowModal.form">
+      <a-alert v-if="rowSavedIssue" type="warning" show-icon :message="rowSavedIssue" />
+      <a-form v-else layout="vertical" :model="rowModal.form">
         <a-row :gutter="16">
           <a-col v-if="canViewRow('readyDays')" :span="12">
             <a-form-item label="准备周期（天）">
@@ -520,7 +527,7 @@
           <a-row :gutter="16">
             <a-col v-for="field in rowColumnsApi.fields('rows')" :key="field.field.code" :span="12">
               <a-form-item :label="field.field.name + (field.field.required ? ' *' : '')">
-                <RowCell :rows="[rowModal.form]" :item="field" group="rows" :editable="canRowUpdate" />
+                <RowCell :rows="[rowModal.form]" :item="field" group="rows" :editable="!rightBusy && rowWritable" />
               </a-form-item>
             </a-col>
           </a-row>
@@ -530,8 +537,8 @@
       <template #footer>
         <div class="modal-left-footer">
           <a-space>
-            <a-button :disabled="rightSaving" @click="rowModal.open = false">取消</a-button>
-            <a-button type="primary" :loading="rightSaving" @click="handleSubmitRowModal">保存</a-button>
+            <a-button :disabled="rightSaving" @click="rowModal.open = false">{{ rowSavedIssue ? '关闭' : '取消' }}</a-button>
+            <a-button v-if="!rowSavedIssue" type="primary" :disabled="!rowWritable || rightFailed" :loading="rightSaving" @click="handleSubmitRowModal">保存</a-button>
           </a-space>
         </div>
       </template>
@@ -541,6 +548,10 @@
 </template>
 
 <script setup lang="ts">
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import {
@@ -586,6 +597,7 @@
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
   import WorkflowGraph from '../components/workflow-graph.vue';
   import ApsPeriodForm from './form.vue';
 
@@ -686,7 +698,7 @@
   });
   function handleLeftColumnsChange(next: Array<{ dataIndex?: string }>) {
     const allowed = new Set(buildLeftColumns().map((c) => c.dataIndex));
-    leftColumns.value = next.filter((c) => c.dataIndex && allowed.has(c.dataIndex)) as typeof leftColumns.value;
+    leftColumns.value = permittedColumns(next, (c) => !!c.dataIndex && allowed.has(c.dataIndex)) as typeof leftColumns.value;
   }
 
   // ==================== 右侧明细、流程图与子流程状态 ====================
@@ -696,7 +708,7 @@
   const rightFailed = ref(false);
   const rightSaving = ref(false);
   const exporting = ref(false);
-  const rightBusy = computed(() => rightLoading.value || rightSaving.value);
+  const rightBusy = computed(() => rightLoading.value || rightSaving.value || rightFailed.value);
   const leftBusy = computed(() => leftLoading.value || leftOperating.value);
   const leftLocked = computed(() => leftBusy.value || rightSaving.value);
   const isDisabledActive = computed(() => activePeriod.value?.disabledFlag === 1);
@@ -922,8 +934,38 @@
     },
   });
 
+  const rowSavedIssue = ref('');
+  watch(() => activePeriod.value?.id, () => {
+    rowModal.open = false;
+  }, { flush: 'sync' });
+  const rowWritable = computed(() => canQuery.value && canRowUpdate.value && !isDisabledActive.value);
+  watch([() => userStore.loginStamp, () => userStore.permissionVersion, () => userStore.fieldPermissionMap], () => {
+    ++rightSeq;
+    ++pageSeq;
+    rowModal.open = false;
+    rowModal.form = { readyDays: 0, productionDays: 1, warningDays: 0, targetCapacity: null, parallelFlag: null };
+    rowModal.nodeName = '';
+    rowModal.workflowRowId = undefined;
+    rightLoading.value = leftLoading.value = false;
+    activePeriod.value = undefined;
+    periods.value = [];
+    allRows.value = [];
+    baselineRows.value = [];
+    childDrafts.value = [];
+    if (canQuery.value) void loadPage();
+  }, { flush: 'sync' });
+
   function openRowModal(row: ApsPeriodRowVO): void {
     if (isDisabledActive.value || !canRowUpdate.value) return;
+    if (rowExtDirty.value) {
+      const before = new Map(baselineRows.value.map((item) => [item.workflowRowId, item.rowExtensions]));
+      if (allRows.value.some((item) => item.workflowRowId !== row.workflowRowId
+        && JSON.stringify(item.rowExtensions ?? {}) !== JSON.stringify(before.get(item.workflowRowId) ?? {}))) {
+        message.warning('其他节点的动态列尚未保存，请先保存动态列。');
+        return;
+      }
+    }
+    rowSavedIssue.value = '';
     selectedWorkflowRowId.value = row.workflowRowId;
     const isSub = row.nodeType === 7;
     rowModal.workflowRowId = row.workflowRowId;
@@ -944,13 +986,17 @@
   }
 
   async function handleSubmitRowModal(): Promise<void> {
-    if (!activePeriod.value || !rowModal.workflowRowId || rightSaving.value || isDisabledActive.value) return;
+    if (!rowModal.open || rowSavedIssue.value || !rowWritable.value || !activePeriod.value || !rowModal.workflowRowId || rightBusy.value || isDisabledActive.value) return;
     if (activePeriod.value.workflowVersion === undefined || activePeriod.value.workflowVersion === null) {
       message.warning('未获取到来源流程版本，请刷新后重试');
       return;
     }
     rightSaving.value = true;
     const session = captureSession();
+    const periodId = activePeriod.value.id;
+    const form = rowModal.form;
+    const seq = rightSeq;
+    const current = () => rowModal.open && rowModal.form === form && isCurrentSession(session) && activePeriod.value?.id === periodId;
     try {
       const rowPayload: ApsPeriodRowSaveDTO = {
         workflowRowId: rowModal.workflowRowId,
@@ -992,13 +1038,26 @@
         designRevision: design.schema.value?.revision,
         rows: [rowPayload],
       });
-      if (!isCurrentSession(session)) return;
+      if (seq !== rightSeq || !current()) return;
       message.success('周期节点参数保存成功');
-      rowModal.open = false;
-      await loadPeriodWorkspace(activePeriod.value.id);
+      const issue = '周期节点已保存，暂时无法确认最新记录。请关闭后重新打开。';
+      await refreshPeriodWorkspace(periodId);
+      if (!current()) return;
+      if (rightSeq !== seq + 1 || rightFailed.value) {
+        rowSavedIssue.value = issue;
+        return;
+      }
+      if (!canRowUpdate.value || isDisabledActive.value) {
+        rowSavedIssue.value = '周期节点已保存，当前不可继续编辑。';
+        return;
+      }
+      const matches = allRows.value.filter((row) => row.id && row.workflowRowId === rowModal.workflowRowId
+        && (!rowModal.periodRowId || row.id === rowModal.periodRowId));
+      if (matches.length === 1) openRowModal(matches[0]);
+      else rowSavedIssue.value = issue;
     } catch (error) {
       if (isCurrentSession(session) && !isStaleSessionError(error)) {
-        reportWriteFailure(error, '保存周期节点参数失败');
+        if (seq === rightSeq) reportWriteFailure(error, '保存周期节点参数失败', true);
       }
     } finally {
       rightSaving.value = false;
@@ -1006,7 +1065,7 @@
   }
 
   async function handleSaveRowExtensions(): Promise<void> {
-    if (!activePeriod.value || rightSaving.value || isDisabledActive.value) return;
+    if (!activePeriod.value || rightBusy.value || isDisabledActive.value) return;
     if (activePeriod.value.workflowVersion == null) return;
     const beforeMap = new Map(baselineRows.value.map((r) => [r.workflowRowId, r]));
     const changedPayloads: ApsPeriodRowSaveDTO[] = [];
@@ -1020,6 +1079,8 @@
     if (!changedPayloads.length) return;
     rightSaving.value = true;
     const session = captureSession();
+    const periodId = activePeriod.value.id;
+    const seq = rightSeq;
     try {
       await apsPeriodApi.saveRows({
         id: activePeriod.value.id,
@@ -1028,12 +1089,12 @@
         designRevision: design.schema.value?.revision,
         rows: changedPayloads,
       });
-      if (!isCurrentSession(session)) return;
+      if (seq !== rightSeq || !isCurrentSession(session) || activePeriod.value?.id !== periodId) return;
       message.success('周期动态列保存成功');
-      await loadPeriodWorkspace(activePeriod.value.id);
+      await refreshPeriodWorkspace(periodId);
     } catch (error) {
       if (isCurrentSession(session) && !isStaleSessionError(error)) {
-        reportWriteFailure(error, '保存周期动态列失败');
+        if (seq === rightSeq) reportWriteFailure(error, '保存周期动态列失败', true);
       }
     } finally {
       rightSaving.value = false;
@@ -1068,13 +1129,15 @@
   }
 
   async function handleSaveSubProcess(): Promise<void> {
-    if (!activePeriod.value || !selectedSubParentWfRowId.value || rightSaving.value || isDisabledActive.value) return;
+    if (!activePeriod.value || !selectedSubParentWfRowId.value || rightBusy.value || isDisabledActive.value) return;
     if (activePeriod.value.workflowVersion == null) return;
     const parent = subProcessRows.value.find((r) => r.workflowRowId === selectedSubParentWfRowId.value);
     if (!parent) return;
 
     rightSaving.value = true;
     const session = captureSession();
+    const periodId = activePeriod.value.id;
+    const seq = rightSeq;
     try {
       const beforeChildMap = new Map(baselineChildren.value.map((c) => [c.workflowChildId, c]));
       const rowPayload: ApsPeriodRowSaveDTO = {
@@ -1104,12 +1167,12 @@
         designRevision: design.schema.value?.revision,
         rows: [rowPayload],
       });
-      if (!isCurrentSession(session)) return;
+      if (seq !== rightSeq || !isCurrentSession(session) || activePeriod.value?.id !== periodId) return;
       message.success('子流程节点周期设置保存成功');
-      await loadPeriodWorkspace(activePeriod.value.id);
+      await refreshPeriodWorkspace(periodId);
     } catch (error) {
       if (isCurrentSession(session) && !isStaleSessionError(error)) {
-        reportWriteFailure(error, '保存子流程节点周期设置失败');
+        if (seq === rightSeq) reportWriteFailure(error, '保存子流程节点周期设置失败', true);
       }
     } finally {
       rightSaving.value = false;
@@ -1117,7 +1180,7 @@
   }
 
   // ==================== 左侧主档操作：加载、查询、启禁用、删除 ====================
-  async function loadPage(focusId?: Id): Promise<void> {
+  async function loadPage(focusId?: Id, afterSave = false): Promise<void> {
     if (!canQuery.value) return;
     const seq = ++pageSeq;
     const session = captureSession();
@@ -1131,21 +1194,38 @@
       if (seq !== pageSeq || !isCurrentSession(session)) return;
       periods.value = res.data?.list ?? [];
       total.value = Number(res.data?.total ?? 0);
+      if (afterSave) {
+        const savedId = focusId ?? activePeriod.value?.id;
+        const hit = periods.value.find((row) => row.id === savedId);
+        if (!hit) {
+          ++rightSeq;
+          rightLoading.value = false;
+          activePeriod.value = undefined;
+          allRows.value = [];
+          return;
+        }
+        if (hit.id === activePeriod.value?.id) await refreshPeriodWorkspace(hit.id);
+        else {
+          activePeriod.value = hit;
+          await loadPeriodWorkspace(hit.id);
+        }
+        return;
+      }
       if (focusId) {
         const hit = periods.value.find((p) => p.id === focusId);
         if (hit) {
           activePeriod.value = hit;
           list.locate(hit.id);
-          void loadPeriodWorkspace(hit.id);
+          await loadPeriodWorkspace(hit.id);
           return;
         }
       }
       if (activePeriod.value && periods.value.some((p) => p.id === activePeriod.value?.id)) {
-        void loadPeriodWorkspace(activePeriod.value.id);
+        await loadPeriodWorkspace(activePeriod.value.id);
       } else if (periods.value.length) {
         activePeriod.value = periods.value[0];
         list.locate(periods.value[0].id);
-        void loadPeriodWorkspace(periods.value[0].id);
+        await loadPeriodWorkspace(periods.value[0].id);
       } else {
         activePeriod.value = undefined;
         allRows.value = [];
@@ -1160,18 +1240,28 @@
     }
   }
 
-  async function loadPeriodWorkspace(periodId: Id): Promise<void> {
+  function refreshPeriodWorkspace(periodId: Id) {
+    return loadPeriodWorkspace(periodId, true);
+  }
+
+  async function loadPeriodWorkspace(periodId: Id, afterSave = false): Promise<void> {
     const seq = ++rightSeq;
     const session = captureSession();
     rightLoading.value = true;
     rightFailed.value = false;
-    selectedWorkflowRowId.value = undefined;
+    if (!afterSave) selectedWorkflowRowId.value = undefined;
     try {
       const res = await apsPeriodApi.queryRows(periodId);
       if (seq !== rightSeq || !isCurrentSession(session)) return;
+      if (!canQuery.value || res.data?.id !== periodId || res.data.version == null) {
+        throw new Error('周期明细已不可用');
+      }
       activePeriod.value = res.data;
       allRows.value = cloneRows(res.data?.rows ?? []);
       baselineRows.value = cloneRows(res.data?.rows ?? []);
+      if (selectedWorkflowRowId.value && !allRows.value.some((row) => row.workflowRowId === selectedWorkflowRowId.value)) {
+        selectedWorkflowRowId.value = undefined;
+      }
 
       // 同步左侧列表中对应行的版本号与状态
       const idx = periods.value.findIndex((p) => p.id === periodId);
@@ -1191,6 +1281,7 @@
     } catch (error) {
       if (seq === rightSeq && isCurrentSession(session) && !isStaleSessionError(error)) {
         rightFailed.value = true;
+        if (afterSave) message.warning('周期已保存，明细刷新失败，请重新查询后再修改。');
         errorReporter.captureError(error);
       }
     } finally {
@@ -1244,8 +1335,8 @@
     await list.open(list.single);
   }
 
-  function handleFormReload(savedId?: Id): void {
-    void loadPage(savedId);
+  function handleFormReload(savedId?: Id) {
+    return list.refreshAfterSave(() => loadPage(savedId, true), savedId);
   }
 
   function handleToggleStatus(targetDisabledFlag: 0 | 1): void {
@@ -1375,9 +1466,13 @@
     return listText && listText.length ? listText.join('、') : '—';
   }
 
-  function reportWriteFailure(error: unknown, fallback: string): void {
+  function reportWriteFailure(error: unknown, fallback: string, detailSave = false): void {
     errorReporter.captureError(error);
     const { code, msg } = readSaveFailure(error);
+    if (detailSave && (!code || code === 30004 || code === 30038)) {
+      rightFailed.value = true;
+      if (rowModal.open) rowSavedIssue.value = '保存结果或版本待核对，请关闭后重新查询。';
+    }
     if (!code || code === 30004) {
       message.warning('请求结果未知，请刷新列表核对后再操作');
     } else {
@@ -1393,6 +1488,55 @@
     pageSeq += 1;
     rightSeq += 1;
   });
+
+  const displayedColumns = computed(() => companyTools.value?.arranged ?? leftColumns.value);
+  const { columns: personalListColumns, visible: includesColumn, changed: referenceSettingsChanged } = useReferenceTable(
+    () => leftColumns.value, () => companyTools.value, () => recordColumns.value
+  );
+  const referenceColumns = useProductionReferences(() => periods.value, [
+    {
+      source: 'apsWorkflow', label: '生产流程', slot: 'workflowId',
+      enabled: () => canQuery.value && canView('workflowId') && includesColumn('workflowName'), id: row => row.workflowId,
+    },
+    {
+      source: 'productCategory', label: '款号分类', slot: 'categoryIds',
+      enabled: () => canQuery.value && canView('categoryIds') && includesColumn('categoryNames'), id: row => row.categoryIds,
+    },
+  ]);
+  const recordColumns = computed(() => [...displayedColumns.value, ...referenceColumns.value]);
+
+  const referenceNodes = computed(() => canQuery.value && !rightLoading.value && !rightFailed.value && canView('rows') && canViewWfRow('nodeId') && canViewNode('name'));
+  const nodeIds = computed(() => new Map(allRows.value.map(row => [row.workflowRowId, row.nodeId])));
+  const nodeForRow = (key?: Id | null) => key ? nodeIds.value.get(key) : undefined;
+  const describeNode = useReferenceOptions({
+    source: 'apsNode', label: '节点',
+    rows: () => subProcessRows.value.map(row => ({ value: row.nodeId })),
+    enabled: () => referenceNodes.value && activeTab.value === 'children' && canView('children'),
+  });
+
+  const nodeReferences = useProductionReferences(() => displayedRows.value, [
+    {
+      source: 'apsNode', label: '生产节点', slot: 'nodeId',
+      enabled: () => referenceNodes.value && activeTab.value === 'rows', id: row => row.nodeId,
+    },
+    {
+      source: 'apsNode', label: '前置节点', slot: 'previousRowId',
+      enabled: () => referenceNodes.value && activeTab.value === 'rows' && canViewWfRow('previousRowId') && displayedRows.value.some(row => !!row.previousRowId), id: row => nodeForRow(row.previousRowId),
+    },
+    {
+      source: 'apsNode', label: '后续节点', slot: 'nextRowId',
+      enabled: () => referenceNodes.value && activeTab.value === 'rows' && canViewWfRow('nextRowId') && displayedRows.value.some(row => !!row.nextRowId), id: row => nodeForRow(row.nextRowId),
+    },
+  ], 'detail');
+  const nodeDisplayColumns = computed(() => [...(rowTableColumns.value), ...nodeReferences.value]);
+
+  const childReferences = useProductionReferences(() => childDrafts.value, [
+    {
+      source: 'apsNode', label: '子节点', slot: 'nodeId',
+      enabled: () => canQuery.value && !rightLoading.value && !rightFailed.value && canView('children') && canViewNode('name') && activeTab.value === 'children', id: row => row.nodeId,
+    },
+  ], 'detail');
+  const childDisplayColumns = computed(() => [...(childTableColumns.value), ...childReferences.value]);
 </script>
 
 <style scoped lang="less">

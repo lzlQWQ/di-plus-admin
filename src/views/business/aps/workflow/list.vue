@@ -171,8 +171,21 @@
                 </a-row>
               </a-form>
 
-              <div class="table-btn-block">
-                <div class="table-operate-block">
+              <RecordTable
+                ref="nodeTable"
+                :table-id="TABLE_ID_CONST.EMBEDDED.APS_WORKFLOW_NODES"
+                @column-visibility="nodeAnchors.changed"
+                :columns="nodeDisplayColumns"
+                :data-source="displayedRows"
+                :pagination="false"
+                size="small"
+                bordered
+                row-key="id"
+                v-bind="nodeList.table"
+                @query-change="clearNodeSelection"
+                :scroll="{ x: 'max-content' }"
+              >
+                <template #action>
                   <a-button v-if="canRowAdd" type="primary" :disabled="rightBusy" @click="openRowModal()">
                     <template #icon><PlusOutlined /></template>
                     新建节点
@@ -207,6 +220,7 @@
                     v-if="canRowUpdate && rowExtDirty"
                     type="primary"
                     :loading="rightSaving"
+                    :disabled="rightBusy"
                     @click="handleSaveRowExtensions"
                   >
                     保存动态列
@@ -216,24 +230,10 @@
                     导出
                   </a-button>
                   <RowSettings group="rows" :disabled="rightBusy" />
-                </div>
-              </div>
-
-              <RecordTable
-                ref="nodeTable"
-                :columns="rowTableColumns"
-                :data-source="displayedRows"
-                :pagination="false"
-                size="small"
-                bordered
-                row-key="id"
-                v-bind="nodeList.table"
-                @query-change="clearNodeSelection"
-                :scroll="{ x: 'max-content' }"
-              >
+                </template>
                 <template #bodyCell="{ column, record }">
                   <template v-if="column.dynamic">
-                    <RowCell :rows="[record]" :item="column.dynamic" group="rows" :editable="canRowUpdate" />
+                    <RowCell :rows="[record]" :item="column.dynamic" group="rows" :editable="canRowUpdate && !rightBusy" />
                   </template>
                   <template v-else-if="column.dataIndex === 'nodeType'">
                     <a-tag v-if="record.nodeType === 7" color="purple">子流程</a-tag>
@@ -276,6 +276,7 @@
 
             <!-- 页签 2：共用流程图 -->
             <a-tab-pane v-if="canView('rows')" key="graph" tab="流程图">
+              <ReferenceValues v-if="selectedGraphId" source="apsNode" label="选中节点" :id="nodeForRow(selectedGraphId)" :enabled="referenceNodes && activeTab === 'graph'" />
               <WorkflowGraph
                 :rows="allRows"
                 :readonly="!canRowAdd && !canRowUpdate && !canRowDelete"
@@ -307,6 +308,7 @@
                     @update:value="handleCalcStartTypeChange"
                   />
                   <a-select
+                    option-label-prop="label"
                     v-if="calcFilter.startType === 1"
                     :value="calcFilter.startRowId"
                     allow-clear
@@ -314,8 +316,9 @@
                     placeholder="选择起点节点"
                     @change="(val: unknown) => handleCalcStartRowChange((val as Id | undefined) ?? undefined)"
                   >
-                    <a-select-option v-for="r in allRows" :key="r.id" :value="r.id">
+                    <a-select-option v-for="r in allRows" :key="r.id" :value="r.id" :label="r.nodeName || r.id">
                       {{ r.nodeName || r.id }}
+                      <small v-if="describeNode(r.nodeId)" class="node-reference">{{ describeNode(r.nodeId) }}</small>
                     </a-select-option>
                   </a-select>
                   <a-button v-if="canCalcAdd" type="primary" :disabled="rightBusy || !allRows.length" @click="handleAddCalcDraft">
@@ -349,9 +352,10 @@
 
               <div class="calc-split">
                 <div class="calc-panel">
-                  <div class="sub-panel-title">推算目标（{{ calcDrafts.length }}）</div>
                   <RecordTable
-                    :columns="calcTableColumns"
+                    :table-id="TABLE_ID_CONST.EMBEDDED.APS_WORKFLOW_CALCULATIONS"
+                    @column-visibility="calcAnchors.changed"
+                    :columns="calcDisplayColumns"
                     :data-source="calcDrafts"
                     :pagination="false"
                     size="small"
@@ -360,9 +364,10 @@
                     v-bind="calcList.table"
                     :scroll="{ x: 'max-content' }"
                   >
+                    <template #action><strong>推算目标（{{ calcDrafts.length }}）</strong></template>
                     <template #bodyCell="{ column, record }">
                       <template v-if="column.dynamic">
-                        <RowCell :rows="[record]" :item="column.dynamic" group="calculations" :editable="canCalcSave" />
+                        <RowCell :rows="[record]" :item="column.dynamic" group="calculations" :editable="canCalcSave && !rightBusy" />
                       </template>
                       <template v-else-if="column.dataIndex === 'startType'">
                         <a-select
@@ -379,6 +384,7 @@
                       </template>
                       <template v-else-if="column.dataIndex === 'startRowId'">
                         <a-select
+                          option-label-prop="label"
                           v-if="record.startType === 1"
                           size="small"
                           style="width: 150px"
@@ -387,14 +393,16 @@
                           placeholder="选择起点行"
                           @change="markCalcDirty"
                         >
-                          <a-select-option v-for="r in allRows" :key="r.id" :value="r.id">
+                          <a-select-option v-for="r in allRows" :key="r.id" :value="r.id" :label="r.nodeName || r.id">
                             {{ r.nodeName || r.id }}
+                            <small v-if="describeNode(r.nodeId)" class="node-reference">{{ describeNode(r.nodeId) }}</small>
                           </a-select-option>
                         </a-select>
                         <span v-else>{{ describeWorkflowOption(APS_WORKFLOW_CALC_START_TYPE_OPTIONS, record.startType) }}</span>
                       </template>
                       <template v-else-if="column.dataIndex === 'targetRowId'">
                         <a-select
+                          option-label-prop="label"
                           size="small"
                           style="width: 150px"
                           v-model:value="record.targetRowId"
@@ -402,8 +410,9 @@
                           placeholder="选择目标节点"
                           @change="markCalcDirty"
                         >
-                          <a-select-option v-for="r in allRows" :key="r.id" :value="r.id">
+                          <a-select-option v-for="r in allRows" :key="r.id" :value="r.id" :label="r.nodeName || r.id">
                             {{ r.nodeName || r.id }}
+                            <small v-if="describeNode(r.nodeId)" class="node-reference">{{ describeNode(r.nodeId) }}</small>
                           </a-select-option>
                         </a-select>
                       </template>
@@ -437,7 +446,9 @@
                   <a-empty v-if="!selectedCalcDraft" description="请先在上方选择一个推算目标" />
                   <RecordTable
                     v-else
-                    :columns="termTableColumns"
+                    :table-id="TABLE_ID_CONST.EMBEDDED.APS_WORKFLOW_TERMS"
+                    @column-visibility="termAnchors.changed"
+                    :columns="termDisplayColumns"
                     :data-source="selectedCalcDraft.terms"
                     :pagination="false"
                     size="small"
@@ -448,10 +459,11 @@
                   >
                     <template #bodyCell="{ column, record }">
                       <template v-if="column.dynamic">
-                        <RowCell :rows="[record]" :item="column.dynamic" group="terms" :editable="canCalcSave" />
+                        <RowCell :rows="[record]" :item="column.dynamic" group="terms" :editable="canCalcSave && !rightBusy" />
                       </template>
                       <template v-else-if="column.dataIndex === 'workflowRowId'">
                         <a-select
+                          option-label-prop="label"
                           size="small"
                           style="width: 160px"
                           v-model:value="record.workflowRowId"
@@ -459,8 +471,9 @@
                           placeholder="选择周期节点"
                           @change="markCalcDirty"
                         >
-                          <a-select-option v-for="r in allRows" :key="r.id" :value="r.id">
+                          <a-select-option v-for="r in allRows" :key="r.id" :value="r.id" :label="r.nodeName || r.id">
                             {{ r.nodeName || r.id }}
+                            <small v-if="describeNode(r.nodeId)" class="node-reference">{{ describeNode(r.nodeId) }}</small>
                           </a-select-option>
                         </a-select>
                       </template>
@@ -487,16 +500,29 @@
             <a-tab-pane v-if="canView('children')" key="children" tab="子流程节点">
               <a-empty v-if="!subProcessRows.length" description="当前流程暂无“子流程（类型 7）”父节点" />
               <template v-else>
-                <div class="table-btn-block">
-                  <div class="table-operate-block">
+                <RecordTable
+                  :table-id="TABLE_ID_CONST.EMBEDDED.APS_WORKFLOW_CHILDREN"
+                  @column-visibility="childAnchors.changed"
+                  :columns="childDisplayColumns"
+                  :data-source="childDrafts"
+                  :pagination="false"
+                  size="small"
+                  bordered
+                  row-key="_key"
+                  v-bind="childList.table"
+                  :scroll="{ x: 'max-content' }"
+                >
+                  <template #action>
                     <a-select
+                      option-label-prop="label"
                       :value="selectedSubParentId"
                       style="width: 220px"
                       placeholder="选择子流程父节点"
                       @change="(val: unknown) => handleSubParentChange(val as Id)"
                     >
-                      <a-select-option v-for="r in subProcessRows" :key="r.id" :value="r.id">
+                      <a-select-option v-for="r in subProcessRows" :key="r.id" :value="r.id" :label="r.nodeName || r.id">
                         {{ r.nodeName || r.id }}
+                        <small v-if="describeNode(r.nodeId)" class="node-reference">{{ describeNode(r.nodeId) }}</small>
                       </a-select-option>
                     </a-select>
                     <CommonSelect
@@ -534,22 +560,10 @@
                       保存子流程
                     </a-button>
                     <RowSettings group="children" :disabled="rightBusy" />
-                  </div>
-                </div>
-
-                <RecordTable
-                  :columns="childTableColumns"
-                  :data-source="childDrafts"
-                  :pagination="false"
-                  size="small"
-                  bordered
-                  row-key="_key"
-                  v-bind="childList.table"
-                  :scroll="{ x: 'max-content' }"
-                >
+                  </template>
                   <template #bodyCell="{ column, record }">
                     <template v-if="column.dynamic">
-                      <RowCell :rows="[record]" :item="column.dynamic" group="children" :editable="canChildSave" />
+                      <RowCell :rows="[record]" :item="column.dynamic" group="children" :editable="canChildSave && !rightBusy" />
                     </template>
                     <template v-else-if="column.dataIndex === 'scheduleType'">
                       <a-select
@@ -594,9 +608,11 @@
       :width="680"
       :mask-closable="false"
       :keyboard="!rightSaving"
+      :closable="!rightSaving"
       @cancel="rowModal.open = false"
     >
-      <a-form layout="vertical" :model="rowModal.form">
+      <a-alert v-if="rowSavedIssue" type="warning" show-icon :message="rowSavedIssue" />
+      <a-form v-else layout="vertical" :model="rowModal.form">
         <a-row :gutter="16">
           <a-col v-if="canViewRow('nodeId')" :span="12">
             <a-form-item label="生产节点" required>
@@ -623,14 +639,16 @@
           <a-col v-if="canViewRow('previousRowId') && rowModal.form.scheduleType !== 1" :span="12">
             <a-form-item label="前置节点">
               <a-select
+                option-label-prop="label"
                 v-model:value="rowModal.form.previousRowId"
                 allow-clear
                 :disabled="!canEditRow('previousRowId') || rightSaving"
                 placeholder="留空或与后续二选一"
                 @change="handleModalPreviousChange"
               >
-                <a-select-option v-for="r in peerRowsForModal" :key="r.id" :value="r.id">
+                <a-select-option v-for="r in peerRowsForModal" :key="r.id" :value="r.id" :label="r.nodeName || r.id">
                   {{ r.nodeName || r.id }}
+                  <small v-if="describeNode(r.nodeId)" class="node-reference">{{ describeNode(r.nodeId) }}</small>
                 </a-select-option>
               </a-select>
             </a-form-item>
@@ -638,14 +656,16 @@
           <a-col v-if="canViewRow('nextRowId') && rowModal.form.scheduleType !== 1" :span="12">
             <a-form-item label="后续节点">
               <a-select
+                option-label-prop="label"
                 v-model:value="rowModal.form.nextRowId"
                 allow-clear
                 :disabled="!canEditRow('nextRowId') || rightSaving"
                 placeholder="均空默认后续为主排产节点"
                 @change="handleModalNextChange"
               >
-                <a-select-option v-for="r in peerRowsForModal" :key="r.id" :value="r.id">
+                <a-select-option v-for="r in peerRowsForModal" :key="r.id" :value="r.id" :label="r.nodeName || r.id">
                   {{ r.nodeName || r.id }}
+                  <small v-if="describeNode(r.nodeId)" class="node-reference">{{ describeNode(r.nodeId) }}</small>
                 </a-select-option>
               </a-select>
             </a-form-item>
@@ -653,13 +673,15 @@
           <a-col v-if="canViewRow('controlRowId')" :span="12">
             <a-form-item label="前置控制节点">
               <a-select
+                option-label-prop="label"
                 v-model:value="rowModal.form.controlRowId"
                 allow-clear
                 :disabled="!canEditRow('controlRowId') || rightSaving"
                 placeholder="不参与天数计算，仅控制先后"
               >
-                <a-select-option v-for="r in peerRowsForModal" :key="r.id" :value="r.id">
+                <a-select-option v-for="r in peerRowsForModal" :key="r.id" :value="r.id" :label="r.nodeName || r.id">
                   {{ r.nodeName || r.id }}
+                  <small v-if="describeNode(r.nodeId)" class="node-reference">{{ describeNode(r.nodeId) }}</small>
                 </a-select-option>
               </a-select>
             </a-form-item>
@@ -714,7 +736,7 @@
           <a-row :gutter="16">
             <a-col v-for="field in rowColumnsApi.fields('rows')" :key="field.field.code" :span="12">
               <a-form-item :label="field.field.name + (field.field.required ? ' *' : '')">
-                <RowCell :rows="[rowModal.form]" :item="field" group="rows" :editable="rowModal.isEdit ? canRowUpdate : canRowAdd" />
+                <RowCell :rows="[rowModal.form]" :item="field" group="rows" :editable="!rightBusy && rowWritable" />
               </a-form-item>
             </a-col>
           </a-row>
@@ -724,8 +746,8 @@
       <template #footer>
         <div class="modal-left-footer">
           <a-space>
-            <a-button :disabled="rightSaving" @click="rowModal.open = false">取消</a-button>
-            <a-button type="primary" :loading="rightSaving" @click="handleSubmitRowModal">保存</a-button>
+            <a-button :disabled="rightSaving" @click="rowModal.open = false">{{ rowSavedIssue ? '关闭' : '取消' }}</a-button>
+            <a-button v-if="!rowSavedIssue" type="primary" :disabled="!rowWritable || rightFailed" :loading="rightSaving" @click="handleSubmitRowModal">保存</a-button>
           </a-space>
         </div>
       </template>
@@ -752,6 +774,8 @@
         <div v-for="entry in defaultMissingModal.calcEntries" :key="entry.key" class="missing-card">
           <div class="missing-card-title">
             {{ entry.label }}
+            <ReferenceValues v-if="entry.startType === 1" inline source="apsNode" label="起点节点" :id="nodeForRow(entry.startRowId)" :enabled="referenceNodes && defaultMissingModal.open && canView('calculations') && userStore.canViewField(CALC_RESOURCE, 'startRowId')" />
+            <ReferenceValues inline source="apsNode" label="推算节点" :id="nodeForRow(entry.targetRowId)" :enabled="referenceNodes && defaultMissingModal.open && canView('calculations') && userStore.canViewField(CALC_RESOURCE, 'targetRowId')" />
           </div>
           <a-row :gutter="12">
             <a-col v-for="item in entry.fields" :key="item.field.code" :span="12">
@@ -773,6 +797,9 @@
         <div v-for="entry in defaultMissingModal.termEntries" :key="entry.key" class="missing-card">
           <div class="missing-card-title">
             {{ entry.label }}
+            <ReferenceValues v-if="entry.startType === 1" inline source="apsNode" label="起点节点" :id="nodeForRow(entry.startRowId)" :enabled="referenceNodes && defaultMissingModal.open && canView('calculations') && userStore.canViewField(CALC_RESOURCE, 'startRowId')" />
+            <ReferenceValues inline source="apsNode" label="推算节点" :id="nodeForRow(entry.targetRowId)" :enabled="referenceNodes && defaultMissingModal.open && canView('calculations') && userStore.canViewField(CALC_RESOURCE, 'targetRowId')" />
+            <ReferenceValues inline source="apsNode" label="周期节点" :id="nodeForRow(entry.workflowRowId)" :enabled="referenceNodes && defaultMissingModal.open && canView('terms') && userStore.canViewField(TERM_RESOURCE, 'workflowRowId')" />
           </div>
           <a-row :gutter="12">
             <a-col v-for="item in entry.fields" :key="item.field.code" :span="12">
@@ -805,6 +832,11 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
   import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import {
@@ -973,7 +1005,7 @@
   const rightFailed = ref(false);
   const rightSaving = ref(false);
   const exporting = ref(false);
-  const rightBusy = computed(() => rightLoading.value || rightSaving.value);
+  const rightBusy = computed(() => rightLoading.value || rightSaving.value || rightFailed.value);
   const leftBusy = computed(() => leftLoading.value || leftOperating.value);
   const leftLocked = computed(() => leftBusy.value || rightSaving.value);
 
@@ -1237,16 +1269,16 @@
 
   const calcTableColumns = computed(() => {
     const base: Array<Record<string, unknown>> = [];
-    if (userStore.canViewField(CALC_RESOURCE, 'startType')) base.push({ title: '起点类别', dataIndex: 'startType', key: 'startType', width: 135 });
+    if (userStore.canViewField(CALC_RESOURCE, 'startType')) base.push({ title: '起点类别', dataIndex: 'startType', key: 'startType', configurable: false, width: 135 });
     if (userStore.canViewField(CALC_RESOURCE, 'startRowId')) base.push({ title: '起点节点', dataIndex: 'startRowId', key: 'startRowId', width: 165 });
-    if (userStore.canViewField(CALC_RESOURCE, 'targetRowId')) base.push({ title: '推算节点', dataIndex: 'targetRowId', key: 'targetRowId', width: 165 });
+    if (userStore.canViewField(CALC_RESOURCE, 'targetRowId')) base.push({ title: '推算节点', dataIndex: 'targetRowId', key: 'targetRowId', configurable: false, width: 165 });
     return [...base, ...rowColumnsApi.columns('calculations')];
   });
 
   const termTableColumns = computed(() => {
     const base: Array<Record<string, unknown>> = [];
-    if (userStore.canViewField(TERM_RESOURCE, 'workflowRowId')) base.push({ title: '周期节点', dataIndex: 'workflowRowId', key: 'workflowRowId', width: 175 });
-    if (userStore.canViewField(TERM_RESOURCE, 'mode')) base.push({ title: '推算方式', dataIndex: 'mode', key: 'mode', width: 125 });
+    if (userStore.canViewField(TERM_RESOURCE, 'workflowRowId')) base.push({ title: '周期节点', dataIndex: 'workflowRowId', key: 'workflowRowId', configurable: false, width: 175 });
+    if (userStore.canViewField(TERM_RESOURCE, 'mode')) base.push({ title: '推算方式', dataIndex: 'mode', key: 'mode', configurable: false, width: 125 });
     return [...base, ...rowColumnsApi.columns('terms')];
   });
 
@@ -1261,7 +1293,7 @@
   const subProcessRows = computed(() => allRows.value.filter((r) => r.nodeType === 7));
 
   // ==================== 左侧主档数据加载与增删 ====================
-  async function loadPage(focusId?: Id): Promise<void> {
+  async function loadPage(focusId?: Id, afterSave = false): Promise<void> {
     if (!canQuery.value) return;
     const seq = ++pageSeq;
     const session = captureSession();
@@ -1275,25 +1307,42 @@
       if (seq !== pageSeq || !isCurrentSession(session)) return;
       workflows.value = res.data?.list ?? [];
       total.value = Number(res.data?.total ?? 0);
+      if (afterSave) {
+        const savedId = focusId ?? activeWorkflow.value?.id;
+        const hit = workflows.value.find((row) => row.id === savedId);
+        if (!hit) {
+          ++rightSeq;
+          rightLoading.value = false;
+          activeWorkflow.value = undefined;
+          allRows.value = [];
+          return;
+        }
+        if (hit.id === activeWorkflow.value?.id) await refreshWorkflowWorkspace(hit.id);
+        else {
+          activeWorkflow.value = hit;
+          await loadWorkflowWorkspace(hit.id);
+        }
+        return;
+      }
       if (focusId) {
         const hit = workflows.value.find((w) => w.id === focusId);
         if (hit) {
           activeWorkflow.value = hit;
           list.locate(hit.id);
-          void loadWorkflowWorkspace(hit.id);
+          await loadWorkflowWorkspace(hit.id);
           return;
         }
       }
       if (!activeWorkflow.value && workflows.value.length) {
         activeWorkflow.value = workflows.value[0];
         list.locate(workflows.value[0].id);
-        void loadWorkflowWorkspace(workflows.value[0].id);
+        await loadWorkflowWorkspace(workflows.value[0].id);
       } else if (activeWorkflow.value && workflows.value.some((w) => w.id === activeWorkflow.value?.id)) {
-        void loadWorkflowWorkspace(activeWorkflow.value.id);
+        await loadWorkflowWorkspace(activeWorkflow.value.id);
       } else if (workflows.value.length) {
         activeWorkflow.value = workflows.value[0];
         list.locate(workflows.value[0].id);
-        void loadWorkflowWorkspace(workflows.value[0].id);
+        await loadWorkflowWorkspace(workflows.value[0].id);
       } else {
         activeWorkflow.value = undefined;
         allRows.value = [];
@@ -1353,8 +1402,8 @@
     await list.open(list.single);
   }
 
-  function handleFormReload(savedId?: Id): void {
-    void loadPage(savedId);
+  function handleFormReload(savedId?: Id) {
+    return list.refreshAfterSave(() => loadPage(savedId, true), savedId);
   }
 
   function handleDeleteWorkflow(): void {
@@ -1387,24 +1436,42 @@
   }
 
   // ==================== 右侧工作区加载 ====================
-  async function loadWorkflowWorkspace(workflowId: Id): Promise<void> {
+  function refreshWorkflowWorkspace(workflowId: Id) {
+    return nodeList.refreshAfterSave(() =>
+      calcList.refreshAfterSave(() =>
+        termList.refreshAfterSave(() =>
+          childList.refreshAfterSave(() => loadWorkflowWorkspace(workflowId, true))
+        )
+      )
+    );
+  }
+
+  async function loadWorkflowWorkspace(workflowId: Id, afterSave = false): Promise<void> {
     const seq = ++rightSeq;
     const session = captureSession();
     rightLoading.value = true;
     rightFailed.value = false;
-    clearNodeSelection();
-    selectedGraphId.value = undefined;
+    if (!afterSave) {
+      clearNodeSelection();
+      selectedGraphId.value = undefined;
+    }
     try {
       const [rowRes, calcRes] = await Promise.all([
         apsWorkflowApi.queryRows(workflowId),
         canView('calculations') ? apsWorkflowApi.queryCalculations(workflowId, calcFilter) : Promise.resolve(undefined),
       ]);
       if (seq !== rightSeq || !isCurrentSession(session)) return;
+      if (!canQuery.value || rowRes.data?.id !== workflowId || rowRes.data.version == null) {
+        throw new Error('流程明细已不可用');
+      }
       activeWorkflow.value = rowRes.data;
       // 子流程的工序由独立页签维护，不能作为主流程表格的树形子行参与勾选和删除。
       const parentRows = (rowRes.data?.rows ?? []).map((row) => ({ ...row, children: undefined }));
       allRows.value = cloneRows(parentRows);
       baselineRows.value = cloneRows(parentRows);
+      if (selectedGraphId.value && !allRows.value.some((row) => row.id === selectedGraphId.value)) {
+        selectedGraphId.value = undefined;
+      }
 
       // 同步左侧列表中对应行的版本号
       const idx = workflows.value.findIndex((w) => w.id === workflowId);
@@ -1413,20 +1480,22 @@
       }
 
       if (calcRes?.data) {
-        applyLoadedCalculations(calcRes.data.calculations ?? []);
+        applyLoadedCalculations(calcRes.data.calculations ?? [], afterSave);
       } else {
-        applyLoadedCalculations([]);
+        applyLoadedCalculations([], afterSave);
       }
 
       // 同步子流程父行默认选中
       const subs = allRows.value.filter((r) => r.nodeType === 7);
+      const previousParent = selectedSubParentId.value;
       if (!selectedSubParentId.value || !subs.some((s) => s.id === selectedSubParentId.value)) {
         selectedSubParentId.value = subs[0]?.id;
       }
-      syncChildDraftFromParent();
+      syncChildDraftFromParent(afterSave && previousParent === selectedSubParentId.value);
     } catch (error) {
       if (seq === rightSeq && isCurrentSession(session) && !isStaleSessionError(error)) {
         rightFailed.value = true;
+        if (afterSave) message.warning('流程已保存，明细刷新失败，请重新查询后再修改。');
         errorReporter.captureError(error);
       }
     } finally {
@@ -1455,9 +1524,29 @@
     }
   }
 
-  function applyLoadedCalculations(calcs: ApsWorkflowCalculationVO[]): void {
+  // 只继承表格本地选中键。主键、版本和业务数据始终来自本次回读。
+  function keepDraftKeys<T extends { id?: Id; _key: string }>(
+    before: T[], current: T[], identity: (item: T) => string | undefined, paired?: (old: T, saved: T) => void
+  ) {
+    const savedById = new Map(current.map((row) => [row.id, row]));
+    const known = new Set(before.map((row) => row.id));
+    const added = current.filter((row) => row.id && !known.has(row.id));
+    for (const old of before) {
+      const key = old.id ? undefined : identity(old);
+      let saved = old.id ? savedById.get(old.id) : undefined;
+      if (key && before.filter((row) => !row.id && identity(row) === key).length === 1) {
+        const matches = added.filter((row) => identity(row) === key);
+        if (matches.length === 1) saved = matches[0];
+      }
+      if (!saved) continue;
+      saved._key = old._key;
+      paired?.(old, saved);
+    }
+  }
+
+  function applyLoadedCalculations(calcs: ApsWorkflowCalculationVO[], afterSave = false): void {
     baselineCalcs.value = JSON.parse(JSON.stringify(calcs));
-    calcDrafts.value = calcs.map((c) => ({
+    const next: CalcDraftItem[] = calcs.map((c) => ({
       _key: `calc_${c.id}`,
       id: c.id,
       startType: c.startType ?? 1,
@@ -1473,19 +1562,26 @@
       })),
       removedTermIds: [],
     }));
+    if (afterSave) {
+      keepDraftKeys(calcDrafts.value, next,
+        (row) => row.targetRowId && JSON.stringify([row.startType, row.startRowId, row.targetRowId]),
+        (old, saved) => keepDraftKeys(old.terms, saved.terms, (term) => term.workflowRowId)
+      );
+    }
+    calcDrafts.value = next;
     removedCalcIds.value = [];
     calcDraftDirty.value = false;
-    calcList.clear();
+    if (!afterSave) calcList.clear();
     if (!calcList.current || !calcDrafts.value.some((c) => c._key === calcList.current?._key)) {
       calcList.locate(calcDrafts.value[0]?._key);
     }
   }
 
-  function syncChildDraftFromParent(): void {
+  function syncChildDraftFromParent(afterSave = false): void {
     const parent = activeWorkflow.value?.rows?.find((r) => r.id === selectedSubParentId.value);
     const children = parent?.children ?? [];
     baselineChildren.value = JSON.parse(JSON.stringify(children));
-    childDrafts.value = children.map((c) => ({
+    const next: ChildDraftItem[] = children.map((c) => ({
       _key: `child_${c.id}`,
       id: c.id,
       nodeId: c.nodeId,
@@ -1494,6 +1590,8 @@
       sortOrder: c.sortOrder,
       rowExtensions: c.rowExtensions ? JSON.parse(JSON.stringify(c.rowExtensions)) : {},
     }));
+    if (afterSave) keepDraftKeys(childDrafts.value, next, (child) => child.nodeId);
+    childDrafts.value = next;
     removedChildIds.value = [];
     pendingChildNodeIds.value = [];
     childDraftDirty.value = false;
@@ -1536,8 +1634,38 @@
 
   const peerRowsForModal = computed(() => allRows.value.filter((r) => r.id !== rowModal.targetId));
 
+  const rowSavedIssue = ref('');
+  watch(() => activeWorkflow.value?.id, () => {
+    rowModal.open = false;
+  }, { flush: 'sync' });
+  const rowWritable = computed(() => canQuery.value && (rowModal.isEdit ? canRowUpdate.value : canRowAdd.value));
+  watch([() => userStore.loginStamp, () => userStore.permissionVersion, () => userStore.fieldPermissionMap], () => {
+    ++rightSeq;
+    ++pageSeq;
+    rowModal.open = false;
+    rowModal.form = { scheduleType: 2, endFlag: 0, processGroupIds: [], departmentIds: [], rowExtensions: {} };
+    rowModal.targetId = undefined;
+    rightLoading.value = leftLoading.value = false;
+    activeWorkflow.value = undefined;
+    workflows.value = [];
+    allRows.value = [];
+    baselineRows.value = [];
+    calcDrafts.value = [];
+    childDrafts.value = [];
+    if (canQuery.value) void loadPage();
+  }, { flush: 'sync' });
+
   function openRowModal(row?: ApsWorkflowRowVO): void {
     if (!activeWorkflow.value) return;
+    if (rowExtDirty.value) {
+      const before = new Map(baselineRows.value.map((item) => [item.id, item.rowExtensions]));
+      if (allRows.value.some((item) => item.id !== row?.id
+        && hasRowExtDiff(item.rowExtensions, before.get(item.id)))) {
+        message.warning('其他节点的动态列尚未保存，请先保存动态列。');
+        return;
+      }
+    }
+    rowSavedIssue.value = '';
     if (!row) {
       rowModal.isEdit = false;
       rowModal.targetId = undefined;
@@ -1591,13 +1719,18 @@
   }
 
   async function handleSubmitRowModal(): Promise<void> {
-    if (!activeWorkflow.value || rightSaving.value) return;
+    if (!rowModal.open || rowSavedIssue.value || !rowWritable.value || !activeWorkflow.value || rightBusy.value) return;
     if (!rowModal.isEdit && !rowModal.form.nodeId) {
       message.warning('请选择生产节点');
       return;
     }
     rightSaving.value = true;
     const session = captureSession();
+    const workflowId = activeWorkflow.value.id;
+    const form = rowModal.form;
+    const seq = rightSeq;
+    const existing = new Set(allRows.value.map((row) => row.id));
+    const current = () => rowModal.open && rowModal.form === form && isCurrentSession(session) && activeWorkflow.value?.id === workflowId;
     try {
       const rowsPayload: ApsWorkflowRowSaveDTO[] = [];
       const currentMain = allRows.value.find((r) => r.scheduleType === 1);
@@ -1683,13 +1816,30 @@
         designRevision: design.schema.value?.revision,
         rows: rowsPayload,
       });
-      if (!isCurrentSession(session)) return;
+      if (seq !== rightSeq || !current()) return;
       message.success(rowModal.isEdit ? '流程节点已更新' : '流程节点已新增');
-      rowModal.open = false;
-      await loadWorkflowWorkspace(activeWorkflow.value.id);
+      const issue = '流程节点已保存，暂时无法确认最新记录。请关闭后重新打开。';
+      await refreshWorkflowWorkspace(workflowId);
+      if (!current()) return;
+      if (rightSeq !== seq + 1 || rightFailed.value) {
+        rowSavedIssue.value = issue;
+        return;
+      }
+      if (!canRowUpdate.value) {
+        rowSavedIssue.value = '流程节点已保存，当前不可继续编辑。';
+        return;
+      }
+      // saveRows 不返回新行主键。只接收本次新增且生产节点匹配的唯一行，不能按顺序猜测。
+      const matches = allRows.value.filter((row) => row.id && (rowModal.isEdit
+        ? row.id === rowModal.targetId
+        : !existing.has(row.id) && row.nodeId === form.nodeId));
+      if (matches.length === 1) {
+        nodeList.locate(matches[0].id);
+        openRowModal(matches[0]);
+      } else rowSavedIssue.value = issue;
     } catch (error) {
       if (isCurrentSession(session) && !isStaleSessionError(error)) {
-        reportWriteFailure(error, '保存流程节点失败');
+        if (seq === rightSeq) reportWriteFailure(error, '保存流程节点失败', true);
       }
     } finally {
       rightSaving.value = false;
@@ -1697,9 +1847,11 @@
   }
 
   async function handleInlineScheduleChange(row: ApsWorkflowRowVO, nextType: number): Promise<void> {
-    if (!activeWorkflow.value || rightSaving.value || row.scheduleType === nextType) return;
+    if (!activeWorkflow.value || rightBusy.value || row.scheduleType === nextType) return;
     rightSaving.value = true;
     const session = captureSession();
+    const workflowId = activeWorkflow.value.id;
+    const seq = rightSeq;
     try {
       const updates: ApsWorkflowRowSaveDTO[] = [];
       if (nextType === 1) {
@@ -1719,12 +1871,12 @@
         version: activeWorkflow.value.version,
         rows: updates,
       });
-      if (!isCurrentSession(session)) return;
+      if (seq !== rightSeq || !isCurrentSession(session) || activeWorkflow.value?.id !== workflowId) return;
       message.success('排产类型已更新');
-      await loadWorkflowWorkspace(activeWorkflow.value.id);
+      await refreshWorkflowWorkspace(workflowId);
     } catch (error) {
       if (isCurrentSession(session) && !isStaleSessionError(error)) {
-        reportWriteFailure(error, '切换排产类型失败');
+        if (seq === rightSeq) reportWriteFailure(error, '切换排产类型失败', true);
       }
     } finally {
       rightSaving.value = false;
@@ -1732,9 +1884,11 @@
   }
 
   async function handleSaveRowExtensions(): Promise<void> {
-    if (!activeWorkflow.value || rightSaving.value || !rowExtDirty.value) return;
+    if (!activeWorkflow.value || rightBusy.value || !rowExtDirty.value) return;
     rightSaving.value = true;
     const session = captureSession();
+    const workflowId = activeWorkflow.value.id;
+    const seq = rightSeq;
     try {
       const beforeMap = new Map(baselineRows.value.map((r) => [r.id, r]));
       const changedRows: ApsWorkflowRowSaveDTO[] = [];
@@ -1751,12 +1905,12 @@
         designRevision: design.schema.value?.revision,
         rows: changedRows,
       });
-      if (!isCurrentSession(session)) return;
+      if (seq !== rightSeq || !isCurrentSession(session) || activeWorkflow.value?.id !== workflowId) return;
       message.success('流程节点动态列已保存');
-      await loadWorkflowWorkspace(activeWorkflow.value.id);
+      await refreshWorkflowWorkspace(workflowId);
     } catch (error) {
       if (isCurrentSession(session) && !isStaleSessionError(error)) {
-        reportWriteFailure(error, '保存动态列失败');
+        if (seq === rightSeq) reportWriteFailure(error, '保存动态列失败', true);
       }
     } finally {
       rightSaving.value = false;
@@ -1990,9 +2144,11 @@
   }
 
   async function handleSaveCalculations(): Promise<void> {
-    if (!activeWorkflow.value || rightSaving.value) return;
+    if (!activeWorkflow.value || rightBusy.value) return;
     rightSaving.value = true;
     const session = captureSession();
+    const workflowId = activeWorkflow.value.id;
+    const seq = rightSeq;
     try {
       const beforeCalcMap = new Map(baselineCalcs.value.map((c) => [c.id, c]));
       const payloadCalcs: ApsWorkflowCalcSaveDTO[] = calcDrafts.value.map((c) => {
@@ -2029,12 +2185,12 @@
         calculations: payloadCalcs,
         removedCalcIds: removedCalcIds.value.length ? removedCalcIds.value : undefined,
       });
-      if (!isCurrentSession(session)) return;
+      if (seq !== rightSeq || !isCurrentSession(session) || activeWorkflow.value?.id !== workflowId) return;
       message.success('推算设置已保存');
-      await loadWorkflowWorkspace(activeWorkflow.value.id);
+      await refreshWorkflowWorkspace(workflowId);
     } catch (error) {
       if (isCurrentSession(session) && !isStaleSessionError(error)) {
-        reportWriteFailure(error, '保存推算设置失败');
+        if (seq === rightSeq) reportWriteFailure(error, '保存推算设置失败', true);
       }
     } finally {
       rightSaving.value = false;
@@ -2246,9 +2402,11 @@
   }
 
   async function handleSaveChildren(): Promise<void> {
-    if (!activeWorkflow.value || !selectedSubParentId.value || rightSaving.value) return;
+    if (!activeWorkflow.value || !selectedSubParentId.value || rightBusy.value) return;
     rightSaving.value = true;
     const session = captureSession();
+    const workflowId = activeWorkflow.value.id;
+    const seq = rightSeq;
     try {
       const beforeChildMap = new Map(baselineChildren.value.map((c) => [c.id, c]));
       await apsWorkflowApi.saveRows({
@@ -2278,20 +2436,24 @@
           },
         ],
       });
-      if (!isCurrentSession(session)) return;
+      if (seq !== rightSeq || !isCurrentSession(session) || activeWorkflow.value?.id !== workflowId) return;
       message.success('子流程节点已保存');
-      await loadWorkflowWorkspace(activeWorkflow.value.id);
+      await refreshWorkflowWorkspace(workflowId);
     } catch (error) {
       if (isCurrentSession(session) && !isStaleSessionError(error)) {
-        reportWriteFailure(error, '保存子流程节点失败');
+        if (seq === rightSeq) reportWriteFailure(error, '保存子流程节点失败', true);
       }
     } finally {
       rightSaving.value = false;
     }
   }
 
-  function reportWriteFailure(error: unknown, fallback: string): void {
+  function reportWriteFailure(error: unknown, fallback: string, detailSave = false): void {
     const { code, msg } = readSaveFailure(error);
+    if (detailSave && (!code || code === 30004 || code === 30038)) {
+      rightFailed.value = true;
+      if (rowModal.open) rowSavedIssue.value = '保存结果或版本待核对，请关闭后重新查询。';
+    }
     if (!code || code === 30004) {
       message.warning('请求结果未知，请刷新页面核对后再操作');
     } else if (msg) {
@@ -2317,9 +2479,89 @@
     pageSeq += 1;
     rightSeq += 1;
   });
+
+  const referenceNodes = computed(() => canQuery.value && !rightLoading.value && !rightFailed.value && canView('rows') && canViewRow('nodeId'));
+  const nodeIds = computed(() => new Map(allRows.value.map(row => [row.id, row.nodeId])));
+  const nodeForRow = (key?: Id | null) => key ? nodeIds.value.get(key) : undefined;
+  const describeNode = useReferenceOptions({
+    source: 'apsNode', label: '节点',
+    rows: () => allRows.value.map(row => ({ value: row.nodeId })),
+    enabled: () => referenceNodes.value && (rowModal.open || activeTab.value === 'calculations' || activeTab.value === 'children'),
+  });
+
+  const nodeAnchors = useReferenceAnchors();
+  const calcAnchors = useReferenceAnchors();
+  const termAnchors = useReferenceAnchors();
+  const childAnchors = useReferenceAnchors();
+  const nodeReferences = useProductionReferences(() => displayedRows.value, [
+    {
+      source: 'apsNode', label: '生产节点', slot: 'nodeId',
+      enabled: () => referenceNodes.value && activeTab.value === 'rows' && nodeAnchors.visible('nodeName'), id: row => row.nodeId,
+    },
+    {
+      source: 'apsNode', label: '前置节点', slot: 'previousRowId',
+      enabled: () => referenceNodes.value && activeTab.value === 'rows' && canViewRow('previousRowId') && displayedRows.value.some(row => !!row.previousRowId)
+        && nodeAnchors.visible('previousNodeName'), id: row => nodeForRow(row.previousRowId),
+    },
+    {
+      source: 'apsNode', label: '后续节点', slot: 'nextRowId',
+      enabled: () => referenceNodes.value && activeTab.value === 'rows' && canViewRow('nextRowId') && displayedRows.value.some(row => !!row.nextRowId)
+        && nodeAnchors.visible('nextNodeName'), id: row => nodeForRow(row.nextRowId),
+    },
+    {
+      source: 'apsNode', label: '前置控制', slot: 'controlRowId',
+      enabled: () => referenceNodes.value && activeTab.value === 'rows' && canViewRow('controlRowId') && displayedRows.value.some(row => !!row.controlRowId)
+        && nodeAnchors.visible('controlNodeName'), id: row => nodeForRow(row.controlRowId),
+    },
+    {
+      source: 'processGroup', label: '工序组', slot: 'processGroupIds',
+      enabled: () => canQuery.value && !rightLoading.value && !rightFailed.value && activeTab.value === 'rows' && canView('rows') && canViewRow('processGroupIds')
+        && nodeAnchors.visible('processGroupNames'), id: row => row.processGroupIds,
+    },
+  ], 'detail');
+  const nodeDisplayColumns = computed(() => [...(rowTableColumns.value), ...nodeReferences.value]);
+
+  const childReferences = useProductionReferences(() => childDrafts.value, [
+    {
+      source: 'apsNode', label: '子节点', slot: 'nodeId',
+      enabled: () => canQuery.value && !rightFailed.value && !rightLoading.value && activeTab.value === 'children' && canView('children') && userStore.canViewField(CHILD_RESOURCE, 'nodeId')
+        && childAnchors.visible('nodeName'), id: row => row.nodeId,
+    },
+  ], 'detail');
+  const childDisplayColumns = computed(() => [...(childTableColumns.value), ...childReferences.value]);
+
+  const calcReferences = useProductionReferences(() => calcDrafts.value, [
+    {
+      source: 'apsNode', label: '起点节点', slot: 'startRowId',
+      enabled: () => referenceNodes.value && activeTab.value === 'calculations' && canView('calculations') && userStore.canViewField(CALC_RESOURCE, 'startRowId')
+        && calcAnchors.visible('startRowId'), id: row => row.startType === 1 ? nodeForRow(row.startRowId) : undefined,
+    },
+    {
+      source: 'apsNode', label: '推算节点', slot: 'targetRowId',
+      enabled: () => referenceNodes.value && activeTab.value === 'calculations' && canView('calculations') && userStore.canViewField(CALC_RESOURCE, 'targetRowId')
+        && calcAnchors.visible('targetRowId'), id: row => nodeForRow(row.targetRowId),
+    },
+  ], 'detail');
+  const calcDisplayColumns = computed(() => [...(calcTableColumns.value), ...calcReferences.value]);
+
+  const termReferences = useProductionReferences(() => selectedCalcDraft.value?.terms ?? [], [
+    {
+      source: 'apsNode', label: '周期节点', slot: 'workflowRowId',
+      enabled: () => referenceNodes.value && activeTab.value === 'calculations' && canView('calculations') && canView('terms') && userStore.canViewField(TERM_RESOURCE, 'workflowRowId')
+        && termAnchors.visible('workflowRowId'), id: row => nodeForRow(row.workflowRowId),
+    },
+  ], 'detail');
+  const termDisplayColumns = computed(() => [...(termTableColumns.value), ...termReferences.value]);
 </script>
 
 <style scoped lang="less">
+  .node-reference {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: var(--di-secondary);
+  }
+
   .aps-workflow-page {
     width: 100%;
   }

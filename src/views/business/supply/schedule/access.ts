@@ -34,11 +34,7 @@ export function display(row: SupplyRow, key: string) {
   const value = String(row[key.endsWith('Id') ? key + 'Label' : key] ?? '—');
   return key.endsWith('Time') ? value.replace('T', ' ') : value;
 }
-export function uncertain(error: unknown) {
-  const e = error as { data?: { code?: number }; response?: { status?: number } };
-  const code = e?.data?.code;
-  return code === 30004 || code === 30038 || (code == null && e?.response?.status !== 403);
-}
+export { uncertain } from '/@/components/business/supply/saved-record';
 
 type Access = Pick<ReturnType<typeof useUserStore>, 'hasPermission' | 'canEditField' | 'canViewField' | 'permissionsReady'>;
 export function scheduleAccess(user: Access) {

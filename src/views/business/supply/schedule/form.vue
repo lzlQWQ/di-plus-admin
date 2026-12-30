@@ -1,29 +1,31 @@
 <template>
   <RecordPanel
+    ref="panel"
     :open="visible"
     :title="moving ? '顺延排产' : '拆分排期'"
     :busy="busy || picking"
     :draft="draft"
     :dirty="dirty"
     :change-labels="scheduleLabels"
-    :save-changes="moving || days.length ? save : undefined"
+    :save-changes="!outcome && (moving ? mayShift : days.length) ? save : undefined"
     :save-label="moving ? '确认顺延' : '生成草稿'"
     @close="close"
   >
-    <template v-if="visible && moving">
+    <template v-if="visible && moving && !outcome">
       <a-descriptions size="small" bordered :column="2">
-        <a-descriptions-item v-for="key in shiftFields.filter(view)" :key="key" :label="scheduleLabels[key]">{{
-          display(moving, key)
-        }}</a-descriptions-item>
+        <a-descriptions-item v-for="key in shiftFields.filter(view)" :key="key" :label="scheduleLabels[key]">
+          {{ display(moving, key) }}
+          <ReferenceValues v-if="shiftReferences[key]" v-bind="shiftReferences[key]" :label="scheduleLabels[key]" :enabled="visible && view(key)" inline />
+        </a-descriptions-item>
       </a-descriptions>
-      <a-form layout="vertical" :disabled="busy" :model="draft">
+      <a-form layout="vertical" :disabled="busy || !mayShift" :model="draft">
         <a-form-item label="最早排产日期" name="bizDate" required extra="原排产数量不变，从所选日期起寻找整单可排的首个工作日。">
           <a-date-picker v-model:value="draft.bizDate" :disabled-date="beforeOriginal" value-format="YYYY-MM-DD" :allow-clear="false" />
         </a-form-item>
       </a-form>
     </template>
-    <template v-else-if="visible && split()">
-      <a-form :disabled="busy" layout="vertical" class="plan-inputs" :model="draft">
+    <template v-else-if="visible && !moving && split()">
+      <a-form :inert="outcome ? '' : undefined" :disabled="busy || !!outcome" layout="vertical" class="plan-inputs" :model="draft">
         <a-form-item class="wide" label="生产明细" name="productionId" required extra="× 后为订单行原数量。关联制单时，还需核对制单行可排余量。">
           <CommonSelect
             v-model:value="draft.productionId"
@@ -40,6 +42,8 @@
             <a-button :disabled="busy || !draft.productionId" @click="picking = true">{{ mpsLabel || '选择制单' }}</a-button>
             <a-button v-if="draft.mpsLineId" type="link" @click="clearMps">清除</a-button>
           </a-space>
+          <ReferenceValues v-if="draft.mpsLineId && mpsOrderId" source="mpsOrder" label="生产制单"
+            :id="mpsOrderId" :enabled="visible && canMps() && !outcome" inline />
         </a-form-item>
         <a-form-item label="加工厂" name="factoryId" required>
           <CommonSelect
@@ -107,7 +111,7 @@
           <a-input v-model:value.trim="draft.remark" allow-clear :maxlength="1000" placeholder="写入每张排产草稿" />
         </a-form-item>
       </a-form>
-      <InlineFields :disabled="busy" :unsaved="dirty" />
+      <InlineFields :disabled="busy || !!outcome" :unsaved="dirty" />
       <section class="preview">
         <div class="table-btn-block">
           <div class="table-operate-block">
@@ -116,9 +120,10 @@
           </div>
         </div>
         <RecordTable
+          @column-visibility="rowAnchors.changed"
           :table-id="TABLE_ID_CONST.EMBEDDED.CAPACITY_DAYS"
           v-if="days.length"
-          :columns="columns"
+          :columns="[...columns, ...previewReferences]"
           :data-source="previewRows"
           :pagination="false"
           size="small"
@@ -134,9 +139,10 @@
     </template>
     <template #footer="{ close: leave }">
       <a-space wrap>
-        <a-button :disabled="busy" @click="leave">取消</a-button>
-        <a-button v-if="!moving" :type="days.length ? 'default' : 'primary'" :disabled="busy" :loading="testing" @click="preview">试排</a-button>
-        <a-button type="primary" :loading="saving" :disabled="busy || (!moving && !days.length)" @click="save">{{
+        <a-button :disabled="busy" @click="leave">{{ outcome || (!dirty && moving) ? '关闭' : '取消' }}</a-button>
+        <SavedBatchResult v-if="outcome" kind="Schedule" :result="outcome" @saved="emit('saved', $event)" />
+        <a-button v-if="!outcome && !moving" :type="days.length ? 'default' : 'primary'" :disabled="busy" :loading="testing" @click="preview">试排</a-button>
+        <a-button v-if="!outcome" type="primary" :loading="saving" :disabled="busy || (moving ? !mayShift || draft.bizDate === moving.bizDate : !days.length)" @click="save">{{
           moving ? '确认顺延' : days.length ? '生成 ' + days.length + ' 张草稿' : '生成草稿'
         }}</a-button>
       </a-space>
@@ -144,7 +150,12 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, ref, watch, onBeforeUnmount } from 'vue';
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { supplyReference, useSupplyColumns, type SupplyReference } from '/@/components/business/supply/references';
+  import { computed, nextTick, ref, watch, onBeforeUnmount } from 'vue';
+  import SavedBatchResult from '/@/components/business/supply/saved-batch.vue';
+  import { readBackIssue, savedBatch, unknownIssue, type SavedBatch } from '/@/components/business/supply/saved-record';
   import { message } from 'ant-design-vue';
   import dayjs, { type Dayjs } from 'dayjs';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -160,7 +171,7 @@
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import type { Execution, Line } from '/@/api/business/mps/order/order-model';
-  import type { SupplyRow } from '/@/api/business/supply/supply-api';
+  import { supplyApi, type SupplyRow } from '/@/api/business/supply/supply-api';
   import type { ScheduleSplit, DayPlan, Placement, PlanLine } from '/@/api/business/supply/schedule/schedule-model';
   import { scheduleApi } from '/@/api/business/supply/schedule/schedule-api';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -168,7 +179,9 @@
   import type { Id } from '/@/types/id';
   import { amountValid, display, eligible, scheduleLabels, scheduleAccess, resource, totalQty, uncertain } from './access';
 
-  const emit = defineEmits<{ saved: []; close: [] }>();
+  const emit = defineEmits<{ saved: [id?: Id]; close: [] }>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const outcome = ref<SavedBatch>();
   const user = useUserStore();
   const { split, shift, view, writable, can } = scheduleAccess(user);
   const { canPickExecution } = useMpsAccess();
@@ -180,6 +193,7 @@
     mpsLabel = ref('');
   const moving = ref<SupplyRow>(),
     origin = ref<Id>();
+  const mayShift = computed(() => !!moving.value && shift(moving.value) && eligible(moving.value, 'shift'));
   const busy = computed(() => testing.value || saving.value);
   const days = ref<DayPlan[] | Placement[]>([]);
   type Candidate = Partial<Omit<PlanLine, 'capacity'>> & { capacity?: string | null };
@@ -203,6 +217,24 @@
     })
   );
   const shiftFields = ['number', 'bizDate', 'factoryId', 'lineId', 'productionId', 'quantity'];
+  const mpsOrderId = ref<Id>();
+  const shiftReferences = computed(() => {
+    const links: Record<string, SupplyReference> = {};
+    const row = moving.value;
+    if (!visible.value || !row || !can('query') || outcome.value) return links;
+    if (view('number')) links.number = { source: 'supplySchedule', id: row.id };
+    for (const key of ['factoryId', 'productionId']) {
+      const link = view(key) && supplyReference('Schedule', key, row[key], row);
+      if (link) links[key] = link;
+    }
+    return links;
+  });
+  const rowAnchors = useReferenceAnchors();
+  const previewReferences = useSupplyColumns(() => previewRows.value, [{
+    source: 'partnerFactory', label: '加工厂', slot: 'factoryId',
+    enabled: () => visible.value && !moving.value && !outcome.value && split() && cross.value && view('factoryId') && rowAnchors.visible('route'),
+    id: row => 'factoryId' in row ? row.factoryId : undefined,
+  }]);
   const columns = computed(() =>
     ['bizDate', 'route', 'capacity', ...(cross.value ? ['occupied'] : []), 'quantity'].map((dataIndex) => ({
       dataIndex,
@@ -218,7 +250,7 @@
   const initial = ref('');
   const snapshot = computed(() => JSON.stringify(draft.value));
   let changeCount = 0;
-  const dirty = computed(() => visible.value && (snapshot.value !== initial.value || (!moving.value && extra.dirty.value)));
+  const dirty = computed(() => visible.value && !outcome.value && (snapshot.value !== initial.value || (!moving.value && extra.dirty.value)));
   watch(
     [snapshot, () => JSON.stringify(extra.patch.value)],
     () => {
@@ -231,6 +263,7 @@
     return !date.isAfter(dayjs(String(moving.value?.bizDate)), 'day');
   }
   function clearMps() {
+    mpsOrderId.value = undefined;
     delete draft.value.mpsLineId;
     mpsLabel.value = '';
     picking.value = false;
@@ -239,12 +272,20 @@
     const line = lines[0];
     if (!picking.value || !canMps() || !line?.id || line.productionLineId !== draft.value.productionId || !isCurrentSession(session)) return;
     draft.value.mpsLineId = line.id;
+    mpsOrderId.value = order.id;
     mpsLabel.value = order.number;
     picking.value = false;
   }
   function close() {
+    mpsOrderId.value = undefined;
     ++seq;
     visible.value = false;
+    outcome.value = undefined;
+    moving.value = undefined;
+    origin.value = undefined;
+    days.value = [];
+    draft.value = {};
+    mpsLabel.value = '';
     testing.value = saving.value = picking.value = false;
     emit('close');
   }
@@ -305,7 +346,7 @@
     return extra.attach(payload);
   }
   async function preview() {
-    if (busy.value || moving.value || !visible.value || !isCurrentSession(session)) return;
+    if (busy.value || outcome.value || moving.value || !visible.value || !isCurrentSession(session)) return;
     const token = seq;
     testing.value = true;
     days.value = [];
@@ -324,11 +365,14 @@
     }
   }
   async function save() {
-    if (busy.value || !visible.value || !isCurrentSession(session)) return;
+    if (busy.value || picking.value || outcome.value || !visible.value || !isCurrentSession(session)) return false;
     saving.value = true;
     const token = seq;
+    const active = () => token === seq && visible.value && isCurrentSession(session) && can('query');
+    const restore = panel.value?.captureScroll?.();
+    const row = moving.value;
+    let confirmed = false;
     try {
-      const row = moving.value;
       if (row) {
         const date = draft.value.bizDate;
         if (!shift(row) || !eligible(row, 'shift')) return;
@@ -337,38 +381,55 @@
           return;
         }
         const { data } = await scheduleApi.shift({ id: row.id, version: row.version, bizDate: date });
-        if (token !== seq || !isCurrentSession(session)) return;
-        message.success('已顺延至 ' + data);
+        if (!active()) return false;
+        confirmed = true;
+        const detail = (await supplyApi('Schedule').detail(row.id)).data;
+        if (!active()) return false;
+        if (detail?.id !== row.id || !Number.isSafeInteger(detail.version) || detail.version <= row.version ||
+          !view('bizDate') || typeof detail.bizDate !== 'string' || detail.bizDate !== data) {
+          outcome.value = { ids: [], issue: readBackIssue };
+        } else {
+          moving.value = detail;
+          draft.value = { bizDate: detail.bizDate };
+          initial.value = snapshot.value;
+          message.success('已顺延至 ' + data);
+        }
       } else {
         if (!days.value.length) return;
         const request = command();
         if (!request) return;
         extra.design.queue('拆分排期');
-        const { data } = cross.value
+        const size = days.value.length;
+        const result = cross.value
           ? await scheduleApi.splitCross(
               { plan: request, alternatives: draft.value.alternatives as PlanLine[], days: days.value as Placement[] },
               extra.design.actionConfig()
             )
           : await scheduleApi.split({ ...request, days: days.value }, extra.design.actionConfig());
-        if (token !== seq || !isCurrentSession(session)) return;
-        message.success('已生成 ' + data.length + ' 张排产草稿');
+        if (!active()) return false;
+        confirmed = true;
+        outcome.value = savedBatch(result?.data, size);
+        if (!outcome.value.issue) message.success('已生成 ' + size + ' 张排产草稿');
       }
-      emit('saved');
-      close();
     } catch (error) {
-      if (token !== seq || !isCurrentSession(session)) return;
-      days.value = [];
-      if (uncertain(error)) {
-        message.warning('请先刷新核对排产结果，再继续操作');
-        emit('saved');
-        close();
+      if (!active()) return false;
+      if (!confirmed && !uncertain(error)) {
+        days.value = [];
+        return false;
       }
+      outcome.value = { ids: [], issue: confirmed ? readBackIssue : unknownIssue };
     } finally {
       if (token === seq) saving.value = false;
     }
+    await nextTick();
+    if (!active()) return false;
+    panel.value?.resetChanges?.();
+    emit('saved', row?.id);
+    await restore?.();
+    return !outcome.value?.issue;
   }
   watch(
-    () => [user.permissionVersion, user.fieldPermissionMap],
+    () => [user.loginStamp, user.permissionVersion, user.fieldPermissionMap, can('query')],
     () => {
       if (visible.value) close();
     }

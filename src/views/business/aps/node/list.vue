@@ -86,6 +86,7 @@
             :table-id="tableId"
             :refresh="queryPage"
             @update:model-value="handleColumnsChange"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -93,7 +94,7 @@
       <a-alert v-if="failed" type="error" show-icon message="生产节点列表加载失败，请刷新重试" style="margin-bottom: 12px" />
       <RecordTable
         v-else
-        :columns="companyTools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :pagination="false"
         :loading="loading"
@@ -187,12 +188,15 @@
       </div>
     </a-card>
 
-    <ApsNodeForm ref="formRef" :navigation="list.navigation" @reload-list="queryPage" />
+    <ApsNodeForm ref="formRef" :navigation="list.navigation" @reload-list="list.refreshAfterSave(() => fetchRows(true), $event)" />
   </div>
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 
 <script setup lang="ts">
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import {
@@ -390,8 +394,7 @@
 
   function handleColumnsChange(next: NodeColumnDef[]) {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
-    const filtered = next.filter((col) => allowedSet.has(col.dataIndex));
-    columns.value = filtered.length ? filtered : allowedColumns.value.map((col) => ({ ...col }));
+    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex));
   }
 
   const actionTargets = computed(() => failed.value ? [] : list.targets);
@@ -455,7 +458,10 @@
   let mounted = true;
   let querySeq = 0;
 
-  async function queryPage() {
+  function queryPage() {
+    return fetchRows(false);
+  }
+  async function fetchRows(afterSave: boolean) {
     if (!canQuery.value) return;
     const seq = ++querySeq;
     const session = captureSession();
@@ -469,7 +475,7 @@
       rows.value = Array.isArray(res.data?.list) ? res.data.list : [];
       total.value = Number(res.data?.total ?? 0);
       loadedQuery.value = signature;
-      list.clear();
+      if (!afterSave) list.clear();
     } catch (error) {
       if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
       failed.value = true;
@@ -615,6 +621,46 @@
     columns,
     rows,
   });
+
+  const displayedColumns = computed(() => companyTools.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: includesColumn, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => recordColumns.value
+  );
+  const referenceColumns = useProductionReferences(() => rows.value, [
+    {
+      source: 'processGroup', label: '工序组', slot: 'processGroupId',
+      enabled: () => canQuery.value && canView('processGroupId') && includesColumn('processGroupName'), id: row => row.processGroupId,
+    },
+    {
+      source: 'processOutsource', label: '单选加工工序', slot: 'externalProcessId',
+      enabled: () => canQuery.value && canView('externalProcessId') && includesColumn('externalProcessName'), id: row => row.externalProcessId,
+    },
+    {
+      source: 'processOutsource', label: '多选加工工序', slot: 'externalProcessIds',
+      enabled: () => canQuery.value && canView('externalProcessIds') && includesColumn('externalProcessNames'), id: row => row.externalProcessIds,
+    },
+    {
+      source: 'processOperation', label: '生产工序', slot: 'processId',
+      enabled: () => canQuery.value && canView('processId') && includesColumn('processName'), id: row => row.processId,
+    },
+    {
+      source: 'partnerFactory', label: '发出部门', slot: 'sendFactoryIds',
+      enabled: () => canQuery.value && canView('sendFactoryIds') && includesColumn('sendFactoryNames'), id: row => row.sendFactoryIds,
+    },
+    {
+      source: 'partnerFactory', label: '接收部门', slot: 'receiveFactoryIds',
+      enabled: () => canQuery.value && canView('receiveFactoryIds') && includesColumn('receiveFactoryNames'), id: row => row.receiveFactoryIds,
+    },
+    {
+      source: 'partnerFactory', label: '归属部门', slot: 'belongFactoryIds',
+      enabled: () => canQuery.value && canView('belongFactoryIds') && includesColumn('belongFactoryNames'), id: row => row.belongFactoryIds,
+    },
+    {
+      source: 'materialCategory', label: '物料分类', slot: 'materialCategoryIds',
+      enabled: () => canQuery.value && canView('materialCategoryIds') && includesColumn('materialCategoryNames'), id: row => row.materialCategoryIds,
+    },
+  ]);
+  const recordColumns = computed(() => [...displayedColumns.value, ...referenceColumns.value]);
 </script>
 
 <style scoped lang="less">
