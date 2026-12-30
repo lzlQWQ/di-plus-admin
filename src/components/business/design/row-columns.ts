@@ -70,7 +70,7 @@ export function useRowColumns(own?: ReturnType<typeof import("./page-design").pr
         const prior=key ? previous.get(key) : undefined;
         const issue = fieldIssue([f],row.rowExtensions ?? {},prior?.rowExtensions ?? {},!prior);
         if (issue) {
-          return {group,section,code:f.field.code,message:rowLabel(design!.resource,section)+'第 '+(index+1)+' 行 '+issue.message};
+          return {group,section,index,code:f.field.code,reason:issue.message,message:rowLabel(design!.resource,section)+'第 '+(index+1)+' 行 '+issue.message};
         }
       }
     }

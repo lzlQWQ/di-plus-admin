@@ -1,4 +1,4 @@
-import { computed, ref, shallowRef, watch, type Ref } from 'vue';
+import { computed, ref, shallowRef, toRaw, watch, type Ref } from 'vue';
 import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
 import { compareNumber, displayDecimal } from '/@/lib/decimal';
 
@@ -13,15 +13,30 @@ export function detailHeader<T>(numeric: boolean, read: (row: T) => unknown) {
   };
 }
 
+// 行号以校验使用的原始明细为准。同一物料可以有多条未保存行，按行对象区分并兼容 Vue 代理。
+export function useSourceRowNumber<T extends object>(source: Ref<readonly T[]>) {
+  const positions = computed(() => {
+    const map = new Map<T, number>();
+    source.value.forEach((row, index) => map.set(toRaw(row), index + 1));
+    return map;
+  });
+  return (row: T) => positions.value.get(toRaw(row));
+}
+
 // 仅适用于已经一次加载整单的明细。RecordTable 负责先查询后分页，草稿仍按原始顺序保存。
 export function useDetailPage<T extends object>(source: Ref<readonly T[]>, checked?: Ref<string[]>, rowKey?: (row: T) => string) {
-  const detailTable = shallowRef<{ reset(): void; hasQuery: boolean }>();
+  const rowNumber = useSourceRowNumber(source);
+  const detailTable = shallowRef<{ reset(): void; hasQuery: boolean; allColumnsHidden?: boolean }>();
   const result = shallowRef<readonly T[]>([]);
   const page = ref(1);
   const size = ref(PAGE_SIZE);
   const offset = computed(() => (page.value - 1) * size.value);
-  const matched = computed(() => (detailTable.value?.hasQuery ? result.value : source.value));
-  const hasPages = computed(() => matched.value.length > Math.min(size.value, PAGE_SIZE) || size.value !== PAGE_SIZE);
+  const matched = computed(() => {
+    if (detailTable.value?.allColumnsHidden) return [];
+    return detailTable.value?.hasQuery ? result.value : source.value;
+  });
+  const hasPages = computed(() => !detailTable.value?.allColumnsHidden &&
+    (matched.value.length > Math.min(size.value, PAGE_SIZE) || size.value !== PAGE_SIZE));
   const localPage = computed(() => ({ current: page.value, pageSize: size.value }));
   function switchPage(at: number, limit: number) {
     page.value = limit === size.value ? at : 1;
@@ -52,5 +67,5 @@ export function useDetailPage<T extends object>(source: Ref<readonly T[]>, check
       if (!PAGE_SIZE_OPTIONS.includes(String(size.value))) switchPage(1, PAGE_SIZE);
     }
   );
-  return { detailTable, page, size, offset, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal };
+  return { detailTable, page, size, offset, rowNumber, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal };
 }
