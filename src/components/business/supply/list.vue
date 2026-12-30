@@ -26,7 +26,7 @@
             </a-button>
             <a-button v-if="canReceiveFrames" data-design-button="多框入库" :disabled="blocked" @click="frameOpen = true">多框入库</a-button>
             <a-button :disabled="busy || loading || frameOpen || !list.single" @click="list.open(list.single)">详情</a-button>
-            <slot v-if="kind === 'Subject'" name="subject-tree" :disabled="blocked" :reload="search" />
+            <slot v-if="kind === 'Subject'" name="subject-tree" :disabled="blocked" :reload="reloadAfterSave" />
             <a-button
               v-for="op in available"
               :key="op"
@@ -50,7 +50,14 @@
             />
           </div>
           <div class="table-setting-block">
-            <TableOperator :key="signature" :model-value="columns" :table-id="tableId" :refresh="load" @update:model-value="changeColumns" />
+            <TableOperator
+              :key="signature"
+              :model-value="columns"
+              :table-id="tableId"
+              :refresh="load"
+              @update:model-value="changeColumns"
+              @columns-state="referenceSettingsChanged"
+            />
           </div>
         </div>
         <a-alert v-if="detailError && !blocked" type="error" show-icon closable :message="detailError.reason" @close="detailError = undefined">
@@ -62,7 +69,7 @@
           :key="moduleKey"
           v-bind="list.table"
           row-key="id"
-          :columns="visibleColumns"
+          :columns="personalListColumns"
           :query="query"
           :data-source="rows"
           :loading="loading"
@@ -103,26 +110,26 @@
       :allowed="canReceiveFrames"
       :remark-writable="shown('remark') && user.canEditField('supplyInboundCreate', 'remark')"
       @close="frameOpen = false"
-      @reload-list="search"
+      @reload-list="reloadAfterSave"
     />
     <RecordPanel
       ref="panel"
       :open="panelOpen"
       :initial-dock-width="920"
-      :navigation="current ? (embedded ? navigation : list.navigation) : undefined"
-      :title="stock ? '库存台账 · ' + (current?.materialIdLabel || '批次') : meta.title + ' · ' + (current?.number || (current || opening ? '详情' : '新建'))"
+      :navigation="current && !outcome ? (embedded ? navigation : list.navigation) : undefined"
+      :title="stock ? '库存台账 · ' + (current?.materialIdLabel || '批次') : meta.title + ' · ' + (outcome ? '保存结果' : current?.number || (current || opening ? '详情' : '新建'))"
       :draft="draft" :dirty="dirty"
       :change-labels="names"
       :busy="busy && !opening"
       :tracking-ready="open"
-      :save-changes="open && editable ? save : undefined"
+      :save-changes="open && !outcome && editable ? save : undefined"
       @close="close"
     >
       <section v-if="opening" aria-busy="true">
         <p role="status">正在加载{{ stock ? '库存台账' : meta.title }}详情…</p>
         <a-skeleton active :title="false" :paragraph="{ rows: 6 }" />
       </section>
-      <section v-else-if="open" class="sheet" :class="{ delivery: !!delivery }">
+      <section v-else-if="open && !outcome?.issue" class="sheet" :class="{ delivery: !!delivery }" :inert="busy || !!outcome || undefined">
         <div class="heading">
           <a-tag v-if="current?.status" :color="tint(current.status)">{{ states[current.status] }}</a-tag>
           <a-tag v-if="kind === 'Hold' && current?.manualEditLocked" color="purple">由库存调拨单控制</a-tag>
@@ -141,12 +148,12 @@
           <span v-else>{{ stock ? '实存按过账流水计算，可用量已扣除出库占用和预留。' : hint }}</span>
         </div>
         <a-space v-if="queued.length" wrap>
-          <span>本批待保存 {{ queued.length }} / 50，移除后可重新填写。</span>
-          <a-tag v-for="(row, i) in queued" :key="i" :closable="!busy" @close.prevent="!busy && queued.splice(i, 1)">
+          <span v-if="!outcome">本批待保存 {{ queued.length }} / 50，移除后可重新填写。</span>
+          <a-tag v-for="(row, i) in queued" :key="i" :closable="!busy && !outcome" @close.prevent="!busy && !outcome && queued.splice(i, 1)">
             {{ i + 1 }}. {{ row.label }}
           </a-tag>
         </a-space>
-        <a-form layout="vertical" class="fields">
+        <a-form layout="vertical" class="fields" :disabled="busy || !!outcome">
           <a-form-item
             v-for="key in (stock ? keys : meta.write).filter(shown)"
             :key="key"
@@ -187,19 +194,24 @@
               v-model:value="draft[key]"
               show-search
               allow-clear
-              :options="options[key]"
+              :options="selectOptions(options[key])"
               :loading="pending[key]"
               :filter-option="false"
               :placeholder="'选择' + names[key]"
               :disabled="busy || (dependent(key) && !parent(key)) || (kind === 'Receipt' && key === 'purchaseId' && !!draft.sourceId && !write('sourceId'))"
-              @dropdown-visible-change="(v: boolean) => v && lookup(key)"
+              @dropdown-visible-change="(v: boolean) => toggleOptions(key, v)"
               @search="(q: string) => lookup(key, q)"
               @change="changed(key)"
-            />
+            >
+              <template #option="{ value, label }">
+                <ReferenceOption :label="label" :detail="activeOption === key ? optionText(key, value) : ''" />
+              </template>
+            </a-select>
             <DecimalNumber v-else-if="(delivery || kind === 'Schedule' || kind === 'Rate') && numeric(key)" v-model:value="draft[key]" :disabled="busy" :min="0" />
             <a-date-picker v-else-if="key.endsWith('Date')" v-model:value="draft[key]" :disabled="busy" value-format="YYYY-MM-DD" />
             <a-textarea v-else-if="key === 'remark'" v-model:value="draft[key]" :disabled="busy" :maxlength="1000" :auto-size="{ minRows: 2, maxRows: 5 }" />
             <a-input v-else v-model:value="draft[key]" :disabled="busy" :maxlength="key === 'rollNumber' ? 64 : 200" :inputmode="numeric(key) ? 'decimal' : 'text'" allow-clear />
+            <ReferenceValues v-if="formReferences[key]" v-bind="formReferences[key]" :label="names[key]" :enabled="open && shown(key)" inline />
             <template v-if="kind === 'Schedule' && key === 'bizDate' && write(key) && open && canEstimate()" #extra>
               <WorkdaySuggestion :key="current?.id" :date="draft.bizDate" :disabled="busy" @choose="draft.bizDate = $event" />
             </template>
@@ -236,16 +248,20 @@
             </template>
           </a-form-item>
         </a-form>
-        <InlineFields :unsaved="dirty" v-if="!stock" :disabled="busy || !editable" />
+        <InlineFields :unsaved="dirty" v-if="!stock" :disabled="busy || !!outcome || !editable" />
         <SourceFields v-else-if="current?.canReadInboundExtensions === true && can('query')" module="supplyInventory" :id="current.id" />
         <a-descriptions v-if="!stock && summary.length && !dirty" size="small" bordered :column="2">
-          <a-descriptions-item v-for="key in summary" :key="key" :label="names[key]">{{ display(current!, key) }}</a-descriptions-item>
+          <a-descriptions-item v-for="key in summary" :key="key" :label="names[key]">
+            {{ display(current!, key) }}
+            <ReferenceValues v-if="formReferences[key]" v-bind="formReferences[key]" :label="names[key]" :enabled="open && shown(key)" inline />
+          </a-descriptions-item>
         </a-descriptions>
         <a-tabs v-if="current && (tabs.length || traceable)" v-model:active-key="tab">
           <a-tab-pane v-for="item in tabs" :key="item.key" :tab="item.title">
             <RecordTable
+              :on-column-visibility="item.key === 'revision' ? revisionAnchors.changed : undefined"
               :table-id="item.tableId"
-              :columns="item.columns"
+              :columns="item.key === 'revision' ? [...item.columns, ...revisionReferences] : item.columns"
               :data-source="item.rows"
               :pagination="false"
               :scroll="{ x: 'max-content' }"
@@ -262,8 +278,12 @@
       </section>
       <template #footer="{ close: leave }">
         <a-button v-if="opening" @click="leave">取消加载</a-button>
+        <div v-else-if="outcome" class="tools">
+          <a-button @click="leave">关闭</a-button>
+          <SavedBatchResult :result="outcome" :kind="kind" @saved="reloadAfterSave" />
+        </div>
         <div v-else-if="open" class="tools">
-          <a-button @click="leave">{{ editable ? '取消' : '关闭' }}</a-button>
+          <a-button @click="leave">{{ editable && (dirty || !current) ? '取消' : '关闭' }}</a-button>
           <a-button v-if="reservation && editable && !current && !embedded" :disabled="busy || queued.length >= 50" @click="save(true)">加入本批</a-button>
           <a-button v-if="editable" type="primary" :loading="busy" :disabled="!!current && !dirty" :data-design-button="queued.length ? '批量保存' : '保存'" @click="save()">
             {{ queued.length ? '批量保存' : '保存草稿' }}
@@ -286,6 +306,7 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors, useReferenceTable } from '/@/components/business/design/reference-table';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -296,13 +317,19 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import SourceFields from '/@/components/business/design/source-fields.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import ReferenceOption from './reference-option.vue';
+  import { referenceText, selectOptions, supplyBindings, supplyReference, useSupplyColumns, useSupplyListReferences,
+    type SupplyReferenceOwner, type SupplyReference } from './references';
   import { useInlineFields } from '/@/components/business/design/inline';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
   import type { Module } from '/@/components/business/design/modules';
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
-  import { computed, h, ref, watch, reactive, onBeforeUnmount } from 'vue';
+  import { computed, h, nextTick, ref, watch, reactive, onBeforeUnmount } from 'vue';
+  import SavedBatchResult from './saved-batch.vue';
+  import { readBackIssue, readSaved, savedBatch, uncertain, unknownIssue, type SavedBatch } from './saved-record';
   import { Modal, message } from 'ant-design-vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import dayjs from 'dayjs';
@@ -333,7 +360,8 @@
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import { deliveryAccess, deliveryKinds, deliveryLabels, deliveryIssue, deliverySourceKeys, isDelivery } from '/@/api/business/supply/delivery-model';
   const props = defineProps<{ kind: string; inventory?: boolean; embedded?: boolean; navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ saved: []; close: [] }>();
+  const emit = defineEmits<{ saved: [id?: string]; close: [] }>();
+  const outcome = ref<SavedBatch>();
   const kind = props.kind,
     meta = configs[kind],
     api = supplyApi(kind),
@@ -468,7 +496,7 @@
   const linkRevision = ref(0);
   const traceable = computed(() => !stock.value && (delivery || ['Receipt', 'Inbound', 'Reject'].includes(kind)) && can('query') && view('number') && view('status'));
   const businessDirty = computed(() => meta.write.some((k) => (draft.value[k] || '') !== (initial.value[k] || '')));
-  const dirty = computed(() => !!queued.value.length || businessDirty.value || (!stock.value && extra.dirty.value));
+  const dirty = computed(() => !outcome.value && (!!queued.value.length || businessDirty.value || (!stock.value && extra.dirty.value)));
   const editable = computed(
     () => !stock.value && !current.value?.manualEditLocked && !(kind === 'Rate' && current.value?.submitted === '已提交')
       && transferable.value && (!schedule || !current.value || (view('scheduleLocked') && current.value.scheduleLocked === false)) && (delivery
@@ -572,6 +600,12 @@
   const signature = computed(() => [moduleKey.value, user.permissionVersion, ...keys.value].join(','));
   const columns = ref<TableColumn[]>([]);
   const visibleColumns = computed(() => companyTools.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => [...visibleColumns.value, ...listReferences.value],
+  );
+  const listReferences = useSupplyListReferences(kind, () => rows.value, key =>
+    !props.embedded && canQuery.value && !failed.value && view(key)
+    && referenceVisible(key));
   function changeColumns(next: TableColumn[]) {
     columns.value = permittedColumns(next, (item) => keys.value.includes(item.dataIndex));
   }
@@ -641,9 +675,45 @@
   let generation = 0,
     reading = 0,
     openingSession = captureSession();
-  const options = reactive<Record<string, (SupplyOption & { disabled?: boolean })[]>>({}),
+  const revisionAnchors = useReferenceAnchors();
+  const revisionReferences = useSupplyColumns<Record<string, string>>(
+    () => current.value?.revision ?? [],
+    ['materialItem', 'materialAccessory'].map((source, index) => ({
+      slot: 'revision' + source, source, label: index ? '辅料' : '面料',
+      enabled: () => open.value && tab.value === 'revision' && view('revision')
+        && revisionAnchors.visible('materialCode', 'materialName') && user.canViewField('productItem', 'materials')
+        && user.canViewField('supplyBomLine', 'materialId') && user.canViewField('supplyBomLine', 'accessoryFlag'),
+      id: row => row.accessoryFlag === String(!!index) ? row.materialId : undefined,
+    }))
+  );
+  type Option = SupplyOption & SupplyReferenceOwner & { disabled?: boolean };
+  const options = reactive<Record<string, Option[]>>({}),
     pending = reactive<Record<string, boolean>>({}),
     ticket: Record<string, number> = {};
+  const activeOption = ref('');
+  function toggleOptions(key: string, visible: boolean) {
+    if (visible) {
+      activeOption.value = key;
+      void lookup(key);
+    } else if (key === activeOption.value) activeOption.value = '';
+  }
+  const optionColumns = useSupplyColumns<Option>(() => options[activeOption.value] ?? [],
+    supplyBindings(kind, meta.write, key => activeOption.value === key && open.value && write(key) && shown(key),
+      (row: Option, key) => supplyReference(kind, key, row.value, row)), 'list');
+  const optionText = (key: string, value: string) =>
+    referenceText(optionColumns.value, options[key]?.find(row => row.value === value));
+  const formReferences = computed(() => {
+    const links: Record<string, SupplyReference> = {};
+    if (!open.value || outcome.value || !canQuery.value) return links;
+    for (const key of stock.value ? keys.value : meta.read) {
+      if (!shown(key)) continue;
+      const value = write(key) && meta.write.includes(key) ? draft.value[key] : current.value?.[key];
+      const owner = value === current.value?.[key] ? current.value : options[key]?.find(row => row.value === value);
+      const link = supplyReference(kind, key, value, owner);
+      if (link) links[key] = link;
+    }
+    return links;
+  });
   const autoWarehouse = ref<string>();
   let warehouseRequest = 0;
   const byPurchase = (k: string) => (kind === 'Receipt' && ['warehouseId', 'sourceId', 'demand'].includes(k)) || (!!delivery && k === 'demand');
@@ -709,7 +779,7 @@
       return;
     }
     draft.value.mpsLineId = line.id;
-    options.mpsLineId = [{ value: line.id, label: order.number }];
+    options.mpsLineId = [{ value: line.id, label: order.number, referenceKeys: { mpsLineId: { source: 'mpsOrder', id: order.id } } }];
   }
   function changed(k: string) {
     if (kind === 'Inbound' && k === 'sourceId' && draft.value.inboundMode === 'FRAME') {
@@ -903,12 +973,15 @@
     Object.assign(query, { pageNum, pageSize });
     void load();
   }
-  async function load() {
+  const load = () => fetchRows(false);
+  async function fetchRows(keep: boolean) {
     if (props.embedded) return;
     const session = captureSession(),
       id = ++reading;
-    list.clear();
-    list.locate(undefined);
+    if (!keep) {
+      list.clear();
+      list.locate(undefined);
+    }
     failed.value = false;
     if (!canQuery.value) {
       rows.value = [];
@@ -940,6 +1013,8 @@
     }
   }
   function close() {
+    activeOption.value = '';
+    outcome.value = undefined;
     detailError.value = undefined;
     if (panelOpen.value) extra.discardLoad();
     cancelOpening?.();
@@ -953,6 +1028,8 @@
     suggestedDelivery = undefined;
     generation++;
     open.value = false;
+    deliveryFiles.value = [];
+    for (const key of Object.keys(options)) delete options[key];
     current.value = undefined;
     draft.value = {};
     initial.value = {};
@@ -995,14 +1072,7 @@
         if (!(await prepared(r))) return;
       } else if (!stock.value) await extra.load(r?.id, r?.version);
       if (id !== generation || !isCurrentSession(session)) return;
-      current.value = r;
-      deliveryFiles.value = delivery && view('deliveryImages') && Array.isArray(r?.deliveryFiles) ? r.deliveryFiles : [];
-      const form: Record<string, string> = {};
-      for (const key of meta.write) {
-        if (!view(key)) continue;
-        if (r?.[key] != null) form[key] = (delivery || schedule) && numeric(key) ? displayDecimal(r[key]) : String(r[key]);
-        options[key] = form[key] && refKey(key) ? [{ value: form[key], label: String(r?.[key + 'Label'] || '') }] : [];
-      }
+      const form = recordValues(r);
       if (!r) {
         const missing = meta.required.filter((k) => !write(k));
         if (missing.length) {
@@ -1064,6 +1134,37 @@
       }
     }
   }
+  function recordValues(r?: SupplyRow) {
+    warehouseRequest++;
+    autoWarehouse.value = undefined;
+    suggestedDelivery = undefined;
+    current.value = r;
+    deliveryFiles.value = delivery && view('deliveryImages') && Array.isArray(r?.deliveryFiles) ? r.deliveryFiles : [];
+    const form: Record<string, string> = {};
+    for (const key of meta.write) {
+      ticket[key] = (ticket[key] || 0) + 1;
+      pending[key] = false;
+      if (!view(key)) continue;
+      if (r?.[key] != null) form[key] = (delivery || schedule) && numeric(key) ? displayDecimal(r[key]) : String(r[key]);
+      options[key] = form[key] && refKey(key) ? [{ value: form[key], label: String(r?.[key + 'Label'] || '') }] : [];
+    }
+    return form;
+  }
+  function reloadAfterSave(id?: string) {
+    if (props.embedded) emit('saved', id);
+    else void list.refreshAfterSave(() => fetchRows(true), id);
+  }
+  async function finishSave(restore?: () => Promise<void>, id?: string) {
+    const token = generation;
+    await nextTick();
+    if (token !== generation || !isCurrentSession(openingSession)) return false;
+    panel.value?.resetChanges?.();
+    await restore?.();
+    if (token !== generation || !isCurrentSession(openingSession)) return false;
+    busy.value = false;
+    reloadAfterSave(id);
+    return !outcome.value?.issue;
+  }
   defineExpose({
     open: (origin?: SupplyOrigin) => start(undefined, origin), detail: (id: string) => start({ id }),
     refreshLinks: () => ++linkRevision.value,
@@ -1071,11 +1172,10 @@
   });
   async function save(append = false) {
     if (deliveryUploading.value) return void message.warning('请等待送货图片上传完成');
-    if (!editable.value || busy.value || !isCurrentSession(openingSession)) return;
+    if (!open.value || outcome.value || !editable.value || busy.value || !isCurrentSession(openingSession) || (current.value && !dirty.value)) return false;
     if (append && (!reservation || props.embedded || current.value)) return;
     if (!append && queued.value.length && !businessDirty.value && !extra.dirty.value) {
-      await submitReservations();
-      return;
+      return submitReservations();
     }
     if(!extra.validate()) return;
     const onlyExtra = current.value && !businessDirty.value && extra.dirty.value;
@@ -1131,38 +1231,66 @@
       return;
     }
     const token = generation;
+    const before = current.value;
+    const restore = panel.value?.captureScroll?.();
+    const active = () => token === generation && open.value && current.value === before && isCurrentSession(openingSession);
+    const command = !onlyExtra ? extra.attach({ id: before?.id, version: before?.version, values }) : undefined;
+    let confirmed = false;
     busy.value = true;
     try {
-      const command = { id: current.value?.id, version: current.value?.version, values };
-      if(onlyExtra) await extra.saveOnly();
-      else await api.save(extra.attach(command), delivery || schedule ? extra.design.actionConfig() : undefined);
-      if (token !== generation || !isCurrentSession(openingSession)) return;
-      message.success('已保存草稿');
-      if (props.embedded) emit('saved');
-      close();
-      if (!props.embedded) search();
+      let id = before?.id;
+      if (command) id = (await api.save(command, delivery || schedule ? extra.design.actionConfig() : undefined))?.data;
+      else await extra.saveOnly();
+      if (!active()) return false;
+      confirmed = true;
+      const row = await readSaved(id, before, api.detail, extra, () => active() && user.permissionsReady && can('query'));
+      if (!active()) return false;
+      if (!row) outcome.value = { ids: [], issue: readBackIssue };
+      else {
+        draft.value = recordValues(row);
+        initial.value = { ...draft.value };
+        if (!(tab.value === 'inspection' && traceable.value) && !tabs.value.some(item => item.key === tab.value)) {
+          tab.value = tabs.value.find(item => item.rows?.length)?.key ?? tabs.value[0]?.key ?? (traceable.value ? 'inspection' : '');
+        }
+        ++linkRevision.value;
+        message.success('已保存草稿');
+      }
+      return await finishSave(restore, row?.id);
+    } catch (error) {
+      if (!active()) return false;
+      errorReporter.captureError(error);
+      if (!confirmed && !uncertain(error)) return false;
+      outcome.value = { ids: [], issue: confirmed ? readBackIssue : unknownIssue };
+      return await finishSave(restore);
     } finally {
       if (token === generation) busy.value = false;
     }
   }
   async function submitReservations(last?: { values: Record<string, string | null>; extensions?: Record<string, string[]> }) {
-    if (!reservation || props.embedded || current.value || !editable.value || !queued.value.length) return;
+    if (!reservation || props.embedded || current.value || outcome.value || !editable.value || !queued.value.length) return;
     const batch = queued.value.map((row) => row.command);
     if (last) batch.push(last);
     const token = generation;
+    const restore = panel.value?.captureScroll?.();
     busy.value = true;
     try {
-      await api.batches(batch);
-      if (token !== generation || !isCurrentSession(openingSession)) return;
-      message.success(`已保存 ${batch.length} 张${meta.title}草稿`);
-      close();
-      search();
+      const result = await api.batches(batch);
+      if (token !== generation || !isCurrentSession(openingSession)) return false;
+      outcome.value = savedBatch(result?.data, batch.length);
+      if (!outcome.value.issue) message.success(`已保存 ${batch.length} 张${meta.title}草稿`);
+      return await finishSave(restore);
+    } catch (error) {
+      if (token !== generation || !isCurrentSession(openingSession)) return false;
+      errorReporter.captureError(error);
+      if (!uncertain(error)) return false;
+      outcome.value = { ids: [], issue: unknownIssue };
+      return await finishSave(restore);
     } finally {
       if (token === generation) busy.value = false;
     }
   }
   function transition(row: SupplyRow, op: string) {
-    if (busy.value || (open.value && dirty.value) || !operations(row).includes(op)) return;
+    if (busy.value || outcome.value || (open.value && dirty.value) || !operations(row).includes(op)) return;
     const session = captureSession(),
       id = generation;
     Modal.confirm({

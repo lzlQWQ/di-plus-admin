@@ -37,11 +37,18 @@
           <CompanyTools ref="company" :module="resource" :columns="columns" :rows="rows" :targets="list.targets" :unsaved="form?.dirty" @changed="refresh" />
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="signature" :model-value="columns" :table-id="tableId" :refresh="refresh" @update:model-value="changeColumns" />
+          <TableOperator
+            :key="signature"
+            :model-value="columns"
+            :table-id="tableId"
+            :refresh="refresh"
+            @update:model-value="changeColumns"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="failed" type="error" show-icon message="检验单加载失败，请刷新重试" />
-      <RecordTable v-else v-bind="list.table" :columns="company?.arranged ?? columns" :query="query" @query-change="search" :data-source="rows"
+      <RecordTable v-else v-bind="list.table" :columns="personalListColumns" :query="query" @query-change="search" :data-source="rows"
         :empty-hint="kind === 'FabricQuality' ? '面料检验可来自物料、采购、送货、收货或入库复检' : '辅料检验可来自物料、采购、送货、收货或入库复检'"
         :loading="loading" :pagination="false" size="small" row-key="id" bordered :scroll="{ x: 'max-content' }">
         <template #bodyCell="{ column, record }">
@@ -57,12 +64,14 @@
           :show-total="showTableTotal" :disabled="locked" show-size-changer show-quick-jumper show-less-items @change="page" />
       </div>
     </a-card>
-    <InspectionForm ref="form" :kind="kind" :navigation="list.navigation" @reload-list="refresh" />
+    <InspectionForm ref="form" :kind="kind" :navigation="list.navigation" @reload-list="reloadAfterSave" />
     <InspectionStatistics v-if="statistics && access.canStatistics()" :kind="kind" :filters="statistics" @close="statistics = undefined" />
   </section>
   <a-result v-else status="403" :title="'请检查' + meta.title + '查询权限'" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useSupplyListReferences } from '/@/components/business/supply/references';
   import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
@@ -174,6 +183,12 @@
 
   const signature = computed(() => meta.read.filter(view).join(','));
   const columns = ref<TableColumn[]>([]);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => [...(company.value?.arranged ?? columns.value), ...listReferences.value],
+  );
+  const listReferences = useSupplyListReferences(kind, () => rows.value, key =>
+    can('query') && !failed.value && view(key) &&
+    referenceVisible(key === 'qualityPlanId' ? 'qualityPlanName' : key), (row, key) => access.viewForSource(key, String(row.sourceType || 'RECEIPT')));
   function changeColumns(next: TableColumn[]) {
     columns.value = permittedColumns(next, (item) => view(item.dataIndex));
   }
@@ -208,14 +223,18 @@
     filter(extensionFilter);
   }
   let request = 0;
-  async function refresh() {
+  const refresh = () => fetchRows(false);
+  const reloadAfterSave = (id?: string) => list.refreshAfterSave(() => fetchRows(true), id);
+  async function fetchRows(keep: boolean) {
     if (!can('query') || form.value?.busy) return;
     const session = captureSession();
     const ticket = ++request;
     loading.value = true;
     failed.value = false;
-    list.clear();
-    list.locate(undefined);
+    if (!keep) {
+      list.clear();
+      list.locate(undefined);
+    }
     try {
       const { data } = await api.page({
         pageNum: query.pageNum, pageSize: query.pageSize, extensionFilter: query.extensionFilter,

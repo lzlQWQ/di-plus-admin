@@ -37,7 +37,8 @@ export function usePlanPreview(
   const retryPlan = ref(0);
   const previewed = ref(false);
   const reviewedVersion = ref<string>();
-  watch(open, () => {
+  // 保存后仍在原页签，已确认的方案版本只属于提交前那一版检验单。
+  watch([open, current], () => {
     previewed.value = false;
     reviewedVersion.value = undefined;
   }, { flush: 'sync' });

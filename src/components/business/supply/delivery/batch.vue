@@ -1,19 +1,20 @@
 <template>
   <RecordPanel
+    ref="panel"
     :open="open"
     title="批量送货"
     :initial-dock-width="1240"
-    :draft="{ ...common, rows, allocation }"
+    :draft="panelDraft"
     :dirty="dirty"
     :busy="busy"
     :tracking-ready="open && extra.ready.value"
-    :save-changes="save"
+    :save-changes="outcome ? undefined : save"
     :change-labels="names"
     @close="close"
   >
     <div v-if="open" class="delivery-batch">
       <RecordSection title="共同信息" hint="每行生成一张草稿。动态字段默认沿用共同值，可逐行修改或清空。">
-        <a-form layout="vertical" :model="common" :disabled="busy" class="common">
+        <a-form layout="vertical" :model="common" :disabled="locked" class="common">
           <a-form-item v-if="can('allocate')" label="按比例分配总量">
             <DecimalNumber v-model:value="allocation" :min="0" />
             <template #extra>留空按各行数量送货。填写后各行数量作为比例，保存时按比例分配总量。</template>
@@ -23,14 +24,14 @@
             <a-input v-else v-model:value.trim="common[field]" allow-clear :maxlength="200" />
           </a-form-item>
         </a-form>
-        <InlineFields :unsaved="dirty" :disabled="busy" />
+        <InlineFields :unsaved="dirty" :disabled="locked" />
       </RecordSection>
       <RecordSection title="送货明细" hint="同一采购行可分多批登记，卷号不能重复。复制保留采购明细、批次和自行填写的动态值。保存前请核对全部行。">
         <div class="table-btn-block">
           <div class="table-operate-block">
             <span>已填 {{ rows.length }} / 100 行</span>
             <a-button v-if="table?.hasQuery" :disabled="busy" @click="table.reset()">清除查排</a-button>
-            <a-button type="primary" :disabled="busy || rows.length >= 100" @click="append()"><PlusOutlined />新增行</a-button>
+            <a-button type="primary" :disabled="locked || rows.length >= 100" @click="append()"><PlusOutlined />新增行</a-button>
           </div>
           <div class="table-setting-block">
             <TableOperator
@@ -40,12 +41,13 @@
               :show-fullscreen="false"
               :refresh="resetView"
               @update:model-value="setColumns"
+              @columns-state="referenceSettingsChanged"
             />
           </div>
         </div>
         <RecordTable
           ref="table"
-          :columns="columns"
+          :columns="personalListColumns"
           :data-source="rows"
           :loading="busy"
           :local-page="localPage"
@@ -64,43 +66,47 @@
                 :items="[column.dynamic]"
                 :values="effective(record)"
                 creating
-                :disabled="busy || !extra.writable.value"
+                :disabled="locked || !extra.writable.value"
                 @change="(item: Visible, values: string[]) => change(record, item, values)"
               />
               <a-button
                 v-if="Object.hasOwn(record.overrides, column.key)"
                 type="link"
                 size="small"
-                :disabled="busy || !extra.writable.value || !column.dynamic.create"
+                :disabled="locked || !extra.writable.value || !column.dynamic.create"
                 @click="delete record.overrides[column.key]"
               >沿用共同值</a-button>
               <a-typography-text v-else-if="!column.dynamic.create" type="danger">【无新增权限】</a-typography-text>
             </div>
             <a-space v-else-if="column.key === 'action'" :size="8">
-              <a-button type="link" size="small" :disabled="busy || rows.length >= 100" @click="append(record)">复制</a-button>
-              <a-button type="link" size="small" danger :disabled="busy || rows.length <= 1" @click="remove(record)">移除</a-button>
+              <a-button type="link" size="small" :disabled="locked || rows.length >= 100" @click="append(record)">复制</a-button>
+              <a-button type="link" size="small" danger :disabled="locked || rows.length <= 1" @click="remove(record)">移除</a-button>
             </a-space>
             <a-select
               v-else-if="column.key === 'purchaseId'"
               v-model:value="record.values.purchaseId"
-              :options="record.options"
+              :options="selectOptions(record.options)"
               :loading="record.pending"
-              :disabled="busy"
+              :disabled="locked"
               show-search
               allow-clear
               :filter-option="false"
               placeholder="选择采购明细"
-              @dropdown-visible-change="(visible: boolean) => visible && lookup(record)"
+              @dropdown-visible-change="(visible: boolean) => togglePurchase(record, visible)"
               @search="(text: string) => lookup(record, text)"
-            />
+            >
+              <template #option="{ value, label }">
+                <ReferenceOption :label="label" :detail="activeRow === record.key ? purchaseText(record, value) : ''" />
+              </template>
+            </a-select>
             <div v-else-if="deliveryNumbers.includes(column.key)">
-              <DecimalNumber v-model:value="record.values[column.key]" :disabled="busy" :min="0" />
+              <DecimalNumber v-model:value="record.values[column.key]" :disabled="locked" :min="0" />
               <span v-if="allocation && column.key === 'quantity'">分配量 {{ amounts[position(record) - 1] || '—' }}</span>
             </div>
             <a-input
               v-else
               v-model:value="record.values[column.key]"
-              :disabled="busy"
+              :disabled="locked"
               :maxlength="column.key === 'remark' ? 1000 : column.key === 'rollNumber' ? 64 : 200"
               allow-clear
             />
@@ -122,8 +128,9 @@
     </div>
     <template #footer="{ close: leave }">
       <a-space wrap>
-        <a-button :disabled="busy" @click="leave">取消</a-button>
-        <a-button type="primary" data-design-key="批量送货" data-design-button="批量送货" :loading="busy" :disabled="!create()" @click="save"
+        <a-button :disabled="busy" @click="leave">{{ outcome ? '关闭' : '取消' }}</a-button>
+        <SavedBatchResult v-if="outcome" :kind="kind" :result="outcome" @saved="emit('saved', $event)" />
+        <a-button v-else type="primary" data-design-key="批量送货" data-design-button="批量送货" :loading="busy" :disabled="!create()" @click="save"
           >保存草稿</a-button
         >
       </a-space>
@@ -131,7 +138,12 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { ref, computed, onBeforeUnmount, watch } from 'vue';
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import ReferenceOption from '../reference-option.vue';
+  import { referenceText, selectOptions, supplyBindings, supplyReference, useSupplyColumns } from '../references';
+  import { ref, computed, nextTick, onBeforeUnmount, watch } from 'vue';
+  import SavedBatchResult from '../saved-batch.vue';
+  import { savedBatch, uncertain, unknownIssue, type SavedBatch } from '../saved-record';
   import { message } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
   import dayjs from 'dayjs';
@@ -164,7 +176,9 @@
 
   type Row = { key: number; values: DeliveryDraft; overrides: Values; options: SupplyOption[]; pending: boolean; request: number };
   const props = defineProps<{ kind: DeliveryKind }>();
-  const emit = defineEmits<{ saved: [] }>();
+  const emit = defineEmits<{ saved: [id?: string] }>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const outcome = ref<SavedBatch>();
   const kind = props.kind;
   const api = supplyApi(kind);
   const { resource, user, meta, create, write, can } = deliveryAccess(kind);
@@ -174,17 +188,21 @@
   const header = ['bizDate', 'supplierNo', 'dueDate'];
   const common = ref<Record<string, string>>({});
   const rows = ref<Row[]>([]);
+  const panelDraft = computed(() => ({
+    ...common.value, allocation: allocation.value, rows: rows.value.map(({ values, overrides }) => ({ values, overrides })),
+  }));
   const amounts = computed(() => deliveryAllocation(allocation.value, rows.value.map((row) => row.values)));
   const { detailTable: table, localPage, page, size, hasPages, matched, switchPage, queryChanged, syncRows, reveal } = useDetailPage(rows);
   const position = (row: Row) => rows.value.findIndex((entry) => entry.key === row.key) + 1;
   const fields = computed(() => extra.visible.value.filter(({ field }) => field.active));
   const effective = (row: Row) => ({ ...extra.design.values.value, ...row.overrides });
   function change(row: Row, item: Visible, values: string[]) {
-    if (busy.value || !extra.writable.value || !fields.value.some((f) => f.create && f.field.code === item.field.code)) return;
+    if (locked.value || !extra.writable.value || !fields.value.some((f) => f.create && f.field.code === item.field.code)) return;
     row.overrides[item.field.code] = [...values];
   }
   const open = ref(false);
   const busy = ref(false);
+  const locked = computed(() => busy.value || !!outcome.value);
   const active = computed(() => open.value || busy.value);
   let session = captureSession(),
     sequence = 0,
@@ -197,7 +215,7 @@
   const shown = (key: string) => write(key) && (required(key) || extra.design.shown(key));
   const dirty = computed(
     () =>
-      open.value &&
+      open.value && !outcome.value &&
       (extra.dirty.value ||
         !!allocation.value ||
         rows.value.length !== 1 ||
@@ -256,9 +274,33 @@
     return available.value.filter((col) => fixed(col) || preference.value!.some((setting) => setting.dataIndex === col.key))
       .map((col) => fixed(col) ? col : ordered[index++]);
   });
+  const activeRow = ref<number>();
+  const pageRows = computed(() => matched.value.slice((page.value - 1) * size.value, page.value * size.value));
+  const activeChoices = () => pageRows.value.find(row => row.key === activeRow.value)?.options ?? [];
+  const { columns: personalListColumns, ready: referenceReady, changed: referenceSettingsChanged } = useReferenceTable(
+    () => optionalColumns.value, undefined, () => [...columns.value, ...purchaseColumns.value],
+  );
+  const purchaseVisible = () => open.value && !outcome.value && can('query') && referenceReady.value &&
+    !!extra.design.schema.value && !extra.design.layoutStale.value && shown('purchaseId')
+    && columns.value.some(column => column.key === 'purchaseId');
+  // 查排先于本地分页，明细必须按整批取值。下拉候选仍仅取当前页正在选择的那一行。
+  const purchaseColumns = useSupplyColumns<Row>(() => rows.value,
+    supplyBindings<Row>(kind, ['purchaseId'], purchaseVisible, (row, key) =>
+      supplyReference(kind, key, row.values.purchaseId, row.options.find(option => option.value === row.values.purchaseId))));
+  const purchaseChoices = useSupplyColumns<SupplyOption>(activeChoices,
+    supplyBindings<SupplyOption>(kind, ['purchaseId'], () => activeRow.value != null && purchaseVisible(),
+      (row, key) => supplyReference(kind, key, row.value, row)), 'list');
+  const purchaseText = (row: Row, value: string) =>
+    referenceText(purchaseChoices.value, row.options.find(item => item.value === value));
+  function togglePurchase(row: Row, visible: boolean) {
+    if (visible) {
+      activeRow.value = row.key;
+      void lookup(row);
+    } else if (activeRow.value === row.key) activeRow.value = undefined;
+  }
 
   function append(source?: Row) {
-    if (busy.value || rows.value.length >= 100) return;
+    if (locked.value || rows.value.length >= 100) return;
     const { purchaseId, batch } = source?.values ?? {};
     const overrides: Values = {};
     if (source && extra.writable.value) {
@@ -277,12 +319,12 @@
     reveal(rows.value.length - 1);
   }
   function remove(row: Row) {
-    if (busy.value || rows.value.length <= 1) return;
+    if (locked.value || rows.value.length <= 1) return;
     rows.value = rows.value.filter((item) => item.key !== row.key);
   }
   async function lookup(row: Row, text = '') {
     const token = sequence;
-    if (!valid(token) || busy.value) return;
+    if (!valid(token) || locked.value) return;
     const ticket = ++row.request;
     row.pending = true;
     try {
@@ -297,7 +339,9 @@
     }
   }
   function close() {
+    activeRow.value = undefined;
     sequence++;
+    outcome.value = undefined;
     open.value = busy.value = false;
     rows.value = [];
     common.value = {};
@@ -322,7 +366,7 @@
   }
   async function save() {
     const token = sequence;
-    if (busy.value || !valid(token) || !open.value) return;
+    if (locked.value || !valid(token) || !open.value) return;
     if (!extra.ready.value || extra.problem.value) {
       extra.validate();
       return;
@@ -359,20 +403,30 @@
       message.warning(text);
       return;
     }
+    const restore = panel.value?.captureScroll?.();
     busy.value = true;
     try {
-      const { data } = await api.deliveries(commands, extra.design.actionConfig(), can('allocate') ? allocation.value || undefined : undefined);
-      if (!valid(token)) return;
-      message.success('已生成 ' + data.length + ' 张送货草稿');
-      close();
-      emit('saved');
+      const result = await api.deliveries(commands, extra.design.actionConfig(), can('allocate') ? allocation.value || undefined : undefined);
+      if (!valid(token)) return false;
+      outcome.value = savedBatch(result?.data, commands.length);
+      if (!outcome.value.issue) message.success('已生成 ' + commands.length + ' 张送货草稿');
     } catch (error) {
-      if (valid(token)) errorReporter.captureError(error);
+      if (!valid(token)) return false;
+      errorReporter.captureError(error);
+      if (!uncertain(error)) return false;
+      outcome.value = { ids: [], issue: unknownIssue };
     } finally {
       if (token === sequence) busy.value = false;
     }
+    await nextTick();
+    if (!valid(token)) return false;
+    panel.value?.resetChanges?.();
+    await restore?.();
+    if (!valid(token)) return false;
+    emit('saved');
+    return !outcome.value?.issue;
   }
-  watch(() => [user.permissionVersion, user.fieldPermissionMap, create()], close);
+  watch(() => [user.loginStamp, user.permissionVersion, user.fieldPermissionMap, create()], close);
   onBeforeUnmount(close);
   defineExpose({ show, active });
 </script>

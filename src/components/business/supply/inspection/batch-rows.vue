@@ -3,7 +3,9 @@
     <template #meta>
       <a-button :disabled="disabled || rows.length >= 50" @click="open">选择收货单</a-button>
     </template>
-    <RecordTable ref="batchTable" :table-id="TABLE_ID_CONST.INSPECTION_BATCH[kind]" :columns="columns" :data-source="rows" :row-key="rowKey" :scroll="{ x: 'max-content' }" size="small" bordered :pagination="false">
+    <RecordTable
+      @column-visibility="batchAnchors.changed"
+      ref="batchTable" :table-id="TABLE_ID_CONST.INSPECTION_BATCH[kind]" :columns="[...columns, ...batchReferences]" :data-source="rows" :row-key="rowKey" :scroll="{ x: 'max-content' }" size="small" bordered :pagination="false">
       <template #bodyCell="{ column, record }">
         <span v-if="column.key === 'idx'" :ref="trackNumber(record)">{{ rowNumber(record) }}</span>
         <template v-else-if="column.key === 'sourceId'">
@@ -54,8 +56,9 @@
           <span>本次已选 {{ selected.length }} 张</span>
         </a-space>
         <RecordTable
+          @column-visibility="receiptAnchors.changed"
           :table-id="TABLE_ID_CONST.INSPECTION_RECEIPTS[kind]"
-          :columns="receiptColumns"
+          :columns="[...receiptColumns, ...receiptReferences]"
           :data-source="choices"
           :row-selection="selection"
           row-key="value"
@@ -81,6 +84,8 @@
   </RecordSection>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { supplyReference, useSupplyColumns } from '../references';
   import { computed, nextTick, onBeforeUnmount, ref, type ComponentPublicInstance } from 'vue';
   import { useSourceRowNumber } from '/@/components/business/design/detail-page';
   import { message } from 'ant-design-vue';
@@ -97,9 +102,9 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
 
-  const props = defineProps<{ kind: InspectionKind; disabled: boolean; rows: BatchInspection[]; write: (key: string) => boolean }>();
+  const props = defineProps<{ kind: InspectionKind; active?: boolean; disabled: boolean; rows: BatchInspection[]; write: (key: string) => boolean }>();
   const emit = defineEmits<{ 'update:rows': [BatchInspection[]] }>();
-  const { can, canExempt } = inspectionAccess(props.kind);
+  const { can, canExempt, view } = inspectionAccess(props.kind);
   const api = supplyApi(props.kind);
   const rowKey = (row: BatchInspection) => row.source.value;
   const rowNumber = useSourceRowNumber(computed(() => props.rows));
@@ -170,6 +175,28 @@
   const loading = ref(false);
   const keyword = ref('');
   const choices = ref<InspectionSource[]>([]);
+  function receiptId(row: InspectionSource) {
+    const link = supplyReference(props.kind, 'sourceId', row.value, row);
+    return link?.source === 'supplyReceipt' ? link.id : undefined;
+  }
+  const showReceipt = () => props.active !== false && can('query') && can('batch') && props.write('sourceId');
+  const materialSource = props.kind === 'FabricQuality' ? 'materialItem' : 'materialAccessory';
+  const materialId = (row: InspectionSource) => supplyReference(props.kind, 'materialId', row.materialId, row)?.id;
+  const batchAnchors = useReferenceAnchors();
+  const receiptAnchors = useReferenceAnchors();
+  const receiptReferences = useSupplyColumns<InspectionSource>(() => choices.value, [{
+    source: 'supplyReceipt', label: '采购收货', slot: 'sourceId', id: receiptId,
+    enabled: () => selecting.value && !loading.value && showReceipt() && receiptAnchors.visible('label'),
+  }, {
+    source: materialSource, label: '物料', slot: 'materialId', id: materialId,
+    enabled: () => selecting.value && !loading.value && showReceipt() && receiptAnchors.visible('label') && view('materialId'),
+  }], 'list');
+  const batchReferences = useSupplyColumns<BatchInspection>(() => props.rows, [{
+    source: 'supplyReceipt', label: '采购收货', slot: 'sourceId', id: row => receiptId(row.source), enabled: () => showReceipt() && batchAnchors.visible('sourceId'),
+  }, {
+    source: materialSource, label: '物料', slot: 'materialId', id: row => materialId(row.source),
+    enabled: () => showReceipt() && batchAnchors.visible('sourceId') && view('materialId'),
+  }]);
   const selection = computed(() => ({
     selectedRowKeys: selected.value.map((item) => item.value),
     onChange(keys: string[]) {

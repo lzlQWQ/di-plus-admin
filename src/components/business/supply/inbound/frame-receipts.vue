@@ -1,5 +1,6 @@
 <template>
   <RecordPanel
+    ref="panel"
     :open="true"
     title="多框入库"
     :draft="draft"
@@ -7,7 +8,7 @@
     :tracking-ready="extra.ready.value"
     :dirty="dirty"
     :busy="saving"
-    :save-changes="save"
+    :save-changes="outcome ? undefined : save"
     save-label="保存草稿"
     @close="emit('close')"
   >
@@ -38,10 +39,11 @@
       </RecordSection>
       <RecordSection child title="入库明细" hint="日期和动态字段应用到每一框。可逐框选择库位，也可勾选同仓空白行，沿用首框的可用库位。">
         <RecordTable
+          @column-visibility="rowAnchors.changed"
           ref="table"
           v-bind="list.table"
           :table-id="TABLE_ID_CONST.BUSINESS.INBOUND_FRAME_RECEIPTS"
-          :columns="columns"
+          :columns="[...columns, ...frameReferences]"
           :data-source="rows"
           :pagination="false"
           size="small"
@@ -67,16 +69,20 @@
               <a-select
                 v-if="record.sourceId && !record.error"
                 :value="record.binId"
-                :options="record.bins"
+                :options="selectOptions(record.bins)"
                 :loading="record.loading"
                 :disabled="saving || !ready"
                 :filter-option="false"
                 show-search
                 placeholder="选择原仓库位"
                 @search="(term: string) => searchBins(record, term)"
-                @dropdown-visible-change="(open: boolean) => open && searchBins(record, '')"
+                @dropdown-visible-change="(open: boolean) => toggleBins(record, open)"
                 @change="(id: Id) => chooseBin(record, id)"
-              />
+              >
+                <template #option="{ value, label }">
+                  <ReferenceOption :label="label" :detail="activeFrame === record.barcode ? binText(record, value) : ''" />
+                </template>
+              </a-select>
             </template>
           </template>
         </RecordTable>
@@ -84,14 +90,18 @@
     </section>
     <template #footer="{ close }">
       <a-space wrap>
-        <a-button :disabled="saving" @click="close">取消</a-button>
-        <a-button type="primary" :disabled="!ready || !rows.length || pending" :loading="saving" @click="save">保存草稿</a-button>
+        <a-button :disabled="saving" @click="close">{{ outcome ? '关闭' : '取消' }}</a-button>
+        <SavedBatchResult v-if="outcome" kind="Inbound" :result="outcome" @saved="emit('reloadList', $event)" />
+        <a-button v-else type="primary" :disabled="!ready || !rows.length || pending" :loading="saving" @click="save">保存草稿</a-button>
       </a-space>
     </template>
   </RecordPanel>
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import ReferenceOption from '../reference-option.vue';
+  import { referenceText, selectOptions, supplyReference, useSupplyColumns } from '../references';
   import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
   import dayjs from 'dayjs';
   import Decimal from 'decimal.js';
@@ -110,11 +120,14 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import type { Id } from '/@/types/id';
+  import SavedBatchResult from '../saved-batch.vue';
+  import { savedBatch, uncertain, unknownIssue, type SavedBatch } from '../saved-record';
 
   interface Frame {
     barcode: string;
     source?: string;
     sourceId?: Id;
+    sourceReference?: Id;
     quantity?: string;
     binId?: Id;
     bin?: string;
@@ -124,7 +137,9 @@
     request: number;
   }
   const props = defineProps<{ allowed: boolean; remarkWritable?: boolean }>();
-  const emit = defineEmits<{ close: []; reloadList: [] }>();
+  const emit = defineEmits<{ close: []; reloadList: [id?: Id] }>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const outcome = ref<SavedBatch>();
   const api = supplyApi('Inbound');
   const extra = useInlineFields('supplyInbound');
   const limit = 30;
@@ -140,7 +155,7 @@
   const table = shallowRef<{ hasQuery: boolean; reset: () => void }>();
   const saving = ref(false);
   const pending = computed(() => rows.value.some(row => row.loading));
-  const dirty = computed(() => !!rows.value.length || !!code.value || !!remark.value || date.value !== today || extra.dirty.value);
+  const dirty = computed(() => !outcome.value && (!!rows.value.length || !!code.value || !!remark.value || date.value !== today || extra.dirty.value));
   const draft = computed(() => ({
     bizDate: date.value, code: code.value, remark: remark.value, frames: rows.value.map(({ barcode, binId }) => ({ barcode, binId })),
   }));
@@ -155,7 +170,25 @@
     if (['materialBarcode', 'inboundMode'].some(key => !extra.design.shown(key))) return '公司已隐藏框码或入库方式，请核对页面设置。';
     return '';
   });
-  const ready = computed(() => props.allowed && extra.ready.value && !extra.problem.value && !problem.value);
+  const ready = computed(() => !outcome.value && props.allowed && extra.ready.value && !extra.problem.value && !problem.value);
+  const rowAnchors = useReferenceAnchors();
+  const frameReferences = useSupplyColumns<Frame>(() => rows.value, [
+    { source: 'supplyAccessoryQuality', label: '辅料检验', slot: 'sourceId', enabled: () => ready.value && rowAnchors.visible('source'),
+      id: row => !row.error && row.sourceId === row.sourceReference ? row.sourceReference : undefined },
+    { source: 'basicLocation', label: '入库库位', slot: 'binId', enabled: () => ready.value && rowAnchors.visible('bin'),
+      id: row => !row.error && row.sourceId ? row.binId : undefined },
+  ]);
+  const activeFrame = ref<string>();
+  const binOptions = useSupplyColumns<SupplyOption>(
+    () => rows.value.find(row => row.barcode === activeFrame.value && !row.error && row.sourceId)?.bins ?? [],
+    [{ source: 'basicLocation', label: '入库库位', slot: 'binId', enabled: () => ready.value && !!activeFrame.value, id: row => row.value }], 'list');
+  const binText = (row: Frame, value: string) => referenceText(binOptions.value, row.bins.find(item => item.value === value));
+  function toggleBins(row: Frame, open: boolean) {
+    if (open) {
+      activeFrame.value = row.barcode;
+      void searchBins(row, '');
+    } else if (activeFrame.value === row.barcode) activeFrame.value = undefined;
+  }
   const list = useRecordList<Frame>(() => rows.value, { key: row => row.barcode, disabled: () => saving.value || !ready.value });
   let mounted = true;
   const active = () => mounted && props.allowed && isCurrentSession(session);
@@ -241,6 +274,8 @@
         return;
       }
       row.sourceId = source.value;
+      const link = supplyReference('Inbound', 'sourceId', source.value, source);
+      row.sourceReference = link?.source === 'supplyAccessoryQuality' ? link.id : undefined;
       row.source = source.label;
       row.quantity = source.remaining;
       await searchBins(row, '');
@@ -262,6 +297,7 @@
       table.value.reset();
       return void message.warning('已恢复扫码顺序，请核对所有框后再保存');
     }
+    const restore = panel.value?.captureScroll?.();
     saving.value = true;
     let submitted = false;
     try {
@@ -281,24 +317,25 @@
         commands.push(extra.attach({ values }));
       }
       submitted = true;
-      const { data } = await api.frameReceipts(commands);
+      const result = await api.frameReceipts(commands);
       if (!active()) return;
-      if (data?.length !== commands.length) message.warning('返回单数与扫码数量不一致，请刷新核对');
-      else message.success('已生成 ' + data.length + ' 张采购入库草稿');
-      emit('close');
-      emit('reloadList');
+      outcome.value = savedBatch(result?.data, commands.length);
+      if (!outcome.value.issue) message.success('已生成 ' + commands.length + ' 张采购入库草稿');
     } catch (error) {
       if (!active()) return;
       errorReporter.captureError(error);
-      const failure = error as { data?: { code?: number }; response?: { status?: number } };
-      const status = failure?.data?.code;
-      if (submitted && (status === 30004 || status === 30038 || (status == null && failure?.response?.status !== 403))) {
-        emit('close');
-        emit('reloadList');
-      }
+      if (!submitted || !uncertain(error)) return false;
+      outcome.value = { ids: [], issue: unknownIssue };
     } finally {
       saving.value = false;
     }
+    await nextTick();
+    if (!active()) return false;
+    panel.value?.resetChanges?.();
+    await restore?.();
+    if (!active()) return false;
+    emit('reloadList');
+    return !outcome.value?.issue;
   }
 </script>
 

@@ -54,7 +54,14 @@
           />
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="signature" :model-value="columns" :table-id="tableId" :refresh="refresh" @update:model-value="changeColumns" />
+          <TableOperator
+            :key="signature"
+            :model-value="columns"
+            :table-id="tableId"
+            :refresh="refresh"
+            @update:model-value="changeColumns"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="failed" type="error" show-icon message="送货单加载失败，请刷新重试" />
@@ -62,7 +69,7 @@
         v-else
         v-bind="list.table"
         :empty-hint="kind === 'FabricDelivery' ? '面料送货单按已审核的面料采购明细分批或分卷登记' : '辅料送货单按已审核的辅料采购明细分批登记'"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :query="query" @query-change="search"
         :data-source="rows"
         :loading="loading"
@@ -106,7 +113,7 @@
       </template>
     </SupplyList>
     <DeliveryBatch v-if="create()" ref="batch" :kind="kind" @saved="reload" />
-    <DeliveryDispatch ref="dispatch" :kind="kind" @reload-list="search" />
+    <DeliveryDispatch ref="dispatch" :kind="kind" @reload-list="reload" />
     <SupplyList v-if="receipt()" ref="receiving" kind="Receipt" embedded @saved="sourceChanged" />
     <InspectionForm v-if="canInspect" ref="inspect" :kind="quality" embedded @reload-list="sourceChanged" />
     <ExcelImport
@@ -127,6 +134,8 @@
   <a-result v-else status="403" :title="'请检查' + meta.title + '查询权限'" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useSupplyListReferences } from '/@/components/business/supply/references';
   import DeliveryResult from '/@/views/business/quality/physical/components/delivery-result.vue';
   import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
@@ -240,6 +249,12 @@
   );
   const signature = computed(() => meta.read.filter(view).join(','));
   const columns = ref<TableColumn[]>([]);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => [...(company.value?.arranged ?? columns.value), ...listReferences.value],
+  );
+  const listReferences = useSupplyListReferences(kind, () => rows.value, key =>
+    can('query') && !failed.value && view(key) &&
+    referenceVisible(key));
   function changeColumns(next: TableColumn[]) {
     columns.value = permittedColumns(next, (item) => view(item.dataIndex));
   }
@@ -266,7 +281,8 @@
     filter(extensionFilter);
   }
   let request = 0;
-  async function refresh() {
+  const refresh = () => fetchRows(false);
+  async function fetchRows(keep: boolean) {
     if (!can('query') || form.value?.busy) return;
     const session = captureSession();
     const ticket = ++request;
@@ -281,8 +297,10 @@
     loading.value = true;
     failed.value = false;
     applied.value = undefined;
-    list.clear();
-    list.locate(undefined);
+    if (!keep) {
+      list.clear();
+      list.locate(undefined);
+    }
     try {
       const { data } = await api.page(params);
       if (request !== ticket || !isCurrentSession(session)) return;
@@ -299,7 +317,7 @@
       if (request === ticket) loading.value = false;
     }
   }
-  const reload = () => nextTick(refresh);
+  const reload = (id?: string) => nextTick(() => list.refreshAfterSave(() => fetchRows(true), id));
   function sourceChanged() {
     if (form.value?.isOpen) form.value.refreshLinks();
     else void reload();

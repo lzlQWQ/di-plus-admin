@@ -12,9 +12,10 @@
     <span class="loading-status" role="status" aria-live="polite">{{ loading ? refreshText : '' }}</span>
     <a-alert v-if="failed" type="error" show-icon :message="failed" />
     <RecordTable
+      @column-visibility="rowAnchors.changed"
       :table-id="TABLE_ID_CONST.EMBEDDED.INSPECTION_LINKS"
       v-else
-      :columns="columns"
+      :columns="[...columns, ...linkReferences]"
       :data-source="rows"
       :loading="loading"
       size="small"
@@ -37,10 +38,12 @@
         <template v-else>{{ record[column.key] == null ? '—' : displayDecimal(record[column.key]) }}</template>
       </template>
     </RecordTable>
-    <component v-if="child" :is="child" ref="panel" :kind="activeKind" embedded @saved="refresh" @reload-list="refresh" @close="resetChild" />
+    <component v-if="child" :is="child" ref="panel" :kind="activeKind" embedded @saved="reloadAfterSave" @reload-list="reloadAfterSave" @close="resetChild" />
   </div>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useSupplyColumns } from '../references';
   import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, type Component } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { displayDecimal } from '/@/lib/decimal';
@@ -85,6 +88,14 @@
   const canRead = (row: InspectionLink) => access(row.kind, 'query') &&
     ['number', 'status'].every((field) => user.canViewField('supply' + row.kind, field));
   const canOpen = (row?: InspectionLink) => !!row && !props.readonly && canQuery.value && !isSelf(row) && canRead(row);
+  const rowAnchors = useReferenceAnchors();
+  const linkReferences = useSupplyColumns<InspectionLink>(() => rows.value,
+    ['Receipt', 'Quality', 'FabricQuality', 'AccessoryQuality', 'FabricDelivery', 'AccessoryDelivery', 'Inbound', 'Reject', 'Return']
+      .map(kind => ({
+        source: 'supply' + kind, label: configs[kind].title, slot: 'linked' + kind,
+        enabled: () => canQuery.value && !failed.value && !loading.value && rowAnchors.visible('number'),
+        id: row => row.kind === kind && canRead(row) ? row.id : undefined,
+      })));
   const list = useRecordList<InspectionLink>(() => rows.value, {
     key: keyOf,
     disabled: () => busy.value || loading.value || !!props.readonly || !canQuery.value,
@@ -143,12 +154,16 @@
     return !!value && /^\d+(\.\d+)?$/.test(value) && /[1-9]/.test(value);
   }
   let ticket = 0;
-  async function refresh() {
-    if (loading.value) return;
+  const refresh = () => fetchRows(false);
+  const reloadAfterSave = (id?: string) => list.refreshAfterSave(() => fetchRows(true), id ? activeKind.value + '/' + id : undefined);
+  async function fetchRows(keep: boolean) {
+    if (loading.value && !keep) return;
     const token = ++ticket;
-    list.clear();
-    list.locate(undefined);
-    rows.value = [];
+    if (!keep) {
+      list.clear();
+      list.locate(undefined);
+      rows.value = [];
+    }
     failed.value = '';
     if (!canQuery.value) return;
     const session = captureSession();
@@ -162,6 +177,7 @@
       );
     } catch (error) {
       if (token !== ticket || !canQuery.value || !isCurrentSession(session)) return;
+      rows.value = [];
       failed.value = readSaveFailure(error).msg?.trim() || '关联记录加载失败，请刷新重试';
       errorReporter.captureError(error);
     } finally {

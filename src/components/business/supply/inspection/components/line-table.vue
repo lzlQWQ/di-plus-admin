@@ -35,10 +35,11 @@
     <a-alert v-if="!valid" type="warning" show-icon message="明细格式异常，已保留历史记录，请联系管理员。" />
     <a-typography-text v-else-if="editable && !write(group)" type="danger">【无修改权限】请核对整组及明细列权限。</a-typography-text>
     <RecordTable
+      @column-visibility="rowAnchors.changed"
       ref="detailTable"
       :table-id="kind === 'FabricQuality' ? TABLE_ID_CONST.FABRIC_INSPECTION[group] : TABLE_ID_CONST.ACCESSORY_INSPECTION[group]"
       v-if="valid && columns.length"
-      :columns="columns"
+      :columns="[...columns, ...criterionReferences]"
       :data-source="rows"
       row-key="key"
       size="small"
@@ -138,6 +139,8 @@
   </RecordSection>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useSupplyColumns } from '../../references';
   import { computed, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { convertedRoll, criterionKeys, fixedCriterionCell, generateRolls, levelChoices, levelFields, unitFields } from '/@/api/business/supply/quality-lines';
@@ -162,6 +165,7 @@
   const props = defineProps<{
     kind: InspectionKind;
     group: InspectionGroup;
+    active?: boolean;
     draft: InspectionDraft;
     current?: SupplyRow;
     files: UploadPreviewFile[];
@@ -209,6 +213,12 @@
     return props.current && props.current.tests === props.draft.tests ? row.testResult : testVerdict(row);
   };
   const visible = (key: string) => access.lineView(props.group, key);
+  const rowAnchors = useReferenceAnchors();
+  const criterionReferences = useSupplyColumns(() => rows.value, [{
+    source: 'qualityCriterion', label: '检验项目', slot: 'criterionId',
+    enabled: () => props.active !== false && props.group === 'tests' && visible('testName') && rowAnchors.visible('testName'),
+    id: record => record.row.criterionId,
+  }]);
   const allowed = computed(() =>
     new Set(props.write(props.group) ? lineKeys(props.kind, props.group).filter(key => access.lineWrite(props.group, key, props.current)) : [])
   );
