@@ -8,11 +8,17 @@
   <div v-if="canQuery" class="process-outsource-page">
     <div class="process-outsource-layout">
       <!-- 左栏：3 种固定加工类型 -->
-      <a-card size="small" :bordered="false" class="process-outsource-types" title="加工类型">
+      <a-card size="small" :bordered="false" class="process-types" title="加工类型" aria-label="加工类型">
         <a-list size="small" :bordered="false" :data-source="PROCESS_OUTSOURCE_TYPE_OPTIONS">
           <template #renderItem="{ item }">
             <a-list-item
               class="outsource-type-item"
+              role="button"
+              tabindex="0"
+              :aria-pressed="query.outsourceType === item.value"
+              :aria-disabled="locked"
+              @keydown.enter.prevent="handleSelectOutsourceType(item.value)"
+              @keydown.space.prevent="handleSelectOutsourceType(item.value)"
               :class="{ 'is-active': query.outsourceType === item.value }"
               @click="handleSelectOutsourceType(item.value)"
             >
@@ -590,8 +596,11 @@
 </script>
 
 <style scoped lang="less">
+  @import '../type-navigation.less';
+
   .process-outsource-page {
     min-width: 0;
+    container: process / inline-size;
   }
   .process-outsource-layout {
     display: flex;
@@ -599,33 +608,16 @@
     gap: 12px;
     min-width: 0;
   }
-  .process-outsource-types {
-    width: 170px;
-    flex-shrink: 0;
-  }
-  .outsource-type-item {
-    cursor: pointer;
-    padding: 8px 12px;
-    border-radius: 6px;
-    transition: background-color 0.2s;
-    &:hover {
-      background: color-mix(in srgb, var(--di-link, #1677ff) 8%, transparent);
-    }
-    &.is-active {
-      background: color-mix(in srgb, var(--di-link, #1677ff) 14%, transparent);
-      color: var(--di-link, #1677ff);
-      font-weight: 600;
-    }
-  }
   .process-outsource-main {
     flex: 1;
     min-width: 0;
   }
-  @media (max-width: 960px) {
+  @container process (max-width: 740px) {
     .process-outsource-layout {
       flex-direction: column;
     }
-    .process-outsource-types {
+    .process-outsource-main {
+      flex: none;
       width: 100%;
     }
   }

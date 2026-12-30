@@ -937,23 +937,7 @@
 </script>
 
 <style scoped lang="less">
-  .process-form-body {
-    display: flex;
-    flex-direction: column;
-    gap: var(--record-section-gap, 16px);
-  }
-  .form-section-card {
-    background: var(--di-surface, #fff);
-    border: 1px solid var(--di-line, #f0f0f0);
-    border-radius: 8px;
-    padding: 16px 16px 4px;
-  }
-  .form-section-title {
-    font-size: 14px;
-    font-weight: 600;
-    margin-bottom: 12px;
-    color: var(--di-text);
-  }
+  @import '../form-sections.less';
   .disabled-ref-tags {
     margin-top: 6px;
     display: flex;

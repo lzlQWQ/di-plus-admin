@@ -8,11 +8,17 @@
   <div v-if="canQuery" class="process-part-page">
     <div class="process-part-layout">
       <!-- 左栏：4 种固定部位类型导航 -->
-      <a-card size="small" :bordered="false" class="process-part-types" title="部位类型">
+      <a-card size="small" :bordered="false" class="process-types" title="部位类型" aria-label="部位类型">
         <a-list size="small" :bordered="false" :data-source="PROCESS_PART_TYPE_OPTIONS">
           <template #renderItem="{ item }">
             <a-list-item
               class="part-type-item"
+              role="button"
+              tabindex="0"
+              :aria-pressed="query.partType === item.value"
+              :aria-disabled="locked"
+              @keydown.enter.prevent="handleSelectPartType(item.value)"
+              @keydown.space.prevent="handleSelectPartType(item.value)"
               :class="{ 'is-active': query.partType === item.value }"
               @click="handleSelectPartType(item.value)"
             >
@@ -909,32 +915,17 @@
 </script>
 
 <style scoped lang="less">
+  @import '../type-navigation.less';
+
   .process-part-page {
     min-width: 0;
+    container: process / inline-size;
   }
   .process-part-layout {
     display: flex;
     align-items: flex-start;
     gap: 12px;
     min-width: 0;
-  }
-  .process-part-types {
-    width: 170px;
-    flex-shrink: 0;
-  }
-  .part-type-item {
-    cursor: pointer;
-    padding: 8px 12px;
-    border-radius: 6px;
-    transition: background-color 0.2s;
-    &:hover {
-      background: color-mix(in srgb, var(--di-link, #1677ff) 8%, transparent);
-    }
-    &.is-active {
-      background: color-mix(in srgb, var(--di-link, #1677ff) 14%, transparent);
-      color: var(--di-link, #1677ff);
-      font-weight: 600;
-    }
   }
   .process-part-main {
     flex: 1 1 56%;
@@ -948,7 +939,7 @@
     font-size: 12px;
     color: var(--di-secondary);
   }
-  @media (max-width: 1200px) {
+  @container process (max-width: 1200px) {
     .process-part-layout {
       flex-wrap: wrap;
     }
@@ -957,13 +948,13 @@
       min-width: 0;
     }
   }
-  @media (max-width: 768px) {
+  @container process (max-width: 740px) {
     .process-part-layout {
       flex-direction: column;
     }
-    .process-part-types,
     .process-part-main,
     .process-part-relations {
+      flex: none;
       width: 100%;
     }
   }

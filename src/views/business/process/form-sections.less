@@ -1,0 +1,27 @@
+.process-form-body > .ant-alert {
+  margin-bottom: var(--record-section-gap);
+}
+// 审计区与表单之间的间距由 RecordPanel 提供。
+.process-form-body > .ant-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--record-section-gap);
+}
+.form-section-card,
+.process-form-body :deep(.inline-fields) {
+  background: var(--di-surface);
+  border: 1px solid var(--di-line);
+  border-radius: 8px;
+  padding: 16px 16px 4px;
+  overflow-wrap: anywhere;
+}
+.process-form-body :deep(.inline-fields) {
+  margin: 0;
+  padding-bottom: 16px;
+}
+.form-section-title {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 12px;
+  color: var(--di-text);
+}

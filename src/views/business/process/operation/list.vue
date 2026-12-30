@@ -7,7 +7,16 @@
 <template>
   <div v-if="canQuery" class="process-operation-page">
     <div class="process-operation-layout">
-      <a-card v-if="canQueryCategory" size="small" :bordered="false" class="process-operation-sider" title="工序分类">
+      <a-card v-if="canQueryCategory" size="small" :bordered="false" class="process-operation-sider" :class="{ compact: compactCategories }" title="工序分类">
+        <template #extra>
+          <a-button
+            type="link"
+            class="toggle-category"
+            data-ignore-buttons
+            :aria-expanded="!compactCategories"
+            @click="compactCategories = !compactCategories"
+          >{{ compactCategories ? '展开' : '收起' }}</a-button>
+        </template>
         <ProcessCategoryTree
           ref="categoryTreeRef"
           :selected-id="query.categoryId"
@@ -485,6 +494,11 @@
   const categoryTree = shallowRef<ProcessCategoryVO[]>([]);
   const categoryTreeRef = ref<InstanceType<typeof ProcessCategoryTree>>();
   const formRef = ref<InstanceType<typeof ProcessOperationForm>>();
+  // 停靠时分类操作已锁定，窄栏默认把空间留给可继续选行的工序列表。
+  const compactCategories = ref(false);
+  watch(() => Boolean(formRef.value?.open), (opened) => {
+    compactCategories.value = opened;
+  });
   const importRef = ref<{ open(): void }>();
 
   const moveModalOpen = ref(false);
@@ -562,14 +576,14 @@
   const isStrictCategoryDefaultOrder = computed(() => Boolean(query.categoryId) && !query.includeChildren && !isCustomHeaderSortActive.value);
 
   const orderBlockedTip = computed(() => {
-    if (!query.categoryId) return '请先在左侧选择具体工序分类';
+    if (!query.categoryId) return '请先选择具体工序分类';
     if (query.includeChildren) return '包含子分类视图下不支持上移/下移';
     if (isCustomHeaderSortActive.value) return '表头自定义排序开启时不支持上移/下移';
     return '';
   });
 
   const generatePreBlockedTip = computed(() => {
-    if (!query.categoryId) return '请先在左侧选择具体工序分类';
+    if (!query.categoryId) return '请先选择具体工序分类';
     if (query.includeChildren) return '包含子分类视图下不支持生成前置工序';
     if (isCustomHeaderSortActive.value) return '请先恢复默认排序后再生成前置工序';
     return '';
@@ -965,6 +979,7 @@
 <style scoped lang="less">
   .process-operation-page {
     min-width: 0;
+    container: operations / inline-size;
   }
   .process-operation-layout {
     display: flex;
@@ -980,12 +995,33 @@
     flex: 1;
     min-width: 0;
   }
-  @media (max-width: 960px) {
+  .toggle-category {
+    display: none;
+  }
+  @container operations (max-width: 740px) {
     .process-operation-layout {
       flex-direction: column;
+      align-items: stretch;
     }
     .process-operation-sider {
       width: 100%;
+      &:not(.compact) {
+        max-height: min(34dvh, 260px);
+        overflow: auto;
+      }
+      .toggle-category {
+        display: inline-flex;
+        padding-inline: 4px;
+      }
+      &.compact :deep(.ant-card-body) {
+        display: none;
+      }
+      :deep(.process-category-tree__body) {
+        max-height: none;
+      }
+    }
+    .process-operation-main {
+      flex: none;
     }
   }
 </style>
