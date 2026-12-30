@@ -4,7 +4,7 @@ import Decimal from 'decimal.js';
 export function compareNumber(left: unknown, right: unknown) {
   const numeric = (value: unknown): value is string | number => typeof value === 'number'
     ? Number.isFinite(value)
-    : typeof value === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(value);
+    : typeof value === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d{1,3})?$/.test(value);
   return numeric(left) && numeric(right) ? new Decimal(left).cmp(right) : undefined;
 }
 

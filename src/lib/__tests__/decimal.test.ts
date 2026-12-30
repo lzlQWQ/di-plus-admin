@@ -6,6 +6,9 @@ describe('高精度数值展示', () => {
     expect(compareNumber('-1.09', '-1.2')).toBe(1);
     expect(compareNumber('9007199254740993.0000000001', '9007199254740993.0000000002')).toBe(-1);
     expect(compareNumber('0.100', 0.1)).toBe(0);
+    expect(compareNumber('1E-8', '0.00000001')).toBe(0);
+    expect(compareNumber('2.3E-7', '2.4E-7')).toBe(-1);
+    expect(compareNumber('1E10000', '1')).toBeUndefined();
     for (const blank of [null, undefined, '—', '不可见', '0件', '']) expect(compareNumber(blank, 0)).toBeUndefined();
   });
   it.each([
