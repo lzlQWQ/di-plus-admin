@@ -971,13 +971,39 @@ describe('供应商档案管理端组件与契约测试', () => {
     unmount();
   });
 
-  it('只读空简称不再邀请录入，历史付款方式原名仍可核对', async () => {
-    const detail = makeSupplier({ shortName: null, payTypeId: null, payTypeName: '旧档月结' });
-    permState.grantedPermissions.delete('partner:supplier:update');
+  it.each([
+    [true, '编辑供应商档案'],
+    [false, '供应商档案详情'],
+  ] as const)('只有供货类型修改权时按本档可办性显示标题和保存，允许直改 %s', async (supplierTypeWritable, title) => {
+    const detail = makeSupplier({ supplierTypeWritable });
+    permState.viewFields.clear();
+    permState.editFields.clear();
+    for (const field of ['code', 'name', 'supplierType']) permState.viewFields.add('partnerSupplier.' + field);
+    permState.editFields.add('partnerSupplier.supplierType');
     queryDetailMock.mockResolvedValueOnce(okResponse(detail));
     const { root, vm, unmount } = mountComponent(SupplierForm, { configuration: defaultConfiguration(), categories: [] });
     await (vm.openDetail as (id: Id) => Promise<void>)(detail.id);
     await settle();
+    expect(all(root).find((n) => n.type === 'record-panel')?.props.title).toBe(`${title} · ${detail.code}`);
+    expect(all(root).some((n) => n.props['data-design-button'] === '保存')).toBe(supplierTypeWritable);
+    const tabs = () => all(root).find((n) => n.type === 'a-tabs')!.props;
+    expect(tabs().class).toContain('partner-basic-tab');
+    (tabs()['onUpdate:activeKey'] as (key: string) => void)('changes');
+    await settle();
+    expect(tabs().class).toBe('partner-archive-tabs');
+    unmount();
+  });
+
+  it('只读空简称不再邀请录入，历史付款方式原名仍可核对', async () => {
+    const detail = makeSupplier({ shortName: null, payTypeId: null, payTypeName: '旧档月结' });
+    permState.grantedPermissions.delete('partner:supplier:update');
+    permState.viewFields.delete('partnerSupplier.code');
+    permState.viewFields.delete('partnerSupplier.name');
+    queryDetailMock.mockResolvedValueOnce(okResponse(detail));
+    const { root, vm, unmount } = mountComponent(SupplierForm, { configuration: defaultConfiguration(), categories: [] });
+    await (vm.openDetail as (id: Id) => Promise<void>)(detail.id);
+    await settle();
+    expect(all(root).find((n) => n.type === 'record-panel')?.props.title).toBe('供应商档案详情');
     const item = all(root).find((n) => n.type === 'a-form-item' && n.props.name === 'shortName');
     expect(all(item!).find((n) => n.type === 'a-input')?.props).toMatchObject({ disabled: true, placeholder: '—' });
     expect(all(root).some((n) => n.type === 'dict-select' && n.props.placeholder === '历史原名：旧档月结')).toBe(true);

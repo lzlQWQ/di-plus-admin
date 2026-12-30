@@ -958,6 +958,8 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
   });
 
   it('加工厂不显示整组无权的图片备注、账户、生产线和操作日志', async () => {
+    permState.hiddenFields.add('partnerFactory.code');
+    permState.hiddenFields.add('partnerFactory.name');
     for (const field of ['imageFileId1', 'imageFileId2', 'imageFileId3', 'extendStr1', 'extendStr2', 'extendStr3', 'remark']) {
       permState.hiddenFields.add('partnerFactory.' + field);
     }
@@ -975,10 +977,42 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     await form!.showDetail('1933058779095905001');
     await settle();
     expect(content(root)).toContain('基本资料');
+    expect(findNode(root, (item) => item.type === 'record-panel')?.props.title).toBe('编辑加工厂档案');
+    expect(findNode(root, (item) => item.type === 'a-tabs')?.props.class).toContain('partner-basic-tab');
     expect(content(root)).not.toContain('基本图片与备注');
     expect(findNode(root, (item) => item.type === 'account-list-stub' || item.type === 'archive-log-stub')).toBeUndefined();
     expect(findNode(root, (item) => item.props.tab === '生产线')).toBeUndefined();
     app.unmount();
+  });
+
+  it.each([
+    ['pcRoleIds', '', false],
+    ['pcRoleIds', 'system:role:query', true],
+    ['covenantId', '', false],
+    ['orderCompanyIds', '', false],
+    ['otherContactPhone', '', false],
+    ['remark', '', true],
+  ] as const)('仅可修改 %s，来源授权为 %s 时标题和保存按实际控件可用性判断', async (field, grant, editable) => {
+    if (grant) permState.permissions.add(grant);
+    const restricted = vi.spyOn(permState.readonlyFields, 'has').mockImplementation((key) => key !== 'partnerFactory.' + field);
+    let form: FactoryFormExposed | null = null;
+    const root = node('root');
+    const app = createTestApp({
+      render: () => h(FactoryForm, { configuration: BASE_CONFIG, factoryTypes: [],
+        ref: (value: unknown) => { form = value as FactoryFormExposed | null; } }),
+    });
+    app.mount(root);
+    try {
+      queryDetailMock.mockResolvedValueOnce(ok({ ...SAMPLE_FACTORY, otherContacts: [] }));
+      await form!.showDetail(SAMPLE_FACTORY.id);
+      await settle();
+      const title = editable ? '编辑加工厂档案' : '加工厂档案详情';
+      expect(findNode(root, (item) => item.type === 'record-panel')?.props.title).toBe(`${title} · ${SAMPLE_FACTORY.name}`);
+      expect(!!findNode(root, (item) => item.type === 'a-button' && content(item).trim() === '保存')).toBe(editable);
+    } finally {
+      app.unmount();
+      restricted.mockRestore();
+    }
   });
 
   it('生产线新增定位时清空旧勾选，未选中的修改和草稿不会因删除或取消刷新而丢失', async () => {
@@ -1230,6 +1264,7 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
       return findNode(item!, (n) => n.type === 'a-input')?.props.placeholder;
     };
     expect(shortNamePlaceholder(readonlyRoot)).toBe('—');
+    expect(findNode(readonlyRoot, (item) => item.type === 'record-panel')?.props.title).toBe(`加工厂档案详情 · ${SAMPLE_FACTORY.name}`);
     for (const fieldName of requiredFields) {
       const itemNode = readonlyItems.find((item) => item.props.name === fieldName);
       expect(itemNode?.props.rules).toEqual([]);
@@ -1240,6 +1275,7 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     await settle();
     const editableItems = findNodes(readonlyRoot, (item) => item.type === 'a-form-item');
     expect(shortNamePlaceholder(readonlyRoot)).toBe('请输入加工厂简称');
+    expect(findNode(readonlyRoot, (item) => item.type === 'record-panel')?.props.title).toBe(`编辑加工厂档案 · ${SAMPLE_FACTORY.name}`);
     for (const fieldName of requiredFields) {
       const itemNode = editableItems.find((item) => item.props.name === fieldName);
       const rules = (itemNode?.props.rules ?? []) as Array<{ required?: boolean }>;

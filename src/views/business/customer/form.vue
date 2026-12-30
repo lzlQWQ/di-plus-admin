@@ -1933,8 +1933,9 @@
   const panelTitle = computed(() => {
     if (loadingDetail.value || loadFailed.value) return '客户档案详情';
     if (!original.value) return '新建客户档案';
-    const label = (canView('name') && original.value.name) || (canView('code') && original.value.code) || '客户档案';
-    return `客户档案详情 - ${label}`;
+    const title = canSubmit.value ? '编辑客户档案' : '客户档案详情';
+    const label = (canView('name') && original.value.name) || (canView('code') && original.value.code);
+    return label ? `${title} · ${label}` : title;
   });
 
   const logPanelTitle = computed(() => {

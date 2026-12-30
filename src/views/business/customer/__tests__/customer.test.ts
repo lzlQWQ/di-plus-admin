@@ -1247,6 +1247,7 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
     queryDetailMock.mockResolvedValueOnce(ok(imported));
     await form!.showDetail(imported.id);
     await settle();
+    expect(findNode(root, (item) => item.type === 'record-panel')?.props.title).toBe(`编辑客户档案 · ${imported.name}`);
     expect(findNode(root, (item) => item.props.placeholder === '请输入客户编码')?.props.disabled).toBe(true);
     form!.draft.code = '不可改码';
     form!.draft.remark = '本地维护';
@@ -1256,6 +1257,7 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
     queryDetailMock.mockResolvedValueOnce(ok({ ...imported, checkState: CUSTOMER_AUDIT_STATE_ENUM.CHECKED.value }));
     await form!.showDetail(imported.id);
     await settle();
+    expect(findNode(root, (item) => item.type === 'record-panel')?.props.title).toBe(`客户档案详情 · ${imported.name}`);
     expect(findNodes(root, (item) => item.type === 'a-button' && content(item).includes('保存'))).toHaveLength(0);
     expect(await form!.handleSave()).toBe(false);
     expect(updateMock).toHaveBeenCalledTimes(1);

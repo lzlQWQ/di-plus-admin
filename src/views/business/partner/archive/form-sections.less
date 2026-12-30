@@ -1,3 +1,12 @@
+// 基础页按实际可见字段收起，保留面板自身的最大高度、宽度和小屏间距。
+:global(.record-panel.centered:has(.ant-tabs.partner-archive-tabs.partner-basic-tab)) {
+  height: fit-content;
+}
+// 多页签时与 94dvh 的表格页共用同一顶部位置，切换后页签仍在指针下方。
+:global(.record-panel.centered:has(.partner-archive-tabs.partner-basic-tab > .ant-tabs-nav .ant-tabs-tab + .ant-tabs-tab)) {
+  margin-block-start: 3dvh;
+}
+
 // 同属往来单位的主档使用相同层级与主题色，保留各自的字段顺序。
 .partner-form {
   container: partner / inline-size;

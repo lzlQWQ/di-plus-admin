@@ -25,7 +25,11 @@
         v-if="open && original?.id && userStore.hasPermission('srm:relation:query') && userStore.canViewField('srmRelation','archiveId')"
         ref="primaryRelation" :key="original.id" :archive-id="original.id"
       />
-      <a-tabs v-model:activeKey="activeTab" :class="{ 'partner-archive-tabs': !!original?.id }" :destroy-inactive-tab-pane="false">
+      <a-tabs
+        v-model:activeKey="activeTab"
+        :class="{ 'partner-archive-tabs': !!original?.id, 'partner-basic-tab': activeTab === 'basic' }"
+        :destroy-inactive-tab-pane="false"
+      >
         <a-tab-pane key="basic" tab="基本信息">
           <a-alert v-if="blocked" type="warning" show-icon :message="blocked" style="margin-bottom: 12px" />
           <a-alert v-if="loadFailed" type="error" show-icon message="加工厂详情加载失败，请关闭重试或刷新列表" style="margin-bottom: 12px" />
@@ -1627,22 +1631,35 @@
 
   const canSubmitBasic = computed(() => {
     if (formReadonly.value || loadFailed.value) return false;
+    // 关联选择器必须在本档可用。不能用已隐藏的来源或只读的历史名称判断表单可编辑。
     const anyScalarWritable = SCALAR_EDITABLE_FIELDS.some((field) => {
       if (field === 'name' || field === 'shortName') return canEditNameField(field);
       if (field === 'isGenCustomer') return canEditGenCustomer();
+      if (field === 'covenantId' && (!canView(field) || !covenantSource.value)) return false;
+      if (field === 'currencyId' && !currencySource.value) return false;
+      if (field === 'exchangeRate' && !rateSource.value) return false;
+      if (field === 'payCompanyId' && !companySource.value) return false;
+      if ((field === 'countryId' || field === 'countryRegion') && draft.value.countryId && !regionSource.value) return false;
       return canEdit(field);
     });
-    const anyArrayWritable = ARRAY_EDITABLE_FIELDS.some((field) => canEditArrayField(field));
-    const anyContactWritable =
-      canEditContact('otherContactSlot') ||
-      ['otherContactName', 'otherContactPhone', 'otherContactEmail', 'otherContactPosition', 'otherContactRemark'].some((key) => canEditContact(key));
+    const anyArrayWritable = ARRAY_EDITABLE_FIELDS.some((field) => {
+      if (field === 'pcRoleIds') return canEditPcRoles();
+      if (field === 'orderCompanyIds' && !companySource.value) return false;
+      return canEditArrayField(field);
+    });
+    const anyContactWritable = canViewContact('otherContactSlot') && (
+      canEditContact('otherContactSlot') || (draftContacts.value.length > 0 &&
+        ['otherContactName', 'otherContactPhone', 'otherContactEmail', 'otherContactPosition', 'otherContactRemark'].some(canEditContact))
+    );
     return extra.writable.value || anyScalarWritable || anyArrayWritable || canEditApsNode.value || anyContactWritable;
   });
 
   const panelTitle = computed(() => {
+    if (loadingDetail.value || loadFailed.value) return '加工厂档案详情';
     if (!original.value) return '新增加工厂';
-    const label = original.value.name || original.value.code || original.value.id;
-    return `加工厂详情 - ${label}`;
+    const title = canSubmitBasic.value && !childError.value ? '编辑加工厂档案' : '加工厂档案详情';
+    const label = (canView('name') && original.value.name) || (canView('code') && original.value.code);
+    return label ? `${title} · ${label}` : title;
   });
 
   const factoryTypeOptions = computed(() => {

@@ -13,7 +13,7 @@
     :dialog-width="1240"
     ref="panelRef"
     :open="open"
-    :title="original ? `供应商档案详情${original.code ? ` · ${original.code}` : ''}` : detailLoading ? '供应商档案详情' : '新建供应商档案'"
+    :title="panelTitle"
     :navigation="original ? navigation : undefined"
     :dirty="dirty"
     :busy="saving || detailLoading || refreshingChild"
@@ -28,7 +28,11 @@
         v-if="open && original?.id && userStore.hasPermission('srm:relation:query') && userStore.canViewField('srmRelation','archiveId')"
         ref="primaryRelation" :key="original.id" :archive-id="original.id"
       />
-      <a-tabs v-if="open" v-model:active-key="activeTab" :class="{ 'partner-archive-tabs': !!original?.id }">
+      <a-tabs
+        v-if="open"
+        v-model:active-key="activeTab"
+        :class="{ 'partner-archive-tabs': !!original?.id, 'partner-basic-tab': activeTab === 'basic' }"
+      >
         <a-tab-pane key="basic" tab="基本信息">
           <a-form class="partner-form" :class="{ 'readonly-archive': formReadonly }" ref="formRef" :model="draft" layout="vertical" :disabled="saving || refreshingChild || formReadonly">
             <div v-if="visibleSections.basic" class="form-section-card">
@@ -1088,7 +1092,7 @@
         <a-space>
           <a-button :disabled="saving || refreshingChild" @click="requestClose">取消</a-button>
           <a-button
-            v-if="activeTab === 'basic' && !formReadonly && !blockedReason"
+            v-if="activeTab === 'basic' && hasWritableBasic && !blockedReason"
             type="primary"
             :loading="saving"
             :disabled="submitBlocked || detailLoading || refreshingChild || !extra.ready.value || (!!original && !basicDirty)"
@@ -1544,24 +1548,51 @@
     () => !formReadonly.value && open.value
   );
   // 分组沿用具体字段的可见条件，关联字段还需具备来源查看权。
-  const visibleSections = computed(() => ({
-    basic: ['code', 'externalCode', 'supplierType', 'name', 'shortName', 'supplierCategory', 'categoryIds', 'sortOrder'].some(canView) ||
-      (props.configuration.useIntl && ['nameTw', 'nameEn', 'nameVi', 'nameJa'].some(canView)),
+  const matchingSections = (matches: (field: string) => boolean) => ({
+    basic: ['code', 'externalCode', 'supplierType', 'name', 'shortName', 'supplierCategory', 'categoryIds', 'sortOrder'].some(matches) ||
+      (props.configuration.useIntl && ['nameTw', 'nameEn', 'nameVi', 'nameJa'].some(matches)),
     contact: ['contactName', 'contactPhone', 'contactEmail', 'contactPosition', 'contactRemark', 'email',
-      'address', 'otherAddress', 'wechat', 'qq', 'creditCode', 'fax', 'otherContactSlot'].some(canView),
+      'address', 'otherAddress', 'wechat', 'qq', 'creditCode', 'fax', 'otherContactSlot'].some(matches),
     purchase: ['purchasePeriod', 'deliveryType', 'deliveryCycle', 'minimumOrderQuantity', 'placeOrigin',
-      'isSpecified', 'isProviderBarcode', 'bindType'].some(canView),
+      'isSpecified', 'isProviderBarcode', 'bindType'].some(matches),
     finance: ['bankName1', 'payee', 'payUnit', 'bankCode', 'bankNumber', 'bankAccount1', 'bankAccount2', 'alipayAccount',
       'payTypeId', 'discountRate', 'invoiceTypeId', 'isInvoice', 'taxRate', 'invoiceTax', 'enterpriseTaxNumber',
-      'taxpayerNumber', 'vatRegNumber', 'trade', 'payTaxType', 'taxCreditEvaluation', 'cspVsPsConsistency'].some(canView) ||
-      (canView('covenantId') && covenantSource.value) || (canView('voucherSubjectId') && subjectSource.value) ||
-      (canView('currencyId') && currencySource.value) || (canView('exchangeRate') && rateSource.value) ||
-      (canView('orderCompanyIds') && companySource.value) || (canView('countryId') && regionSource.value),
+      'taxpayerNumber', 'vatRegNumber', 'trade', 'payTaxType', 'taxCreditEvaluation', 'cspVsPsConsistency'].some(matches) ||
+      (matches('covenantId') && covenantSource.value) || (matches('voucherSubjectId') && subjectSource.value) ||
+      (matches('currencyId') && currencySource.value) || (matches('exchangeRate') && rateSource.value) ||
+      (matches('orderCompanyIds') && companySource.value) || (matches('countryId') && regionSource.value),
     assessment: ['isSpecify', 'developmentCapability', 'cooperationDegree', 'grade', 'qualityGrade',
-      'priceTier', 'score', 'pcRoleIds', 'extendStr1', 'extendStr2', 'extendStr3', 'remark'].some(canView),
-    media: ['imageFileId1', 'imageFileId2', 'imageFileId3', 'attachmentFileId'].some(canView),
+      'priceTier', 'score', 'pcRoleIds', 'extendStr1', 'extendStr2', 'extendStr3', 'remark'].some(matches),
+    media: ['imageFileId1', 'imageFileId2', 'imageFileId3', 'attachmentFileId'].some(matches),
+  });
+  const visibleSections = computed(() => ({
+    ...matchingSections(canView),
     status: ['status', 'checkState', 'financeState', 'filesState', 'createTime', 'updateTime'].some(canView),
   }));
+
+  // 以实际可修改的主档字段为准。子表和准入变更有独立的操作入口。
+  const hasWritableBasic = computed(() => {
+    if (formReadonly.value) return false;
+    if (!original.value || extra.writable.value) return true;
+    return Object.values(matchingSections((field) => {
+      if (!canView(field)) return false;
+      if (['name', 'shortName', 'nameTw', 'nameEn', 'nameVi', 'nameJa'].includes(field)) return canEditNameField(field);
+      if (field === 'pcRoleIds') return canLoadRoleOptions.value;
+      if (field === 'otherContactSlot' && draft.otherContacts.length) {
+        return canEdit(field) || ['otherContactName', 'otherContactPhone', 'otherContactEmail', 'otherContactPosition', 'otherContactRemark']
+          .some((key) => canView(key) && canEdit(key));
+      }
+      return !isFieldReadonly(field);
+    })).some(Boolean);
+  });
+
+  const panelTitle = computed(() => {
+    if (detailLoading.value) return '供应商档案详情';
+    if (!original.value) return '新建供应商档案';
+    const title = hasWritableBasic.value && !submitBlocked.value ? '编辑供应商档案' : '供应商档案详情';
+    const label = (canView('code') && original.value.code) || (canView('name') && original.value.name);
+    return label ? `${title} · ${label}` : title;
+  });
 
   function isFieldReadonly(field: string): boolean {
     if (original.value && ['bankAccount1', 'bankAccount2', 'alipayAccount'].includes(field)) return true;
