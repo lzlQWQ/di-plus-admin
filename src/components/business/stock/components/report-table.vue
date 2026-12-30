@@ -2,7 +2,7 @@
   <div v-if="allowed" class="report-grid">
     <div class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-if="canDrill" :disabled="loading || !list.single" @click="list.open(list.single)">
+        <a-button v-if="canDrill" :disabled="!canOpenSingle" @click="openSingle">
           {{ nextLevel === 'lots' ? '批次明细' : '批次流水' }}
         </a-button>
         <a-button
@@ -196,6 +196,10 @@
     isOpen: () => !!props.expanded,
   });
   const navigation = computed(() => list.navigation);
+  const canOpenSingle = computed(() => canDrill.value && !loading.value && !!list.single);
+  function openSingle() {
+    if (canOpenSingle.value && list.single) void list.open(list.single);
+  }
   const batch = computed(() => {
     if (!isFinished || list.targets.length <= 1 || list.targets.some((row) => !row.note)) return undefined;
     return list.targets.map((row) => ({
@@ -204,7 +208,7 @@
       label: [row.warehouseName, row.itemCode, row.color, row.size, row.batch].filter(Boolean).join(' · '),
     }));
   });
-  defineExpose({ navigation, loading, resetHeaders });
+  defineExpose({ navigation, loading, resetHeaders, canOpenSingle, openSingle });
 
   function resetHeaders() {
     notes.reset();

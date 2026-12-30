@@ -545,6 +545,35 @@ describe('库存报表按仓库和字段授权', () => {
     expect(filterConditions('report', filter, (key) => key !== 'eventTime')).toEqual({});
     expect(filterConditions('summary', filter, enabled)).toEqual({});
   });
+  it('流水页签按当前勾选批次打开，切换目标不复用旧批次，多选不发请求', async () => {
+    const { root, find, detail } = await mount('summary');
+    const other = '9007199254740993556';
+    const row = data(lotId).data.list[0];
+    mocks.get.mockResolvedValueOnce({ data: { list: [row, { ...row, id: other, batch: '0201' }], total: 2 } });
+    await detail(0);
+    const select = async (ids: string[]) => {
+      find('table', 1).rowSelection.onChange(ids);
+      await settle();
+    };
+    const events = async () => {
+      find('tabs').onChange('events');
+      await settle();
+    };
+    expect(find('tab-pane', 1).disabled).toBe(true);
+    await select([lotId]);
+    expect(find('tab-pane', 1).disabled).toBe(false);
+    await events();
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/summary/events', expect.objectContaining({ lotId }));
+    await click(root, '返回批次明细');
+    await select([lotId, other]);
+    expect(find('tab-pane', 1).disabled).toBe(true);
+    const calls = mocks.get.mock.calls.length;
+    await events();
+    expect(mocks.get).toHaveBeenCalledTimes(calls);
+    await select([other]);
+    await events();
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/summary/events', expect.objectContaining({ lotId: other }));
+  });
   it('仓库与期间条件沿用到分页、导出和批次，流水只能用批次主键', async () => {
     const { find, root, detail } = await mount('report');
     find('warehouse')['onUpdate:value'](warehouseId);

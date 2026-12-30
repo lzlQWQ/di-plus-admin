@@ -81,7 +81,7 @@
         </template>
       </ReportTable>
     </a-card>
-    <RecordPanel :open="!!current" :dirty="false" :initial-dock-width="1030" :title="panelTitle" :navigation="master?.navigation" @close="close">
+    <RecordPanel :open="!!current" :dirty="false" :initial-dock-width="740" :title="panelTitle" :navigation="master?.navigation" @close="close">
       <template v-if="current">
         <dl v-if="facts.length" class="stock-facts">
           <div>
@@ -92,12 +92,13 @@
             <dd>{{ fact.value }}</dd>
           </div>
         </dl>
-        <a-tabs v-if="kind !== 'finished'" v-model:active-key="tab" class="lot-tabs">
+        <a-tabs v-if="kind !== 'finished'" :active-key="tab" class="lot-tabs" @change="changeTab">
           <a-tab-pane key="lots" tab="批次明细" />
-          <a-tab-pane v-if="canTrace" key="events" tab="批次流水" :disabled="!lot" />
+          <a-tab-pane v-if="canTrace" key="events" tab="批次流水" :disabled="tab !== 'events' && !lots?.canOpenSingle" />
         </a-tabs>
         <ReportTable
           v-if="kind !== 'finished'"
+          ref="lots"
           :hidden="tab !== 'lots'"
           :kind="kind"
           level="lots"
@@ -149,6 +150,7 @@
   const { allowed, permitted, blockedReason, view, categories: sourceCategories, sourceView } = useReportAccess(kind);
   const revision = ref(0);
   const master = ref<InstanceType<typeof ReportTable>>();
+  const lots = ref<InstanceType<typeof ReportTable>>();
   const current = ref<StockRow>();
   const lot = ref<StockRow>();
   const tab = ref<'lots' | 'events'>('lots');
@@ -233,6 +235,11 @@
     if (!canTrace.value) return;
     lot.value = row;
     tab.value = 'events';
+  }
+  function changeTab(key: string | number) {
+    if (key === 'lots') clearLot();
+    // 与工具栏共用当前唯一目标，避免切换勾选后仍查询上次打开的批次。
+    else if (key === 'events' && canTrace.value) lots.value?.openSingle();
   }
   function clearLot() {
     tab.value = 'lots';
