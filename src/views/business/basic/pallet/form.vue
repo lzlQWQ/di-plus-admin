@@ -2,18 +2,19 @@
   <RecordPanel
     ref="panel"
     :open="opened"
-    :title="creating ? '新建托盘' : sheet.code || sheet.name || '托盘详情'"
-    :navigation="creating ? undefined : navigation"
+    :title="savedNotice ? '托盘档案' : creating ? '新建托盘' : sheet.code || sheet.name || '托盘详情'"
+    :navigation="sheet.id && sheet.id === navigation.recordKey ? navigation : undefined"
     :busy="busy"
     :dirty="dirty"
     :draft="draft"
     :tracking-ready="ready"
     :change-labels="labels"
     :save-changes="dirty ? save : undefined"
-    @close="opened = false"
+    @close="close"
   >
     <a-spin :spinning="busy">
-      <a-alert v-if="failed" type="error" message="读取失败，请检查档案、仓库和装箱来源授权" />
+      <a-alert v-if="savedNotice" type="warning" show-icon :message="savedNotice" />
+      <a-alert v-else-if="failed" type="error" message="读取失败，请检查档案、仓库和装箱来源授权" />
       <a-form v-else-if="ready" layout="vertical" :model="sheet" :disabled="busy || stale">
         <a-card size="small" :bordered="false">
           <template #title>
@@ -23,21 +24,21 @@
               <span v-if="sheet.boxCount != null">{{ sheet.boxCount }} 箱</span><span v-if="sheet.quantity != null">{{ sheet.quantity }} 件</span>
             </a-space>
           </template>
-          <template #extra><DesignTools :disabled="busy || dirty" :id="sheet.id" :anchors="[{ value: 'record', label: '托盘资料' }]" /></template>
+          <template #extra><DesignTools :disabled="busy || dirty || stale" :id="sheet.id" :anchors="[{ value: 'record', label: '托盘资料' }]" /></template>
           <a-row v-show="!collapsed" :gutter="16">
             <a-col v-if="view('code') && design.shown('code')" :xs="24" :md="12">
               <a-form-item label="托盘编码" name="code" :required="!creating && codeEditable">
                 <a-input
                   v-model:value="sheet.code"
                   :maxlength="50"
-                  :disabled="!codeEditable"
+                  :disabled="busy || stale || !codeEditable"
                   :placeholder="codeEditable ? (creating ? '留空自动发号，也可录入旧编码' : '请输入托盘编码') : undefined"
                 />
               </a-form-item>
             </a-col>
             <a-col v-if="view('name')" :xs="24" :md="12">
               <a-form-item label="托盘名称" name="name" :required="edit('name') && !loadingBox">
-                <a-input v-model:value="sheet.name" :maxlength="100" :disabled="!edit('name') || loadingBox" />
+                <a-input v-model:value="sheet.name" :maxlength="100" :disabled="busy || stale || !edit('name') || loadingBox" />
               </a-form-item>
             </a-col>
             <a-col v-if="source(false) && design.shown('warehouseId')" :xs="24" :md="12">
@@ -46,13 +47,17 @@
                   v-if="edit('warehouseId') && !sheet.loaded"
                   type="palletWarehouse"
                   :value="sheet.warehouseId ?? undefined"
-                  :disabled="loadingBox || (!!sheet.locationId && (!edit('locationId') || !source(true)))"
+                  :disabled="busy || stale || loadingBox || (!!sheet.locationId && (!edit('locationId') || !source(true)))"
                   @update:value="changeWarehouse"
                   :historical-label="sheet.warehouseId === initial.warehouseId ? initial.warehouseName : undefined"
                   remote-search
                   placeholder="选择成品仓或共用仓"
                 />
                 <a-input v-else disabled :value="sheet.warehouseName || '—'" />
+                <ReferenceValues
+                  v-if="opened && ready && !collapsed && (!edit('warehouseId') || sheet.loaded)"
+                  source="basicWarehouse" label="仓库" :id="sheet.warehouseId" :enabled="can('query') && !failed"
+                />
               </a-form-item>
             </a-col>
             <a-col v-if="source(false) && source(true) && design.shown('locationId')" :xs="24" :md="12">
@@ -63,13 +68,17 @@
                   type="palletLocation"
                   :value="sheet.locationId ?? undefined"
                   :params="{ warehouseId: sheet.warehouseId ?? undefined }"
-                  :disabled="!sheet.warehouseId || loadingBox || (sheet.loaded === true && !sheet.lines)"
+                  :disabled="busy || stale || !sheet.warehouseId || loadingBox || (sheet.loaded === true && !sheet.lines)"
                   @update:value="sheet.locationId = Array.isArray($event) ? $event[0] : $event"
                   :historical-label="sheet.locationId === initial.locationId ? initial.locationName : undefined"
                   remote-search
                   :placeholder="sheet.warehouseId ? '选择本仓空闲库位' : '先选仓库'"
                 />
                 <a-input v-else disabled :value="sheet.locationName || '—'" />
+                <ReferenceValues
+                  v-if="opened && ready && !collapsed && !edit('locationId')"
+                  source="basicLocation" label="库位" :id="sheet.locationId" :enabled="can('query') && !failed"
+                />
               </a-form-item>
             </a-col>
             <a-col v-if="positionHint" :span="24" class="position-hint">
@@ -81,24 +90,25 @@
                   :value="sheet.remark ?? undefined"
                   @update:value="sheet.remark = $event"
                   :maxlength="500"
-                  :disabled="!edit('remark') || loadingBox"
+                  :disabled="busy || stale || !edit('remark') || loadingBox"
                   :rows="2"
                 />
               </a-form-item>
             </a-col>
-            <FieldSlot after="record" :disabled="!editable || loadingBox" />
+            <FieldSlot after="record" :disabled="busy || stale || !editable || loadingBox" />
           </a-row>
         </a-card>
         <a-card v-if="!creating" size="small" :bordered="false" class="detail">
           <a-tabs v-if="sheet.lines || historyAccess" v-model:active-key="tab">
             <a-tab-pane v-if="sheet.lines && view('lines')" key="lines" tab="在盘箱贴">
               <a-space wrap>
-                <a-button v-if="canLoad" :disabled="dirty || !sheet.warehouseId" @click="tab = 'load'">扫码装盘</a-button>
+                <a-button v-if="canLoad" :disabled="busy || stale || dirty || !sheet.warehouseId" @click="tab = 'load'">扫码装盘</a-button>
                 <RowSettings group="lines" :disabled="busy || dirty || stale" />
               </a-space>
               <RecordTable
+                @column-visibility="rowAnchors.changed"
                 :data-source="sheet.lines"
-                :columns="columns"
+                :columns="packingColumns"
                 :table-id="TABLE_ID_CONST.BUSINESS.BASIC_PALLET_LINES"
                 row-key="id"
                 :pagination="false"
@@ -112,7 +122,7 @@
                     :item="column.dynamic"
                     :rows="[record]"
                     group="lines"
-                    :editable="edit('lines') && !stale && !loadingBox"
+                    :editable="edit('lines') && !busy && !stale && !loadingBox"
                   />
                   <a-popconfirm
                     v-else-if="column.dataIndex === 'actions'"
@@ -131,7 +141,7 @@
                 <a-input
                   v-model:value.trim="boxCode"
                   :maxlength="100"
-                  :disabled="!sheet.warehouseId || edited"
+                  :disabled="busy || stale || !sheet.warehouseId || edited"
                   placeholder="绑定仓库后，扫描同仓已封箱的箱贴"
                 />
               </a-form-item>
@@ -152,7 +162,7 @@
     </a-spin>
     <template #footer>
       <a-space wrap>
-        <a-button :disabled="busy" @click="requestClose">取消</a-button>
+        <a-button :disabled="busy" @click="requestClose">{{ dirty || (creating && !savedNotice) ? '取消' : '关闭' }}</a-button>
         <a-button v-if="ready && (editable || loadingBox)" type="primary" :loading="busy" :disabled="stale || (!creating && !dirty)" @click="save">
           {{ loadingBox ? '确认装盘' : '保存' }}
         </a-button>
@@ -169,6 +179,9 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { archiveColumnVisible, useArchiveTable } from '/@/components/business/basic/archive-reference';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, ref, watch, nextTick, onBeforeUnmount } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -194,11 +207,12 @@
   import { mainViolation } from '/@/components/business/design/value-rule';
 
   defineProps<{ navigation: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore(),
     design = useDesign(),
     rowFields = useRowColumns();
   const panel = ref<InstanceType<typeof RecordPanel>>();
+  const savedNotice = ref('');
   const opened = ref(false),
     busy = ref(false),
     ready = ref(false),
@@ -280,58 +294,97 @@
     sheet.value.locationId = undefined;
   }
   let sequence = 0;
-  async function showModal(id?: Id) {
-    if (busy.value || !can('query')) return;
-    const token = ++sequence,
-      session = captureSession();
-    opened.value = true;
+  let submitting = false;
+  function clearRecord() {
     ready.value = false;
-    busy.value = true;
-    failed.value = false;
-    stale.value = false;
-    collapsed.value = false;
-    boxCode.value = '';
-    newRow.value = {};
     sheet.value = {};
     initial.value = {};
     history.value = [];
+    boxCode.value = '';
+    newRow.value = {};
+    design.reset({}, true);
+  }
+  function close() {
+    sequence++;
+    submitting = false;
+    opened.value = false;
+    busy.value = false;
+    clearRecord();
+  }
+  function savedWithoutDetail(reason: string) {
+    savedNotice.value = '托盘已更新，' + reason + '。请关闭后重新查询核对。';
+    clearRecord();
+    message.warning(savedNotice.value);
+    return false;
+  }
+  function fill(doc: Partial<Pallet>, afterSave: boolean) {
+    sheet.value = doc;
+    initial.value = JSON.parse(JSON.stringify(doc));
+    boxCode.value = '';
+    newRow.value = {};
+    history.value = [];
+    const tabs = [doc.lines && view('lines') && 'lines', canLoad.value && 'load', historyAccess.value && 'history'].filter(Boolean);
+    if (!afterSave || !tabs.includes(tab.value)) tab.value = tabs[0] || 'lines';
+    design.reset(doc, !doc.id, afterSave);
+    if (doc.id && !afterSave) design.opened(doc.id);
+    ready.value = true;
+  }
+  async function showModal(id?: Id) {
+    if (busy.value || !can('query') || (!id && !can('add'))) return;
+    const token = ++sequence,
+      session = captureSession();
+    opened.value = true;
+    clearRecord();
+    busy.value = true;
+    failed.value = false;
+    stale.value = false;
+    savedNotice.value = '';
+    collapsed.value = false;
     try {
       if (!design.schema.value) await design.refresh();
-      if (token !== sequence || !isCurrentSession(session)) return;
+      if (token !== sequence || !isCurrentSession(session) || !can('query')) return;
       const doc: Partial<Pallet> = id ? (await palletApi.queryDetail(id)).data : {};
-      if (token !== sequence || !isCurrentSession(session)) return;
-      sheet.value = doc;
-      initial.value = JSON.parse(JSON.stringify(doc));
-      tab.value = doc.lines ? 'lines' : 'history';
-      design.reset(doc, !id);
-      if (id) design.opened(id);
-      ready.value = true;
+      if (token !== sequence || !isCurrentSession(session) || !can('query')) return;
+      if (id && (doc?.id !== id || !Number.isSafeInteger(doc.version))) {
+        failed.value = true;
+        return;
+      }
+      fill(doc, false);
       await nextTick();
-      panel.value?.resetChanges();
+      if (token === sequence && isCurrentSession(session)) panel.value?.resetChanges();
     } catch {
       if (token === sequence) failed.value = true;
     } finally {
       if (token === sequence) busy.value = false;
     }
   }
-  watch([tab, () => sheet.value.id], async ([key, id]) => {
+  watch([tab, sheet, historyAccess], async ([key, doc], _, onCleanup) => {
     const token = sequence,
       session = captureSession();
-    if (key !== 'history' || !id || !historyAccess.value) return;
+    if (key !== 'history' || !doc.id || !historyAccess.value || !can('query')) return;
+    let pending = true;
+    onCleanup(() => { pending = false; });
+    const current = () => pending && token === sequence && isCurrentSession(session) && historyAccess.value && can('query');
     try {
-      const { data } = await palletApi.history(id);
-      if (token === sequence && isCurrentSession(session)) history.value = data;
+      const { data } = await palletApi.history(doc.id);
+      if (current()) history.value = data;
     } catch {
-      if (token === sequence) message.error('变更记录读取失败');
+      if (current()) message.error('变更记录读取失败');
     }
   });
   async function submit(action: 'save' | 'unload' | 'load' | 'delete', lineId?: Id) {
-    if (busy.value || stale.value || !ready.value || !can('query')) return;
+    if (!opened.value || busy.value || stale.value || !ready.value || !can('query')) return false;
     const token = sequence,
       session = captureSession();
+    const current = () => opened.value && token === sequence && isCurrentSession(session);
+    const doc = sheet.value;
+    let id = doc.id;
+    let committed = false;
+    const restore = panel.value?.captureScroll?.();
     busy.value = true;
+    submitting = true;
     try {
-      const doc = sheet.value;
+      if (id && !Number.isSafeInteger(doc.version)) return false;
       if (action === 'save') {
         if (!editable.value) return;
         if (!creating.value && codeEditable.value && !doc.code?.trim()) {
@@ -359,7 +412,10 @@
             }
           if (Object.keys(changes).length) body.lineChanges = changes;
           await palletApi.update({ ...body, id: doc.id, version: doc.version });
-        } else await palletApi.create(body);
+        } else {
+          id = (await palletApi.create(body))?.data;
+          if (typeof id !== 'string' || id.trim() !== id || id === '0') id = undefined;
+        }
       } else {
         if (!doc.id || doc.version == null || !can(action)) return;
         const key = { id: doc.id, version: doc.version };
@@ -375,39 +431,77 @@
         else if (action === 'delete') await palletApi.delete(key);
         else return;
       }
-      if (token !== sequence || !isCurrentSession(session)) return;
-      message.success('托盘已更新');
-      ready.value = false;
-      opened.value = false;
-      emit('reloadList');
+      if (!current()) return false;
+      if (action === 'delete') {
+        close();
+        message.success('托盘已删除');
+        if (can('query')) emit('reloadList');
+        return true;
+      }
+      committed = true;
+      if (!id || savedNotice.value || !can('query')) return savedWithoutDetail('无法读取保存后的托盘');
+      const { data } = await palletApi.queryDetail(id);
+      if (!current()) return false;
+      if (savedNotice.value || !can('query')) return savedWithoutDetail('查看权限已变化');
+      if (data?.id !== id || !Number.isSafeInteger(data.version) || data.version < (doc.version ?? 0))
+        return savedWithoutDetail('回读的托盘或版本不符');
+      fill(data, true);
+      await nextTick();
+      if (!current()) return false;
+      panel.value?.resetChanges();
+      await restore?.();
+      if (!current()) return false;
+      if (savedNotice.value || !can('query')) return savedWithoutDetail('查看权限已变化');
+      message.success(action === 'load' ? '装盘成功' : action === 'unload' ? '卸盘成功' : '托盘已更新');
+      return true;
     } catch (error) {
-      if (token !== sequence || !isCurrentSession(session)) return;
+      if (!current()) return false;
+      if (committed) return savedWithoutDetail('回读详情失败');
+      if (savedNotice.value) {
+        savedNotice.value = '权限已变化，无法确认操作结果，请关闭后重新查询核对。';
+        return false;
+      }
       const { code } = readSaveFailure(error);
-      if (code == null || code === 30004) {
+      if (code == null || code === 30004 || code === 30038) {
         stale.value = true;
         Modal.warning({ title: '保存结果待核对', content: '请重新查询托盘及箱贴状态后再操作。' });
       }
+      return false;
     } finally {
-      if (token === sequence) busy.value = false;
+      if (token === sequence) {
+        submitting = false;
+        busy.value = false;
+      }
+      if (committed && current() && can('query')) emit('reloadList', id);
     }
   }
   const save = () => submit(loadingBox.value ? 'load' : 'save');
   const requestClose = () => panel.value?.requestClose() ?? true;
-  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap], () => {
-    sequence++;
-    opened.value = false;
-    busy.value = false;
-    ready.value = false;
-    sheet.value = {};
-    initial.value = {};
-    history.value = [];
-    boxCode.value = '';
-    newRow.value = {};
-  });
+  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => user.permissionsReady], ([login], [prior]) => {
+    if (!opened.value) return;
+    if (login === prior && (submitting || savedNotice.value)) {
+      clearRecord();
+      savedNotice.value ||= '权限已变化，正在核对操作结果';
+    } else close();
+  }, { flush: 'sync' });
   onBeforeUnmount(() => {
     sequence++;
   });
   defineExpose({ showModal, requestClose, busy, opened });
+
+  const rowAnchors = useReferenceAnchors();
+  const packingColumns = useArchiveTable(
+    () => columns.value,
+    () => sheet.value.lines ?? [],
+    [
+      {
+        source: 'stockPacking', label: '装箱单', slot: 'packing', view: 'detail', ids: (row) => row.packingId,
+        enabled: () => opened.value && ready.value && !failed.value && tab.value === 'lines' && !!sheet.value.lines && can('query') &&
+          view('lines') && lineView('boxCode') && user.canViewField('stockPacking', 'number') &&
+          rowAnchors.visible('boxCode') && archiveColumnVisible(columns.value, 'boxCode'),
+      },
+    ]
+  );
 </script>
 <style scoped>
   .position-hint {

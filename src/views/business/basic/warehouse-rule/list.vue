@@ -107,6 +107,7 @@
             :table-id="TABLE_ID_CONST.BUSINESS.BASIC_WAREHOUSE_RULE"
             :refresh="requestRefresh"
             @update:model-value="changeColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -114,7 +115,7 @@
       <RecordTable
         v-else
         empty-hint="默认仓库按业务类型、适用部门和物料分类匹配。"
-        :columns="companyTools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="displayRows"
         :loading="loading"
         :pagination="false"
@@ -166,6 +167,8 @@
   <a-result v-else status="403" title="请检查默认仓库规则查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useArchiveTable } from '/@/components/business/basic/archive-reference';
   import { computed, defineAsyncComponent, onMounted, ref, shallowRef } from 'vue';
   import { useRouter } from 'vue-router';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
@@ -179,7 +182,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
-  import { useCatalogTable } from '/@/components/business/product/catalog';
+  import { useCatalogTable, type CatalogRow } from '/@/components/business/product/catalog';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
@@ -290,4 +293,26 @@
       copying.value = false;
     }
   }
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => archiveColumns.value,
+  );
+  const archiveColumns = useArchiveTable<Pick<CatalogRow, 'id' | 'warehouseId' | 'categoryId'>>(
+    () => companyTools.value?.arranged ?? columns.value,
+    () => displayRows.value,
+    [
+      {
+        source: 'basicWarehouse', label: '默认仓库', slot: 'warehouse', ids: (row) => row.warehouseId,
+        enabled: () => !loading.value && !failed.value && can('query') &&
+          view('warehouseId') &&
+          referenceVisible('warehouseName'),
+      },
+      {
+        source: 'materialCategory', label: '物料分类', slot: 'category', ids: (row) => row.categoryId,
+        enabled: () => !loading.value && !failed.value && can('query') &&
+          view('categoryId') &&
+          referenceVisible('categoryName'),
+      },
+    ]
+  );
 </script>

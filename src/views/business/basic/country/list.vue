@@ -85,6 +85,7 @@
             :table-id="tableId"
             :refresh="requestRefresh"
             @update:model-value="changeColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -92,7 +93,7 @@
       <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
       <RecordTable
         v-else
-        :columns="companyTools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="displayRows"
         :expanded-row-keys="manualKeys ?? expandedKeys"
         @expanded-rows-change="manualKeys = $event"
@@ -117,6 +118,8 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { expandedArchiveRows, useArchiveTable } from '/@/components/business/basic/archive-reference';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
@@ -127,7 +130,7 @@
   import { DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM } from '/@/constants/support/data-change-log-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { onMounted, ref, computed, nextTick } from 'vue';
-  import { useCatalogTable } from '/@/components/business/product/catalog';
+  import { useCatalogTable, type CatalogRow } from '/@/components/business/product/catalog';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import CatalogForm from './form.vue';
@@ -223,4 +226,18 @@
   }
 
   onMounted(refresh);
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => archiveColumns.value,
+  );
+  const archiveColumns = useArchiveTable<Pick<CatalogRow, 'id' | 'parentId'>>(
+    () => companyTools.value?.arranged ?? columns.value,
+    () => expandedArchiveRows<Pick<CatalogRow, 'id' | 'parentId'>>(displayRows.value, manualKeys.value ?? expandedKeys.value),
+    [
+      {
+        source: 'basicCountry', label: '上级地区', slot: 'parentCountry', ids: (row) => row.parentId,
+        enabled: () => !loading.value && !failed.value && user.hasPermission('basic:country:query') && view('parentId') && view('name') && referenceVisible('name'),
+      },
+    ]
+  );
 </script>

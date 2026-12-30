@@ -20,7 +20,7 @@ export type PalletInput = {
   extensions?: Values;
   lineChanges?: Record<Id, Values>;
 };
-export type PalletLine = { id: Id; boxCode?: string; quantity?: number; rowExtensions?: Values };
+export type PalletLine = { id: Id; packingId?: Id; boxCode?: string; quantity?: number; rowExtensions?: Values };
 export type Pallet = PalletKey &
   PalletInput & {
     autoCode?: boolean;
@@ -35,7 +35,7 @@ export type Pallet = PalletKey &
     updateTime?: string;
     lines?: PalletLine[];
   };
-export type PositionSummary = Pick<Pallet, 'warehouseName' | 'locationName' | 'quantity' | 'boxCount'> & {
+export type PositionSummary = Pick<Pallet, 'warehouseId' | 'locationId' | 'warehouseName' | 'locationName' | 'quantity' | 'boxCount'> & {
   palletCount?: number;
   loadedCount?: number;
 };

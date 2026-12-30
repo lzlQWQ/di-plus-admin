@@ -4,24 +4,25 @@
     ref="panel"
     :open="open"
     :dialog-width="940"
-    :navigation="original ? navigation : undefined"
+    :navigation="original && original.id === navigation?.recordKey ? navigation : undefined"
     :busy="saving"
-    :title="!original ? '新建库位' : readOnly ? '库位详情' : '编辑库位'"
+    :title="savedNotice ? '库位档案' : !original ? '新建库位' : readOnly ? '库位详情' : '编辑库位'"
     :draft="draft"
-    :dirty="extra.dirty.value || undefined"
+    :dirty="savedNotice ? false : extra.dirty.value || undefined"
     :change-labels="{ ...locationLabels, extensions: '动态字段' }"
     :tracking-ready="!loading"
     :save-changes="readOnly || blocked ? undefined : save"
     @close="close"
   >
-    <a-spin :spinning="loading">
+    <a-alert v-if="savedNotice" type="warning" show-icon :message="savedNotice" />
+    <a-spin v-else :spinning="loading">
       <a-form ref="form" v-if="open && !loading" layout="vertical" :model="draft" :disabled="saving" class="archive-form">
         <a-alert type="warning" show-icon v-if="blocked" :message="blocked" />
         <ArchiveColumns>
           <a-card v-for="group in visibleGroups" :key="group.title" :title="group.title" size="small">
             <a-form-item v-for="field in group.fields" :key="field" :name="field" :data-change-field="field" :rules="rules(field)">
               <template v-if="!flags.includes(field)" #label>
-                {{ locationLabels[field] }}<span v-if="!hasEdit(field)" class="no-edit">【无修改权限】</span>
+                {{ locationLabels[field] }}<span v-if="!readOnly && !hasEdit(field)" class="no-edit">【无修改权限】</span>
               </template>
               <a-input v-if="field === 'warehouseId'" disabled :value="warehouseLabel" />
               <a-input
@@ -50,13 +51,16 @@
                 allow-clear
                 :loading="materialsLoading"
                 :disabled="saving || !editable(field)"
-              />
+                @dropdown-visible-change="materialHint.dropdown"
+              >
+                <template #option="{ label, value }">{{ label }}<ReferenceLabel :detail="materialHint.text(value)" /></template>
+              </a-select>
               <a-checkbox
                 v-else-if="field === 'enabled' || field === 'isEmptyBox' || field === 'replenishEmptyBox' || field === 'boxBackToWarehouse'"
                 v-model:checked="draft[field]"
                 :disabled="saving || !editable(field)"
                 >{{ field === 'enabled' ? '启用' : locationLabels[field]
-                }}<span v-if="!hasEdit(field) || (field === 'enabled' && !editable(field))" class="no-edit">【无修改权限】</span></a-checkbox
+                }}<span v-if="!readOnly && (!hasEdit(field) || (field === 'enabled' && !editable(field)))" class="no-edit">【无修改权限】</span></a-checkbox
               >
               <a-input-number
                 v-else
@@ -67,6 +71,11 @@
                 style="width: 100%"
                 :disabled="saving || !editable(field)"
               />
+              <ReferenceValues
+                v-if="field === 'warehouseId' && hasLabel('basicWarehouse')"
+                source="basicWarehouse" label="所属仓库" :id="draft.warehouseId" :enabled="available() && view('warehouseId')"
+              />
+              <ReferenceLabel v-if="field === 'accessoryIds'" :detail="materialHint.selection()" />
             </a-form-item>
           </a-card>
         </ArchiveColumns>
@@ -84,14 +93,18 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useArchiveOptions } from '/@/components/business/basic/archive-reference';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
-  import { computed, ref, onBeforeUnmount, nextTick } from 'vue';
+  import { computed, ref, onBeforeUnmount, type ComputedRef } from 'vue';
+  import { useStorageArchiveSave } from '../warehouse/archive-save';
   import { message, type FormInstance } from 'ant-design-vue';
   import type { Id } from '/@/types/id';
   import { useUserStore } from '/@/store/modules/system/user';
   import { PAGE_SIZE } from '/@/constants/common-const';
-  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import type { RecordNavigation } from '/@/components/framework/record-list';
@@ -105,7 +118,7 @@
   import { locationLabels } from '/@/constants/business/basic/location/location-const';
   import { materialAccessoryApi } from '/@/api/business/material/item/item-api';
   defineProps<{ navigation?: RecordNavigation; warehouseLabel?: string }>();
-  const emit = defineEmits<{ (e: 'reloadList'): void }>();
+  const emit = defineEmits<{ (e: 'reloadList', id?: Id): void }>();
   type Field = keyof LocationAddDTO;
   type Group = { title: string; fields: Field[] };
   const fields = Object.keys(locationLabels) as Field[];
@@ -130,7 +143,7 @@
   const available = () =>
     mounted && isCurrentSession(session) && user.permissionsReady && can('query') && user.hasPermission('basic:warehouse:query');
   const active = (current: number) => available() && current === sequence && open.value;
-  const readOnly = computed(() => !can(original.value ? 'update' : 'add'));
+  const readOnly: ComputedRef<boolean> = computed((): boolean => !!savedNotice.value || !can(original.value ? 'update' : 'add'));
   const hasEdit = (field: Field) => !readOnly.value && user.canEditField('basicLocation', field);
   function writable(field: Field) {
     return view(field) && hasEdit(field) && field !== 'warehouseId';
@@ -174,7 +187,9 @@
       });
     return [...choices.value, ...history];
   });
+  let materialRequest = 0;
   async function loadMaterials(current: number) {
+    const request = ++materialRequest;
     const option = (item: LocationReference) => ({ value: item.id, label: nameOf('materialAccessory', item.name, item.code) });
     choices.value = [];
     materialsReady.value = false;
@@ -185,16 +200,16 @@
       const options: { value: Id; label: string }[] = [];
       for (let pageNum = 1; ; pageNum++) {
         const { data } = await materialAccessoryApi.queryPage({ disabledFlag: false, pageNum, pageSize: PAGE_SIZE });
-        if (!active(current)) return;
+        if (!active(current) || request !== materialRequest) return;
         options.push(...data.list.map(option));
         if (!data.list.length || options.length >= data.total) break;
       }
       choices.value = options;
       materialsReady.value = true;
     } catch (error) {
-      if (active(current)) errorReporter.captureError(error);
+      if (active(current) && request === materialRequest) errorReporter.captureError(error);
     } finally {
-      if (active(current)) materialsLoading.value = false;
+      if (active(current) && request === materialRequest) materialsLoading.value = false;
     }
   }
   const visibleGroups = computed(() =>
@@ -218,6 +233,18 @@
 
     return values;
   }
+  function fill(row: LocationVO | undefined, current: number, warehouseId?: Id) {
+    original.value = row;
+    const source = row ?? initial(warehouseId!);
+    const values: Partial<LocationAddDTO> = {};
+    for (const key of fields) {
+      if (!view(key)) continue;
+      const value = source[key];
+      if (value != null) Object.assign(values, { [key]: Array.isArray(value) ? [...value] : value });
+    }
+    draft.value = values;
+    void loadMaterials(current);
+  }
   async function showModal(id: Id | undefined, warehouseId: Id) {
     if (!available() || saving.value) return;
     if (!id) {
@@ -230,6 +257,7 @@
     }
     const current = ++sequence;
     blocked.value = '';
+    savedNotice.value = '';
     open.value = true;
     loading.value = true;
     original.value = undefined;
@@ -237,16 +265,14 @@
     try {
       const row = id ? (await locationApi.queryDetail(id)).data : undefined;
       if (!active(current)) return;
-      original.value = row;
+      if (id && (row?.id !== id || row.version == null || !Number.isSafeInteger(row.version) || (row.warehouseId && row.warehouseId !== warehouseId))) {
+        message.warning('库位详情或版本不符，请刷新列表');
+        close();
+        return;
+      }
       await extra.load(row?.id, row?.version);
       if (!active(current)) return;
-      const source = row ?? initial(warehouseId);
-      for (const key of fields) {
-        if (!view(key)) continue;
-        const value = source[key];
-        if (value != null) Object.assign(draft.value, { [key]: Array.isArray(value) ? [...value] : value });
-      }
-      void loadMaterials(current);
+      fill(row, current, warehouseId);
     } catch (error) {
       if (active(current)) {
         close();
@@ -272,53 +298,31 @@
     }
     return values;
   }
-  async function save(again = false) {
-    const current = sequence;
-    if (!active(current) || readOnly.value || loading.value || saving.value || blocked.value || !form.value) return;
-    saving.value = true;
-    try {
-      try {
-        if (!extra.validate()) return;
-        if (!original.value || !extra.dirty.value || Object.keys(changes()).length) await form.value.validateFields();
-      } catch {
-        return;
-      }
-      if (!active(current) || readOnly.value) return;
-      const row = original.value;
-      const values = changes();
-      if (row) {
-        if (!Object.keys(values).length && !extra.dirty.value) {
-          close();
-          return;
-        }
-        if (Object.keys(values).length) await locationApi.update(extra.attach({ ...values, id: row.id, version: row.version }));
-        else await extra.saveOnly();
-      } else {
-        const { data } = await locationApi.create(extra.attach({ ...values, warehouseId: draft.value.warehouseId!, name: draft.value.name!.trim() }));
-        if (!active(current)) return;
-        if (!data) message.info('如需查看新库位请联系管理员授权');
-      }
-      if (!active(current)) return;
-      message.success('保存成功');
-      if (again && !row) {
-        await extra.load(undefined, undefined);
-        if (!active(current)) return;
-        draft.value = initial(draft.value.warehouseId!);
-        for (const key of fields) if (!view(key)) delete draft.value[key];
-        await nextTick();
-        form.value?.clearValidate();
-        panel.value?.resetChanges();
-      } else close();
-      emit('reloadList');
-    } catch (error) {
-      if (!active(current)) return;
-      const { code } = readSaveFailure(error);
-      if (!code || code === 30004 || code === 30038) blocked.value = '请求结果未确认，请关闭并刷新核对后再操作';
-      errorReporter.captureError(error);
-    } finally {
-      saving.value = false;
-    }
-  }
+  const { save, savedNotice } = useStorageArchiveSave<LocationVO, Partial<LocationAddDTO>>({
+    open, loading, saving, blocked, readOnly, original, panel, form, extra,
+    sequence: () => sequence,
+    active,
+    close,
+    clearRecord() {
+      original.value = undefined;
+      draft.value = {};
+      materialRequest++;
+      choices.value = [];
+      materialsReady.value = false;
+      materialsLoading.value = false;
+    },
+    changes,
+    create: (values) => locationApi.create(extra.attach({ ...values, warehouseId: draft.value.warehouseId!, name: draft.value.name!.trim() })),
+    update: (values, id, version) => locationApi.update(extra.attach({ ...values, id, version })),
+    read: locationApi.queryDetail,
+    matches: (row) => !row.warehouseId || !draft.value.warehouseId || row.warehouseId === draft.value.warehouseId,
+    fill,
+    nextLocation() {
+      draft.value = initial(draft.value.warehouseId!);
+      for (const key of fields) if (!view(key)) delete draft.value[key];
+    },
+    reload: (id) => emit('reloadList', id),
+  });
   function close() {
     open.value = false;
     sequence++;
@@ -327,6 +331,14 @@
     return panel.value?.requestClose();
   }
   defineExpose({ showModal, requestClose, open, saving });
+
+  const materialHint = useArchiveOptions({
+    source: 'materialAccessory', label: '物料', slot: 'materials', view: 'detail',
+    enabled: () => available() && open.value && !loading.value && !savedNotice.value && view('accessoryIds'),
+    selected: () => draft.value.accessoryIds,
+    names: () => materials.value,
+    options: () => materials.value.map((item) => item.value),
+  });
 </script>
 <style scoped lang="less">
   .archive-form {

@@ -8,6 +8,7 @@ import type { BasicCurrencyVO, BasicCurrencyInput, BasicCurrencyQueryDTO } from 
 
 /** 币种档案 */
 export interface MonthResult {
+  sourceId?: Id;
   code: string;
   beginDate: string;
   endDate: string;

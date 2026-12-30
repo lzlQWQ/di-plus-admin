@@ -18,6 +18,14 @@
       <SearchOutlined />
     </a-button>
   </a-space-compact>
+  <ReferenceValues
+    v-if="referenceActive && linkMode && linkedId && (kind === 'subject' || kind === 'covenant') && sources.length"
+    :source="sources[0]"
+    :label="labels[sources[0]]"
+    :id="linkedId"
+    :enabled="user.permissionsReady"
+    inline
+  />
   <a-modal
     v-if="visible"
     :open="visible"
@@ -46,7 +54,10 @@
         tree-default-expand-all
         tree-node-filter-prop="title"
         placeholder="搜索仓库名称"
-      />
+        @dropdown-visible-change="warehouseHint.dropdown"
+      >
+        <template #title="{ title, value: key }">{{ title }}<ReferenceLabel :detail="warehouseHint.text(key)" /></template>
+      </a-tree-select>
       <CommonSelect
         v-else-if="source !== 'basicWarehouse' && sources.includes(source)"
         :key="source"
@@ -56,12 +67,16 @@
         :params="enabledOnly"
         :placeholder="'搜索' + labels[source]"
       />
+      <ReferenceLabel v-if="source === 'basicWarehouse'" :detail="warehouseHint.selection()" />
       <a-typography-text v-if="value" type="secondary">将替换当前内容「{{ value }}」</a-typography-text>
     </a-space>
   </a-modal>
 </template>
 
 <script setup lang="ts">
+  import ReferenceLabel from './design/reference-label.vue';
+  import ReferenceValues from './design/reference-values.vue';
+  import { useArchiveOptions } from './basic/archive-reference';
   import { treeScrollProps } from '/@/utils/tree-select';
   import { computed, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
@@ -88,6 +103,7 @@
     maxlength: number;
     placeholder: string;
     linkMode?: boolean;
+    referenceActive?: boolean;
     linkedId?: Id | null;
   }>();
   const emit = defineEmits<{ link: [id: Id, label: string]; unlink: [] }>();
@@ -120,6 +136,12 @@
   let generation = 0;
   watch([() => props.context, () => props.disabled, () => sources.value.join(',')], () => (visible.value = false));
   const warehouseTree = ref<{ value: Id; parentId?: Id | null; title: string; disabled: boolean }[]>([]);
+  const warehouseHint = useArchiveOptions({
+    source: 'basicWarehouse', label: '仓库', slot: 'warehouse', view: 'detail',
+    enabled: () => visible.value && !loading.value && !props.disabled && source.value === 'basicWarehouse' && sources.value.includes('basicWarehouse'),
+    selected: () => id.value,
+    options: () => warehouseTree.value.map((node) => node.value),
+  });
   async function open() {
     if (!sources.value.length || props.disabled) return;
     generation++;

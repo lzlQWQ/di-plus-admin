@@ -8,14 +8,14 @@
     :tracking-ready="!loading"
     :save-changes="readOnly || blocked ? undefined : save"
     :title="panelTitle"
-    :navigation="loading || original.id ? navigation : undefined"
+    :navigation="loading || (original.id && original.id === navigation?.recordKey) ? navigation : undefined"
     :dirty="dirty"
     :busy="saving"
     @close="close"
   >
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
-      <a-form v-if="open && !loading" class="basic-form" ref="formRef" :model="draft" layout="vertical" :disabled="saving || readOnly">
+      <a-form v-if="open && !loading && !unavailable" class="basic-form" ref="formRef" :model="draft" layout="vertical" :disabled="saving || readOnly">
         <a-card
           size="small"
           :bordered="false"
@@ -70,7 +70,11 @@
                 allow-clear
                 placeholder="独立档案（兼容旧数据）"
                 :disabled="saving || !writable('standardId')"
-              />
+                @dropdown-visible-change="standardHint.dropdown"
+              >
+                <template #option="{ label, value }">{{ label }}<ReferenceLabel :detail="standardHint.text(value)" /></template>
+              </a-select>
+              <ReferenceLabel :detail="standardHint.selection()" />
             </a-form-item>
           </div>
         </a-card>
@@ -140,8 +144,8 @@
           </div>
         </a-card>
       </a-form>
-      <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
-      <template v-if="open && !loading">
+      <InlineFields :unsaved="dirty" v-if="open && !loading && !unavailable" :disabled="saving || readOnly" />
+      <template v-if="open && !loading && !unavailable">
         <ArchiveSummary v-if="original.id && audit.length" :fields="audit" />
       </template>
     </a-spin>
@@ -149,7 +153,7 @@
       <a-space style="margin-right: auto">
         <a-button :disabled="saving" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
         <a-button
-          v-if="!readOnly"
+          v-if="!readOnly && !unavailable"
           v-privilege="original.id ? 'basic:currency:update' : 'basic:currency:add'"
           type="primary"
           :loading="saving"
@@ -162,18 +166,19 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useArchiveOptions } from '/@/components/business/basic/archive-reference';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
-  import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
   import type { SelectOption } from '/@/types/select-option';
-  import { ref, watch, computed } from 'vue';
+  import { computed } from 'vue';
   import { displayDecimal } from '/@/lib/decimal';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import type { Id } from '/@/types/id';
   import { useCatalogEditor } from '/@/components/business/product/catalog';
-  defineProps<{ navigation?: RecordNavigation }>();
+  const props = defineProps<{ navigation?: RecordNavigation; standards: SelectOption[] }>();
   const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const {
     panel,
@@ -181,6 +186,7 @@
     changeLabels,
     trackedDraft,
     blocked,
+    unavailable,
     formRef,
     open,
     saving,
@@ -215,11 +221,6 @@
     (id) => emit('reloadList', id)
   );
 
-  const standards = ref<SelectOption[]>([]);
-  watch(open, async (active) => {
-    standards.value = [];
-    if (active && view('standardId') && view('code') && view('name') && view('baseFlag')) standards.value = (await basicCurrencyApi.standards()).data;
-  });
   const audit = computed(() =>
     details.value.filter(({ key }) =>
       ['createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime', 'disabledFlag'].includes(key)
@@ -235,4 +236,12 @@
     if (draft.value.beginDate && draft.value.endDate && draft.value.beginDate > draft.value.endDate) throw new Error('截止日期不能早于生效日期');
   }
   defineExpose({ showModal, open, dirty, saving, requestClose });
+
+  const standardHint = useArchiveOptions({
+    source: 'basicCurrency', label: '本位币', slot: 'standard', view: 'detail',
+    enabled: () => open.value && !loading.value && !unavailable.value && !draft.value.baseFlag &&
+      view('standardId') && view('baseFlag') && view('code') && view('name'),
+    selected: () => draft.value.standardId,
+    options: () => props.standards.map(({ value }) => typeof value === 'string' ? value : undefined),
+  });
 </script>

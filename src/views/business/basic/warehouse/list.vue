@@ -46,12 +46,13 @@
                 :table-id="TABLE_ID_CONST.BUSINESS.BASIC_WAREHOUSE"
                 :refresh="reloadList"
                 @update:model-value="changeColumns"
+                @columns-state="referenceSettingsChanged"
               />
             </div>
           </div>
           <a-alert v-if="blocked || failed" type="warning" show-icon :message="blocked || '仓库加载失败，请刷新重试'" />
           <RecordTable
-            :columns="displayColumns"
+            :columns="personalListColumns"
             :query="filters"
             @query-change="queryTree()"
             :data-source="tree"
@@ -107,6 +108,7 @@
     >
       <p v-if="action === 'delete'">确认删除 1 个仓库「{{ target && label(target) }}」？</p>
       <template v-else>
+        <a-alert v-if="moveMessage" :message="moveMessage" :type="moveLocked ? 'warning' : 'success'" show-icon />
         <p>将「{{ target && label(target) }}」和下级仓库移至：</p>
         <a-select
           v-model:value="targetParentId"
@@ -115,18 +117,22 @@
           show-search
           option-filter-prop="label"
           style="width: 100%"
-          :disabled="saving"
-        />
+          :disabled="saving || moveLocked"
+          @dropdown-visible-change="parentHint.dropdown"
+        >
+          <template #option="{ label, value }">{{ label }}<ReferenceLabel :detail="parentHint.text(value)" /></template>
+        </a-select>
+        <ReferenceLabel :detail="parentHint.selection()" />
       </template>
       <template #footer
         ><div style="text-align: left">
           <a-space>
-            <a-button :disabled="saving" @click="cancel">取消</a-button>
+            <a-button :disabled="saving" @click="cancel">{{ action === 'move' && moveMessage ? '关闭' : '取消' }}</a-button>
             <a-button
               type="primary"
               :danger="action === 'delete'"
               :loading="saving"
-              :disabled="action === 'move' && !targetParentId"
+              :disabled="action === 'move' && (moveLocked || !targetParentId || targetParentId === target?.parentId)"
               @click="confirm"
               >{{ action === 'move' ? '确定' : '删除' }}</a-button
             >
@@ -139,6 +145,9 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useArchiveOptions, useArchiveTable } from '/@/components/business/basic/archive-reference';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
   const extensionFilter = filterRef<string>();
@@ -191,6 +200,8 @@
   const action = ref<'move' | 'delete'>();
   const target = ref<Node>();
   const targetParentId = ref<Id>();
+  const moveMessage = ref('');
+  const moveLocked = ref(false);
   const options = ref<{ value: Id; label: string }[]>([]);
   const locked = computed(() => loading.value || saving.value || !!action.value || !!form.value?.open);
   let sequence = 0;
@@ -252,7 +263,7 @@
     disabled: () => loading.value || saving.value || !!action.value || !!form.value?.saving,
     open: openRecord,
     isOpen: () => !!form.value?.open,
-    beforeLeave: async () => !form.value?.open || !!(await form.value.requestClose()),
+    beforeLeave: leaveEditor,
   });
   // 展开其他分支时保留仍然可见的勾选，避免工具栏意外退回定位行。
   const expandedView = Symbol('warehouse');
@@ -261,8 +272,8 @@
   const navigation = computed(() => {
     const records = visibleNodes.value.filter((item) => !item.root);
     const index = records.findIndex((item) => item.id === list.current?.id);
-    const turn = (step: number) => (records[index + step] ? () => void list.open(records[index + step]) : undefined);
-    return { position: index < 0 ? undefined : index + 1 + ' / ' + records.length, previous: turn(-1), next: turn(1) };
+    const turn = (step: number) => (index >= 0 && records[index + step] ? () => void list.open(records[index + step]) : undefined);
+    return { position: index < 0 ? undefined : index + 1 + ' / ' + records.length, recordKey: list.current?.id, previous: turn(-1), next: turn(1) };
   });
   // 右侧库位始终跟随定位。勾选只决定工具栏目标，不自动切换库位所属仓库。
   const currentWarehouse = computed(() => list.current?.root ? undefined : list.current);
@@ -285,27 +296,32 @@
     if (!active() || locked.value || !can('add') || !selected.value || selected.value.enabled === false) return;
     void form.value?.showModal(undefined, selected.value.id);
   }
-  async function queryTree(query = filters.value, locate = list.current?.id) {
-    if (!active() || saving.value || action.value || form.value?.open) return;
+  async function queryTree(query = filters.value, locate = list.current?.id, retained = false) {
+    const moving = retained && action.value === 'move';
+    if (!active() || (!moving && (saving.value || action.value)) || (!retained && form.value?.open)) return false;
     const current = ++sequence;
     const input = { ...query, extensionFilter: extensionFilter.value };
     loading.value = true;
     failed.value = false;
     try {
       const { data } = await warehouseApi.queryTree(input);
-      if (!active() || sequence !== current) return;
+      if (!active() || sequence !== current) return false;
       rows.value = data;
       applied.value = input;
-      expanded.value = data.map((row) => row.id);
-      list.clear();
-      selectWarehouse(data.find((row) => row.id === locate && row.matched !== false)?.id ?? data.find((row) => !row.root && row.matched !== false)?.id ?? data[0]?.id);
+      if (!retained) {
+        expanded.value = data.map((row) => row.id);
+        list.clear();
+        selectWarehouse(data.find((row) => row.id === locate && row.matched !== false)?.id ?? data.find((row) => !row.root && row.matched !== false)?.id ?? data[0]?.id);
+      }
       blocked.value = '';
+      return true;
     } catch (error) {
       if (active() && sequence === current) {
         failed.value = true;
         rows.value = [];
         errorReporter.captureError(error);
       }
+      return false;
     } finally {
       if (sequence === current) loading.value = false;
     }
@@ -318,11 +334,19 @@
     filters.value = {};
     void queryTree();
   }
+  let pendingRefresh: Promise<boolean> | undefined;
   function saved(id?: Id) {
-    void queryTree(applied.value, id);
+    pendingRefresh = list.refreshAfterSave(() => queryTree(applied.value, id, true), id);
+    return pendingRefresh;
+  }
+  async function leaveEditor(): Promise<boolean> {
+    if (!form.value?.open) return true;
+    const previous = pendingRefresh;
+    if (!(await form.value.requestClose())) return false;
+    return previous === pendingRefresh || (await pendingRefresh) === true;
   }
   watch(
-    [available, signature],
+    [available, signature, () => user.permissionVersion, () => user.fieldPermissionMap],
     () => {
       sequence++;
       rows.value = [];
@@ -331,6 +355,9 @@
       extensionFilter.value = undefined;
       columns.value = [...permitted.value];
       action.value = undefined;
+      target.value = undefined;
+      options.value = [];
+      targetParentId.value = undefined;
       selectWarehouse();
       if (available.value) void queryTree();
     },
@@ -366,6 +393,19 @@
       })
     );
   }
+  function parentChoices(data: WarehouseVO[], row: Node, includeCurrent = false) {
+    const descendants = new Set<Id>();
+    function collect(branch: Node[], inside = false) {
+      for (const node of branch) {
+        const excluded = inside || node.id === row.id;
+        if (excluded) descendants.add(node.id);
+        if (node.children) collect(node.children, excluded);
+      }
+    }
+    collect(tree.value);
+    return data.filter((r) => !descendants.has(r.id) && (includeCurrent || r.id !== row.parentId))
+      .map((r) => ({ value: r.id, label: label(r) }));
+  }
   async function move() {
     if (!active() || !editableNode.value || locked.value || partial.value || !can('move') || !edit('parentId') || blocked.value) return;
     const row = { ...editableNode.value };
@@ -374,16 +414,9 @@
       const { data } = await warehouseApi.queryTree({ purpose: 'parent' });
       if (!active() || editableNode.value?.id !== row.id || editableNode.value.version !== row.version ||
           partial.value || !can('move') || !edit('parentId')) return;
-      const descendants = new Set<Id>();
-      function collect(branch: Node[], inside = false) {
-        for (const node of branch) {
-          const excluded = inside || node.id === row.id;
-          if (excluded) descendants.add(node.id);
-          if (node.children) collect(node.children, excluded);
-        }
-      }
-      collect(tree.value);
-      options.value = data.filter((r) => !descendants.has(r.id) && r.id !== row.parentId).map((r) => ({ value: r.id, label: label(r) }));
+      options.value = parentChoices(data, row);
+      moveMessage.value = '';
+      moveLocked.value = false;
       targetParentId.value = undefined;
       target.value = row;
       action.value = 'move';
@@ -411,9 +444,50 @@
       return;
     }
     const input = { id: row.id, version: row.version };
-    if (action.value === 'delete') void execute(() => warehouseApi.delete(input));
-    else if (targetParentId.value && options.value.some((item) => item.value === targetParentId.value))
-      void execute(() => warehouseApi.move({ ...input, targetParentId: targetParentId.value! }));
+    if (action.value === 'delete') return execute(() => warehouseApi.delete(input));
+    const parentId = targetParentId.value;
+    if (!moveLocked.value && parentId && row.parentId !== parentId && options.value.some((item) => item.value === parentId))
+      return saveMove(input, parentId);
+  }
+  async function saveMove(input: { id: Id; version: number }, parentId: Id) {
+    const before = target.value;
+    const current = () => active() && action.value === 'move' && target.value === before;
+    saving.value = true;
+    moveMessage.value = '';
+    let committed = false;
+    try {
+      await warehouseApi.move({ ...input, targetParentId: parentId });
+      if (!current()) return;
+      committed = true;
+      moveLocked.value = true;
+      moveMessage.value = '仓库已移动，正在核对上级仓库。';
+      const [refreshed, { data }] = await Promise.all([saved(input.id), warehouseApi.queryTree({ purpose: 'parent' })]);
+      if (!current()) return;
+      const latest = editableNode.value;
+      if (!refreshed || latest?.id !== input.id || latest.parentId !== parentId || latest.version == null ||
+          !Number.isSafeInteger(latest.version) || latest.version < input.version || !can('move') || !edit('parentId') || partial.value) {
+        moveMessage.value = '仓库已移动，当前列表无法继续核对。请关闭后在新上级下查看。';
+        return;
+      }
+      target.value = { ...latest };
+      options.value = parentChoices(data, latest, true);
+      moveMessage.value = '已保存，可继续修改上级仓库。';
+      moveLocked.value = false;
+      message.success('仓库已移动');
+    } catch (error) {
+      if (!current()) return;
+      if (committed) moveMessage.value = '仓库已移动，读取最新资料失败。请关闭后刷新列表核对。';
+      else {
+        const { code } = readSaveFailure(error);
+        if (!code || code === 30004 || code === 30038) {
+          moveLocked.value = true;
+          blocked.value = moveMessage.value = '仓库或请求结果需重新核对，请关闭后刷新列表。';
+        }
+      }
+      errorReporter.captureError(error);
+    } finally {
+      saving.value = false;
+    }
   }
   async function execute(send: () => Promise<unknown>) {
     if (saving.value || blocked.value) return;
@@ -450,6 +524,48 @@
       loading.value = false;
     }
   }
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => archiveColumns.value,
+  );
+  const archiveColumns = useArchiveTable(
+    () => displayColumns.value,
+    () => visibleNodes.value,
+    [
+      {
+        source: 'basicWarehouse', label: '上级仓库', slot: 'warehouseParent', ids: (row) => row.parentId,
+        enabled: () => !loading.value && available.value && !failed.value && referenceVisible('identity') &&
+          view('parentId') && (view('code') || view('name')),
+      },
+      {
+        source: 'basicWarehouse', label: '调入仓库', slot: 'transferWarehouse', ids: (row) => row.warehouseInId,
+        enabled: () => !loading.value && available.value && !failed.value && referenceVisible('identity') &&
+          view('warehouseInId') && (view('code') || view('name')),
+      },
+      {
+        source: 'basicLocation', label: '调入库位', slot: 'transferLocation', ids: (row) => row.locationInId,
+        enabled: () => !loading.value && available.value && !failed.value && referenceVisible('identity') &&
+          view('locationInId') && (user.canViewField('basicLocation', 'code') || user.canViewField('basicLocation', 'name')),
+      },
+      {
+        source: 'customer', label: '客户', slot: 'customer', ids: (row) => row.customerId,
+        enabled: () => !loading.value && available.value && !failed.value && referenceVisible('identity') &&
+          view('customerId') && (user.canViewField('customer', 'name') || user.canViewField('customer', 'code')),
+      },
+      {
+        source: 'basicCompany', label: '公司', slot: 'company', ids: (row) => row.companyId,
+        enabled: () => !loading.value && available.value && !failed.value && referenceVisible('identity') &&
+          view('companyId') && user.canViewField('basicCompany', 'name'),
+      },
+    ]
+  );
+
+  const parentHint = useArchiveOptions({
+    source: 'basicWarehouse', label: '上级仓库', slot: 'moveParent', view: 'detail',
+    enabled: () => available.value && action.value === 'move' && can('move') && view('parentId') && (view('code') || view('name')),
+    selected: () => targetParentId.value,
+    options: () => options.value.map((item) => item.value),
+  });
 </script>
 <style scoped>
   .warehouse-page {

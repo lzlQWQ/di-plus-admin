@@ -3,7 +3,7 @@
     ref="panel"
     :open="open"
     :title="panelTitle"
-    :navigation="loading || original.id ? navigation : undefined"
+    :navigation="loading || (original.id && original.id === navigation?.recordKey) ? navigation : undefined"
     :busy="saving"
     :draft="trackedDraft"
     :dirty="dirty"
@@ -14,12 +14,12 @@
   >
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
-      <template v-if="open && !loading">
-        <a-form ref="formRef" :model="draft" layout="vertical" class="basic-form" :disabled="saving || readOnly">
+      <template v-if="open && !loading && !unavailable">
+        <a-form ref="formRef" :inert="saving || undefined" :model="draft" layout="vertical" class="basic-form" :disabled="saving || readOnly">
           <div class="basic-grid">
             <a-form-item v-if="view('name')" name="name" label="规则名称" :rules="required('name')">
-              <a-input v-model:value="draft.name" :disabled="!writable('name')" allow-clear :maxlength="100" placeholder="如 采购部面料收货" />
-              <template v-if="!writable('name')" #extra><span class="locked">无修改权限</span></template>
+              <a-input v-model:value="draft.name" :disabled="saving || !writable('name')" allow-clear :maxlength="100" placeholder="如 采购部面料收货" />
+              <template v-if="!writable('name')" #extra><span v-if="!readOnly && !blocked" class="locked">无修改权限</span></template>
             </a-form-item>
             <a-form-item v-if="view('business')" name="business" label="业务类型" :rules="required('business')">
               <EnumSelect
@@ -27,10 +27,10 @@
                 :filter-option="matchWarehouseBusiness"
                 :value="draft.business ?? undefined"
                 @update:value="draft.business = $event"
-                :disabled="!writable('business')"
+                :disabled="saving || !writable('business')"
                 placeholder="选择需要带入仓库的业务"
               />
-              <template v-if="!writable('business')" #extra><span class="locked">无修改权限</span></template>
+              <template v-if="!writable('business')" #extra><span v-if="!readOnly && !blocked" class="locked">无修改权限</span></template>
             </a-form-item>
             <a-form-item v-if="view('departmentId')" name="departmentId" label="适用部门">
               <CommonSelect
@@ -43,7 +43,7 @@
                 placeholder="不限部门"
               />
               <a-input v-else disabled :value="original.departmentName || '—'" />
-              <template v-if="!writable('departmentId')" #extra><span class="locked">无修改权限</span></template>
+              <template v-if="!writable('departmentId')" #extra><span v-if="!readOnly && !blocked" class="locked">无修改权限</span></template>
             </a-form-item>
             <a-form-item
               v-if="view('categoryId') && (categoryAllowed || draft.categoryId || !business)"
@@ -64,7 +64,11 @@
                 placeholder="不限物料分类"
               />
               <a-input v-else disabled :value="original.categoryName || (business || !view('business') ? '—' : '请先选择业务类型')" />
-              <template v-if="!writable('categoryId')" #extra><span class="locked">无修改权限</span></template>
+              <ReferenceValues
+                v-if="open && !loading && (!writable('categoryId') || !categoryAllowed)"
+                source="materialCategory" label="物料分类" :id="draft.categoryId" :enabled="user.permissionsReady && user.hasPermission('basic:warehouseRule:query')"
+              />
+              <template v-if="!writable('categoryId')" #extra><span v-if="!readOnly && !blocked" class="locked">无修改权限</span></template>
               <template v-else-if="draft.categoryId && business && !categoryAllowed" #extra>
                 <a-button type="link" @click="draft.categoryId = undefined">此业务不支持物料分类，点击清除</a-button>
               </template>
@@ -82,7 +86,11 @@
                 placeholder="选择可操作且用途匹配的仓库"
               />
               <a-input v-else disabled :value="original.warehouseName || (business || !view('business') ? '—' : '请先选择业务类型')" />
-              <template v-if="!writable('warehouseId')" #extra><span class="locked">无修改权限</span></template>
+              <ReferenceValues
+                v-if="open && !loading && (!writable('warehouseId') || !business)"
+                source="basicWarehouse" label="默认仓库" :id="draft.warehouseId" :enabled="user.permissionsReady && user.hasPermission('basic:warehouseRule:query')"
+              />
+              <template v-if="!writable('warehouseId')" #extra><span v-if="!readOnly && !blocked" class="locked">无修改权限</span></template>
             </a-form-item>
             <a-form-item
               v-if="view('priority')"
@@ -92,20 +100,20 @@
             >
               <a-input-number
                 v-model:value="draft.priority"
-                :disabled="!writable('priority')"
+                :disabled="saving || !writable('priority')"
                 :min="0"
                 :max="9999"
                 :precision="0"
                 placeholder="默认 100"
               />
-              <template #extra>
+              <template v-if="!readOnly && !blocked" #extra>
                 <span v-if="!writable('priority')" class="locked">无修改权限</span>
                 <span v-else>0–9999，数字越小越优先</span>
               </template>
             </a-form-item>
             <a-form-item v-if="view('remark')" class="notes" name="remark" label="备注">
-              <a-textarea v-model:value="draft.remark" :maxlength="500" :auto-size="{ minRows: 2, maxRows: 4 }" :disabled="!writable('remark')" />
-              <template v-if="!writable('remark')" #extra><span class="locked">无修改权限</span></template>
+              <a-textarea v-model:value="draft.remark" :maxlength="500" :auto-size="{ minRows: 2, maxRows: 4 }" :disabled="saving || !writable('remark')" />
+              <template v-if="!writable('remark')" #extra><span v-if="!readOnly && !blocked" class="locked">无修改权限</span></template>
             </a-form-item>
           </div>
           <div class="guidance">
@@ -121,7 +129,7 @@
       <a-space wrap>
         <a-button :disabled="saving" @click="leave">{{ readOnly ? '关闭' : '取消' }}</a-button>
         <a-button
-          v-if="!readOnly"
+          v-if="!readOnly && !unavailable"
           type="primary"
           data-design-button="保存"
           :loading="saving"
@@ -134,6 +142,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, watch } from 'vue';
   import type { Id } from '/@/types/id';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -165,6 +174,7 @@
     readOnly,
     saving,
     blocked,
+    unavailable,
     draft,
     dirty,
     trackedDraft,
@@ -195,7 +205,7 @@
   }
   // 业务或物料分类改变后重新匹配用途，不延用原仓库。回显与复制不触发分类的 change。
   function resetWarehouse() {
-    if (!open.value || loading.value || !writable('warehouseId')) return;
+    if (!open.value || loading.value || saving.value || !writable('warehouseId')) return;
     draft.value.warehouseId = undefined;
     formRef.value?.clearValidate(['warehouseId', 'categoryId']);
   }

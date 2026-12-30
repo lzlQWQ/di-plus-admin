@@ -73,6 +73,7 @@
             :table-id="tableId"
             :refresh="requestRefresh"
             @update:model-value="changeColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -80,7 +81,7 @@
       <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
       <RecordTable
         v-else
-        :columns="companyTools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="displayRows"
         :pagination="false"
         :loading="loading"
@@ -120,6 +121,8 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useArchiveTable } from '/@/components/business/basic/archive-reference';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
@@ -131,7 +134,7 @@
   import { DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM } from '/@/constants/support/data-change-log-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { onMounted } from 'vue';
-  import { useCatalogTable } from '/@/components/business/product/catalog';
+  import { useCatalogTable, type CatalogRow } from '/@/components/business/product/catalog';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import CatalogForm from './form.vue';
@@ -185,4 +188,26 @@
     { title: '越南语名', dataIndex: 'nameVi', width: 155, ellipsis: true },
   ]);
   onMounted(refresh);
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => archiveColumns.value,
+  );
+  const archiveColumns = useArchiveTable<Pick<CatalogRow, 'id' | 'currencyId' | 'settleCurrencyId'>>(
+    () => companyTools.value?.arranged ?? columns.value,
+    () => displayRows.value,
+    [
+      {
+        source: 'basicCurrency', label: '本位币', slot: 'currency', ids: (row) => row.currencyId,
+        enabled: () => !loading.value && !failed.value && user.hasPermission('basic:company:query') && ['code', 'name'].every((field) => user.canViewField('basicCurrency', field)) &&
+          view('currencyId') &&
+          referenceVisible('currencyName'),
+      },
+      {
+        source: 'basicCurrency', label: '委外结算币种', slot: 'settleCurrency', ids: (row) => row.settleCurrencyId,
+        enabled: () => !loading.value && !failed.value && user.hasPermission('basic:company:query') && ['code', 'name'].every((field) => user.canViewField('basicCurrency', field)) &&
+          view('settleCurrencyId') &&
+          referenceVisible('settleCurrencyName'),
+      },
+    ]
+  );
 </script>

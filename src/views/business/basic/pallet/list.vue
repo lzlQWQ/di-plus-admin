@@ -59,6 +59,7 @@
             :table-id="TABLE_ID_CONST.BUSINESS.BASIC_PALLET"
             :refresh="refresh"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -70,7 +71,7 @@
         row-key="id"
         bordered
         size="small"
-        :columns="tools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :loading="busy"
         :scroll="{ x: 'max-content' }"
@@ -101,8 +102,9 @@
     </a-card>
     <a-modal v-model:open="reportOpen" title="仓位报表" centered :width="900" :footer="null">
       <RecordTable
+        @column-visibility="reportAnchors.changed"
         row-key="key"
-        :columns="reportColumns"
+        :columns="positionColumns"
         :data-source="summary"
         :scroll="{ x: 'max-content', y: 'max(120px, 65dvh - 84px)' }"
         size="small"
@@ -111,15 +113,18 @@
         bordered
       />
     </a-modal>
-    <PalletForm ref="form" :navigation="list.navigation" @reload-list="refresh" />
+    <PalletForm ref="form" :navigation="list.navigation" @reload-list="saved" />
   </div>
   <a-result v-else status="403" title="请检查托盘查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors, useReferenceTable } from '/@/components/business/design/reference-table';
+  import { archiveColumnVisible, useArchiveTable } from '/@/components/business/basic/archive-reference';
   import { computed, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { palletApi } from '/@/api/business/basic/pallet/pallet-api';
+  import type { Id } from '/@/types/id';
   import type { Pallet, PalletQuery, PositionSummary } from '/@/api/business/basic/pallet/pallet-model';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -157,7 +162,7 @@
   const list = useRecordList(() => rows.value, {
     disabled: () => busy.value || !!form.value?.busy,
     isOpen: () => opened.value,
-    beforeLeave: () => form.value?.requestClose() ?? true,
+    beforeLeave: leaveEditor,
     open: (row) => {
       return form.value?.showModal(row.id);
     },
@@ -212,23 +217,46 @@
   }
   watch(base, () => setColumns(base.value), { immediate: true });
   let sequence = 0;
+  let pendingRefresh: Promise<boolean> | undefined;
+  function saved(id?: Id) {
+    pendingRefresh = list.refreshAfterSave(() => loadPage(true), id);
+    return pendingRefresh;
+  }
+  async function leaveEditor(): Promise<boolean> {
+    if (!form.value?.opened) return true;
+    const previous = pendingRefresh;
+    if (!(await form.value.requestClose())) return false;
+    return previous === pendingRefresh || (await pendingRefresh) === true;
+  }
   async function refresh() {
     if (!can('query') || (opened.value && !(await form.value?.requestClose()))) return;
+    await loadPage(false);
+  }
+  async function loadPage(retained: boolean) {
+    if (!can('query')) return false;
     const token = ++sequence,
       session = captureSession();
     busy.value = true;
     failed.value = false;
-    list.clear();
-    list.locate(undefined);
-    rows.value = [];
-    total.value = 0;
+    if (!retained) {
+      list.clear();
+      list.locate(undefined);
+      rows.value = [];
+      total.value = 0;
+    }
     try {
       const { data } = await palletApi.queryPage({ ...query.value });
-      if (token !== sequence || !isCurrentSession(session)) return;
+      if (token !== sequence || !isCurrentSession(session) || !can('query')) return false;
       rows.value = data.list;
       total.value = data.total;
+      return true;
     } catch {
-      if (token === sequence) failed.value = true;
+      if (token === sequence && isCurrentSession(session)) {
+        failed.value = true;
+        rows.value = [];
+        total.value = 0;
+      }
+      return false;
     } finally {
       if (token === sequence) busy.value = false;
     }
@@ -286,5 +314,47 @@
       reset();
     },
     { immediate: true }
+  );
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => tools.value, () => archiveColumns.value,
+  );
+  const archiveColumns = useArchiveTable(
+    () => tools.value?.arranged ?? columns.value,
+    () => rows.value,
+    [
+      {
+        source: 'basicWarehouse', label: '仓库', slot: 'warehouse', ids: (row) => row.warehouseId,
+        enabled: () => !busy.value && can('query') && !failed.value &&
+          warehouse.value &&
+          referenceVisible('warehouseName'),
+      },
+      {
+        source: 'basicLocation', label: '库位', slot: 'location', ids: (row) => row.locationId,
+        enabled: () => !busy.value && can('query') && !failed.value &&
+          location.value &&
+          referenceVisible('locationName'),
+      },
+    ]
+  );
+
+  const reportAnchors = useReferenceAnchors();
+  const positionColumns = useArchiveTable(
+    () => reportColumns.value,
+    () => summary.value,
+    [
+      {
+        source: 'basicWarehouse', label: '仓库', slot: 'reportwarehouse', ids: (row) => row.warehouseId,
+        enabled: () => reportOpen.value && can('report') && can('query') && view('palletCount') && location.value &&
+          warehouse.value &&
+          reportAnchors.visible('warehouseName') && archiveColumnVisible(reportColumns.value, 'warehouseName'),
+      },
+      {
+        source: 'basicLocation', label: '库位', slot: 'reportlocation', ids: (row) => row.locationId,
+        enabled: () => reportOpen.value && can('report') && can('query') && view('palletCount') && location.value &&
+          location.value &&
+          reportAnchors.visible('locationName') && archiveColumnVisible(reportColumns.value, 'locationName'),
+      },
+    ]
   );
 </script>

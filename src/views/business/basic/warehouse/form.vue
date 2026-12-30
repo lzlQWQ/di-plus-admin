@@ -4,18 +4,19 @@
     ref="panel"
     :open="open"
     :dialog-width="940"
-    :navigation="original ? navigation : undefined"
+    :navigation="original && original.id === navigation?.recordKey ? navigation : undefined"
     :busy="saving"
-    :title="!original ? '新建仓库' : readOnly ? '仓库详情' : '编辑仓库'"
+    :title="savedNotice ? '仓库档案' : !original ? '新建仓库' : readOnly ? '仓库详情' : '编辑仓库'"
     :draft="draft"
-    :dirty="extra.dirty.value || undefined"
+    :dirty="savedNotice ? false : extra.dirty.value || undefined"
     :change-labels="{ ...warehouseLabels, extensions: '动态字段' }"
     :tracking-ready="!loading"
     :save-changes="readOnly || blocked ? undefined : save"
     @close="close"
   >
-    <template #sections><ArchiveTabBar v-if="open && !loading && tabs.length" v-model="tab" :tabs="tabs" /></template>
-    <a-spin :spinning="loading">
+    <template #sections><ArchiveTabBar v-if="open && !loading && !savedNotice && tabs.length" v-model="tab" :tabs="tabs" /></template>
+    <a-alert v-if="savedNotice" type="warning" show-icon :message="savedNotice" />
+    <a-spin v-else :spinning="loading">
       <a-form ref="form" v-if="open && !loading" layout="vertical" :model="draft" :disabled="saving" class="archive-form">
         <a-alert type="warning" show-icon v-if="blocked" :message="blocked" />
         <ArchiveColumns>
@@ -28,7 +29,7 @@
           >
             <a-form-item v-for="field in group.fields" :key="field" :name="field" :data-change-field="field" :rules="rules(field)">
               <template v-if="!(field in warehouseFlags)" #label>
-                {{ warehouseLabels[field] }}<span v-if="!hasEdit(field)" class="no-edit">【无修改权限】</span>
+                {{ warehouseLabels[field] }}<span v-if="!readOnly && !hasEdit(field)" class="no-edit">【无修改权限】</span>
               </template>
               <a-input v-if="field === 'parentId'" disabled :value="parentLabel" />
               <a-input
@@ -50,7 +51,7 @@
                 v-model:checked="draft[field as keyof typeof warehouseFlags]"
                 :disabled="saving || !editable(field)"
               >
-                {{ warehouseLabels[field] }}<span v-if="!hasEdit(field)" class="no-edit">【无修改权限】</span>
+                {{ warehouseLabels[field] }}<span v-if="!readOnly && !hasEdit(field)" class="no-edit">【无修改权限】</span>
               </a-checkbox>
               <CommonSelect
                 v-else-if="field === 'customerId' || field === 'companyId' || field === 'departmentId'"
@@ -86,7 +87,10 @@
                 allow-clear
                 :disabled="saving || !editable(field)"
                 @change="changeTransfer"
-              />
+                @dropdown-visible-change="transferHint.dropdown"
+              >
+                <template #option="{ label, value }">{{ label }}<ReferenceLabel :detail="transferHint.text(value)" /></template>
+              </a-select>
               <a-select
                 v-else-if="field === 'locationInId'"
                 v-model:value="draft.locationInId"
@@ -96,7 +100,10 @@
                 allow-clear
                 :loading="locationsLoading"
                 :disabled="saving || !editable(field) || !draft.warehouseInId"
-              />
+                @dropdown-visible-change="locationHint.dropdown"
+              >
+                <template #option="{ label, value }">{{ label }}<ReferenceLabel :detail="locationHint.text(value)" /></template>
+              </a-select>
               <a-textarea v-else-if="field === 'remark'" v-model:value="draft.remark" :maxlength="255" :disabled="saving || !editable(field)" />
               <a-input
                 v-else-if="field === 'floor' || field === 'jstWarehouseMainCode' || field === 'jstWarehouseCode' || field === 'oracleNsErpId'"
@@ -106,6 +113,12 @@
               />
               <small v-if="field === 'isNegative'">仅作档案记录，批次库存不足仍禁止过账。</small>
               <small v-else-if="field === 'orderMateClose'">公司启用「订单结案限制物料业务」后生效。</small>
+              <ReferenceValues
+                v-if="field === 'parentId' && group.section === tab && hasLabel('basicWarehouse')"
+                source="basicWarehouse" label="上级仓库" :id="draft.parentId" :enabled="available() && view('parentId')"
+              />
+              <ReferenceLabel v-if="field === 'warehouseInId'" :detail="transferHint.selection()" />
+              <ReferenceLabel v-if="field === 'locationInId'" :detail="locationHint.selection()" />
             </a-form-item>
           </a-card>
         </ArchiveColumns>
@@ -122,14 +135,18 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useArchiveOptions } from '/@/components/business/basic/archive-reference';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
-  import { computed, ref, onBeforeUnmount } from 'vue';
+  import { computed, ref, onBeforeUnmount, type ComputedRef } from 'vue';
+  import { useStorageArchiveSave } from './archive-save';
   import { message, type FormInstance } from 'ant-design-vue';
   import type { Id } from '/@/types/id';
   import { useUserStore } from '/@/store/modules/system/user';
   import { PAGE_SIZE } from '/@/constants/common-const';
-  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import type { RecordNavigation } from '/@/components/framework/record-list';
@@ -173,7 +190,7 @@
   const can = (action: string) => user.hasPermission('basic:warehouse:' + action);
   const available = () => mounted && isCurrentSession(session) && user.permissionsReady && can('query');
   const active = (current: number) => available() && current === sequence && open.value;
-  const readOnly = computed(() => !can(original.value ? 'update' : 'add'));
+  const readOnly: ComputedRef<boolean> = computed((): boolean => !!savedNotice.value || !can(original.value ? 'update' : 'add'));
   const hasEdit = (field: Field) => !readOnly.value && user.canEditField('basicWarehouse', field);
   function writable(field: Field) {
     return view(field) && hasEdit(field) && field !== 'parentId';
@@ -281,14 +298,16 @@
       row?.warehouseInEnabled
     );
   }
+  let transferRequest = 0;
   async function loadTransfers(current: number) {
+    const request = ++transferRequest;
     transferOptions.value = transferChoices([]);
     if (!editable('warehouseInId')) return;
     try {
       const { data } = await warehouseApi.queryTree({ purpose: 'transfer' });
-      if (active(current)) transferOptions.value = transferChoices(data);
+      if (active(current) && request === transferRequest) transferOptions.value = transferChoices(data);
     } catch (error) {
-      if (active(current)) errorReporter.captureError(error);
+      if (active(current) && request === transferRequest) errorReporter.captureError(error);
     }
   }
   function changeTransfer(value?: Id) {
@@ -344,6 +363,19 @@
     for (const flag of Object.keys(warehouseFlags) as (keyof typeof warehouseFlags)[]) values[flag] ??= false;
     return values;
   }
+  function fill(row: WarehouseVO | undefined, current: number, parentId?: Id) {
+    original.value = row;
+    const source = row ?? initial(parentId);
+    const values: Partial<WarehouseAddDTO> = {};
+    for (const key of fields) {
+      if (!view(key)) continue;
+      const value = source[key];
+      if (value != null) Object.assign(values, { [key]: Array.isArray(value) ? [...value] : value });
+    }
+    draft.value = values;
+    void loadTransfers(current);
+    void loadLocations(current);
+  }
   async function showModal(id?: Id, parentId?: Id) {
     if (!available() || saving.value) return;
     if (!id) {
@@ -356,6 +388,7 @@
     }
     const current = ++sequence;
     blocked.value = '';
+    savedNotice.value = '';
     open.value = true;
     loading.value = true;
     original.value = undefined;
@@ -363,18 +396,15 @@
     try {
       const row = id ? (await warehouseApi.queryDetail(id)).data : undefined;
       if (!active(current)) return;
-      original.value = row;
+      if (id && (row?.id !== id || row.version == null || !Number.isSafeInteger(row.version) || row.root)) {
+        message.warning('仓库详情或版本不符，请刷新列表');
+        close();
+        return;
+      }
       await extra.load(row?.id, row?.version);
       if (!active(current)) return;
-      const source = row ?? initial(parentId);
-      for (const key of fields) {
-        if (!view(key)) continue;
-        const value = source[key];
-        if (value != null) Object.assign(draft.value, { [key]: Array.isArray(value) ? [...value] : value });
-      }
+      fill(row, current, parentId);
       resetTab();
-      void loadTransfers(current);
-      void loadLocations(current);
     } catch (error) {
       if (active(current)) {
         close();
@@ -399,54 +429,36 @@
     }
     return values;
   }
-  async function save() {
-    const current = sequence;
-    if (!active(current) || readOnly.value || loading.value || saving.value || blocked.value || !form.value) return;
-    saving.value = true;
-    try {
-      try {
-        if (!extra.validate()) return;
-        if (!original.value || !extra.dirty.value || Object.keys(changes()).length) await form.value.validateFields();
-      } catch (error) {
-        const key = (error as { errorFields?: { name: string[] }[] }).errorFields?.[0]?.name[0];
-        if (key) revealField(key);
-        return;
-      }
-      if (!active(current) || readOnly.value) return;
-      const row = original.value;
-      if (draft.value.cardAgainIn && writable('type') && draft.value.type !== 3 && draft.value.type !== 4 && row?.type !== draft.value.type) {
+  const { save, savedNotice } = useStorageArchiveSave<WarehouseVO, Partial<WarehouseAddDTO>>({
+    open, loading, saving, blocked, readOnly, original, panel, form, extra,
+    sequence: () => sequence,
+    active,
+    close,
+    clearRecord() {
+      original.value = undefined;
+      draft.value = {};
+      locationRequest++;
+      transferRequest++;
+      transferOptions.value = [];
+      locationOptions.value = [];
+      locationsLoading.value = false;
+    },
+    revealField,
+    check() {
+      if (draft.value.cardAgainIn && writable('type') && draft.value.type !== 3 && draft.value.type !== 4 && original.value?.type !== draft.value.type) {
         message.warning('更改类型需要同时关闭「允许多次入库」，请联系管理员授权');
-        return;
+        return false;
       }
-      const values = changes();
-      if (row) {
-        if (!Object.keys(values).length && !extra.dirty.value) {
-          close();
-          return;
-        }
-        if (Object.keys(values).length) await warehouseApi.update(extra.attach({ ...values, id: row.id, version: row.version! }));
-        else await extra.saveOnly();
-      } else {
-        const { data } = await warehouseApi.create(extra.attach({ ...values, parentId: draft.value.parentId!, name: draft.value.name!.trim() }));
-        if (!active(current)) return;
-        message.success(data ? '新建成功' : '新建成功，如需查看请联系管理员授权');
-        close();
-        emit('reloadList', data ?? undefined);
-        return;
-      }
-      if (!active(current)) return;
-      message.success('保存成功');
-      close();
-      emit('reloadList', row.id);
-    } catch (error) {
-      if (!active(current)) return;
-      const { code } = readSaveFailure(error);
-      if (!code || code === 30004 || code === 30038) blocked.value = '请求结果未确认，请关闭并刷新核对后再操作';
-      errorReporter.captureError(error);
-    } finally {
-      saving.value = false;
-    }
-  }
+      return true;
+    },
+    changes,
+    create: (values) => warehouseApi.create(extra.attach({ ...values, parentId: draft.value.parentId!, name: draft.value.name!.trim() })),
+    update: (values, id, version) => warehouseApi.update(extra.attach({ ...values, id, version })),
+    read: warehouseApi.queryDetail,
+    matches: (row) => !row.root,
+    fill,
+    reload: (id) => emit('reloadList', id),
+  });
   function close() {
     open.value = false;
     sequence++;
@@ -455,6 +467,20 @@
     return panel.value?.requestClose();
   }
   defineExpose({ showModal, requestClose, open, saving });
+
+  const transferHint = useArchiveOptions({
+    source: 'basicWarehouse', label: '调入仓库', slot: 'transfer', view: 'detail',
+    enabled: () => available() && open.value && !loading.value && !savedNotice.value && tab.value === '基本信息' && view('warehouseInId'),
+    selected: () => draft.value.warehouseInId,
+    options: () => transferOptions.value.map((item) => item.value),
+  });
+
+  const locationHint = useArchiveOptions({
+    source: 'basicLocation', label: '调入库位', slot: 'location', view: 'detail',
+    enabled: () => available() && open.value && !loading.value && !savedNotice.value && tab.value === '基本信息' && view('locationInId'),
+    selected: () => draft.value.locationInId,
+    options: () => locationOptions.value.map((item) => item.value),
+  });
 </script>
 <style scoped lang="less">
   .archive-form {

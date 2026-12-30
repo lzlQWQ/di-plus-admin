@@ -8,17 +8,17 @@
     :tracking-ready="!loading"
     :save-changes="uploading || readOnly || blocked ? undefined : save"
     :title="panelTitle"
-    :navigation="loading || original.id ? navigation : undefined"
+    :navigation="loading || (original.id && original.id === navigation?.recordKey) ? navigation : undefined"
     :dirty="dirty"
     :busy="saving || uploading"
     @close="close"
   >
     <template #sections>
-      <ArchiveTabBar v-if="open && !loading" v-model="tab" :tabs="tabs" />
+      <ArchiveTabBar v-if="open && !loading && !unavailable" v-model="tab" :tabs="tabs" />
     </template>
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
-      <a-form v-if="open && !loading" class="basic-form" ref="formRef" :model="draft" layout="vertical" :disabled="saving || readOnly">
+      <a-form v-if="open && !loading && !unavailable" class="basic-form" ref="formRef" :model="draft" layout="vertical" :disabled="saving || readOnly">
         <a-card
           size="small"
           :bordered="false"
@@ -83,6 +83,10 @@
                 placeholder="选择有效币种"
               />
               <a-input v-else disabled :value="original.currencyName || '—'" />
+              <ReferenceValues
+                v-if="tab === '结算与开票' && !writable('currencyId')"
+                source="basicCurrency" label="本位币" :id="original.currencyId" :enabled="currencyVisible"
+              />
             </a-form-item>
             <a-form-item v-if="view('settleCurrencyId')" label="委外结算币种" name="settleCurrencyId" data-change-field="settleCurrencyId">
               <CommonSelect
@@ -94,6 +98,10 @@
                 placeholder="选择有效币种"
               />
               <a-input v-else disabled :value="original.settleCurrencyName || '—'" />
+              <ReferenceValues
+                v-if="tab === '结算与开票' && !writable('settleCurrencyId')"
+                source="basicCurrency" label="委外结算币种" :id="original.settleCurrencyId" :enabled="currencyVisible"
+              />
             </a-form-item>
             <a-form-item v-if="view('multipleVouchers')" label="凭证方式" name="multipleVouchers" data-change-field="multipleVouchers">
               <a-radio-group
@@ -165,8 +173,8 @@
           </div>
         </a-card>
       </a-form>
-      <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
-      <template v-if="open && !loading">
+      <InlineFields :unsaved="dirty" v-if="open && !loading && !unavailable" :disabled="saving || readOnly" />
+      <template v-if="open && !loading && !unavailable">
         <ArchiveSummary v-if="(!tabs.length || tab === tabs[0]) && original.id && audit.length" :fields="audit" />
       </template>
     </a-spin>
@@ -174,7 +182,7 @@
       <a-space style="margin-right: auto">
         <a-button :disabled="saving || uploading" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
         <a-button
-          v-if="!readOnly"
+          v-if="!readOnly && !unavailable"
           v-privilege="original.id ? 'basic:company:update' : 'basic:company:add'"
           type="primary"
           :loading="saving"
@@ -187,6 +195,8 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useUserStore } from '/@/store/modules/system/user';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
@@ -207,6 +217,7 @@
     changeLabels,
     trackedDraft,
     blocked,
+    unavailable,
     formRef,
     tab,
     tabs,
@@ -249,6 +260,10 @@
     (id) => emit('reloadList', id)
   );
 
+  const user = useUserStore();
+  const currencyVisible = computed(() => open.value && !loading.value && !unavailable.value && user.permissionsReady &&
+    user.hasPermission('basic:company:query') && user.hasPermission('basic:currency:query') &&
+    user.canViewField('basicCurrency', 'code') && user.canViewField('basicCurrency', 'name'));
   const audit = computed(() =>
     details.value.filter(({ key }) =>
       ['createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime', 'disabledFlag'].includes(key)

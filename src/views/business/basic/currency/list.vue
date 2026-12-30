@@ -18,7 +18,10 @@
             placeholder="全部分组"
             :options="standards"
             @change="search"
-          />
+            @dropdown-visible-change="standardHint.dropdown"
+          >
+            <template #option="{ label, value }">{{ label }}<ReferenceLabel :detail="standardHint.text(value)" /></template>
+          </a-select>
         </a-form-item>
         <a-form-item class="query-form-item">
           <a-space>
@@ -39,6 +42,7 @@
       <div>
         <span>当前本位币</span>
         <strong>{{ standards.find((item) => item.value === query.standardId)?.label || '本位币已变更' }}</strong>
+        <ReferenceLabel :detail="standardHint.selection()" />
       </div>
       <div class="archive-query-actions">
         <a-button v-if="canPeriod && dates" @click="changePeriod(null, [])">全部期间</a-button>
@@ -94,6 +98,7 @@
             :table-id="tableId"
             :refresh="requestRefresh"
             @update:model-value="changeColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -101,7 +106,7 @@
       <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
       <RecordTable
         v-else
-        :columns="companyTools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="displayRows"
         :pagination="false"
         :loading="loading"
@@ -146,7 +151,7 @@
       />
       <div class="period-report">
         <div v-for="(item, index) in report" :key="index">
-          <strong>{{ item.code }}</strong
+          <strong>{{ item.code }}<ReferenceLabel :detail="sourceHint.text(item.sourceId)" /></strong
           ><span>{{ item.beginDate }} 至 {{ item.endDate }}</span>
           <a-tag :color="item.ready ? 'success' : 'warning'">{{ item.message }}</a-tag>
         </div>
@@ -161,6 +166,7 @@
     <CatalogForm
       ref="form"
       :navigation="list.navigation"
+      :standards="standards"
       @reload-list="
         (id) => {
           saved(id);
@@ -172,6 +178,9 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useArchiveOptions, useArchiveTable } from '/@/components/business/basic/archive-reference';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
@@ -185,12 +194,12 @@
   import type { MonthResult } from '/@/api/business/basic/currency/currency-api';
   import type { Id } from '/@/types/id';
   import dayjs from 'dayjs';
-  import { ref, computed, onMounted, watch } from 'vue';
+  import { ref, computed, onBeforeUnmount, onMounted, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { useRecordAction } from '/@/components/business/record-action';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { isCurrentSession } from '/@/lib/session-response';
-  import { useCatalogTable } from '/@/components/business/product/catalog';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { useCatalogTable, type CatalogRow } from '/@/components/business/product/catalog';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import CatalogForm from './form.vue';
@@ -251,7 +260,8 @@
     await create({ code, name, symbol, exchangeRateType, standardId, baseFlag });
   }
   const canPeriod = computed(() => view('beginDate') && view('endDate'));
-  const canGroup = computed(() => view('standardId') && view('baseFlag') && view('name') && view('code'));
+  const canGroup = computed(() => user.permissionsReady && user.hasPermission('basic:currency:query') &&
+    view('standardId') && view('baseFlag') && view('name') && view('code'));
   const canCopy = computed(
     () =>
       user.hasPermission('basic:currency:copy') &&
@@ -345,9 +355,30 @@
       copying.value = false;
     }
   }
+  // 列表与留在当前页的详情共用本位币选项，保存后只发一次请求，旧响应不得覆盖新选项。
+  let standardsRequest = 0;
   async function loadStandards() {
-    if (canGroup.value) standards.value = (await basicCurrencyApi.standards()).data;
+    const request = ++standardsRequest;
+    if (!canGroup.value) return;
+    const session = captureSession();
+    const current = () => request === standardsRequest && isCurrentSession(session) && canGroup.value;
+    try {
+      const { data } = await basicCurrencyApi.standards();
+      if (current()) standards.value = data;
+    } catch (error) {
+      if (!current() || isStaleSessionError(error)) return;
+      standards.value = [];
+      errorReporter.captureError(error);
+    }
   }
+  watch([canGroup, () => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap], () => {
+    standards.value = [];
+    void loadStandards();
+  }, { immediate: true });
+  watch(() => form.value?.open, (opened) => {
+    if (opened) void loadStandards();
+  });
+  onBeforeUnmount(() => { standardsRequest++; });
   onMounted(() => {
     if (canPeriod.value) {
       const saved = localStorage.getItem(storageKey());
@@ -357,8 +388,36 @@
           range?.length === 2 && range.every((x) => dayjs(x).isValid()) ? range : ranges[1].value.map((x) => x.format('YYYY-MM-DD'));
       }
     }
-    void loadStandards();
     void refresh();
+  });
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => archiveColumns.value,
+  );
+  const archiveColumns = useArchiveTable<Pick<CatalogRow, 'id' | 'standardId'>>(
+    () => companyTools.value?.arranged ?? columns.value,
+    () => displayRows.value,
+    [
+      {
+        source: 'basicCurrency', label: '本位币', slot: 'standard', ids: (row) => row.standardId,
+        enabled: () => !loading.value && !failed.value && canGroup.value &&
+          referenceVisible('standardName'),
+      },
+    ]
+  );
+
+  const standardHint = useArchiveOptions({
+    source: 'basicCurrency', label: '本位币', slot: 'filterStandard', view: 'list',
+    enabled: () => canGroup.value,
+    selected: () => query.standardId,
+    options: () => standards.value.map(({ value }) => typeof value === 'string' ? value : undefined),
+  });
+
+  const sourceHint = useArchiveOptions({
+    source: 'basicCurrency', label: '原币种', slot: 'sourceRate', view: 'detail',
+    enabled: () => visible.value && canCopy.value && !copying.value && view('code') && user.hasPermission('basic:currency:query'),
+    selected: () => report.value.map((item) => item.sourceId),
+    options: () => [],
   });
 </script>
 

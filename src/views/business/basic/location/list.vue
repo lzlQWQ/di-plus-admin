@@ -23,6 +23,10 @@
     </a-form>
     <a-card size="small" :bordered="false">
       <h3 class="warehouse-caption" v-if="warehouseId">{{ warehouseLabel }}<span v-if="enabled === false">（已停用）</span> · 直属库位</h3>
+      <ReferenceValues
+        v-if="available && warehouseId && view('warehouseId') && hasLabel('basicWarehouse')"
+        source="basicWarehouse" label="所属仓库" :id="warehouseId" :enabled="available && !failed"
+      />
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button v-if="can('add')" type="primary" :disabled="locked || !warehouseId || enabled === false" @click="create">新建</a-button>
@@ -45,6 +49,7 @@
             :table-id="TABLE_ID_CONST.BUSINESS.BASIC_LOCATION"
             :refresh="reloadList"
             @update:model-value="changeColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -53,7 +58,7 @@
         <a-alert v-if="blocked || failed" type="warning" show-icon :message="blocked || '库位加载失败，请刷新重试'" />
         <RecordTable
           v-bind="list.table"
-          :columns="companyTools?.arranged ?? columns"
+          :columns="personalListColumns"
           :data-source="rows"
           :loading="loading"
           :query="query"
@@ -90,9 +95,10 @@
         </div>
       </template>
     </a-card>
-    <LocationForm :key="warehouseId" ref="form" :navigation="list.navigation" :warehouse-label="warehouseLabel" @reload-list="reloadList" />
+    <LocationForm :key="warehouseId" ref="form" :navigation="list.navigation" :warehouse-label="warehouseLabel" @reload-list="saved" />
     <ExcelImport v-if="can('import')" ref="importer" title="库位导入" :columns="locationImportColumns" :api="locationApi" @success="reloadList" />
     <a-modal :open="!!action" :title="action && titles[action]" :mask-closable="false" :closable="!saving" :keyboard="!saving" @cancel="cancel">
+      <a-alert v-if="fieldMessage" :message="fieldMessage" :type="fieldWarning ? 'warning' : 'success'" show-icon />
       <p>已选 {{ targets.length }} 个库位：{{ targetLabels }}</p>
       <a-select
         v-if="action === 'move'"
@@ -102,21 +108,25 @@
         option-filter-prop="label"
         placeholder="选择目标仓库"
         style="width: 100%"
-        :disabled="saving"
-      />
-      <a-radio-group v-if="action === 'emptyBox'" v-model:value="emptyBox" :disabled="saving">
+        :disabled="saving || fieldLocked"
+        @dropdown-visible-change="warehouseHint.dropdown"
+      >
+        <template #option="{ label, value }">{{ label }}<ReferenceLabel :detail="warehouseHint.text(value)" /></template>
+      </a-select>
+      <ReferenceLabel :detail="warehouseHint.selection()" />
+      <a-radio-group v-if="action === 'emptyBox'" v-model:value="emptyBox" :disabled="saving || fieldLocked">
         <a-radio :value="true">是，设为空箱</a-radio>
         <a-radio :value="false">否，取消空箱</a-radio>
       </a-radio-group>
       <template #footer
         ><div style="text-align: left">
           <a-space>
-            <a-button :disabled="saving" @click="cancel">取消</a-button>
+            <a-button :disabled="saving" @click="cancel">{{ fieldMessage ? '关闭' : '取消' }}</a-button>
             <a-button
               type="primary"
               :danger="action === 'delete'"
               :loading="saving"
-              :disabled="(action === 'move' && !destination) || (action === 'emptyBox' && emptyBox === undefined)"
+              :disabled="fieldLocked || (action === 'move' && !destination) || (action === 'emptyBox' && !emptyBoxChanged)"
               @click="confirm"
               >{{ action === 'delete' ? '删除' : '确定' }}</a-button
             >
@@ -130,6 +140,10 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useArchiveOptions, useArchiveTable } from '/@/components/business/basic/archive-reference';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
   const extensionFilter = filterRef<string>();
@@ -188,6 +202,10 @@
   const action = ref<Action>();
   const targets = ref<LocationVO[]>([]);
   const emptyBox = ref<boolean>();
+  const fieldMessage = ref('');
+  const fieldLocked = ref(false);
+  const fieldWarning = ref(false);
+  const emptyBoxChanged = computed(() => emptyBox.value !== undefined && targets.value.some((row) => row.isEmptyBox !== emptyBox.value));
   const destination = ref<Id>();
   const options = ref<{ value: Id; label: string }[]>([]);
   const locked = computed(() => loading.value || saving.value || !!action.value || !!form.value?.open);
@@ -202,7 +220,7 @@
     disabled: () => loading.value || saving.value || !!action.value || !!form.value?.saving,
     open: openRecord,
     isOpen: () => !!form.value?.open,
-    beforeLeave: async () => !form.value?.open || !!(await form.value.requestClose()),
+    beforeLeave: leaveEditor,
   });
   const batchDisabled = computed(() => locked.value || !list.selected.length || !!blocked.value);
   const partial = computed(() => {
@@ -246,7 +264,7 @@
     extensionFilter.value = undefined;
   });
   watch(
-    [() => props.warehouseId, available, signature],
+    [() => props.warehouseId, available, signature, () => user.permissionVersion, () => user.fieldPermissionMap],
     () => {
       sequence++;
       rows.value = [];
@@ -255,32 +273,49 @@
       list.locate(undefined);
       action.value = undefined;
       targets.value = [];
+      destination.value = undefined;
+      options.value = [];
+      emptyBox.value = undefined;
       loading.value = false;
       query.pageNum = 1;
       if (props.warehouseId && active()) void queryPage();
     },
     { immediate: true }
   );
-  async function queryPage(filter = applied.value) {
-    if (!props.warehouseId || !active() || saving.value || action.value) return;
+  let pendingRefresh: Promise<boolean> | undefined;
+  function saved(id?: Id) {
+    pendingRefresh = list.refreshAfterSave(() => queryPage(applied.value, true), id);
+    return pendingRefresh;
+  }
+  async function leaveEditor(): Promise<boolean> {
+    if (!form.value?.open) return true;
+    const previous = pendingRefresh;
+    if (!(await form.value.requestClose())) return false;
+    return previous === pendingRefresh || (await pendingRefresh) === true;
+  }
+  async function queryPage(filter = applied.value, retained = false): Promise<boolean> {
+    const editing = retained && (action.value === 'move' || action.value === 'emptyBox');
+    if (!props.warehouseId || !active() || (!editing && (saving.value || action.value))) return false;
     const current = ++sequence;
     loading.value = true;
     failed.value = false;
-    list.clear();
-    list.locate(undefined);
+    if (!retained) {
+      list.clear();
+      list.locate(undefined);
+    }
     try {
       const { data } = await locationApi.queryPage({ ...filter, warehouseId: props.warehouseId, pageNum: query.pageNum, pageSize: query.pageSize });
-      if (!active() || sequence !== current) return;
+      if (!active() || sequence !== current) return false;
       applied.value = { ...filter };
       total.value = data.total;
       const last = Math.max(1, Math.ceil(data.total / query.pageSize));
       if (query.pageNum > last) {
         query.pageNum = last;
-        await queryPage();
-        return;
+        return await queryPage(filter, retained);
       }
       rows.value = data.list;
       blocked.value = '';
+      return true;
     } catch (error) {
       if (active() && sequence === current) {
         rows.value = [];
@@ -288,6 +323,7 @@
         failed.value = true;
         errorReporter.captureError(error);
       }
+      return false;
     } finally {
       if (current === sequence) loading.value = false;
     }
@@ -325,6 +361,9 @@
   }
   function begin(key: Action) {
     if (!active() || batchDisabled.value || !allowed(key) || (key === 'move' && partial.value)) return;
+    fieldMessage.value = '';
+    fieldLocked.value = false;
+    fieldWarning.value = false;
     targets.value = list.selected.map((row) => ({ ...row }));
     action.value = key;
   }
@@ -368,7 +407,7 @@
   }
   async function confirm() {
     const key = action.value;
-    if (!key || !active() || saving.value || !props.warehouseId || !targets.value.length) return;
+    if (!key || !active() || saving.value || fieldLocked.value || !props.warehouseId || !targets.value.length) return;
     const selected = list.selected;
     if (!allowed(key) || selected.length !== targets.value.length ||
         targets.value.some((row, i) => row.id !== selected[i].id || row.version !== selected[i].version)) {
@@ -378,7 +417,13 @@
     }
     const input = { warehouseId: props.warehouseId, rows: targets.value.map(({ id, version }) => ({ id, version })) };
     const current = sequence;
+    const editing = key === 'emptyBox' || key === 'move';
+    const before = targets.value;
+    const value = emptyBox.value;
+    const sameAction = () => active() && action.value === key && targets.value === before && props.warehouseId === input.warehouseId;
+    let committed = false;
     saving.value = true;
+    fieldMessage.value = '';
     try {
       switch (key) {
         case 'delete':
@@ -389,26 +434,61 @@
           await locationApi.updateStatus({ ...input, enabled: key === 'enable' });
           break;
         case 'emptyBox':
-          if (emptyBox.value === undefined) return;
-          await locationApi.updateEmptyBox({ ...input, emptyBox: emptyBox.value });
+          if (value === undefined || !emptyBoxChanged.value) return;
+          await locationApi.updateEmptyBox({ ...input, emptyBox: value });
           break;
         case 'move':
-          if (!destination.value || partial.value) return;
+          if (!destination.value || partial.value || !options.value.some((item) => item.value === destination.value)) return;
           await locationApi.move({ ...input, targetWarehouseId: destination.value });
       }
-      if (!active() || current !== sequence) return;
+      if (!sameAction() || current !== sequence) return;
       message.success('已' + titles[key] + ' ' + input.rows.length + ' 条');
+      if (editing) {
+        committed = true;
+        fieldLocked.value = true;
+        const refreshed = await saved();
+        if (!sameAction()) return;
+        const previous = new Map(before.map((row) => [row.id, row.version]));
+        if (!refreshed || !allowed(key)) {
+          fieldWarning.value = true;
+          fieldMessage.value = '已保存，无法核对最新资料。请关闭后刷新列表。';
+        } else if (key === 'move') {
+          // 迁出后不能继续用原仓库和旧版本发起移动，也不能改用老列表中新定位的其他行。
+          fieldWarning.value = rows.value.some((row) => previous.has(row.id));
+          fieldMessage.value = fieldWarning.value ? '已保存，请刷新列表核对仓库。' : '库位已移出当前仓库。再次修改请在目标仓库选择这些库位。';
+        } else {
+          const latest = list.selected;
+          if (latest.length === previous.size && latest.every((row) => previous.has(row.id) && Number.isSafeInteger(row.version) &&
+              row.version >= previous.get(row.id)! && row.isEmptyBox === value)) {
+            targets.value = latest.map((row) => ({ ...row }));
+            fieldMessage.value = '已保存，可继续修改所选库位的空箱设置。';
+            fieldLocked.value = false;
+          } else {
+            fieldWarning.value = true;
+            fieldMessage.value = '已保存，当前列表无法核对全部原记录。请关闭后重新选择库位。';
+          }
+        }
+        return;
+      }
     } catch (error) {
-      if (current === sequence && active()) {
+      if (sameAction() && committed) {
+        fieldWarning.value = true;
+        fieldMessage.value = '已保存，读取最新资料失败。请关闭后刷新列表核对。';
+        errorReporter.captureError(error);
+      } else if (current === sequence && sameAction()) {
         const { code } = readSaveFailure(error);
         if (!code || code === 30004) blocked.value = '请求结果未知，请刷新核对后再操作';
         if (code === 30038) blocked.value = '库位信息已变化，请刷新核对';
+        if (editing && blocked.value) {
+          fieldWarning.value = fieldLocked.value = true;
+          fieldMessage.value = blocked.value;
+        }
         errorReporter.captureError(error);
       }
       return;
     } finally {
       saving.value = false;
-      action.value = undefined;
+      if (!editing && sameAction()) action.value = undefined;
     }
     await reloadList();
   }
@@ -450,6 +530,35 @@
       manualLoading.value = false;
     }
   }
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => archiveColumns.value,
+  );
+  const archiveColumns = useArchiveTable(
+    () => companyTools.value?.arranged ?? columns.value,
+    () => rows.value,
+    [
+      {
+        source: 'customer', label: '客户', slot: 'customers', ids: (row) => row.customerIds ?? row.customers?.map((item) => item.id),
+        enabled: () => !loading.value && available.value && !!props.warehouseId && !failed.value &&
+          view('customerIds') && hasLabel('customer') &&
+          referenceVisible('customers'),
+      },
+      {
+        source: 'materialAccessory', label: '物料', slot: 'accessories', ids: (row) => row.accessoryIds ?? row.accessories?.map((item) => item.id),
+        enabled: () => !loading.value && available.value && !!props.warehouseId && !failed.value &&
+          view('accessoryIds') && hasLabel('materialAccessory') &&
+          referenceVisible('accessories'),
+      },
+    ]
+  );
+
+  const warehouseHint = useArchiveOptions({
+    source: 'basicWarehouse', label: '目标仓库', slot: 'moveWarehouse', view: 'detail',
+    enabled: () => available.value && action.value === 'move' && can('move') && view('warehouseId') && hasLabel('basicWarehouse'),
+    selected: () => destination.value,
+    options: () => options.value.map((item) => item.value),
+  });
 </script>
 <style scoped>
   .warehouse-caption {

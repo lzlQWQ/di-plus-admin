@@ -6,11 +6,24 @@
       <a-input-number v-model:value="qty" :min="1" :precision="0" :disabled="pending" placeholder="数量" @change="rows = []" />
       <span>{{ source?.unit }}</span>
     </a-space>
+    <template v-if="!historical && source && open && allowed">
+      <ReferenceValues
+        v-if="view('supplierId')"
+        source="partnerSupplier" label="当前供应商" :id="source.supplierId" :enabled="allowed && !pending" inline
+      />
+      <ReferenceValues
+        v-if="view('transportId')"
+        source="basicTransport" label="当前运输方式" :id="source.transportId" :enabled="allowed && !pending" inline
+      />
+    </template>
     <a-spin :spinning="pending">
       <a-empty v-if="!rows.length" :description="historical ? '暂无审核快照' : '选择发运日期并输入数量后点击匹配'" />
       <a-descriptions v-for="row in rows" :key="row.version" size="small" bordered :column="{ xs: 1, sm: 2 }" :title="'版本 ' + row.version">
         <a-descriptions-item v-for="field in columns" :key="field.key" :label="field.title">
           {{ field.key === 'price' ? displayDecimal(row.price) : row[field.key] ?? '—' }}
+        </a-descriptions-item>
+        <a-descriptions-item v-for="column in archiveColumns" :key="column.key" :label="column.title">
+          {{ column.companyDisplay(row) }}
         </a-descriptions-item>
         <a-descriptions-item v-if="!historical && qty && row.price && view('price')" label="试算运费">
           {{ displayDecimal(freightAmount(row.price, qty)) }}
@@ -27,6 +40,8 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useArchiveColumns } from '/@/components/business/basic/archive-reference';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, ref, watch } from 'vue';
   import { freightAmount } from '/@/api/business/basic/freight/freight-model';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -100,6 +115,22 @@
     }
   }
   defineExpose({ showModal });
+
+  // 历次审核价格及名称均取原快照，单独标明当前关联资料，绝不按同名或当前选中行补历史主键。
+  const archiveColumns = useArchiveColumns(() => rows.value, [
+    {
+      source: 'partnerSupplier', label: '当前供应商', slot: 'supplier', view: 'detail', ids: (row) => row.supplierId,
+      enabled: () => open.value && !pending.value && allowed.value && view('supplierId'),
+    },
+    {
+      source: 'basicTransport', label: '当前运输方式', slot: 'transport', view: 'detail', ids: (row) => row.transportId,
+      enabled: () => open.value && !pending.value && allowed.value && view('transportId'),
+    },
+    {
+      source: 'basicCurrency', label: '当前币种', slot: 'currency', view: 'detail', ids: (row) => row.currencyId,
+      enabled: () => open.value && !pending.value && allowed.value && view('currencyId'),
+    },
+  ]);
 </script>
 <style scoped>
   .freight-filters {

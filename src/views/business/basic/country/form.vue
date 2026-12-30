@@ -8,17 +8,17 @@
     :tracking-ready="!loading"
     :save-changes="readOnly || blocked ? undefined : save"
     :title="panelTitle"
-    :navigation="loading || original.id ? navigation : undefined"
+    :navigation="loading || (original.id && original.id === navigation?.recordKey) ? navigation : undefined"
     :dirty="dirty"
     :busy="saving"
     @close="close"
   >
     <template #sections>
-      <ArchiveTabBar v-if="open && !loading" v-model="tab" :tabs="tabs" />
+      <ArchiveTabBar v-if="open && !loading && !unavailable" v-model="tab" :tabs="tabs" />
     </template>
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
-      <a-form v-if="open && !loading" class="basic-form" ref="formRef" :model="draft" layout="vertical" :disabled="saving || readOnly">
+      <a-form v-if="open && !loading && !unavailable" class="basic-form" ref="formRef" :model="draft" layout="vertical" :disabled="saving || readOnly">
         <a-card
           size="small"
           :bordered="false"
@@ -140,8 +140,8 @@
           </div>
         </a-card>
       </a-form>
-      <InlineFields :unsaved="dirty" v-if="open && !loading && String(original.id)!=='1'" :disabled="saving || readOnly" />
-      <template v-if="open && !loading">
+      <InlineFields :unsaved="dirty" v-if="open && !loading && !unavailable && String(original.id)!=='1'" :disabled="saving || readOnly" />
+      <template v-if="open && !loading && !unavailable">
         <ArchiveSummary v-if="(!tabs.length || tab === tabs[0]) && original.id && audit.length" :fields="audit" />
       </template>
     </a-spin>
@@ -149,7 +149,7 @@
       <a-space style="margin-right: auto">
         <a-button :disabled="saving" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
         <a-button
-          v-if="!readOnly"
+          v-if="!readOnly && !unavailable"
           v-privilege="original.id ? 'basic:country:update' : 'basic:country:add'"
           type="primary"
           :loading="saving"
@@ -179,6 +179,7 @@
     changeLabels,
     trackedDraft,
     blocked,
+    unavailable,
     formRef,
     tab,
     tabs,
