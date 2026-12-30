@@ -289,8 +289,9 @@ export function createSessionResponseHandler(effects: ResponseEffects) {
             : response.code === 30012
               ? '长时间未操作，请重新登录'
               : '登录已失效，请重新登录';
-        effects.notify('session', response.msg || fallback);
+        // 先清理上一代独立弹窗，再显示仍须留给用户的失效提示。
         effects.invalidate();
+        effects.notify('session', response.msg || fallback);
       }
     } else if (response.code === 30039) {
       const payload = response.data && typeof response.data === 'object' ? (response.data as { failedUserIds?: unknown }) : undefined;
