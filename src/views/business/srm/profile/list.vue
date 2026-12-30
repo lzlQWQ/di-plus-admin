@@ -173,7 +173,8 @@
   const resource = computed(() => (changes.value ? 'srmProfileChange' : 'srmProfile'));
   const authorized = computed(
     () =>
-      (props.archiveId === undefined || !!props.archiveId) && user.permissionsReady && user.hasPermission('srm:profile:query') && partner(type.value)
+      (props.archiveId === undefined || !!props.archiveId) && user.permissionsReady && user.hasPermission('srm:profile:query')
+      && user.canViewField('srmProfile', 'archiveType') && partner(type.value)
   );
   const canDetail = computed(() => user.hasPermission(type.value === 1 ? 'partner:supplier:detail' : 'partner:factory:detail'));
   const sourceView = (field: string) => user.canViewField(type.value === 1 ? 'partnerSupplier' : 'partnerFactory', field);
@@ -257,7 +258,7 @@
     disabled: () => loading.value,
     isOpen: () => !!form.value?.open,
     beforeLeave: async () => (form.value ? form.value.requestClose() : true),
-    open: (row) => canDetail.value && form.value?.showModal(type.value, changes.value ? 'APPLICATION' : 'DETAIL', [row.id]),
+    open: (row) => canDetail.value && form.value?.showModal(type.value, changes.value ? 'APPLICATION' : 'DETAIL', [row.id], row),
   });
   let sequence = 0;
   async function refresh() {

@@ -646,6 +646,7 @@
   });
   function permissionIssue(action: Mode, newRecord: boolean) {
     if (!has('query') || !partner('query')) return '缺少供方查询权限';
+    if (!view('archiveType')) return '缺少供方档案类型查看权限';
     if (archiveReadonly.value && action !== 'DETAIL' && action !== 'APPLICATION') return '档案内仅供查阅';
     if (!newRecord && !partner('detail')) return '缺少原档案详情权限';
     if (action === 'DETAIL' || action === 'APPLICATION') return '';
@@ -912,9 +913,15 @@
     if (archiveForm.value?.open) return !busy.value && archiveForm.value.requestClose();
     return !open.value || (!busy.value && !!(await panel.value?.requestClose()));
   }
-  async function showModal(type: ArchiveType, action: Mode, ids: Id[]) {
+  async function showModal(
+    type: ArchiveType,
+    action: Mode,
+    ids: Id[],
+    listRow?: { id: Id; archiveType?: ArchiveType | null; admitted?: boolean | null; version?: number }
+  ) {
     if (archiveReadonly.value && (!props.archiveId || (action !== 'APPLICATION' && (action !== 'DETAIL' || ids[0] !== props.archiveId)))) return;
-    if (!(await requestClose())) return;
+    const openingSession = captureSession();
+    if (!(await requestClose()) || !isCurrentSession(openingSession)) return;
     if (
       (ids.length !== 1 && action !== 'ADMIT' && !['ENABLE', 'DISABLE', 'EXIT'].includes(action)) ||
       (action === 'ADMIT' && ids.length > 1) ||
@@ -922,7 +929,7 @@
     )
       return;
     clearArchive();
-    session = captureSession();
+    session = openingSession;
     const token = ++seq;
     kind.value = type;
     mode.value = action;
@@ -962,6 +969,25 @@
         }
         application.value = result.data;
       } else {
+        const canOpenArchive = () => valid(token) && !archiveReadonly.value && has('query') && view('archiveType');
+        const canCheckAdmission = () => canOpenArchive() && view('admitted') && sourceView('archiveType');
+        // 明确未准入时以原档实时状态分流。已准入或缺少判断依据时仍按准入详情打开。
+        if (action === 'DETAIL' && listRow?.id === ids[0] && listRow.admitted === false && listRow.version === 0 && canCheckAdmission()) {
+          if (listRow.archiveType != null && listRow.archiveType !== type) {
+            blocked.value = '档案身份不符，请刷新后核对';
+            return;
+          }
+          const result = await openArchive(type, listRow.id, 'basic', canCheckAdmission, true);
+          if (!valid(token)) return;
+          if (result === 'mismatch') {
+            blocked.value = '档案身份不符，请刷新后核对';
+            return;
+          }
+          if (result !== 'profile') {
+            close();
+            return;
+          }
+        }
         const records: Profile[] = [];
         // 批量启停时限制同时读取的档案数，并按用户选择顺序回填。
         const batchSize = 4;
@@ -980,7 +1006,7 @@
             return;
           }
           if (row.version === 0 && row.admitted !== true && !row.changeRestriction && !row.exited) {
-            await openArchive(type, row.id, 'basic', () => valid(token) && !archiveReadonly.value && has('query'));
+            await openArchive(type, row.id, 'basic', canOpenArchive);
             if (valid(token)) close();
             return;
           }

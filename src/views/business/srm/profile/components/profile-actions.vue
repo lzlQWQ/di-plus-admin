@@ -53,14 +53,15 @@
 
   const props = defineProps<{
     archiveType: ArchiveType;
-    targets: readonly (ExternalSupplierState & { id: Id; admitted?: boolean | null; exited?: boolean | null; status?: number | string | null })[];
+    targets: readonly (ExternalSupplierState & { id: Id; version?: number; admitted?: boolean | null; exited?: boolean | null; status?: number | string | null })[];
     disabled?: boolean;
   }>();
   const emit = defineEmits(['reloadList']);
   const form = ref<InstanceType<typeof ProfileForm>>();
   const user = useUserStore();
   const source = computed(() => (props.archiveType === 1 ? 'supplier' : 'factory'));
-  const canQuery = computed(() => user.hasPermission('srm:profile:query') && user.hasPermission('partner:' + source.value + ':query'));
+  const canQuery = computed(() => user.hasPermission('srm:profile:query') && user.canViewField('srmProfile', 'archiveType')
+    && user.hasPermission('partner:' + source.value + ':query'));
   const canDetail = computed(() => user.hasPermission('partner:' + source.value + ':detail'));
   const canCreate = computed(() => user.hasPermission('partner:' + source.value + ':create'));
   const canSeeAdmission = computed(() => user.canViewField('srmProfile', 'archiveType') && user.canViewField('srmProfile', 'admitted'));
@@ -114,7 +115,8 @@
     return form.value?.showModal(
       props.archiveType,
       action === 'CHANGE' ? 'DETAIL' : action,
-      props.targets.map((row) => row.id)
+      props.targets.map((row) => row.id),
+      action === 'CHANGE' ? props.targets[0] : undefined
     );
   }
 </script>
