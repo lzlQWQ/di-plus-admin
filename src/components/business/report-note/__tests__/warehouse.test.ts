@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, h, ref } from 'vue';
+import { defineComponent, h, reactive, ref } from 'vue';
+import { invalidatePublished, published } from '../../design/published';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import { provideHeaderFilters } from '/@/components/framework/record-list/header-filters';
 import { useChangedNoteIds, useReportNote, type NoteTarget, type NoteValue } from '../notes';
@@ -10,7 +11,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('/@/lib/axios', () => ({ getRequest: api.get }));
 vi.mock('/@/store/modules/system/user', () => ({
-  useUserStore: () => ({ permissionsReady: true, hasPermission: (code: string) => api.granted.has(code), canViewField: () => false }),
+  useUserStore: () => actor,
 }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
@@ -29,6 +30,10 @@ vi.mock('/@/components/business/design/field-input.vue', () => ({ default: conta
 vi.mock('/@/components/business/design/extension-header.vue', () => ({ default: container('filter') }));
 vi.mock('@ant-design/icons-vue', () => ({ PlusOutlined: () => null }));
 
+const actor = reactive({
+  loginStamp: 1, permissionVersion: 1, permissionsReady: true, fieldPermissionMap: {},
+  hasPermission: (code: string) => api.granted.has(code), canViewField: () => false,
+});
 let cleanup: (() => void) | undefined;
 async function mount(version = 0, readonly = false, batch?: NoteTarget[], refreshAfterSave?: () => Promise<unknown>) {
   const notes = useReportNote('stockMonthNote');
@@ -64,7 +69,172 @@ beforeEach(() => {
       create: false, edit: true, options: [] },
   ] } });
 });
-afterEach(() => cleanup?.());
+afterEach(() => { cleanup?.(); published.value = {}; });
+
+function layout(revision: number) {
+  return { data: { revision, fields: [
+    { field: { code: 'ext_1', name: '首录', active: true, inList: true, searchable: true, kind: 'TEXT', anchor: 'record' },
+      create: true, edit: false, options: [] },
+    { field: { code: 'ext_2', name: '修改', active: true, inList: true, searchable: false, kind: 'TEXT', anchor: 'record' },
+      create: false, edit: true, options: [] },
+  ] } };
+}
+
+describe('备注跨窗更新', () => {
+  it('旧配置失效时不显示值、不能操作，布局回读后保留同一行草稿，保存仍用旧行版本', async () => {
+    api.granted.add('stock:month:noteUpdate');
+    const { root, fields, notes } = await mount(6);
+    await click(root, '填写备注');
+    notes.filters.value = { ext_1: ['检索'] };
+    fields()[1]['onUpdate:value'](['保留']);
+    await settle();
+    const save = all(root).find(n => n.type === 'button' && content(n).trim() === '保存备注')!;
+    let done!: (data: unknown) => void;
+    api.get.mockReturnValueOnce(new Promise(resolve => { done = resolve; }));
+    invalidatePublished('stockMonthNote', 1);
+    await save.props.onClick();
+    await settle();
+    expect(api.save).not.toHaveBeenCalled();
+    expect(fields()).toHaveLength(0);
+    expect(notes.columns.value).toHaveLength(0);
+    expect(content(root)).toContain('重新读取备注设置');
+    done(layout(2));
+    await settle();
+    expect(fields()[1].value).toEqual(['保留']);
+    expect(notes.filters.value).toEqual({ ext_1: ['检索'] });
+    expect(api.saved).not.toHaveBeenCalled();
+    await click(root, '保存备注');
+    expect(api.save).toHaveBeenCalledExactlyOnceWith({ version: 6, extensions: { ext_2: ['保留'] } });
+    expect(api.saved).toHaveBeenCalledOnce();
+  });
+
+  it('备注列表与表单单独控显，列表隐藏的合法填写项仍可在表单保存', async () => {
+    api.granted.add('stock:month:noteAdd');
+    api.get.mockResolvedValueOnce({ data: { ...layout(1).data, appearance: { hidden: ['ext_1', 'ext_2'], formHidden: ['ext_2'] } } });
+    const { root, fields, notes } = await mount();
+    expect(notes.columns.value).toEqual([]);
+    await click(root, '填写备注');
+    expect(fields()).toHaveLength(1);
+    fields()[0]['onUpdate:value'](['表单']);
+    await settle();
+    await click(root, '保存备注');
+    expect(api.save).toHaveBeenCalledExactlyOnceWith({ version: 0, extensions: { ext_1: ['表单'] } });
+  });
+
+  it('批量布局连续发布只收最新响应，仍按各自原版本和新增权保留草稿', async () => {
+    api.granted.add('stock:month:noteAdd');
+    api.granted.add('stock:month:noteUpdate');
+    const batch = [{ id: '71', label: '甲', note: { version: 0, extensions: {} } },
+      { id: '72', label: '乙', note: { version: 4, extensions: {} } }];
+    const { root, textareas } = await mount(0, false, batch);
+    await click(root, '批量填写备注');
+    textareas()[0]['onUpdate:value']('新');
+    textareas()[3]['onUpdate:value']('旧');
+    await settle();
+    let late!: (result: unknown) => void;
+    api.get.mockReturnValueOnce(new Promise(resolve => { late = resolve; }));
+    invalidatePublished('stockMonthNote', 1);
+    api.get.mockResolvedValueOnce({ data: { ...layout(3).data, appearance: { formHidden: ['ext_2'] } } });
+    invalidatePublished('stockMonthNote', 2);
+    await settle();
+    late(layout(2));
+    await settle();
+    expect(textareas().map(f => f.value)).toEqual(['新', undefined]);
+    expect(textareas().map(f => f.disabled)).toEqual([false, true]);
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('已移除'));
+    await click(root, '保存备注');
+    expect(api.save).toHaveBeenCalledExactlyOnceWith([{ id: '71', version: 0, extensions: { ext_1: ['新'] } }]);
+  });
+
+  it.each(['权限', '类型', '规则'])('设置重读后移除不再符合%s的单行输入，不能再次提交', async reason => {
+    api.granted.add('stock:month:noteUpdate');
+    const { root, fields } = await mount(2);
+    await click(root, '填写备注');
+    fields()[1]['onUpdate:value'](['核对输入']);
+    await settle();
+    const next = layout(2);
+    const entry = next.data.fields[1];
+    if (reason === '权限') entry.edit = false;
+    if (reason === '类型') entry.field.kind = 'NUMBER';
+    if (reason === '规则') Object.assign(entry.field, { rule: { kind: 'TEXT', max: '1' } });
+    api.get.mockResolvedValueOnce(next);
+    invalidatePublished('stockMonthNote', 1);
+    await settle();
+    expect(fields()[1].value).toBeUndefined();
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('已移除'));
+    await click(root, '关闭');
+    expect(api.confirm).not.toHaveBeenCalled();
+    expect(api.saved).toHaveBeenCalledOnce();
+    expect(api.save).not.toHaveBeenCalled();
+  });
+
+  it.each(['换会话', '权限刷新', '字段权限', '同键新记录'])('布局在途时%s，迟到响应不复用旧输入', async reason => {
+    api.granted.add('stock:month:noteUpdate');
+    const { root, fields, value } = await mount(8);
+    await click(root, '填写备注');
+    fields()[1]['onUpdate:value'](['旧草稿']);
+    await settle();
+    let late!: (result: unknown) => void;
+    api.get.mockReturnValueOnce(new Promise(resolve => { late = resolve; }));
+    invalidatePublished('stockMonthNote', 1);
+    if (reason === '换会话') actor.loginStamp++;
+    if (reason === '权限刷新') actor.permissionVersion++;
+    if (reason === '字段权限') actor.fieldPermissionMap = {};
+    if (reason === '同键新记录') value.value = { version: 8, extensions: {} };
+    await settle();
+    late(layout(2));
+    await settle();
+    expect(all(root).some(n => n.type === 'modal')).toBe(false);
+    expect(api.save).not.toHaveBeenCalled();
+  });
+
+  it('回读失败可重试，旧人员已不在当前选项范围时删除整格草稿', async () => {
+    api.granted.add('stock:month:noteAdd');
+    const data = (rev: number, available: boolean) => {
+      const result = layout(rev);
+      const first = result.data.fields[0];
+      first.field.kind = 'USERS';
+      Object.assign(first, { options: available ? [{ id: '91' }, { id: '92' }] : [{ id: '91' }] });
+      return result;
+    };
+    api.get.mockResolvedValueOnce(data(1, true));
+    const { root, fields } = await mount();
+    await click(root, '填写备注');
+    fields()[0]['onUpdate:value'](['91', '92']);
+    await settle();
+    api.get.mockRejectedValueOnce(new Error('暂不可读'));
+    invalidatePublished('stockMonthNote', 1);
+    await settle();
+    expect(fields()).toHaveLength(0);
+    api.get.mockResolvedValueOnce(data(2, false));
+    await click(root, '重新读取备注设置');
+    expect(fields()[0].value).toBeUndefined();
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('已移除'));
+    expect(api.save).not.toHaveBeenCalled();
+  });
+
+  it('提交后布局变化，保存结果与原单分开核对，旧按钮不得重发', async () => {
+    api.granted.add('stock:month:noteUpdate');
+    const { root, fields } = await mount(3);
+    await click(root, '填写备注');
+    fields()[1]['onUpdate:value'](['已发']);
+    await settle();
+    const save = all(root).find(n => n.type === 'button' && content(n).trim() === '保存备注')!;
+    let done!: () => void;
+    api.save.mockReturnValueOnce(new Promise<void>(resolve => { done = resolve; }));
+    const pending = save.props.onClick();
+    api.get.mockResolvedValueOnce(layout(2));
+    invalidatePublished('stockMonthNote', 1);
+    await settle();
+    done();
+    await pending;
+    await settle();
+    expect(all(root).find(n => n.type === 'alert')?.props.message).toContain('备注已保存');
+    expect(fields()).toHaveLength(0);
+    await save.props.onClick();
+    expect(api.save).toHaveBeenCalledOnce();
+  });
+});
 
 describe('报表独立备注', () => {
   it('保存后备注窗口继续显示服务器版本和修改权，二次保存使用真实新版本', async () => {

@@ -1,20 +1,25 @@
 <template>
   <template v-if="notes.active.value">
-    <a-button v-if="notes.fields.value.length && batch?.length" :disabled="!canEdit || saving" @click="open">
+    <a-button v-if="layoutStale && !visible" :loading="readingLayout" @click="retryLayout()">重新读取备注设置</a-button>
+    <a-button v-else-if="notes.fields.value.length && batch?.length" :disabled="!canEdit || saving" @click="open">
       批量填写备注
     </a-button>
-    <a-button v-else-if="notes.fields.value.length" :disabled="!row?.note || disabled || saving" @click="open">
+    <a-button v-else-if="formFields.length" :disabled="!row?.note || disabled || saving" @click="open">
       {{ canEdit ? '填写备注' : '查看备注' }}
     </a-button>
-    <a-button v-if="rights.edit" type="dashed" :disabled="disabled || saving || visible" @click="editor?.openEditor()">
+    <a-button v-if="rights.edit" type="dashed" :disabled="layoutStale || disabled || saving || visible" @click="editor?.openEditor()">
       备注列设置
     </a-button>
-    <DesignTools v-if="rights.edit" ref="editor" embedded :disabled="!!disabled || saving || visible"
+    <DesignTools v-if="rights.edit" ref="editor" embedded :disabled="layoutStale || !!disabled || saving || visible"
       :anchors="[{ value: 'record', label: '明细备注' }]" />
     <a-modal v-if="visible" :open="true" :title="modules[resource].title" :closable="!saving" :keyboard="!saving"
       :body-style="group?.length ? { paddingInline: 'clamp(0px, 10vw - 40px, 12px)' } : undefined"
       :mask-closable="false" :centered="!!group?.length" :width="group?.length ? batchWidth : 660" @cancel="close">
       <a-alert v-if="saveIssue" type="warning" show-icon :message="saveIssue" />
+      <div v-else-if="layoutStale" role="status">
+        备注设置已更新，读取完成前不能提交。
+        <a-button :loading="readingLayout" @click="retryLayout()">重新读取备注设置</a-button>
+      </div>
       <BatchGrid
         v-else-if="group?.length"
         ref="grid"
@@ -75,7 +80,7 @@
   import FieldSlot from '../design/field-slot.vue';
   import FieldInput from '../design/field-input.vue';
   import BatchGrid from './batch-grid.vue';
-  import { useChangedNoteIds, type NoteChange, type NoteRow, type NoteTarget, type NoteValue, type ReportNoteState } from './notes';
+  import { reconcileNote, useChangedNoteIds, type NoteChange, type NoteRow, type NoteTarget, type NoteValue, type ReportNoteState } from './notes';
 
   const props = defineProps<{
     notes: ReportNoteState;
@@ -93,7 +98,9 @@
   const resource = notes.module;
   if (!resource) throw new Error('当前报表未启用独立备注');
   // 在独立子组件提供设计上下文，不能覆盖报表原有的来源字段和表头筛选。
-  const { schema, fields, values, initial, creating, patch, writable, rights, reset, shown } = provideDesign(resource, true);
+  const { schema, fields, values, initial, creating, rights, reset, shown, layoutStale, retryLayout, readingLayout } = provideDesign(resource, true);
+  const formFields = computed(() => fields.value.filter(({ field }) => field.active && field.anchor === 'record' && shown(field.code)));
+  const patch = computed(() => changedValues(formFields.value, values.value, initial.value, creating.value));
   const editor = ref<InstanceType<typeof DesignTools>>();
   const visible = ref(false);
   const saving = ref(false);
@@ -122,12 +129,19 @@
   }));
   const changed = useChangedNoteIds(() => changes.value);
   const dirty = computed(() => !saveIssue.value && (group.value?.length ? !!changes.value.length : !!Object.keys(patch.value).length));
-  const editable = (note: NoteValue) => user.hasPermission(modules[resource].permission +
-    (note.version === 0 ? ':noteAdd' : ':noteUpdate')) &&
-    (group.value?.length ? batchFields.value : notes.fields.value).some((field) => note.version === 0 ? field.create : field.edit);
-  const canEdit = computed(() => !saveIssue.value && !props.readonly && !props.disabled && notes.active.value &&
-    (group.value?.length ? !!props.saveBatch && group.value.every(({ note }) => editable(note))
-      : !!props.row?.note && editable(props.row.note)));
+  const permitted = (note: NoteValue) => user.hasPermission(modules[resource].permission +
+    (note.version === 0 ? ':noteAdd' : ':noteUpdate'));
+  const editable = (note: NoteValue) => permitted(note) &&
+    (group.value?.length ? batchFields.value : formFields.value).some((field) => note.version === 0 ? field.create : field.edit);
+  const canEdit = computed(() => {
+    if (layoutStale.value || saveIssue.value || props.readonly || props.disabled || !notes.active.value) return false;
+    const rows = group.value;
+    if (!rows?.length) return !!props.row?.note && editable(props.row.note);
+    // 混选的每一行仍须有相应新增或修改权限。重读后某行不再有可填列时仅展示原行，保留其他行合法的输入。
+    if (!props.saveBatch || !rows.every(({ note }) => permitted(note))) return false;
+    if (!visible.value) return rows.every(({ note }) => editable(note));
+    return rows.some(({ note }) => editable(note)) && changes.value.every(({ index }) => editable(rows[index].note));
+  });
   function cellEditable(index: number, code: string) {
     if (!canEdit.value || saving.value || !group.value) return false;
     return group.value[index].note.version === 0 ? byCode.value[code].create : byCode.value[code].edit;
@@ -139,27 +153,70 @@
 
   let revision = 0;
   let refreshing = false;
+  let refreshOnClose = false;
   function invalidate() {
     revision++;
+    refreshOnClose = false;
     visible.value = false;
     saveIssue.value = '';
     editing.value = undefined;
     drafts.value = {};
     reset(undefined, false);
   }
-  watch([() => props.row?.id, () => props.row?.note, () => props.batch], () => {
+  // 换行、同键重查和数据授权代次变化都不能沿用旧输入。只允许本次保存的回读替换基线。
+  watch([() => props.row?.id, () => props.row?.note, () => props.row?.note?.version, () => props.readonly,
+    () => props.batch?.map(row => [row.id, row.note, row.note.version])], () => {
     if (!refreshing && !saveIssue.value) invalidate();
-  });
-  watch([() => notes.active.value, () => user.loginStamp, () => user.permissionsReady, () => user.permissionVersion, () => user.fieldPermissionMap], invalidate);
-  watch(() => schema.value?.revision, (next, previous) => {
-    if (previous != null && next != null && previous !== next) emit('saved');
-  });
-  watch([fields, schema], () => {
-    invalidate();
-    notes.fields.value = fields.value.filter(({ field }) => !schema.value?.appearance?.hidden?.includes(field.code));
+  }, { flush: 'sync' });
+  watch([() => notes.active.value, () => user.loginStamp, () => user.permissionsReady, () => user.permissionVersion,
+    () => user.fieldPermissionMap], invalidate, { flush: 'sync' });
+  watch(layoutStale, stale => {
+    notes.suspended.value = stale;
+    if (stale) notes.fields.value = [];
+  }, { flush: 'sync' });
+  watch([fields, schema], ([next, current], [previous, before]) => {
+    notes.fields.value = !current || layoutStale.value ? [] : next.filter(({ field }) => !current.appearance.hidden.includes(field.code));
+    const changed = before != null && current != null && before.revision !== current.revision;
+    if (!visible.value || !previous || !before || !current) {
+      invalidate();
+      if (changed) emit('saved');
+      return;
+    }
+    // 父报表刷新会清空勾选。纯布局发布先核对草稿，关闭或保存成功后再取原报表。
+    refreshOnClose ||= changed;
+    if (saveIssue.value || saving.value) {
+      if (changed && !saveIssue.value) saveIssue.value = '设置已变化，正在核对保存结果。';
+      return;
+    }
+    revision++;
+    let lost = 0;
+    let kept = 0;
+    const merge = (input: Values, note: NoteValue) => {
+      const result = reconcileNote(previous, group.value?.length ? batchFields.value : formFields.value,
+        input, note.extensions, note.version === 0, !props.readonly && editable(note));
+      lost += result.discarded;
+      kept += result.count;
+      return result;
+    };
+    if (editing.value?.length) {
+      const updated: Record<string, Values> = {};
+      editing.value = editing.value.map(row => {
+        const result = merge(drafts.value[row.id] ?? {}, row.note);
+        updated[row.id] = result.values;
+        return { ...row, note: { version: row.note.version, extensions: result.initial } };
+      });
+      drafts.value = updated;
+    } else if (props.row?.note) {
+      const result = merge(values.value, { version: props.row.note.version, extensions: initial.value });
+      initial.value = result.initial;
+      values.value = result.values;
+    }
+    if (lost) message.warning('备注设置已变化，已移除不可提交的修改，请核对后再保存');
+    else if (kept && changed) message.warning('备注设置已变化，已保留仍可填写的修改，请核对后再保存');
   }, { immediate: true });
   onBeforeUnmount(() => {
     invalidate();
+    notes.suspended.value = false;
     notes.fields.value = [];
   });
 
@@ -170,7 +227,7 @@
     ]));
   }
   function open() {
-    if (props.disabled || saving.value || visible.value || !notes.active.value) return;
+    if (layoutStale.value || props.disabled || saving.value || visible.value || !notes.active.value) return;
     if (props.batch?.length) {
       if (!canEdit.value) return;
       if (props.batch.length > 100) return message.warning('每次最多选择 100 条批次备注');
@@ -180,23 +237,30 @@
     else return;
     visible.value = true;
   }
+  function finish() {
+    const refresh = refreshOnClose;
+    invalidate();
+    if (refresh) emit('saved');
+  }
   function close() {
     if (saving.value) return;
-    if (!dirty.value) return invalidate();
+    if (saveIssue.value || (!layoutStale.value && !dirty.value)) return finish();
     const current = revision;
     Modal.confirm({
       title: '放弃未保存的备注？',
       okText: '放弃',
       cancelText: '继续填写',
-      onOk: () => { if (current === revision) invalidate(); },
+      onOk: () => { if (current === revision && !saving.value) finish(); },
     });
   }
   async function submit() {
-    if (saving.value || !visible.value || !canEdit.value || !dirty.value || (!group.value?.length && !writable.value)) return;
+    if (saving.value || !visible.value || !canEdit.value || !dirty.value) return;
     saving.value = true;
     const session = captureSession();
     const current = revision;
     const before = group.value;
+    const sentLayout = schema.value?.revision;
+    const changedLayout = () => layoutStale.value || schema.value?.revision !== sentLayout;
     const originalId = props.row?.id;
     const originalVersion = props.row?.note?.version;
     const changedIds = new Set(changes.value.map(row => row.id));
@@ -212,18 +276,29 @@
         }
         await props.saveBatch(changes.value.map(({ id, version, extensions }) => ({ id, version, extensions })));
       } else if (props.row?.note) {
-        const issue = fieldIssue(notes.fields.value, values.value, initial.value, creating.value);
+        const issue = fieldIssue(formFields.value, values.value, initial.value, creating.value);
         if (issue) return message.warning(issue.message);
         await props.save({ version: props.row.note.version, extensions: patch.value });
       } else return;
       if (!isCurrentSession(session) || current !== revision) return;
       saved = true;
+      if (changedLayout()) {
+        refreshOnClose = true;
+        saveIssue.value = '备注已保存，设置已变化，请关闭后重新查询。';
+        return;
+      }
+      refreshOnClose = false;
       refreshing = true;
       message.success('备注已保存');
       if (props.refreshAfterSave) await props.refreshAfterSave();
       else emit('saved');
       await nextTick();
       if (!isCurrentSession(session) || current !== revision || !visible.value) return;
+      if (changedLayout()) {
+        refreshOnClose = true;
+        saveIssue.value = '备注已保存，设置已变化，请关闭后重新查询。';
+        return;
+      }
       if (before?.length) {
         const fresh = new Map(props.batch?.map(item => [item.id, item]));
         if (fresh.size === before.length && before.every(({ id, note }) => {
@@ -244,7 +319,7 @@
       const e = error as { isAxiosError?: boolean; response?: unknown; data?: { code?: number } };
       if (saved) {
         saveIssue.value = '备注已保存，但读取最新记录失败。请关闭后重新查询。';
-      } else if ((e?.isAxiosError && !e.response) || [30004, 30038].includes(e?.data?.code ?? 0)) {
+      } else if (changedLayout() || (e?.isAxiosError && !e.response) || [30004, 30038].includes(e?.data?.code ?? 0)) {
         saveIssue.value = '保存结果尚未确认，请刷新核对备注';
         message.warning(saveIssue.value);
         emit('saved');

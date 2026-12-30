@@ -1,5 +1,5 @@
 import { computed, shallowRef, ref, watch } from 'vue';
-import { activePreset, extensionLabel, filterValues, type Values, type Visible } from '../design/page-design';
+import { activePreset, changedValues, extensionLabel, fieldIssue, filterValues, personField, reconcileDraft, type Values, type Visible } from '../design/page-design';
 import type { Module } from '../design/modules';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 
@@ -16,6 +16,29 @@ export type NoteRow = { note?: NoteValue | null };
 export type NoteTarget = { id: string; label: string; summary?: string; detail?: string; note: NoteValue };
 export type NoteChange = { id: string } & NoteValue;
 
+// 仅用于同一会话、同一原行与版本的布局重读。提交值重新按新增或编辑权、类型、选项和新规则收窄。
+export function reconcileNote(previous: Visible[], current: Visible[], draft: Values, original: Values, creating: boolean, editable: boolean) {
+  const result = reconcileDraft(previous, current, draft, original, creating, editable);
+  const changes = changedValues(current, result.values, result.initial, creating);
+  for (const entry of current) {
+    const { field, options } = entry;
+    const code = field.code;
+    const unavailable = (values?: string[]) => (field.dictionary || personField(field)) &&
+      values?.some(value => !options.some(option => option.id === value));
+    if (unavailable(result.initial[code])) {
+      delete result.initial[code];
+      if (!Object.hasOwn(changes, code)) delete result.values[code];
+    }
+    if (!Object.hasOwn(changes, code)) continue;
+    if (!unavailable(changes[code]) && !fieldIssue([entry], result.values, original, creating)) continue;
+    if (result.initial[code]) result.values[code] = [...result.initial[code]];
+    else delete result.values[code];
+    result.count--;
+    result.discarded++;
+  }
+  return result;
+}
+
 // 同一批行连续输入时复用集合，避免每个按键都刷新其他行的编辑器。
 export function useChangedNoteIds(read: () => readonly { id: string }[]) {
   return computed<Set<string>>((previous) => {
@@ -29,6 +52,7 @@ export function useChangedNoteIds(read: () => readonly { id: string }[]) {
 export function useReportNote(module: Module | undefined, enabled: () => boolean = () => true) {
   const fields = shallowRef<Visible[]>([]);
   const filters = ref<Values>({});
+  const suspended = ref(false);
   const active = computed(() => !!module && enabled());
   const listed = computed(() => active.value ? fields.value.filter(({ field }) => field.active && field.inList) : []);
   const searchable = computed(() => listed.value.filter(({ field }) => field.searchable));
@@ -67,15 +91,17 @@ export function useReportNote(module: Module | undefined, enabled: () => boolean
     filters.value = {};
   }
   function retain(keys: Set<string>) {
+    if (suspended.value) return false;
     const kept = Object.entries(filters.value).filter(([key]) => keys.has('note_' + key));
     if (kept.length === Object.keys(filters.value).length) return false;
     filters.value = Object.fromEntries(kept);
     return true;
   }
   watch(searchable, (visible) => {
+    if (suspended.value) return;
     filters.value = activePreset({ pins: [], values: filters.value }, visible).values;
   });
-  return { module, active, fields, filters, searchable, columns, values, display, params, reset, retain };
+  return { module, active, suspended, fields, filters, searchable, columns, values, display, params, reset, retain };
 }
 
 export type ReportNoteState = ReturnType<typeof useReportNote>;
