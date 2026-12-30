@@ -123,7 +123,7 @@
       </div>
     </a-card>
 
-    <a-modal v-model:open="summaryOpen" title="车间质检汇总" width="min(1100px, 96vw)" centered :footer="null"
+    <a-modal v-model:open="summaryOpen" title="车间质检汇总" width="min(1220px, 96vw)" centered :footer="null"
       :body-style="{ maxHeight: 'calc(90dvh - 82px)', overflow: 'auto' }">
       <a-space class="summary-tools">
         <a-button :disabled="summaryBusy || !drill.mpsId" @click="openSummary()">制单</a-button>
@@ -363,7 +363,12 @@
   const summaryColumns = computed(() =>
     ['mpsNo', ...(level.value >= 2 ? ['itemCode', 'color'] : []), ...(level.value === 3 ? ['sizeName'] : []), ...quantities]
       .filter(view)
-      .map((key) => ({ dataIndex: key, title: titles[key], width: key === 'mpsNo' ? 210 : 130 }))
+      .map((key) => ({
+        dataIndex: key,
+        title: titles[key],
+        width: key === 'mpsNo' ? 210 : 130,
+        align: quantities.has(key) ? 'right' : 'left',
+      }))
   );
   function summaryKey(row: Summary) {
     return JSON.stringify([row.mpsId, row.itemCode, row.color, row.sizeName]);

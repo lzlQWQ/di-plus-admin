@@ -1,4 +1,5 @@
 import type { Action, Workshop, Stage } from '/@/api/business/quality/workshop/workshop-model';
+import type { Row } from '/@/api/business/project/project-model';
 import { useUserStore } from '/@/store/modules/system/user';
 import { useMpsAccess } from '/@/views/business/mps/order/access';
 
@@ -18,7 +19,7 @@ export const titles: Record<string, string> = {
   inspectorId: '委派人员',
   inspectionQty: '实检件数',
   badQty: '不良件数',
-  acceptedQty: '合格计件',
+  acceptedQty: '合格件数',
   defect: '缺陷说明',
   remark: '任务备注',
   createTime: '创建时间',
@@ -52,6 +53,24 @@ export const headers = new Set([
   'updateTime',
 ]);
 export const quantities = new Set(['inspectionQty', 'acceptedQty', 'badQty', 'repairedQty']);
+/** 保留原标段行号，未中标或不可见的行不进入候选。 */
+export function inspectionMaterials(lines: Row[] = []) {
+  return lines.flatMap((line, index) =>
+    line.passed === true && line.id && line.materialId && line.materialIdLabel && line.quantity ? [{ ...line, position: index + 1 }] : []
+  );
+}
+export function summaryKeys(row: Partial<Workshop>, confirming: boolean) {
+  const project = row.projectId || row.projectLineId || row.projectNumber || row.materialName;
+  const source = project ? ['projectNumber', 'materialName'] : ['dispatchNo', 'mpsNo', 'itemCode', 'color', 'sizeName', 'processName'];
+  return [
+    ...source.filter((key) => row[key as keyof Workshop] != null),
+    'inspectionQty',
+    ...(confirming ? [] : ['badQty', 'defect', 'acceptedQty']),
+    ...(!confirming && !project ? ['repairedQty'] : []),
+    'createTime',
+    'updateTime',
+  ];
+}
 export function allowed(row: Partial<Workshop> | undefined, action: Action) {
   if (!row?.status) return false;
   switch (action) {

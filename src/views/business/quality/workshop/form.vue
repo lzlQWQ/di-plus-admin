@@ -17,9 +17,7 @@
       <template #meta
         ><a-tag v-if="draft.status && view('status')">{{ states[draft.status] }}</a-tag></template
       >
-      <a-descriptions v-if="original" size="small" :column="{ xs: 1, sm: 2, lg: 3 }">
-        <a-descriptions-item v-for="key in summary" :key="key" :label="titles[key]">{{ display(key) }}</a-descriptions-item>
-      </a-descriptions>
+      <ArchiveSummary v-if="original" class="task-summary" :fields="summary" />
       <a-alert
         v-if="needsRepair"
         type="warning"
@@ -40,6 +38,7 @@
                 />
                 <a-button :loading="selecting" @click="loadProjects(1)">查询项目</a-button>
                 <a-pagination
+                  v-if="projectTotal > PAGE_SIZE"
                   simple
                   :current="projectPage"
                   :total="projectTotal"
@@ -48,7 +47,13 @@
                   @change="loadProjects"
                 />
               </a-space>
-              <a-radio-group :value="draft.projectId" :disabled="locked" @change="chooseProject($event.target.value)">
+              <a-radio-group
+                v-if="projects.length"
+                class="project-options"
+                :value="draft.projectId"
+                :disabled="locked"
+                @change="chooseProject($event.target.value)"
+              >
                 <a-space wrap
                   ><a-radio v-for="entry in projects" :key="entry.id" :value="entry.id">{{ entry.number }} {{ entry.name }}</a-radio></a-space
                 >
@@ -58,9 +63,10 @@
             <a-form-item v-if="draft.projectId" label="选择报价用料行" required>
               <a-radio-group v-model:value="draft.projectLineId" :disabled="locked">
                 <a-space direction="vertical">
-                  <a-radio v-for="(line, index) in materials" :key="line.id" :value="line.id"
-                    >第 {{ index + 1 }} 行 · {{ line.materialIdLabel }} · {{ line.itemName }} · {{ line.quantity }} 件</a-radio
-                  >
+                  <a-radio v-for="line in materials" :key="line.id" :value="line.id">
+                    第 {{ line.position }} 行 · {{ line.materialIdLabel }}<template v-if="line.itemName"> · {{ line.itemName }}</template> ·
+                    {{ line.quantity }} 件
+                  </a-radio>
                 </a-space>
               </a-radio-group>
               <a-empty v-if="!materials.length" description="无可用的报价用料" />
@@ -78,7 +84,7 @@
             </a-form-item>
           </a-col>
           <a-col v-if="view('inspectorId')" :xs="24" :md="12">
-            <a-form-item label="委派检验员" required>
+            <a-form-item label="委派检验员" :required="editable && write('inspectorId', !original)">
               <CommonSelect
                 v-if="editable && write('inspectorId', !original)"
                 v-model:value="draft.inspectorId"
@@ -103,7 +109,7 @@
           </a-col>
           <a-col v-if="confirming && view('badQty')" :xs="24" :md="12">
             <a-form-item label="不良件数" required>
-              <a-input-number v-model:value="draft.badQty" :string-mode="true" :min="0" :precision="0" :disabled="busy || !write('badQty')" />
+              <a-input-number v-model:value="draft.badQty" :string-mode="true" :min="0" :precision="0" :disabled="busy || !write('badQty')" style="width: 100%" />
             </a-form-item>
           </a-col>
           <a-col v-if="confirming && view('defect')" :xs="24" :md="12">
@@ -155,7 +161,8 @@
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import { projectApi } from '/@/api/business/project/project-api';
-  import type { Project, Row } from '/@/api/business/project/project-model';
+  import type { Project } from '/@/api/business/project/project-model';
+  import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
@@ -164,7 +171,16 @@
   import type { Id } from '/@/types/id';
   import { workshopApi as api } from '/@/api/business/quality/workshop/workshop-api';
   import type { Workshop } from '/@/api/business/quality/workshop/workshop-model';
-  import { resource, titles, states, allowed, quantities, useWorkshop } from '/@/constants/business/quality/workshop/workshop-const';
+  import {
+    resource,
+    titles,
+    states,
+    allowed,
+    quantities,
+    inspectionMaterials,
+    summaryKeys,
+    useWorkshop,
+  } from '/@/constants/business/quality/workshop/workshop-const';
 
   defineProps<{ navigation?: RecordNavigation }>();
   const emit = defineEmits<{ reloadList: [] }>();
@@ -190,7 +206,7 @@
     confirming.value ? '确认检验' : generating.value ? (needsRepair.value ? '生成结果并返工' : '生成结果') : '保存草稿'
   );
   const projects = ref<Project[]>([]),
-    materials = ref<Row[]>([]),
+    materials = ref<ReturnType<typeof inspectionMaterials>>([]),
     projectName = ref(''),
     projectPage = ref(1),
     projectTotal = ref(0);
@@ -245,34 +261,23 @@
       draft.value.projectId = entry.id;
       draft.value.projectVersion = entry.version;
       draft.value.projectLineId = undefined;
-      materials.value = (entry.lines || []).filter((line) => line.passed === true && line.id && line.materialId && line.materialIdLabel && line.quantity);
+      materials.value = inspectionMaterials(entry.lines);
     } finally {
       if (token === generation) selecting.value = false;
     }
   }
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
   const dirty = computed(() => visible.value && (extra.dirty.value || JSON.stringify(draft.value) !== initial.value));
-  const summary = computed(() =>
-    [
-      'dispatchNo',
-      'projectNumber',
-      'materialName',
-      'mpsNo',
-      'itemCode',
-      'color',
-      'sizeName',
-      'processName',
-      'inspectionQty',
-      ...(confirming.value ? [] : ['badQty', 'defect', 'acceptedQty', 'repairedQty']),
-      'createTime',
-      'updateTime',
-    ].filter((key) => view(key) && extra.design.shown(key))
-  );
   const display = (key: string) => {
     const value = draft.value[key as keyof Workshop];
     if (typeof value !== 'string') return '—';
     return quantities.has(key) ? displayDecimal(value) : value;
   };
+  const summary = computed(() =>
+    summaryKeys(draft.value, confirming.value)
+      .filter((key) => view(key) && extra.design.shown(key))
+      .map((key) => ({ key, title: titles[key], text: display(key) }))
+  );
   let session = captureSession(),
     generation = 0;
   function reset() {
@@ -284,6 +289,8 @@
     projects.value = [];
     materials.value = [];
     projectName.value = '';
+    projectPage.value = 1;
+    projectTotal.value = 0;
     draft.value = {};
     original.value = undefined;
   }
@@ -402,3 +409,12 @@
   }
   defineExpose({ visible, busy: locked, showModal, requestClose });
 </script>
+<style scoped>
+  .task-summary {
+    margin-bottom: var(--record-section-gap);
+  }
+  .project-options {
+    display: block;
+    margin-top: 8px;
+  }
+</style>

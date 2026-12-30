@@ -378,7 +378,7 @@
       else if (row) await dispatchApi.update(extra.attach(body));
       else await dispatchApi.create(extra.attach(body));
       if (!valid(token)) return;
-      message.success(action ? '已' + actions[action] : '已保存派工');
+      message.success(action === 'receive' ? '已登记签收' : action ? '已' + actions[action] : '已保存派工');
       close();
       emit('reloadList');
     } catch (error) {
