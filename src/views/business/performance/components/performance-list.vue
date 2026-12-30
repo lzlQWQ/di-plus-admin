@@ -49,14 +49,14 @@
       <div class="table-btn-block">
         <div class="table-operate-block">
           <template v-if="pending">
-            <a-button v-if="can('generate')" type="primary" :disabled="blocked || !list.single" @click="openSource('generate')">生成绩效</a-button>
+            <a-button v-if="can('generate')" type="primary" :disabled="blocked || !list.single" @click="openSource('generate', list.single)">生成绩效</a-button>
             <a-button
               v-if="can('generate') && can('batchGenerate')"
               :disabled="blocked || !list.targets.length || list.targets.length > batchLimit"
               @click="editor?.showModal('batchGenerate', list.targets[0], list.targets)"
               >批量生成绩效</a-button
             >
-            <a-button v-if="can('close')" :disabled="blocked || !list.single" @click="openSource('close')">关单</a-button>
+            <a-button v-if="can('close')" :disabled="blocked || !list.single" @click="openSource('close', list.single)">关单</a-button>
           </template>
           <template v-else-if="tab === 'page'">
             <a-button v-if="can('add')" type="primary" :disabled="blocked" @click="editor?.showModal('add')"
@@ -362,7 +362,7 @@
       if (token === generation) loading.value = false;
     }
   }
-  function openSource(mode: 'close' | 'generate', source: Row | undefined = list.single) {
+  function openSource(mode: 'close' | 'generate', source: Row | undefined) {
     if (pending.value && !blocked.value && source && can(mode) && can('pending')) return editor.value?.showModal(mode, source);
   }
   async function execute() {
