@@ -7,6 +7,7 @@ import { createRenderer, defineComponent, h, nextTick, reactive, ref, ssrContext
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { changedKeys, confirmChanges, markChanges, snapshot } from '../changes';
 import RecordPanel from '../index.vue';
+import { canDock, panelWidth, resizeIntent } from '../width';
 
 const modal = vi.hoisted(() => ({ confirm: vi.fn() }));
 vi.mock('ant-design-vue', () => ({
@@ -159,6 +160,8 @@ afterEach(() => {
 
 function mountRecordPanel(initial: {
   draft: Record<string, any>;
+  layout?: { clientWidth: number };
+  dialogWidth?: number;
   changeLabels?: Record<string, string>;
   saveChanges?: () => unknown;
   onOk?: () => void;
@@ -180,7 +183,7 @@ function mountRecordPanel(initial: {
     getElementById: vi.fn(() => null),
     activeElement: null,
     body,
-    querySelector: vi.fn(() => null),
+    querySelector: vi.fn((selector: string) => (selector === '.admin-layout-content' && initial.layout ? { parentElement: initial.layout } : null)),
   });
 
   const panelRenderer = createRenderer<PanelTestNode, PanelTestNode>({
@@ -234,6 +237,7 @@ function mountRecordPanel(initial: {
             ref: panelRef,
             open: open.value,
             title: '测试记录',
+            dialogWidth: initial.dialogWidth,
             draft,
             showOk: !!initial.onOk,
             onOk: initial.onOk,
@@ -270,6 +274,78 @@ function mountRecordPanel(initial: {
 
   return { body, open, draft, panelRef, closed, listeners };
 }
+
+describe('停靠列表与详情共用工作区', () => {
+  it('扣除侧栏后给列表和滚动条预留位置，宽屏仍保留默认六成宽度', () => {
+    expect(canDock(919)).toBe(false);
+    expect(canDock(920)).toBe(true);
+    expect(panelWidth(1024, undefined, 824)).toBe(1024);
+    expect(panelWidth(1120, undefined, 920)).toBe(540);
+    expect(panelWidth(1366, undefined, 1166)).toBe(786);
+    expect(panelWidth(1920, undefined, 1720)).toBe(1152);
+    expect(resizeIntent(1166, 786)).toBe('resize');
+    expect(resizeIntent(1166, 787)).toBe('full');
+    expect(resizeIntent(1166, 539)).toBe('close');
+  });
+
+  it('侧栏调宽后自动全屏，再缩回时保留手调宽度、草稿与手动全屏选择', async () => {
+    let measure!: () => void;
+    const disconnect = vi.fn();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { measure = callback; }
+      observe() {}
+      disconnect = disconnect;
+    });
+    const layout = { clientWidth: 1160 };
+    const { body, draft, panelRef, open } = mountRecordPanel({ draft: { name: '原名' }, layout });
+    await nextTick();
+    const panel = flatten(body).find((el) => classList(el).includes('record-panel'))!;
+    const splitter = () => flatten(panel).find((el) => classList(el).includes('record-splitter'));
+    const key = async (key: string) => {
+      splitter()!.props.onKeydown({ key, preventDefault: vi.fn() });
+      await nextTick();
+    };
+    const measureAt = async (width: number) => {
+      layout.clientWidth = width;
+      measure();
+      await nextTick();
+    };
+    await key('ArrowRight');
+    expect(panel.style.width).toBe('688px');
+    draft.name = '未保存';
+    panel.focus.mockClear();
+    Object.assign(document, { activeElement: document.body });
+    await measureAt(919);
+    expect(panel.style.width).toBe('1200px');
+    expect(panel.props['aria-modal']).toBe(true);
+    expect(panel.focus).toHaveBeenCalledOnce();
+    expect(splitter()).toBeUndefined();
+    await measureAt(920);
+    expect(panel.style.width).toBe('540px');
+    expect(panel.props['aria-modal']).toBe(false);
+    await measureAt(1160);
+    expect(panel.style.width).toBe('688px');
+    await key('Enter');
+    await measureAt(824);
+    await measureAt(1160);
+    expect(panel.style.width).toBe('1200px');
+    await key('Enter');
+    expect(panel.style.width).toBe('688px');
+    expect(panelRef.value?.dirty).toBe(true);
+    expect(draft.name).toBe('未保存');
+    open.value = false;
+    await nextTick();
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
+
+  it('不把居中弹窗按停靠面板强制全屏', async () => {
+    const { body } = mountRecordPanel({ draft: {}, layout: { clientWidth: 824 }, dialogWidth: 780 });
+    await nextTick();
+    const panel = flatten(body).find((el) => classList(el).includes('record-panel'))!;
+    expect(classList(panel)).toContain('centered');
+    expect(panel.style.width).toBe('min(780px, 96vw)');
+  });
+});
 
 describe('未保存变更', () => {
   it('窄屏切换时保留草稿和可换行底栏，取消与确定不随正文滚动', async () => {

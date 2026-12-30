@@ -110,6 +110,8 @@
 
 #app[style*='--record-dock'] .admin-layout-content {
   margin-right: var(--record-dock);
+  // 顶部导航可指定固定的页面宽度。停靠时页面仍需给详情留出位置。
+  max-inline-size: calc(100% - var(--record-dock));
   container-type: inline-size;
   .query-form-row {
     flex-wrap: wrap;
@@ -138,6 +140,13 @@
   .admin-content .query-form {
     max-height: max(180px, 35dvh);
     overflow: auto;
+  }
+  // 矮屏停靠时预留 5 行常规筛选和 3 行按钮的完整高度，让表体与分页可见。
+  @media (max-height: 799px) {
+    #app[style*='--record-dock'] .admin-content {
+      .query-form { max-height: 215px; }
+      .table-btn-block > .table-operate-block { max-height: 112px; }
+    }
   }
 }
 

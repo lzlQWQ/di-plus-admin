@@ -67,7 +67,7 @@
             ><DownOutlined
           /></a-button>
         </a-space>
-        <a-button v-if="!mobile" type="text" :title="full ? '还原' : '全屏'" :aria-label="full ? '还原' : '全屏'" @click="maximized = !maximized">
+        <a-button v-if="!forcedFull" type="text" :title="full ? '还原' : '全屏'" :aria-label="full ? '还原' : '全屏'" @click="maximized = !maximized">
           <FullscreenExitOutlined v-if="full" /><FullscreenOutlined v-else />
         </a-button>
         <a-button type="text" aria-label="关闭窗口" title="关闭" :disabled="locked" @click="requestClose"><CloseOutlined /></a-button>
@@ -115,7 +115,7 @@
   import { ArrowLeftOutlined, CloseOutlined, DownOutlined, UpOutlined, FullscreenExitOutlined, FullscreenOutlined } from '@ant-design/icons-vue';
   import { snapshot, changedKeys, confirmChanges, markChanges } from './changes';
   import { type RecordNavigation } from '../record-list';
-  import { MIN_WIDTH, MOBILE, panelWidth, resizeIntent } from './width';
+  import { MIN_WIDTH, MOBILE, canDock, panelWidth, resizeIntent } from './width';
 
   defineOptions({ inheritAttrs: false });
   const props = withDefaults(
@@ -155,15 +155,18 @@
   const visible = computed(() => props.open && active.value);
   const viewport = ref(typeof window === 'undefined' ? 1200 : window.innerWidth);
   const maximized = ref(false);
-  const mobile = computed(() => viewport.value <= MOBILE);
-  const full = computed(() => mobile.value || maximized.value);
+  const dockable = computed(() => !props.page && !props.dialogWidth);
+  const layoutWidth = ref<number>();
+  const workspace = computed(() => Math.min(viewport.value, layoutWidth.value || viewport.value));
+  const forcedFull = computed(() => viewport.value <= MOBILE || (dockable.value && !canDock(workspace.value)));
+  const full = computed(() => forcedFull.value || maximized.value);
   // 长档案在业务区内替换列表，保留全局菜单、标签和列表实例。全屏时移动同一个面板。
   const pageHost = computed(() => (visible.value && props.page && !full.value ? document.querySelector<HTMLElement>('.admin-content') : null));
   const centered = computed(() => !!props.dialogWidth && !full.value);
-  const resizable = computed(() => !mobile.value && !props.page && !props.dialogWidth);
+  const resizable = computed(() => dockable.value && !forcedFull.value);
   const preferred = ref<number>();
   const width = computed(() =>
-    full.value ? viewport.value : panelWidth(viewport.value, preferred.value ?? Math.max(props.initialDockWidth || 0, panelWidth(viewport.value)))
+    full.value ? viewport.value : panelWidth(viewport.value, preferred.value ?? Math.max(props.initialDockWidth || 0, viewport.value * 0.6), workspace.value)
   );
   const panelStyle = computed(() => ({
     width: pageHost.value ? '100%' : centered.value ? 'min(' + props.dialogWidth + 'px, 96vw)' : width.value + 'px',
@@ -255,9 +258,9 @@
     drag.moved = true;
     dragging.value = true;
     const raw = Math.round(drag.width + delta);
-    intent.value = resizeIntent(viewport.value, raw);
+    intent.value = resizeIntent(workspace.value, raw);
     maximized.value = false;
-    preferred.value = panelWidth(viewport.value, raw);
+    preferred.value = panelWidth(viewport.value, raw, workspace.value);
   }
   function cancelDrag() {
     if (!drag) return;
@@ -291,7 +294,7 @@
     else if (e.key === 'End') maximized.value = true;
     else if (Object.prototype.hasOwnProperty.call(values, e.key)) {
       maximized.value = false;
-      preferred.value = panelWidth(viewport.value, values[e.key]);
+      preferred.value = panelWidth(viewport.value, values[e.key], workspace.value);
     } else return;
     e.preventDefault();
   }
@@ -314,6 +317,23 @@
     cancelDrag();
     viewport.value = window.innerWidth;
   }
+  // 观察内容区的父布局。内容区本身随停靠宽度缩放，直接观察它会反复触发全屏与还原。
+  watch(
+    [root, dockable],
+    ([el, dock], _, onCleanup) => {
+      const layout = el && dock ? document.querySelector('.admin-layout-content')?.parentElement : null;
+      layoutWidth.value = layout?.clientWidth;
+      if (!layout || typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver(() => {
+        if (layoutWidth.value === layout.clientWidth) return;
+        cancelDrag();
+        layoutWidth.value = layout.clientWidth;
+      });
+      observer.observe(layout);
+      onCleanup(() => observer.disconnect());
+    },
+    { flush: 'post' }
+  );
   let previous: HTMLElement | null;
   let element: HTMLElement | undefined;
   function detach() {
@@ -350,9 +370,19 @@
     },
     { flush: 'post' }
   );
-  watch([width, full], () => {
-    if (element) void nextTick(updateBackground);
-  });
+  watch(
+    [width, full, resizable, centered],
+    () => {
+      if (!element) return;
+      updateBackground();
+      // 停靠时焦点可能在列表或分隔线上。自动全屏后将失焦的键盘操作留在顶层窗口。
+      if (forcedFull.value && !element.inert) {
+        const focused = document.activeElement;
+        if (focused === document.body || document.getElementById('app')?.contains(focused)) element.focus({ preventScroll: true });
+      }
+    },
+    { flush: 'post' }
+  );
   watch(
     () => props.open,
     () => {
