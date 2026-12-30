@@ -54,7 +54,7 @@
         <div class="table-operate-block">
           <a-button :disabled="locked || !list.single" @click="list.open(list.single)">详情</a-button>
           <ReportNote v-if="notes.active.value" :notes="notes" :row="list.single" :save="saveNote"
-            :disabled="busy || loading" :readonly="closed !== false" @saved="refresh" />
+            :disabled="busy || loading" :readonly="closed !== false" :refresh-after-save="refreshNote" @saved="refresh" />
           <a-button v-if="can('export')" v-privilege="permission + ':export'" :loading="exporting" :disabled="locked || !total" title="按已查询的条件导出所有页" @click="exportExcel">
             <DownloadOutlined />导出
           </a-button>
@@ -89,12 +89,19 @@
           <span v-if="material && result && (canClose || canReopen)" class="note">月结与反月结覆盖整仓面辅料</span>
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="columnKey" :table-id="tableId" :model-value="columns" :refresh="refresh" @update:model-value="setColumns" />
+          <TableOperator
+            :key="columnKey"
+            :table-id="tableId"
+            :model-value="columns"
+            :refresh="refresh"
+            @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="failed" type="error" show-icon message="月结报表读取失败，请刷新重试" />
       <a-empty v-else-if="!visibleColumns.length" description="所有可见列已隐藏，请在列设置中恢复" />
-      <RecordTable v-else v-bind="list.table" :query="paging" :columns="visibleColumns" :data-source="rows" row-key="id"
+      <RecordTable v-else v-bind="list.table" :query="paging" :columns="personalListColumns" :data-source="rows" row-key="id"
         :loading="loading || busy" :pagination="false" bordered size="small" @query-change="firstPage">
         <template #bodyCell="{ column, text }">
           <span v-if="quantities.has(column.dataIndex)" class="quantity" :class="{ closing: column.dataIndex === 'closing', negative: negative(text) }">{{ displayDecimal(text) }}</span>
@@ -109,7 +116,7 @@
         <a-pagination :current="paging.pageNum" :page-size="paging.pageSize" :total="total" :disabled="locked"
           :page-size-options="PAGE_SIZE_OPTIONS" :show-total="showTableTotal" show-size-changer show-less-items show-quick-jumper @change="page" />
       </div>
-      <RecordPreview :title="stockLabel + '批次 · ' + (result?.month || '')" :list="list" :columns="baseColumns">
+      <RecordPreview :title="stockLabel + '批次 · ' + (result?.month || '')" :list="list" :columns="previewColumns">
         <template #value="{ value, column }">
           <span v-if="quantities.has(column.dataIndex || '')" class="quantity" :class="{ negative: negative(value) }">{{ displayDecimal(value) }}</span>
           <template v-else>{{ value || '—' }}</template>
@@ -120,18 +127,19 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import dayjs, { type Dayjs } from 'dayjs';
   import { Modal, message } from 'ant-design-vue';
   import { SearchOutlined, ReloadOutlined, DownloadOutlined, DownOutlined, UpOutlined } from '@ant-design/icons-vue';
   import { stockMonthApi, type MonthFilters, type MonthPage, type MonthRow, type Period } from '/@/api/business/stock/month-api';
   import { stockMaterialMonthApi, type MaterialMonthFilters, type MaterialMonthRow } from '/@/api/business/stock/material-month-api';
-  import type { ArchiveColumn } from '/@/api/business/stock/stock-report-api';
+  import type { ArchiveColumn, StockLinks } from '/@/api/business/stock/stock-report-api';
   import { archiveColumns, archiveSource, archiveValues } from './archive-columns';
   import ReportNote from '/@/components/business/report-note/index.vue';
   import { useReportNote, type NoteRow, type NoteValue } from '/@/components/business/report-note/notes';
   import { isSkuField, skuFields, keywordPrompt, titles as reportTitles } from '/@/components/business/stock/report-fields';
-  import { useStockVariantAccess } from '/@/components/business/stock/report-permissions';
+  import { useStockVariantAccess, useStockLocations } from '/@/components/business/stock/report-permissions';
   import { useRecordList } from '/@/components/framework/record-list';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -161,7 +169,7 @@
 
   type Row = MonthRow & MaterialMonthRow;
   type Filters = MonthFilters & MaterialMonthFilters;
-  type Field = Exclude<keyof Row, 'id' | 'skuId'>;
+  type Field = Exclude<keyof Row, 'id' | 'skuId' | keyof StockLinks>;
   type Revision = 'lock' | 'unlock' | 'recalculate';
   type Operation = 'close' | 'reopen' | Revision;
   const titles = { ...reportTitles, itemCode: material ? '物料编码' : '款号', itemName: material ? '物料名称' : '款名',
@@ -277,9 +285,23 @@
       if (dataIndex === 'category') record.category = row.category;
       else record[dataIndex] = row[dataIndex];
     }
+    // 仅保留原行可见资料的真实主键。月结操作仍使用已查询的账期和仓库。
+    if (record.warehouseName && row.warehouseId) record.warehouseId = row.warehouseId;
+    if (record.binName && row.binId) record.binId = row.binId;
     return Object.assign(record, archiveValues(sourceColumns.value, row), row.note ? { note: row.note } : {}, notes.values(row));
   }));
   const list = useRecordList<Row & NoteRow>(() => rows.value, { disabled: () => locked.value });
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => undefined, () => [...visibleColumns.value, ...locations.value], () => false,
+  );
+  const locations = useStockLocations<Row>(() => rows.value, key =>
+    allowed.value && !!result.value && !loading.value && !failed.value && view(key) && referenceVisible(key) &&
+      visibleColumns.value.some(column => column.dataIndex === key)
+  );
+  const detailLocations = useStockLocations<Row>(() => list.current ? [list.current] : [], key =>
+    list.previewOpen && !!list.current && !loading.value && view(key), 'detail'
+  );
+  const previewColumns = computed(() => [...baseColumns.value, ...detailLocations.value]);
   const revision = ref(0);
   let generation = 0;
 
@@ -334,19 +356,28 @@
     paging.pageSize = size;
     void refresh();
   }
-  async function refresh() {
+  const refreshNote = () => list.refreshAfterSave(() => loadPage(true));
+  function refresh() {
+    return loadPage(false);
+  }
+  async function loadPage(keepSelection: boolean) {
     if (busy.value) return;
     const token = ++generation;
     const session = captureSession();
     const current = () => generation === token && isCurrentSession(session) && allowed.value;
-    list.clear();
-    list.closePreview();
-    list.locate(undefined);
+    if (!keepSelection) {
+      list.clear();
+      list.closePreview();
+      list.locate(undefined);
+      result.value = undefined;
+    }
     failed.value = false;
-    result.value = undefined;
     loading.value = false;
     const filters = applied.value;
-    if (!filters || !allowed.value) return;
+    if (!filters || !allowed.value) {
+      result.value = undefined;
+      return;
+    }
     loading.value = true;
     try {
       const { data } = await api.page(notes.params({ ...filters, ...paging }));
@@ -355,7 +386,7 @@
       const last = Math.max(1, Math.ceil(Number(data.total) / paging.pageSize));
       if (paging.pageNum > last) {
         paging.pageNum = last;
-        await refresh();
+        await loadPage(keepSelection);
         return;
       }
       archives.value = data.extensionColumns || [];
@@ -363,6 +394,7 @@
     } catch (error) {
       if (!current()) return;
       failed.value = true;
+      result.value = undefined;
       archives.value = [];
       errorReporter.captureError(error);
     } finally {

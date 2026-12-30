@@ -14,12 +14,12 @@
           ><DownloadOutlined />{{ level === 'events' ? '导出流水' : level === 'lots' ? '导出批次' : '导出' }}</a-button
         >
         <WarningPurchasePanel v-if="kind === 'warning' && level === 'main'" :rows="loading ? [] : list.targets" />
-        <FinishedLots v-if="isFinished" :rows="loading ? [] : list.targets" :query="query" @reload-list="refresh" />
+        <FinishedLots v-if="isFinished" :archives="archives" :rows="loading ? [] : list.targets" :query="query" @reload-list="refreshNote" />
         <slot name="actions" />
         <span v-if="note" class="grid-note">{{ note }}</span>
         <ReportNote v-if="notes.active.value" :notes="notes" :row="list.single" :save="saveNote"
           :batch="batch" :save-batch="isFinished ? saveBatch : undefined"
-          :disabled="loading || exporting" @saved="refresh" />
+          :disabled="loading || exporting" :refresh-after-save="refreshNote" @saved="refresh" />
       </div>
       <div class="table-setting-block">
         <TableOperator
@@ -31,6 +31,7 @@
           :show-fullscreen="level === 'main'"
           :refresh="refresh"
           @preferences="preferences = $event"
+          @columns-state="referenceSettingsChanged"
         />
       </div>
     </div>
@@ -42,7 +43,7 @@
       v-bind="canDrill || isFinished || notes.fields.value.length ? list.table : {}"
       :empty-hint="emptyHint"
       row-key="id"
-      :columns="columns"
+      :columns="personalListColumns"
       :query="paging"
       :data-source="rows"
       :loading="loading"
@@ -93,6 +94,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { DownloadOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -111,7 +113,8 @@
   import ReportNote from '/@/components/business/report-note/index.vue';
   import { useReportNote, type NoteChange, type NoteRow, type NoteValue } from '/@/components/business/report-note/notes';
   import { reportConfig, columnsFor, filterConditions, reportFields, type ReportLevel } from '../report-fields';
-  import { useReportAccess } from '../report-permissions';
+  import { useReportAccess, useStockLocations, safetyLinks } from '../report-permissions';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import WarningPurchasePanel from './warning-purchase-panel.vue';
   import FinishedLots from '/@/components/business/stock/components/finished-lots.vue';
 
@@ -163,7 +166,10 @@
   const operatorKey = computed(() => JSON.stringify([tableId, user.loginStamp, user.permissionVersion]));
   const preferences = ref<SavedColumn[]>([]);
   const settings = computed(() => mergeColumn(baseColumns.value.map(c => ({ ...c })), preferences.value).newColumns);
-  const columns = computed(() => settings.value.filter(c => c.showFlag));
+  const columns = computed(() => {
+    const ordered = new Set(preferences.value.map(c => c.columnKey));
+    return settings.value.filter(c => c.showFlag).map(c => ({ ...c, personalOrder: ordered.has(c.dataIndex) }));
+  });
   const nextLevel = level === 'main' && kind !== 'finished' ? 'lots' : 'events';
   const canDrill = computed(
     () => allowed.value && level !== 'events' && reportFields(kind, nextLevel).some((key) => sourceView(key, props.category))
@@ -215,7 +221,36 @@
       };
     });
   });
-  defineExpose({ navigation, loading, resetHeaders, canOpenSingle, openSingle });
+  // 商品三类档案由报表服务按全量结果查排，详情沿用同一份授权值，不重复按 SKU 查询。
+  function archiveDetails(row: StockRow) {
+    const values = row as StockRow & Record<string, unknown>;
+    return sourceColumns.value.flatMap(({ title, dataIndex }) => {
+      const value = values[dataIndex];
+      return archiveSource(dataIndex, row.category) && typeof value === 'string' && value
+        ? [{ title, value, dataIndex }] : [];
+    });
+  }
+  defineExpose({ navigation, loading, resetHeaders, canOpenSingle, openSingle, archiveDetails });
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => settings.value, () => undefined, () => displayColumns.value, () => false,
+  );
+  const locations = useStockLocations<StockRow>(() => rows.value, (key, row) =>
+    !loading.value && !failed.value && referenceVisible(key) && sourceView(key, row?.category ?? props.category)
+  );
+  const production = useReferenceFields<StockRow>({
+    source: 'mpsOrder', label: '制单', slot: 'reportMps', rows: () => rows.value,
+    enabled: () => isFinished && !loading.value && !failed.value && referenceVisible('mpsNo') && view('mpsNo'),
+    id: row => row.mpsNo && sourceView('mpsNo', row.category) ? row.mpsId : undefined,
+  });
+  const safety = useReferenceFields<StockRow>({
+    source: 'stockSafety', label: '安全库存', slot: 'reportSafety', rows: () => rows.value,
+    enabled: () => kind === 'warning' && level === 'main' && !loading.value && !failed.value &&
+      user.canViewField('stockSafety', 'number') && safetyLinks.every(key => referenceVisible(key) && view(key)),
+    id: row => row.category && safetyLinks.every(key => sourceView(key, row.category)) ? row.safetyId : undefined,
+  });
+  // 只读列不进入报表的表头筛选、排序、导出参数或备注组合键。
+  const displayColumns = computed(() => [...columns.value, ...locations.value, ...production.columns.value, ...safety.columns.value]);
 
   function resetHeaders() {
     notes.reset();
@@ -270,14 +305,20 @@
     return { pageNum: paging.pageNum, pageSize: paging.pageSize, lotId: props.parentId!, dateStart, dateEnd, endTime };
   }
   let generation = 0;
-  async function refresh() {
+  const refreshNote = () => list.refreshAfterSave(() => loadPage(true));
+  function refresh() {
+    return loadPage(false);
+  }
+  async function loadPage(keepSelection: boolean) {
     const token = ++generation;
     const session = captureSession();
     const current = () => token === generation && isCurrentSession(session) && allowed.value;
     failed.value = false;
-    list.clear();
-    list.locate(undefined);
-    emit('clear');
+    if (!keepSelection) {
+      list.clear();
+      list.locate(undefined);
+      emit('clear');
+    }
     if (!allowed.value || !baseColumns.value.length || (level !== 'main' && !props.parentId)) {
       rows.value = [];
       total.value = 0;
@@ -292,7 +333,7 @@
       const last = Math.max(1, Math.ceil(total.value / paging.pageSize));
       if (paging.pageNum > last) {
         paging.pageNum = last;
-        await refresh();
+        await loadPage(keepSelection);
         return;
       }
       archives.value = level === 'events' ? [] : data.extensionColumns || [];

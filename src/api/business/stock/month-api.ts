@@ -16,7 +16,7 @@ export type MonthQuery = Period & MonthFilters & PageParams & HeaderQuery & Note
 export type MonthNote = Period & NoteValue & { lotId: Id };
 export type MonthRow = StockVariant & Pick<
   StockRow,
-  'id' | 'skuId' | 'warehouseName' | 'itemCode' | 'itemName' | 'po' | 'color' | 'size' | 'spec' | 'batch' | 'binName' | 'unit' | 'opening' | 'inbound' | 'outbound' | 'closing'
+  'id' | 'skuId' | 'warehouseId' | 'binId' | 'warehouseName' | 'itemCode' | 'itemName' | 'po' | 'color' | 'size' | 'spec' | 'batch' | 'binName' | 'unit' | 'opening' | 'inbound' | 'outbound' | 'closing'
 >;
 
 export interface MonthPage<Row = MonthRow> extends StockPage<Row> {

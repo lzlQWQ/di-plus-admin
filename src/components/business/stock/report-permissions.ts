@@ -1,6 +1,7 @@
 import { computed } from 'vue';
+import { useReferenceFields } from '/@/components/business/design/reference-fields';
 import { useUserStore } from '/@/store/modules/system/user';
-import type { Category, ReportKind, StockVariant } from '/@/api/business/stock/stock-report-api';
+import type { Category, ReportKind, StockRow, StockVariant } from '/@/api/business/stock/stock-report-api';
 import { skuAccess } from '/@/components/business/product/sku/access';
 import { isSkuField, reportConfig, reportFields, type ReportField } from './report-fields';
 
@@ -121,4 +122,26 @@ export function useReportAccess(kind: ReportKind) {
     return categories.value.some((c) => (!category || category === c) && sourceVisible(c, key));
   };
   return { permitted, allowed, blockedReason, categories, view: (key: ReportField) => view(key), sourceView: view };
+}
+
+
+/** 允许识别安全库存来源必须同时可见的预警字段。 */
+export const safetyLinks = ['warehouseName', 'category', 'itemCode', 'itemName', 'lowerQuantity', 'upperQuantity'] as const;
+/** 仓库与货位的可见键来自报表响应，名称只用于判断是否有可见来源，不用于匹配主档。 */
+export function useStockLocations<Row extends StockRow>(
+  rows: () => readonly Row[],
+  shown: (key: 'warehouseName' | 'binName', row?: Row) => boolean,
+  view: 'list' | 'detail' = 'list'
+) {
+  const warehouse = useReferenceFields<Row>({
+    source: 'basicWarehouse', slot: 'warehouse', label: '仓库', view, rows,
+    enabled: () => shown('warehouseName'),
+    id: row => row.warehouseName && shown('warehouseName', row) ? row.warehouseId : undefined,
+  });
+  const location = useReferenceFields<Row>({
+    source: 'basicLocation', slot: 'bin', label: '货位', view, rows,
+    enabled: () => shown('binName'),
+    id: row => row.binName && shown('binName', row) ? row.binId : undefined,
+  });
+  return computed(() => [...warehouse.columns.value, ...location.columns.value]);
 }

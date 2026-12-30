@@ -7,6 +7,9 @@ export interface WarningPurchase {
   id: Id;
   category: WarningCategory;
   warehouseName: string;
+  /** 仅用于授权资料回显，转采购继续以预警行 id 为准。 */
+  warehouseId?: Id;
+  safetyId?: Id;
   itemId: Id;
   itemCode: string;
   itemName: string;

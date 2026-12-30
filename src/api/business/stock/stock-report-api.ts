@@ -44,8 +44,16 @@ export interface EventQuery extends PageParams, Pick<ReportFilters, 'dateStart' 
   lotId: Id;
 }
 
+/** 只在原报表关联资料可见时返回的主档键，不能把分组键或预警规则行当作主档。 */
+export interface StockLinks {
+  warehouseId?: Id;
+  binId?: Id;
+  mpsId?: Id;
+  safetyId?: Id;
+}
+
 /** 汇总行的 id 是不透明分组键，只有成品台账与批次明细的 id 可以查流水。 */
-export interface StockRow extends StockVariant {
+export interface StockRow extends StockVariant, StockLinks {
   id: string;
   skuId?: Id;
   warehouseName?: string;

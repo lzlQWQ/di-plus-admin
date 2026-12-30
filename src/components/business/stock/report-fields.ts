@@ -1,5 +1,5 @@
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
-import type { ReportKind, ReportFilters, StockRow, StockEvent, StockVariant, Category } from '/@/api/business/stock/stock-report-api';
+import type { ReportKind, ReportFilters, StockLinks, StockRow, StockEvent, StockVariant, Category } from '/@/api/business/stock/stock-report-api';
 
 const tables = TABLE_ID_CONST.BUSINESS;
 export const reportConfig = {
@@ -45,7 +45,7 @@ export const titles = {
   lastInboundTime: '最后入库时间',
   lastOutboundTime: '最后出库时间',
   ageDays: '库龄（天）',
-} satisfies Record<Exclude<keyof StockRow | keyof StockEvent, 'id' | 'skuId'>, string>;
+} satisfies Record<Exclude<keyof StockRow | keyof StockEvent, 'id' | 'skuId' | keyof StockLinks>, string>;
 
 export type ReportField = keyof typeof titles;
 export type ReportLevel = 'main' | 'lots' | 'events';
@@ -88,6 +88,10 @@ export function reportFields(kind: ReportKind, level: ReportLevel): ReportField[
   if (kind === 'warning' && level === 'main') {
     return ['warningStatus', ...identity, 'materialBarcode', 'color', 'spec', 'available', ...threshold, 'unit', 'balance', 'reserved', 'category'];
   }
+  // 成品台账先核对批号、仓库、商品和现存量。已保存的个人顺序、列宽仍由表格设置合并。
+  if (kind === 'finished' && level === 'main') {
+    return ['batch', ...identity, ...quantity, 'unit', 'binName', 'mpsNo', ...skuFields, ...variant, ...age];
+  }
   const lots = level === 'lots' || kind === 'finished';
   const fields: ReportField[] = lots ? ['batch', 'binName'] : [];
   if (level === 'main') fields.push(...identity);
@@ -106,7 +110,7 @@ export function columnsFor(kind: ReportKind, level: ReportLevel, view: Visible) 
     .map((field) => ({
       title: titles[field],
       dataIndex: field,
-      width: widths[field] ?? 136,
+      width: widths[field] ?? (kind === 'finished' && level === 'main' && quantity.some(key => key === field) ? 116 : 136),
       align: numeric.has(field) ? 'right' : 'left',
       ellipsis: true,
       // 主表和批次按授权后的完整结果查排，原始流水保持过账顺序。

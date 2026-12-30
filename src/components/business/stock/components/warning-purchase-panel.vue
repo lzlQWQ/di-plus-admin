@@ -10,6 +10,7 @@
     <template v-else>
       <div v-if="previews.length > 1" ref="overview" class="overview">
         <RecordTable
+          @column-visibility="overviewAnchors.changed"
           ref="overviewTable"
           :table-id="TABLE_ID_CONST.BUSINESS.WARNING_PURCHASE_OVERVIEW"
           row-key="id"
@@ -26,6 +27,7 @@
             <strong>合并 {{ previews.length }} 条预警</strong>
             <span>{{ first.category }} · {{ first.warehouseName }}</span>
             <span class="hint">选中一行查看转单历史</span>
+            <a-button v-if="itemsFailed" type="link" size="small" @click="reloadItems">重试物料字段</a-button>
             <template v-if="shown < previews.length">
               <span role="status">当前显示 {{ shown }} 条，仍按全部 {{ previews.length }} 条合并</span>
               <a-button @click="overviewTable?.reset()">清除筛选</a-button>
@@ -57,7 +59,10 @@
       </div>
       <template v-else>
         <div class="identity">{{ first.itemCode }} · {{ first.itemName }}</div>
+        <ReferenceValues :source="itemSource" label="物料" :id="first.itemId" :enabled="canReadSources" />
         <div>{{ first.category }} · {{ first.warehouseName }} · 单位 {{ first.unit }}</div>
+        <ReferenceValues source="basicWarehouse" label="仓库" :id="first.warehouseId" :enabled="canReadSources" />
+        <ReferenceValues source="stockSafety" label="安全库存" :id="first.safetyId" :enabled="canReadSources && user.canViewField('stockSafety', 'number')" />
         <div v-if="first.materialBarcode && showBarcode">物料规格条码 {{ first.materialBarcode }}</div>
         <div v-if="first.color || first.spec">颜色 {{ first.color || '全部' }} · 规格 {{ first.spec || '全部' }}</div>
         <dl class="quantities">
@@ -78,8 +83,15 @@
           <span v-if="previews.length > 1" class="history-source" aria-live="polite">
             第 {{ lineNumbers.get(preview.id) }} 行 · {{ [preview.itemCode, preview.itemName, preview.color, preview.spec].filter(Boolean).join(' · ') }}
           </span>
+          <a-button v-if="ordersFailed" type="link" size="small" @click="reloadOrders">重试采购单字段</a-button>
           <div class="table-setting-block">
-            <TableOperator v-model="columns" :table-id="TABLE_ID_CONST.BUSINESS.STOCK_WARNING_PURCHASE" :show-fullscreen="false" :refresh="reload" />
+            <TableOperator
+              v-model="columns"
+              :table-id="TABLE_ID_CONST.BUSINESS.STOCK_WARNING_PURCHASE"
+              :show-fullscreen="false"
+              :refresh="reload"
+              @columns-state="referenceSettingsChanged"
+            />
           </div>
         </template>
         <a-empty v-if="!columns.length" description="所有列已隐藏，请在列设置中恢复" />
@@ -87,7 +99,7 @@
           v-else
           :key="preview.id"
           row-key="id"
-          :columns="columns"
+          :columns="personalListColumns"
           :data-source="preview.purchaseHistory"
           bordered
           size="small"
@@ -112,10 +124,11 @@
       </a-space>
     </template>
   </RecordPanel>
-  <OrderForm v-if="canCreate && first" ref="form" :key="first.category" :kind="warningKind(first.category)" />
+  <OrderForm v-if="orderCategory && (canCreate || form?.open)" ref="form" :key="orderCategory" :kind="warningKind(orderCategory)" @saved="refreshSource" />
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors, useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue';
   import Decimal from 'decimal.js';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -132,6 +145,8 @@
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { useReportAccess } from '../report-permissions';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { warningKind, canMeasureWarning, canCreateWarning } from '../warning-purchase';
 
   const OrderForm = defineAsyncComponent(() => import('/@/components/business/order/form.vue').then((module) => module.default));
@@ -155,6 +170,10 @@
     );
   }
   const selection = ref<StockRow[]>();
+  const orderCategory = computed(() => {
+    const category = selection.value?.[0]?.category;
+    return category === '面料' || category === '辅料' ? category : undefined;
+  });
   const previews = ref<WarningPurchase[]>([]);
   const first = computed(() => previews.value[0]);
   const loading = ref(false);
@@ -209,6 +228,32 @@
     headerValue: (row: WarningPurchase) => displayDecimal(row[dataIndex]),
     headerCompare: compareNumber,
   });
+  // 预警 id 是安全库存明细键。物料和历史采购均只按各自的真实主档键读取。
+  const canReadSources = computed(() =>
+    !loading.value && !!selection.value && previews.value.length === selection.value.length && eligible(previews.value)
+  );
+  const itemSource = computed(() => orderCategory.value === '面料' ? 'materialItem' :
+    orderCategory.value === '辅料' ? 'materialAccessory' : undefined);
+  const overviewAnchors = useReferenceAnchors();
+  const { columns: itemColumns, failed: itemsFailed, reload: reloadItems } = useReferenceFields<WarningPurchase>({
+    source: () => itemSource.value, label: '物料', slot: 'warningItem', view: 'detail',
+    enabled: () => canReadSources.value && previews.value.length > 1 && overviewAnchors.visible('itemCode'),
+    rows: () => previews.value,
+    id: row => row.category === orderCategory.value ? row.itemId : undefined,
+  });
+  const warehouse = useReferenceFields<WarningPurchase>({
+    source: 'basicWarehouse', label: '仓库', slot: 'warningWarehouse', view: 'detail',
+    enabled: () => canReadSources.value && previews.value.length > 1 && overviewAnchors.ready.value,
+    rows: () => previews.value,
+    id: row => row.warehouseName ? row.warehouseId : undefined,
+  });
+  const safety = useReferenceFields<WarningPurchase>({
+    source: 'stockSafety', label: '安全库存', slot: 'warningSafety', view: 'detail',
+    enabled: () => canReadSources.value && previews.value.length > 1 &&
+      overviewAnchors.visible('lowerQuantity', 'upperQuantity') && user.canViewField('stockSafety', 'number'),
+    rows: () => previews.value,
+    id: row => row.safetyId,
+  });
   const overviewColumns = computed(() => [
     {
       title: compact.value ? '物料' : '物料编码 / 名称',
@@ -236,6 +281,9 @@
     quantityColumn('balance'),
     quantityColumn('reserved'),
     ...(showBarcode.value ? [{ title: '物料规格条码', dataIndex: 'materialBarcode', width: 180 }] : []),
+    ...itemColumns.value,
+    ...warehouse.columns.value,
+    ...safety.columns.value,
   ]);
   const historyColumns = () => [
     { title: '采购单号', dataIndex: 'orderNo', width: 138 },
@@ -243,22 +291,44 @@
     { title: '状态', dataIndex: 'status', width: 96 },
   ];
   const columns = ref<TableColumn[]>(historyColumns());
+  type HistoryRow = WarningPurchase['purchaseHistory'][number];
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => historyDisplay.value,
+  );
+  const { columns: orderColumns, failed: ordersFailed, reload: reloadOrders } = useReferenceFields<HistoryRow>({
+    source: () => orderCategory.value && warningKind(orderCategory.value), label: '采购单', slot: 'warningOrder', view: 'detail',
+    enabled: () => canReadSources.value && !!preview.value &&
+      referenceVisible('orderNo'),
+    rows: () => preview.value?.purchaseHistory ?? [],
+    // 已删除采购只保留原单号、状态及数量，不按单号匹配重建的采购单。
+    id: row => row.status !== 'DELETED' && row.orderNo ? row.id : undefined,
+  });
+  const historyDisplay = computed(() => [...columns.value, ...orderColumns.value]);
   let generation = 0;
   function show() {
     if (selection.value || !eligible(props.rows)) return;
     selection.value = [...props.rows];
     void reload();
   }
-  async function reload() {
+  function reload() {
+    return measure(false);
+  }
+  function refreshSource() {
+    return measure(true);
+  }
+  async function measure(saved: boolean) {
     const rows = selection.value;
-    if (!rows || !eligible(rows) || locked.value || loading.value) return;
+    if (!rows || !eligible(rows) || (!saved && (locked.value || loading.value))) return;
     const session = captureSession();
     const token = ++generation;
     const focusedId = preview.value?.id;
     loading.value = true;
     measured.value = 0;
-    columns.value = historyColumns();
-    previews.value = [];
+    if (!saved) {
+      columns.value = historyColumns();
+      previews.value = [];
+    }
+    let synchronized = false;
     try {
       // 小批次测算，任何一行失败均不得将其余行作为完整选择转出。
       const results: WarningPurchase[] = [];
@@ -274,12 +344,16 @@
       }
       if (!eligible(results)) return;
       previews.value = results;
+      synchronized = true;
       shown.value = results.length;
       list.locate(focusedId ?? results[0].id);
     } catch {
       // 保持空白，禁止在测算失败后使用旧额度。
     } finally {
-      if (generation === token) loading.value = false;
+      if (generation === token) {
+        if (!synchronized) previews.value = [];
+        loading.value = false;
+      }
     }
   }
   async function create() {
@@ -293,7 +367,7 @@
       starting.value = false;
     }
   }
-  // 保存、取消或网络异常后关闭采购单，都重新获取额度和转单历史。
+  // 保存时已原位测算，主动关闭后再核对可能变化的额度和转单历史。
   watch(
     () => form.value?.open,
     (open, previous) => {

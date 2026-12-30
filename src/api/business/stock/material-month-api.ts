@@ -14,7 +14,7 @@ export type MaterialMonthFilters = Pick<ReportFilters, 'keyword' | 'color' | 'sp
 export type MaterialMonthQuery = Period & MaterialMonthFilters & PageParams & HeaderQuery & NoteQuery;
 export type MaterialMonthRow = Pick<
   StockRow,
-  'id' | 'warehouseName' | 'itemCode' | 'itemName' | 'color' | 'spec' | 'batch' | 'binName' | 'unit' | 'opening' | 'inbound' | 'outbound' | 'closing'
+  'id' | 'warehouseId' | 'binId' | 'warehouseName' | 'itemCode' | 'itemName' | 'color' | 'spec' | 'batch' | 'binName' | 'unit' | 'opening' | 'inbound' | 'outbound' | 'closing'
 > & { category?: MaterialCategory };
 
 const response = <T>(request: unknown) => request as Promise<ResponseModel<T>>;

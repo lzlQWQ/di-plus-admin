@@ -91,7 +91,21 @@
             <dt>{{ titles[fact.field] }}</dt>
             <dd>{{ fact.value }}</dd>
           </div>
+          <div v-for="field in archiveFacts" :key="field.dataIndex">
+            <dt>{{ field.title }}</dt>
+            <dd>{{ field.value }}</dd>
+          </div>
         </dl>
+        <template v-if="activeRow">
+          <ReferenceValues v-if="activeRow.warehouseName" source="basicWarehouse" label="仓库" :id="activeRow.warehouseId"
+            :enabled="sourceView('warehouseName', activeRow.category)" />
+          <ReferenceValues v-if="tab === 'events' && activeRow.binName" source="basicLocation" label="货位" :id="activeRow.binId"
+            :enabled="sourceView('binName', activeRow.category)" />
+          <ReferenceValues v-if="kind === 'finished' && activeRow.mpsNo" source="mpsOrder" label="制单" :id="activeRow.mpsId"
+            :enabled="sourceView('mpsNo', activeRow.category)" />
+          <ReferenceValues v-if="kind === 'warning' && tab === 'lots'" source="stockSafety" label="安全库存" :id="activeRow.safetyId"
+            :enabled="canReadSafety" />
+        </template>
         <a-tabs v-if="kind !== 'finished'" :active-key="tab" class="lot-tabs" @change="changeTab">
           <a-tab-pane key="lots" tab="批次明细" />
           <a-tab-pane v-if="canTrace" key="events" tab="批次流水" :disabled="tab !== 'events' && !lots?.canOpenSingle" />
@@ -139,7 +153,8 @@
   import ReportTable from './components/report-table.vue';
   import type { ReportFilters, ReportKind, StockRow } from '/@/api/business/stock/stock-report-api';
   import { reportConfig, reportFields, filterConditions, keywordFields, keywordPrompt, variantFields, skuFields, titles, type ReportField } from './report-fields';
-  import { useReportAccess } from './report-permissions';
+  import { useReportAccess, safetyLinks } from './report-permissions';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { displayDecimal } from '/@/lib/decimal';
 
   const props = defineProps<{ kind: ReportKind }>();
@@ -254,12 +269,27 @@
     const title = kind === 'finished' ? '批次流水' : meta.title;
     return view(field) && current.value?.[field] ? title + ' · ' + current.value[field] : title;
   });
+  const activeRow = computed(() => tab.value === 'events' ? lot.value : current.value);
+  const canReadSafety = computed(() => !!current.value?.category && user.canViewField('stockSafety', 'number') &&
+    safetyLinks.every(key => sourceView(key, current.value?.category)));
+  const archiveFacts = computed(() => {
+    const row = activeRow.value;
+    if (!row?.itemName || !sourceView('itemName', row.category)) return [];
+    const table = tab.value === 'events' && kind !== 'finished' ? lots.value : master.value;
+    return table?.archiveDetails(row) ?? [];
+  });
   const facts = computed(() => {
-    const row = tab.value === 'events' ? lot.value : current.value;
+    const row = activeRow.value;
     if (!row) return [];
-    const fields = (['warehouseName', 'itemName', ...skuFields, 'po', 'color', 'size', 'spec', 'unit'] as const).filter((key) => sourceView(key, row.category));
+    const fields = (['warehouseName', 'itemName', 'mpsNo', ...skuFields, 'po', 'color', 'size', 'spec', 'unit'] as const).filter((key) => sourceView(key, row.category));
     const result: { field: ReportField; value: string }[] = [];
     for (const field of fields) if (row[field]) result.push({ field, value: row[field] });
+    if (kind === 'warning' && tab.value === 'lots') {
+      if (row.category && sourceView('category', row.category)) result.push({ field: 'category', value: row.category });
+      for (const field of ['lowerQuantity', 'upperQuantity'] as const) {
+        if (sourceView(field, row.category)) result.push({ field, value: row[field] == null ? '—' : displayDecimal(row[field]) });
+      }
+    }
     const quantities = kind === 'report' ? (['opening', 'inbound', 'outbound', 'closing'] as const) : (['balance', 'reserved', 'available'] as const);
     for (const field of quantities)
       if (sourceView(field, row.category) && row[field] != null) result.push({ field, value: displayDecimal(row[field]) });

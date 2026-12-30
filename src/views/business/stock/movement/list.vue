@@ -50,6 +50,7 @@
             :model-value="columns"
             :refresh="refresh"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -59,7 +60,7 @@
         v-else
         :key="columnKey"
         v-bind="list.table"
-        :columns="columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :loading="loading"
         :pagination="false"
@@ -90,7 +91,7 @@
           @change="page"
         />
       </div>
-      <RecordPreview :title="configs[kind].title + ' · ' + modeTitle[mode]" :list="list" :columns="columns">
+      <RecordPreview :title="configs[kind].title + ' · ' + modeTitle[mode]" :list="list" :columns="detailColumns">
         <template #value="{ value, column }">
           <span class="movement-value">{{ displayMovement(value, column) }}</span>
         </template>
@@ -101,6 +102,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { useRouter } from 'vue-router';
   import { DownloadOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue';
@@ -120,6 +122,9 @@
   import { access, trackPath } from '/@/api/business/track/track-model';
   import { movementApi } from '/@/api/business/stock/movement/movement-api';
   import { movementColumns, movementStatus, sources, type Source, type Mode, type MovementQuery, type MovementRow } from '/@/api/business/stock/movement/movement-model';
+
+  import { shown, useLinkedColumns } from '../reference-columns';
+  import { movementLinks } from './references';
 
   defineOptions({ name: 'StockMovementList' });
   const user = useUserStore();
@@ -155,6 +160,29 @@
   }
   const canExport = computed(() => allowed.value && kind.value && can(kind.value, 'export') && user.hasPermission('stock:movement:export'));
   const visible = (key: string) => kind.value && view(key) && canView(kind.value, key.replace(/Name$/, 'Id'));
+  const links = movementLinks(
+    () => mode.value,
+    () => shown(columns.value, 'styleName') && !!visible('styleName'),
+    type => {
+      const source = type === 'fabric' ? 'materialItem' : 'materialAccessory';
+      return !!kind.value && (!['transfer', 'count'].includes(kind.value) || can(kind.value, type)) &&
+        ['code', 'name'].every(key => user.canViewField(source, key));
+    }
+  );
+  const canReadLink = (key: string) => allowed.value && !failed.value && applied.value?.kind === kind.value &&
+    applied.value?.mode === mode.value && !!visible(key);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => undefined, () => listColumns.value, () => false,
+  );
+  const listColumns = useLinkedColumns(() => rows.value, () => columns.value, key => !loading.value && canReadLink(key) && referenceVisible(key), links);
+  // 详情仅申请当前预览行，换行时重新以该行的授权主键取值。
+  const detailColumns = useLinkedColumns(
+    () => list.current ? [list.current] : [],
+    () => columns.value,
+    key => list.previewOpen && !!list.current && canReadLink(key),
+    links,
+    'detail'
+  );
   const statuses = computed(() => Object.entries(states).filter(([value]) => movementStatus(kind.value, value))
     .map(([value, label]) => ({ value, label })));
   const hint = computed(() => mode.value === 'item' ? '仓库 / 款号 / 物料' : mode.value === 'document' ? '仓库 / 单据编号' : '仓库 / 单号 / 商品 / 批次');
