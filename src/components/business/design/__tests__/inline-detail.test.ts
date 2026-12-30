@@ -156,6 +156,49 @@ it('原有工作簿资源保留按版本读取与独立保存能力', async () =
   expect(write).toHaveBeenCalledWith('/admin/pageFields/qualityPlan/values', { id: row.id, version: 0, revision: 1, values: { edit: ['新值'] } });
 });
 
+it('供方独立保存子表后保留动态字段待修改值，读取最新只读值并用新版单独提交', async () => {
+  const extra = await setup('partnerSupplier');
+  await extra.load(row.id, row.version);
+  extra.design.values.value.edit = ['网页新值'];
+  read.mockResolvedValueOnce({ data: { rows: [{
+    ...row, version: 1, editable: true, extensions: { edit: ['0'], create: ['重新同步的值'] },
+  }] } });
+  expect(await extra.refreshVersion(row.id, 0, 1, () => true)).toBe(true);
+  expect(extra.design.values.value.create).toEqual(['重新同步的值']);
+  expect(extra.patch.value).toEqual({ edit: ['网页新值'] });
+  await extra.saveOnly();
+  expect(write).toHaveBeenCalledWith('/admin/pageFields/partnerSupplier/values', { id: row.id, version: 1, revision: 1, values: { edit: ['网页新值'] } });
+});
+
+it.each([
+  ['同字段被来源修改', { extensions: { edit: ['来源新值'] } }],
+  ['跨记录', { id: '500' }],
+  ['版本不符', { version: 2 }],
+  ['修改权丢失', { editable: false }],
+] as const)('加工厂子表保存后%s，不更新动态版本也不丢输入', async (_, changes) => {
+  const extra = await setup('partnerFactory');
+  await extra.load(row.id, row.version);
+  extra.design.values.value.edit = [];
+  read.mockResolvedValueOnce({ data: { rows: [{ ...row, version: 1, editable: true, ...changes }] } });
+  expect(await extra.refreshVersion(row.id, 0, 1, () => true)).toBe(false);
+  expect(extra.design.initial.value.edit).toEqual(['0']);
+  expect(extra.patch.value).toEqual({ edit: [] });
+  expect(extra.dirty.value).toBe(true);
+});
+
+it('回读中切换目标，迟到的动态字段无法更新新记录', async () => {
+  const extra = await setup('partnerSupplier');
+  await extra.load(row.id, row.version);
+  let finish!: (v: unknown) => void;
+  read.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = extra.refreshVersion(row.id, 0, 1, () => true);
+  await extra.load();
+  finish({ data: { rows: [{ ...row, version: 1, editable: true }] } });
+  expect(await pending).toBe(false);
+  expect(extra.recordId.value).toBeUndefined();
+  expect(extra.design.initial.value).toEqual({});
+});
+
 it('字段定义未到时快速切换档案，最后一次打开要等自己的记录加载完成', async () => {
   let resolveSchema!: (value: unknown) => void;
   let resolveEntry!: (value: unknown) => void;

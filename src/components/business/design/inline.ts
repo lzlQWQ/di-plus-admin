@@ -52,6 +52,37 @@ export function useInlineFields(resource: Module) {
     active = undefined;
   });
 
+  async function readEntry(key: string) {
+    const response = (await getRequest(base + '/page', { ids: key, size: 1 })) as unknown as { data: { rows: Entry[] } };
+    return response.data.rows[0];
+  }
+  // 往来单位的子表独立保存。新版本与字段逐一核对通过后再换基线，读取失败不得清空当前输入。
+  async function refreshVersion(id: string, before: number, version: number, current: () => boolean) {
+    const target = active;
+    if (!Number.isSafeInteger(version) || version < before) return false;
+    if (fromDetail || !target || target.copy || target.id !== id || target.version !== before || !ready.value || problem.value || !current()) return false;
+    if (before === version) return true;
+    if (fields.value.length) {
+      const session = captureSession();
+      const revision = schema.value?.revision;
+      const row = await readEntry(id);
+      if (target !== active || target.version !== before || !current() || !isCurrentSession(session)) return false;
+      if (!ready.value || problem.value || schema.value?.revision !== revision) return false;
+      if (!row || row.id !== id || row.version !== version) return false;
+      const latest = row.extensions ?? {};
+      const changes = patch.value;
+      for (const [key, value] of Object.entries(changes)) {
+        if (!writable.value || !row.editable || !visible.value.some((f) => f.field.code === key && f.edit)) return false;
+        const persisted = JSON.stringify(latest[key] ?? []);
+        if (persisted !== JSON.stringify(initial.value[key] ?? []) && persisted !== JSON.stringify(value)) return false;
+      }
+      record.value = row;
+      initial.value = latest;
+      values.value = { ...latest, ...changes };
+    }
+    target.version = version;
+    return true;
+  }
   // 独立业务只复用字段定义，详情、状态及操作权由原单提供。
   async function load(id?: unknown, version?: unknown, copy = false, detail?: Detail, editable?: boolean) {
     const token = ++seq;
@@ -90,9 +121,8 @@ export function useInlineFields(resource: Module) {
           }
           row = { id: key, version: detail.version, editable: canWrite.value, extensions };
         } else if (!fromDetail) {
-          const response = (await getRequest(base + '/page', { ids: key, size: 1 })) as unknown as { data: { rows: Entry[] } };
+          row = await readEntry(key);
           if (token !== seq || !isCurrentSession(session)) return;
-          row = response.data.rows[0];
         }
         if (!row) {
           problem.value = '未查到该记录的动态字段，请刷新列表并核对查看权限';
@@ -201,6 +231,7 @@ export function useInlineFields(resource: Module) {
     writable,
     dirty,
     load,
+    refreshVersion,
     validate,
     attach,
     saveOnly,
