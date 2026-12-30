@@ -26,12 +26,13 @@
                 </a-select>
               </a-form-item>
             </a-col>
-            <a-col v-if="invoice && !old && can('source') && write('sourceLineId')" :xs="24" :md="12" :xl="8">
+            <a-col v-if="invoice && canInvoice" :xs="24" :md="12" :xl="8">
               <a-form-item label="开票方式">
                 <a-radio-group :value="!!draft.invoiceLines" @change="changeInvoiceMode">
                   <a-radio-button :value="false">单行开票</a-radio-button>
-                  <a-radio-button :value="true">多行合票</a-radio-button>
+                  <a-radio-button :value="true" :disabled="!showUnit">多行合票</a-radio-button>
                 </a-radio-group>
+                <div v-if="!showUnit" class="note">合票需查看出库单位</div>
               </a-form-item>
             </a-col>
             <a-col v-if="canAllocate" :xs="24" :md="12" :xl="8">
@@ -61,7 +62,7 @@
                     :style="{ width: old ? '100%' : 'calc(100% - 112px)' }"
                     :placeholder="draft.kind === '费用申请' ? '可选车间检验任务' : '请选择已过账来源'"
                   />
-                  <a-button v-if="!old && can('source') && write('sourceId')" @click="openSource">{{
+                  <a-button v-if="sourceAccess" @click="openSource">{{
                     invoice ? '选择待开票' : draft.kind === '费用申请' ? '选择检验单' : '选择入库单'
                   }}</a-button>
                 </a-input-group>
@@ -70,24 +71,6 @@
             <a-col v-if="!draft.invoiceLines && !draft.allocations && view('goods') && draft.kind !== '费用申请'" :xs="24" :md="12" :xl="8"
               ><a-form-item label="货品或批次">{{ draft.goods || '—' }}</a-form-item></a-col
             >
-            <a-col
-              v-if="
-                invoice && draft.invoiceLines && view('sourceLineId') && view('goods') && view('sourceNumber') && view('quantity') && view('price')
-              "
-              :span="24"
-            >
-              <a-form-item label="合票货品" required>
-                <a-space v-if="!old && write('sourceLineId') && can('source')" wrap>
-                  <a-button :disabled="draft.invoiceLines.length >= 50" @click="openSource">添加出库货品</a-button>
-                  <span>选择同一出库单下 2 至 50 行同单位、同价货品，使用统一申报价。</span>
-                </a-space>
-                <a-row v-for="(row, index) in draft.invoiceLines" :key="row.sourceLineId" align="middle" :gutter="[12, 8]" class="batch">
-                  <a-col :xs="24" :md="14">{{ row.sourceNumber }} · {{ row.goods }}</a-col>
-                  <a-col :xs="16" :md="7">{{ displayDecimal(row.quantity) }} {{ row.unit }} × {{ displayDecimal(row.price) }}</a-col>
-                  <a-col v-if="!old" :xs="8" :md="3"><a-button type="link" danger @click="removeInvoiceLine(index)">移除</a-button></a-col>
-                </a-row>
-              </a-form-item>
-            </a-col>
             <template v-if="draft.allocations || draft.allocationNumber || draft.voyage">
               <a-col v-if="view('voyage')" :xs="24" :md="12" :xl="8">
                 <a-form-item label="船名航次或航班" required>
@@ -166,30 +149,6 @@
                   :placeholder="draft.kind === '费用申请' ? '确认申请前请填写凭证编号' : '凭证编号'"
               /></a-form-item>
             </a-col>
-            <a-col v-if="draft.allocations && canAllocate" :span="24">
-              <a-form-item label="分摊批次" required>
-                <a-space wrap>
-                  <a-button :disabled="draft.allocations.length >= 50" @click="openSource">添加入库批次</a-button>
-                  <span>选择 2 至 50 批，按体积比例生成独立费用单。保存后可逐单补充凭据。</span>
-                </a-space>
-                <a-row v-for="(row, index) in draft.allocations" :key="row.sourceId" align="middle" :gutter="[12, 8]" class="batch">
-                  <a-col :xs="24" :md="9">{{ row.sourceNumber }} · {{ row.goods }}</a-col>
-                  <a-col :xs="24" :md="9">
-                    <a-input-number
-                      v-model:value="row.volume"
-                      :min="0"
-                      :precision="6"
-                      :string-mode="true"
-                      class="full"
-                      addon-after="立方米"
-                      :aria-label="row.sourceNumber + ' 体积'"
-                    />
-                  </a-col>
-                  <a-col :xs="16" :md="4">分摊额 {{ displayDecimal(shares.get(row.sourceId)) }}</a-col>
-                  <a-col :xs="8" :md="2"><a-button type="link" danger @click="draft.allocations.splice(index, 1)">移除</a-button></a-col>
-                </a-row>
-              </a-form-item>
-            </a-col>
             <a-col v-if="!draft.allocations && view('attachments')" :span="24">
               <a-form-item label="凭据附件">
                 <a-space wrap>
@@ -230,6 +189,20 @@
           <InlineFields :disabled="!editable || busy" :unsaved="dirty || busy" />
         </a-form>
       </RecordSection>
+      <SourceLines
+        v-if="lines"
+        ref="lineTable"
+        :key="draft.kind"
+        :rows="lines"
+        :invoice="invoice"
+        :show-unit="showUnit"
+        :readonly="!sourceAccess"
+        :busy="busy || uploading || sourceOpen"
+        :shares="shares"
+        @add="openSource"
+        @remove="removeSources"
+        @volume="setVolume"
+      />
     </div>
     <template #footer>
       <a-space wrap>
@@ -245,72 +218,30 @@
         >
       </a-space>
     </template>
+    <SourcePicker
+      v-if="sourceOpen && sourceAccess && draft.kind"
+      :key="draft.kind"
+      :kind="draft.kind"
+      :existing="lines"
+      :show-unit="showUnit"
+      @choose="chooseSources"
+      @cancel="sourceOpen = false"
+    />
     <a-modal
-      v-model:open="sourceOpen"
-      :title="invoice ? '待开票出库货品' : draft.kind === '费用申请' ? '已确认或已出结果的车间检验' : '已过账采购入库批次'"
-      :width="900"
-      centered
-      :body-style="{ maxHeight: 'calc(90dvh - 82px)', overflow: 'auto' }"
-      :footer="null"
+      v-if="pendingChange"
+      :open="true"
+      title="确认切换"
+      @cancel="pendingChange = undefined"
     >
-      <div class="table-btn-block">
-        <div class="table-operate-block">
-          <a-radio-group v-if="draft.kind === '费用申请'" v-model:value="qualityStatus" button-style="solid" aria-label="检验状态" @change="lookup">
-            <a-radio-button value="CONFIRMED">已确认</a-radio-button>
-            <a-radio-button value="RESULT">已出结果</a-radio-button>
-          </a-radio-group>
-          <a-input
-            v-model:value="search"
-            allow-clear
-            :placeholder="draft.kind === '费用申请' ? '检验单号' : '单号、货品或批次'"
-            :maxlength="100"
-            @press-enter="lookup"
-          />
-          <a-button type="primary" :loading="searching" @click="lookup">查询</a-button>
-          <a-button
-            @click="
-              search = '';
-              qualityStatus = 'CONFIRMED';
-              lookup();
-            "
-            >重置</a-button
-          >
+      <p>切换后会清除已选来源和相关录入。确定切换吗？</p>
+      <template #footer>
+        <div class="foot">
+          <a-space>
+            <a-button @click="pendingChange = undefined">取消</a-button>
+            <a-button type="primary" @click="confirmChange">确定切换</a-button>
+          </a-space>
         </div>
-        <div class="table-setting-block">
-          <TableOperator v-model="sourceColumns" :table-id="TABLE_ID_CONST.BUSINESS.TRADE_FEE_SOURCE" :refresh="lookup" :show-fullscreen="false" />
-        </div>
-      </div>
-      <RecordTable
-        :columns="sourceColumns"
-        :data-source="candidates"
-        :row-key="invoice ? 'sourceLineId' : 'sourceId'"
-        :loading="searching"
-        :pagination="false"
-        :scroll="{ x: 'max-content', y: 'clamp(110px, 90dvh - 270px, 360px)' }"
-        size="small"
-        bordered
-      >
-        <template #bodyCell="{ column, text, record }">
-          <a v-if="column.dataIndex === 'sourceNumber'" @click="selectSource(record)">{{ text }}</a>
-          <span v-else-if="column.dataIndex === 'quantity' || column.dataIndex === 'price'">{{ displayDecimal(text) }}</span>
-        </template>
-      </RecordTable>
-      <div v-if="draft.kind === '费用申请'" class="query-table-page">
-        <span>点击检验单号带入</span>
-        <a-pagination
-          :current="qualityPage"
-          :page-size="qualitySize"
-          :total="qualityTotal"
-          :disabled="searching"
-          show-less-items
-          show-size-changer
-          show-quick-jumper
-          :page-size-options="PAGE_SIZE_OPTIONS"
-          :show-total="showTableTotal"
-          @change="qualityCandidates"
-        />
-      </div>
-      <span v-else>点击来源单号带入。最多显示 100 条，请按单号缩小范围。</span>
+      </template>
     </a-modal>
     <a-modal :open="!!review" :title="review ? actions[review] : ''" :closable="!busy" :mask-closable="false" @cancel="review = undefined">
       <p>{{ reviewText }}</p>
@@ -359,8 +290,6 @@
   import { computed, ref, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
-  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import type { Id } from '/@/types/id';
   import { displayDecimal, decimalInput } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -371,14 +300,14 @@
   import { evidenceIssue } from '/@/api/business/finance/finance-model';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
-  import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import SourceLines from '/@/views/business/finance/tradefee/components/source-lines.vue';
+  import SourcePicker from '/@/views/business/finance/tradefee/components/source-picker.vue';
+  import { batchIssue, sourceIssue, sourceKey, sourceLimit } from '/@/views/business/finance/tradefee/components/source-selection';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
   import { tradeFeeApi as api } from '/@/api/business/finance/tradefee/tradefee-api';
-  import { workshopApi } from '/@/api/business/quality/workshop/workshop-api';
   import {
     kinds,
     available,
@@ -401,26 +330,29 @@
   const uploading = ref(false);
   const visible = ref(false),
     busy = ref(false),
-    searching = ref(false),
     sourceOpen = ref(false);
   const old = ref<FeeRow>(),
     draft = ref<Partial<FeeRow>>({});
   const initial = ref('');
-  const search = ref(''),
-    candidates = ref<FeeSource[]>([]);
   const review = ref<Review>();
   const operation = ref<Partial<FeeReview>>({});
-  const qualityPage = ref(1),
-    qualitySize = ref(PAGE_SIZE),
-    qualityTotal = ref(0);
-  const qualityStatus = ref('CONFIRMED'),
-    qualityKeyword = ref('');
-  const sourceColumns = ref<{ title: string; dataIndex: string; width: number }[]>([]);
   const can = (key: string) => user.permissionsReady && user.hasPermission('finance:tradefee:' + key);
   const view = (key: string) => user.canViewField('financeTradeFee', key);
-  const canWorkshop = computed(
-    () =>
-      user.hasPermission('quality:workshop:query') && view('quantity') && (old.value ? !!draft.value.sourceId : can('source') && write('sourceId'))
+  const lineTable = ref<InstanceType<typeof SourceLines>>();
+  const pendingChange = ref<() => void>();
+  const fields = (resource: string, keys: string[]) => keys.every((key) => user.canViewField(resource, key));
+  const showUnit = computed(() => user.canViewField('stockSale', 'unit'));
+  const saleAccess = computed(() =>
+    user.hasPermission('stock:sale:query') &&
+    fields('stockSale', ['status', 'number', 'warehouseId', 'customerId', 'lines', 'quantity', 'price', 'lotId', 'skuId', 'styleId'])
+  );
+  const inboundAccess = computed(() =>
+    ['supply:inbound:query', 'supply:inbound:inventory', 'basic:warehouse:query'].every((key) => user.hasPermission(key)) &&
+    fields('basicWarehouse', ['code', 'name']) && fields('supplyInbound', ['number', 'status', 'quantity', 'batch', 'warehouseId', 'materialId'])
+  );
+  const canWorkshop = computed(() =>
+    user.hasPermission('quality:workshop:query') && fields('qualityWorkshop', ['status', 'number', 'inspectionQty']) &&
+    view('quantity') && (old.value ? !!draft.value.sourceId : can('source') && write('sourceId'))
   );
   const canFee = computed(
     () => user.hasPermission('basic:trade:query') && ['tradeKind', 'name', 'price', 'unit'].every((k) => user.canViewField('basicTrade', k))
@@ -439,11 +371,15 @@
     user.canEditField(old.value ? 'financeTradeFee' : 'financeTradeFeeCreate', key) &&
     (!old.value?.allocationNumber || !['feeId', 'feeAmount'].includes(key)) &&
     (key !== 'declarePrice' || !old.value || can('refresh'));
+  const canInvoice = computed(() => !old.value && saleAccess.value && can('source') && write('sourceId') && write('sourceLineId') &&
+    ['sourceNumber', 'goods', 'quantity', 'price', 'declarePrice'].every(view));
+  const canImport = computed(() => !old.value && inboundAccess.value && can('source') && write('sourceId') &&
+    ['sourceNumber', 'goods', 'quantity'].every(view));
   const canAllocate = computed(
     () =>
       !old.value &&
       draft.value.kind === '进口费用' &&
-      can('source') &&
+      canImport.value &&
       canFee.value &&
       ['sourceId', 'voyage', 'departurePortId', 'arrivalPortId', 'volume', 'feeId', 'feeAmount'].every(write) &&
       ['totalVolume', 'allocationNumber', 'allocationTotal', 'number', 'sourceNumber', 'goods', 'quantity'].every(view)
@@ -453,18 +389,23 @@
     old.value
       ? [old.value.kind ?? '']
       : kinds.filter((kind) => {
-          if (kind === '出口发票')
-            return (
-              can('source') &&
-              write('sourceId') &&
-              write('sourceLineId') &&
-              ['sourceNumber', 'goods', 'quantity', 'price', 'declarePrice'].every(view)
-            );
+          if (kind === '出口发票') return canInvoice.value;
           if (!canFee.value || !write('feeId') || !write('feeAmount') || !view('feeName')) return false;
-          return kind === '进口费用' ? can('source') && write('sourceId') && ['sourceNumber', 'goods', 'quantity'].every(view) : write('remark');
+          return kind === '进口费用' ? canImport.value : write('remark');
         })
   );
   const invoice = computed(() => draft.value.kind === '出口发票');
+  const sourceAccess = computed(() => {
+    if (old.value || !view('sourceNumber') || !write('sourceId') || !can('source')) return false;
+    if (invoice.value) return canInvoice.value && (!draft.value.invoiceLines || showUnit.value);
+    if (draft.value.kind === '进口费用') return draft.value.allocations ? canAllocate.value : canImport.value;
+    return draft.value.kind === '费用申请' && canWorkshop.value;
+  });
+  const lines = computed(() => {
+    if (invoice.value && saleAccess.value && showUnit.value &&
+      ['sourceId', 'sourceLineId', 'goods', 'sourceNumber', 'quantity', 'price'].every(view)) return draft.value.invoiceLines;
+    return canAllocate.value ? draft.value.allocations : undefined;
+  });
   const info = computed(() =>
     (['quantity', 'price', 'amount', 'volume', 'totalVolume', 'allocationTotal'] as const).filter(
       (k) =>
@@ -505,28 +446,35 @@
     if (review.value?.startsWith('un') && draft.value.expenseId) return '将一并作废尚未修改的异常费用草稿。已处理的目标单据需先撤销。';
     return review.value ? '确定' + actions[review.value] + '当前单据？' : '';
   });
-  let session = captureSession(),
-    epoch = 0,
-    lookupToken = 0;
-  function changeInvoiceMode() {
-    if (!invoice.value || old.value || uploading.value || !write('sourceLineId')) return;
-    const { kind, feeId, feeAmount, voucher, remark, attachments, invoiceLines } = draft.value;
-    draft.value = { kind, feeId, feeAmount, voucher, remark, attachments, invoiceLines: invoiceLines ? undefined : [] };
+  let session = captureSession(), epoch = 0;
+  function ready() {
+    return visible.value && isCurrentSession(session) && !busy.value && !uploading.value && !old.value && !pendingChange.value;
   }
-  function removeInvoiceLine(index: number) {
-    const items = draft.value.invoiceLines;
-    if (!items || old.value || !write('sourceLineId')) return;
-    items.splice(index, 1);
-    draft.value.quantity = items.length ? combinedQuantity(items) : undefined;
-    if (!items.length) {
-      Object.assign(draft.value, { sourceId: undefined, sourceVersion: undefined, price: undefined, declarePrice: undefined });
-    }
+  function changing(apply: () => void, changeFee = false) {
+    if (!ready() || sourceOpen.value) return;
+    const row = draft.value;
+    if (row.sourceId || row.allocations?.length || row.voyage || row.arrivalPortId || row.departurePortId ||
+      row.declarePrice || (changeFee && (row.feeId || row.feeAmount))) pendingChange.value = apply;
+    else apply();
+  }
+  function confirmChange() {
+    const change = pendingChange.value;
+    pendingChange.value = undefined;
+    if (change && ready() && !sourceOpen.value) change();
+  }
+  function changeInvoiceMode() {
+    changing(() => {
+      if (!invoice.value || !canInvoice.value || !showUnit.value) return;
+      const { kind, feeId, feeAmount, voucher, remark, attachments, invoiceLines } = draft.value;
+      draft.value = { kind, feeId, feeAmount, voucher, remark, attachments, invoiceLines: invoiceLines ? undefined : [] };
+    });
   }
   function changeMode() {
-    if (!canAllocate.value || uploading.value) return;
-    const { kind, feeId, feeAmount, voucher, remark, attachments, allocations } = draft.value;
-    if (attachments?.length) return;
-    draft.value = { kind, feeId, feeAmount, voucher, remark, allocations: allocations ? undefined : [] };
+    changing(() => {
+      const { kind, feeId, feeAmount, voucher, remark, attachments, allocations } = draft.value;
+      if (!canAllocate.value || attachments?.length) return;
+      draft.value = { kind, feeId, feeAmount, voucher, remark, allocations: allocations ? undefined : [] };
+    });
   }
   async function upload(file: File) {
     if (
@@ -570,19 +518,20 @@
     }
   }
   function changeKind(kind: string) {
-    if (old.value || !allowedKinds.value.includes(kind)) return;
-    draft.value = { kind, remark: draft.value.remark, voucher: draft.value.voucher, attachments: draft.value.attachments };
-    candidates.value = [];
+    if (kind === draft.value.kind) return;
+    changing(() => {
+      if (!write('kind') || !allowedKinds.value.includes(kind)) return;
+      draft.value = { kind, remark: draft.value.remark, voucher: draft.value.voucher, attachments: draft.value.attachments };
+    }, true);
   }
   function close() {
     ++epoch;
-    ++lookupToken;
+    pendingChange.value = undefined;
     visible.value = false;
     busy.value = false;
     uploading.value = false;
     sourceOpen.value = false;
     review.value = undefined;
-    candidates.value = [];
     old.value = undefined;
     draft.value = {};
     operation.value = {};
@@ -617,95 +566,54 @@
     }
   }
   function openSource() {
-    if (!write('sourceId') || !can('source')) return;
-    search.value = '';
-    qualityStatus.value = 'CONFIRMED';
-    qualityTotal.value = 0;
+    if (!ready() || !sourceAccess.value || (lines.value?.length ?? 0) >= sourceLimit) return;
     sourceOpen.value = true;
-    sourceColumns.value = ['sourceNumber', 'goods', 'quantity', ...(invoice.value ? ['price'] : [])]
-      .filter(view)
-      .map((dataIndex) => ({ dataIndex, title: labels[dataIndex], width: dataIndex === 'goods' ? 320 : 175 }));
-    void lookup();
   }
-  async function lookup() {
-    if (!can('source') || !draft.value.kind || !isCurrentSession(session)) return;
-    if (draft.value.kind === '费用申请') {
-      qualityKeyword.value = search.value.trim();
-      return qualityCandidates(1, qualitySize.value);
-    }
-    const token = ++lookupToken;
-    searching.value = true;
-    candidates.value = [];
-    try {
-      const data = await api.sources(draft.value.kind, search.value);
-      if (token === lookupToken && isCurrentSession(session) && sourceOpen.value) candidates.value = data;
-    } finally {
-      if (token === lookupToken) searching.value = false;
-    }
-  }
-  async function qualityCandidates(pageNum: number, pageSize: number) {
-    if (!canWorkshop.value || !isCurrentSession(session) || !sourceOpen.value) return;
-    const token = ++lookupToken;
-    searching.value = true;
-    candidates.value = [];
-    try {
-      const { data } = await workshopApi.page({ pageNum, pageSize, status: qualityStatus.value, keyword: qualityKeyword.value });
-      if (token !== lookupToken || !isCurrentSession(session) || !sourceOpen.value || !canWorkshop.value) return;
-      qualityPage.value = pageNum;
-      qualitySize.value = pageSize;
-      qualityTotal.value = data.total;
-      candidates.value = data.list
-        .filter((task) => task.number && task.inspectionQty)
-        .map((task) => ({
-          sourceId: task.id,
-          sourceVersion: task.version,
-          sourceNumber: task.number!,
-          goods: '车间检验',
-          quantity: task.inspectionQty!,
-        }));
-    } finally {
-      if (token === lookupToken) searching.value = false;
-    }
-  }
-  function selectSource(row: FeeSource) {
-    if (!can('source') || !write('sourceId') || !isCurrentSession(session)) return;
-    if (draft.value.allocations) {
-      if (!canAllocate.value || draft.value.allocations.length >= 50) return;
-      if (draft.value.allocations.some((item) => item.sourceId === row.sourceId)) {
-        message.warning('该批次已加入分摊');
-        return;
-      }
-      draft.value.allocations.push({ ...row });
-      sourceOpen.value = false;
-      return;
-    }
-    if (invoice.value && draft.value.invoiceLines) {
-      const items = draft.value.invoiceLines;
-      if (!write('sourceLineId') || !row.sourceLineId || items.length >= 50) return;
-      if (
-        !row.unit ||
-        !row.price ||
-        items.some(
-          (item) =>
-            item.sourceLineId === row.sourceLineId ||
-            item.sourceId !== row.sourceId ||
-            item.unit !== row.unit ||
-            displayDecimal(item.price) !== displayDecimal(row.price)
-        )
-      ) {
-        message.warning('请选择同一出库单、同单位、同价且未重复的货品行，并核对出库单位权限');
-        return;
-      }
-      if (!items.length)
-        Object.assign(draft.value, { sourceId: row.sourceId, sourceVersion: row.sourceVersion, price: row.price, declarePrice: row.price });
-      items.push({ ...row });
-      draft.value.quantity = combinedQuantity(items);
-      sourceOpen.value = false;
-      return;
-    }
-    Object.assign(draft.value, row, { declarePrice: invoice.value && view('declarePrice') ? row.price : undefined });
+  function chooseSources(rows: FeeSource[]) {
+    if (!ready() || !sourceOpen.value || !sourceAccess.value || !rows.length) return;
     sourceOpen.value = false;
+    const existing = lines.value;
+    const first = rows[0];
+    const issue = existing ? batchIssue([...existing, ...rows], invoice.value)
+      : rows.length !== 1 ? '请仅选择一条来源' : sourceIssue(first, invoice.value);
+    if (issue) return message.warning(issue);
+    if (draft.value.allocations) {
+      if (canAllocate.value) draft.value.allocations.push(...rows.map((row) => ({ ...row })));
+    } else if (draft.value.invoiceLines) {
+      const items = draft.value.invoiceLines;
+      if (!items.length) Object.assign(draft.value, {
+        sourceId: first.sourceId, sourceVersion: first.sourceVersion, price: first.price, declarePrice: first.price,
+      });
+      items.push(...rows.map((row) => ({ ...row })));
+      draft.value.quantity = combinedQuantity(items);
+    } else {
+      Object.assign(draft.value, first, { declarePrice: invoice.value && view('declarePrice') ? first.price : undefined });
+    }
   }
+  function setVolume(row: FeeSource, value?: string) {
+    if (!ready() || sourceOpen.value || !canAllocate.value) return;
+    const line = draft.value.allocations?.find((r) => r === row);
+    if (line) line.volume = value;
+  }
+  function removeSources(rows: FeeSource[]) {
+    const items = lines.value;
+    if (!ready() || !sourceAccess.value || sourceOpen.value || !items || !rows.length || rows.some((row) => !items.includes(row))) return;
+    const keys = new Set(rows.map((row) => sourceKey(row, invoice.value)));
+    if (draft.value.allocations) {
+      draft.value.allocations = draft.value.allocations.filter((row) => !keys.has(row.sourceId));
+    } else if (draft.value.invoiceLines) {
+      const keep = draft.value.invoiceLines.filter((row) => !keys.has(row.sourceLineId!));
+      draft.value.invoiceLines = keep;
+      draft.value.quantity = keep.length ? combinedQuantity(keep) : undefined;
+      if (!keep.length) Object.assign(draft.value, { sourceId: undefined, sourceVersion: undefined, price: undefined, declarePrice: undefined });
+    }
+  }
+  watch(sourceAccess, (allowed) => {
+    if (!allowed) sourceOpen.value = false;
+  });
+  watch(() => visible.value && !isCurrentSession(session), (stale) => {
+    if (stale) close();
+  });
   function openReview(key: Review) {
     if (!operations.value.includes(key) || busy.value || dirty.value) return;
     operation.value = {};
@@ -742,14 +650,25 @@
     }
   }
   async function save() {
-    if (!editable.value || busy.value || uploading.value || !visible.value || !isCurrentSession(session)) return;
+    if (!editable.value || busy.value || uploading.value || sourceOpen.value || pendingChange.value || !visible.value || !isCurrentSession(session)) return;
     const token = epoch;
     busy.value = true;
     try {
       if (!extra.validate()) return;
-      if (draft.value.invoiceLines && !old.value && (draft.value.invoiceLines.length < 2 || !write('sourceLineId'))) {
-        message.warning('请至少添加两行货品后再合票');
-        return;
+      if (!old.value) {
+        if (!write('kind') || !allowedKinds.value.includes(draft.value.kind ?? '') ||
+          ((draft.value.sourceId || draft.value.invoiceLines || draft.value.allocations) && !sourceAccess.value)) {
+          message.warning('来源或新增权限已变化，请重新打开单据');
+          return;
+        }
+        if (lines.value) {
+          const invalid = batchIssue(lines.value, invoice.value);
+          if (invalid || lines.value.length < 2) {
+            lineTable.value?.reset();
+            message.warning(invalid || (invoice.value ? '请至少添加两行货品后再合票' : '请至少添加两个入库批次'));
+            return;
+          }
+        }
       }
       if (draft.value.allocations) {
         const { voyage, departurePortId, arrivalPortId, allocations } = draft.value;
@@ -757,8 +676,10 @@
           message.warning('请核对分摊权限、船名航次及两个不同的港口');
           return;
         }
-        if (allocations.length < 2 || allocations.some((row) => !row.volume || !/[1-9]/.test(row.volume))) {
-          message.warning('请选择至少两个入库批次，并逐批填写正数体积');
+        const invalidVolume = allocations.findIndex((row) => !row.volume || !/^\d{1,12}(?:\.\d{1,6})?$/.test(row.volume) || !/[1-9]/.test(row.volume));
+        if (invalidVolume >= 0) {
+          lineTable.value?.reset();
+          message.warning('请为第 ' + (invalidVolume + 1) + ' 行填写正数体积，最多 6 位小数');
           return;
         }
         if (!shares.value.size || [...shares.value.values()].includes('0.00')) {
@@ -803,12 +724,14 @@
   defineExpose({ visible, busy, showModal, requestClose });
 </script>
 <style scoped>
-  .batch {
-    margin-top: 12px;
+  .note {
+    color: var(--di-secondary);
+    font-size: 13px;
+    margin-top: 4px;
   }
   .trade-sheet {
     display: grid;
-    gap: var(--record-section-gap);
+    grid-template-columns: minmax(0, 1fr);
     min-width: 0;
   }
   .full {
