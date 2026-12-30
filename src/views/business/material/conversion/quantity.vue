@@ -12,6 +12,13 @@
   >
     <a-space direction="vertical" size="middle">
       <span>按当前物料和单据单位换算，带入草稿后请核对数量再保存。</span>
+      <ReferenceValues
+        v-if="open && context && item && canReadMaterial && item.id === context.materialId"
+        :source="resource"
+        :label="context.materialType === 'accessory' ? '辅料档案现值' : '面料档案现值'"
+        :id="context.materialId"
+        :enabled="permitted && canReadMaterial"
+      />
       <a-space wrap>
         <DecimalNumber v-model:value="amount" :disabled="loading" :min="0" :precision="8" placeholder="原数量" />
         <DictSelect use-id mode="default" v-model:value="sourceUnit" :options="choices" :disabled="loading" width="110px" placeholder="原单位" />
@@ -27,6 +34,7 @@
   import { message } from 'ant-design-vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import DictSelect from '/@/components/support/dict-select/index.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { MATERIAL_UNIT } from '/@/constants/support/dict-const';
   import { useDictStore } from '/@/store/modules/system/dict';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -53,6 +61,11 @@
   const resource = computed(() => context.value?.materialType === 'accessory' ? 'materialAccessory' : 'materialItem');
   const api = computed(() => context.value?.materialType === 'accessory' ? materialAccessoryApi : materialItemApi);
   const view = (field: string) => user.canViewField(resource.value, field);
+  const canReadMaterial = computed(() => {
+    const type = context.value?.materialType;
+    return (type === 'fabric' || type === 'accessory') && view('purchaseUnitId') &&
+      user.hasPermission(type === 'accessory' ? 'material:accessory:query' : 'material:item:query');
+  });
   const sourceUnit = ref<string>();
   const open = ref(false);
   const loading = ref(false);
@@ -89,6 +102,9 @@
     item.value = context.value = sourceUnit.value = undefined;
   }
   watch([sourceUnit, modes], () => { mode.value = undefined; });
+  watch(canReadMaterial, (visible) => {
+    if (!visible && context.value) reset();
+  }, { flush: 'sync' });
   watch(() => [props.sourceId, props.supply, props.inboundMode, props.stock?.materialId, props.stock?.materialType, props.stock?.unit, props.disabled, permitted.value], reset,
     { flush: 'sync' });
   onBeforeUnmount(reset);
@@ -107,10 +123,10 @@
       }
       if (!source || sequence !== request || !isCurrentSession(session)) return;
       context.value = source;
-      const permission = source.materialType === 'accessory' ? 'material:accessory:query' : 'material:item:query';
-      if (!user.hasPermission(permission) || !view('purchaseUnitId')) return message.warning('请检查物料和采购单位的查看权限');
+      if (!source.materialId || !canReadMaterial.value) return message.warning('请检查物料和采购单位的查看权限');
       const { data } = await api.value.queryDetail(source.materialId);
       if (sequence !== request || !isCurrentSession(session)) return;
+      if (!canReadMaterial.value || data?.id !== source.materialId) return message.warning('物料或权限已变化，请重新核对');
       item.value = data;
       if (!target.value || !choices.value.length) return message.warning('请核对档案单位、单据单位及相关查看权限');
       sourceUnit.value = choices.value[0].id;
@@ -123,7 +139,7 @@
   }
   async function apply() {
     const record = item.value;
-    if (!open.value || !record || loading.value || props.disabled || !permitted.value || !target.value || !amount.value ||
+    if (!open.value || !record || loading.value || props.disabled || !permitted.value || !canReadMaterial.value || !target.value || !amount.value ||
       !sourceUnit.value || !choices.value.some((unit) => unit.id === sourceUnit.value)) return;
     const session = captureSession();
     const request = ++sequence;

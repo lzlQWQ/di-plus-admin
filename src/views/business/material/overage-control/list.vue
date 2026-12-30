@@ -68,6 +68,7 @@
             :table-id="TABLE_ID_CONST.BUSINESS.MATERIAL_OVERAGE_CONTROL_SUPPLIER"
             :refresh="handleSupplierRefresh"
             :show-fullscreen="false"
+            @columns-state="supplierReferenceSettingsChanged"
             @update:model-value="handleSupplierColumnsChange"
           />
         </template>
@@ -106,7 +107,7 @@
           />
           <RecordTable
             v-else
-            :columns="supplierColumns"
+            :columns="supplierReferenceColumns"
             :data-source="supplierRows"
             :query="supplierQuery"
             @query-change="handleSupplierSearch"
@@ -139,8 +140,8 @@
       </a-card>
 
       <!-- 右侧：超数控制规则列表与行内维护 -->
-      <div class="overage-main">
-        <a-form class="query-form" :model="ruleQuery" @finish="handleRuleSearch">
+      <div ref="ruleContainer" class="overage-main">
+        <a-form class="query-form" :model="ruleQuery" :disabled="busy" @finish="handleRuleSearch">
           <a-row class="query-form-row">
             <a-form-item label="关键字" class="query-form-item">
               <a-input
@@ -253,6 +254,7 @@
                   :model-value="ruleColumns"
                   :table-id="TABLE_ID_CONST.BUSINESS.MATERIAL_OVERAGE_CONTROL"
                   :refresh="handleRuleManualRefresh"
+                  @columns-state="referenceSettingsChanged"
                   @update:model-value="handleRuleColumnsChange"
                 />
               </div>
@@ -262,13 +264,13 @@
               v-if="ruleFailed"
               type="error"
               show-icon
-              message="物料超数控制规则加载失败，请刷新重试"
+              :message="saveIssue || '物料超数控制规则加载失败，请刷新重试'"
               style="margin-bottom: 12px"
             />
 
             <RecordTable
               v-else
-              :columns="editableRuleColumns"
+              :columns="personalListColumns"
               :data-source="draftRows"
               :pagination="false"
               :loading="ruleLoading"
@@ -515,7 +517,7 @@
       title="物料超数控制导入"
       :columns="importColumns"
       :api="materialOverageControlImportApi"
-      @success="loadRulePage"
+      @success="loadRulePage()"
     />
 
     <!-- 变更记录面板 -->
@@ -532,6 +534,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import MatrixSettings from '/@/components/business/design/matrix-settings.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
@@ -544,7 +547,8 @@
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
-  import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+  import { captureScroll } from '/@/components/framework/record-panel/scroll';
   import { Modal, message } from 'ant-design-vue';
   import {
     CheckCircleOutlined,
@@ -601,6 +605,7 @@
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { permittedColumns } from '/@/components/business/design/company-order';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import EnumTag from '/@/components/framework/enum-tag/index.vue';
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
   import DataChangeLog from '/@/components/support/data-change-log/index.vue';
@@ -639,7 +644,7 @@
   const isSupplierMode = computed(() => billType.value === MATERIAL_OVERAGE_BILL_TYPE_ENUM.SUPPLIER.value);
   const isByMaterialMode = computed(() => mateType.value === MATERIAL_OVERAGE_MATE_TYPE_ENUM.BY_MATERIAL.value);
   const canAddRule = computed(() =>
-    canCreate.value && ['billType', 'mateType', 'dataType', 'controlType'].every(canEdit)
+    canCreate.value && !ruleFailed.value && ['billType', 'mateType', 'dataType', 'controlType'].every(canEdit)
     && (!isSupplierMode.value || (canLocateSupplier.value && canEdit('providerId')))
   );
   const canPickSource = computed(() => canAddRule.value && canEdit(isByMaterialMode.value ? 'materialId' : 'categoryId'));
@@ -677,6 +682,21 @@
   }
 
   const supplierColumns = ref(buildSupplierColumns());
+  const { columns: supplierReferenceColumns, visible: supplierReferenceVisible, changed: supplierReferenceSettingsChanged } = useReferenceTable(
+    () => supplierColumns.value, () => undefined, () => visibleSupplierColumns.value, () => false,
+  );
+  // 供应商是左侧选中主体，不在每条规则中重复加载，也不取规则行的兜底编号。
+  const supplierFields = useReferenceFields<MaterialOverageSupplierVO>({
+    source: 'partnerSupplier', slot: 'controlSupplier', label: '当前供应商', view: 'list',
+    enabled: () => isSupplierMode.value && canLocateSupplier.value && canView('providerId') &&
+      !supplierFailed.value && supplierReferenceVisible('code', 'name'),
+    rows: () => supplierLoading.value ? [] : supplierRows.value,
+    id: (row) => row.id === OVERAGE_NONE_ID ? undefined : row.id,
+  });
+  const visibleSupplierColumns = computed(() => [
+    ...supplierColumns.value,
+    ...supplierFields.columns.value.map((column) => ({ ...column, headerQuery: 'resize' as const })),
+  ]);
   const supplierColumnSignature = computed(() => buildSupplierColumns().map((c) => c.dataIndex).join(','));
   watch(supplierColumnSignature, () => {
     supplierColumns.value = buildSupplierColumns();
@@ -702,6 +722,8 @@
 
   const ruleLoading = ref(false);
   const ruleFailed = ref(false);
+  const ruleContainer = ref<HTMLElement>();
+  const saveIssue = ref('');
   const saving = ref(false);
   const acting = ref(false);
   const exporting = ref(false);
@@ -773,7 +795,45 @@
   const matrixFields = useMatrixFields<MaterialOverageDraftRow>('materialControl', (row) =>
     row.checkState !== MATERIAL_OVERAGE_CHECK_STATE_ENUM.APPROVED.value && (row.id ? canUpdate.value : canCreate.value)
   );
-  const editableRuleColumns = computed(() => matrixFields.columns(companyTools.value?.arranged ?? ruleColumns.value));
+  const localRuleColumns = computed(() => matrixFields.columns(companyTools.value?.arranged ?? ruleColumns.value));
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => ruleColumns.value, () => companyTools.value, () => editableRuleColumns.value,
+  );
+  const visibleLink = (field: 'materialId' | 'categoryId') => canQuery.value && !ruleFailed.value && canView(field) &&
+    (!isSupplierMode.value || !!selectedSupplierId.value) && referenceVisible(field) &&
+    localRuleColumns.value.some((column) => column.dataIndex === field);
+  const referenceRows = () => ruleLoading.value || supplierLoading.value ? [] : draftRows.value;
+  const hasSourceLabel = (source: string) => userStore.canViewField(source, 'code') || userStore.canViewField(source, 'name');
+  // 控制主体与单据类别不能确定面辅料类型。只接受原行及选择器明确返回的 0 / 1 标记。
+  function useMaterialReferences(accessory: boolean) {
+    const source = accessory ? 'materialAccessory' : 'materialItem';
+    return useReferenceFields<MaterialOverageDraftRow>({
+      source, slot: accessory ? 'controlAccessory' : 'controlFabric', label: accessory ? '当前辅料' : '当前面料',
+      view: 'list',
+      enabled: () => isByMaterialMode.value && visibleLink('materialId') && hasSourceLabel(source) &&
+        userStore.hasPermission(accessory ? 'material:accessory:query' : 'material:item:query'),
+      rows: referenceRows,
+      id: (row) => row.mateType === MATERIAL_OVERAGE_MATE_TYPE_ENUM.BY_MATERIAL.value &&
+        !row.materialReadonly && row.accessoryFlag === (accessory ? 1 : 0) && row.materialId !== OVERAGE_NONE_ID
+        ? row.materialId : undefined,
+    });
+  }
+  const fabricFields = useMaterialReferences(false);
+  const accessoryFields = useMaterialReferences(true);
+  const categoryFields = useReferenceFields<MaterialOverageDraftRow>({
+    source: 'materialCategory', slot: 'controlCategory', label: '当前物料分类', view: 'list',
+    enabled: () => !isByMaterialMode.value && visibleLink('categoryId') && hasSourceLabel('materialCategory') &&
+      userStore.hasPermission('material:category:query'),
+    rows: referenceRows,
+    id: (row) => row.mateType === MATERIAL_OVERAGE_MATE_TYPE_ENUM.BY_CATEGORY.value && row.categoryId !== OVERAGE_NONE_ID
+      ? row.categoryId : undefined,
+  });
+  // 只读列不参与本单的矩阵字段保存、公司字段顺序和远程表头查询。
+  const editableRuleColumns = computed(() => [
+    ...localRuleColumns.value,
+    ...[...fabricFields.columns.value, ...accessoryFields.columns.value, ...categoryFields.columns.value]
+      .map((column) => ({ ...column, headerQuery: 'resize' as const })),
+  ]);
   const ruleColumnSignature = computed(() => buildRuleColumns().map((c) => c.dataIndex).join(','));
   watch(ruleColumnSignature, () => {
     ruleColumns.value = buildRuleColumns();
@@ -1036,9 +1096,14 @@
     };
   }
 
-  async function loadRulePage() {
-    if (!canQuery.value) return;
+  let appliedRuleKeyword: MaterialOverageControlQueryDTO['keyword'];
+  async function loadRulePage(retain?: Set<string>) {
     const seq = ++ruleSeq;
+    if (!canQuery.value) {
+      ruleLoading.value = false;
+      blockSavedRows('超数控制规则权限已变化，请重新查询');
+      return;
+    }
     if (isSupplierMode.value && !selectedSupplierId.value) {
       ruleLoading.value = false;
       matrixFields.reset();
@@ -1051,18 +1116,26 @@
     const session = captureSession();
     ruleLoading.value = true;
     ruleFailed.value = false;
+    saveIssue.value = '';
     try {
-      const res = await materialOverageControlApi.queryPage(buildQueryParams());
+      const params = buildQueryParams();
+      if (retain) params.keyword = appliedRuleKeyword;
+      const res = await materialOverageControlApi.queryPage(params);
       if (seq !== ruleSeq || !isCurrentSession(session)) return;
-      const list = res.data?.list || [];
+      if (!canQuery.value || !Array.isArray(res.data?.list)) throw new Error('未能读取超数控制规则');
+      const list = res.data.list;
       const source = await matrixFields.read(list);
       if (seq !== ruleSeq || !isCurrentSession(session)) return;
+      if (!canQuery.value) throw new Error('超数控制规则权限已变化');
+      appliedRuleKeyword = params.keyword;
       matrixFields.reset(source);
       const pid = isSupplierMode.value ? selectedSupplierId.value || OVERAGE_NONE_ID : OVERAGE_NONE_ID;
       originalRows.value = list.map((r) => structuredClone(r));
       draftRows.value = list.map((r) => toOverageDraftRow(r, billType.value, mateType.value, pid));
       ruleTotal.value = Number(res.data?.total || 0);
-      selectedRowKeys.value = [];
+      // 接口不返回新增主键，只恢复当前页上能按原主键确认的已存行。
+      selectedRowKeys.value = draftRows.value.filter((r) => r.id && retain?.has(r.rowKey)).map((r) => r.rowKey);
+      return true;
     } catch (error) {
       if (seq === ruleSeq && isCurrentSession(session) && !isStaleSessionError(error)) {
         ruleFailed.value = true;
@@ -1211,7 +1284,7 @@
 
   // -------------------- 批量保存（仅增改，不自动重试并发冲突） --------------------
   async function saveInternal(): Promise<boolean> {
-    if (busy.value || !canSave.value) return false;
+    if (busy.value || !canSave.value || ruleFailed.value) return false;
     const { payload, hasChanges } = computeDiff();
     if (!hasChanges) {
       message.info('没有需要保存的变更');
@@ -1234,16 +1307,28 @@
       return false;
     }
     const session = captureSession();
+    const seq = ruleSeq;
+    const restore = captureScroll(ruleContainer.value);
+    const selected = new Set(selectedRowKeys.value);
     saving.value = true;
     try {
       await materialOverageControlApi.saveBatch(payload);
-      if (!isCurrentSession(session)) return false;
+      if (!isCurrentSession(session) || ruleSeq !== seq) return false;
+      const ok = await loadRulePage(selected);
+      if (!isCurrentSession(session) || ruleSeq !== seq + 1) return false;
+      if (!ok) {
+        blockSavedRows('超数控制规则已保存，未能读取最新规则，请刷新核对');
+        return false;
+      }
       message.success('超数控制规则已保存');
-      await loadRulePage();
+      await nextTick();
+      if (isCurrentSession(session) && ruleSeq === seq + 1) await restore().catch((error) => errorReporter.captureError(error));
       return true;
     } catch (error) {
       if (isCurrentSession(session) && !isStaleSessionError(error)) {
         const { code } = readSaveFailure(error);
+        if (!code || code === 30004) blockSavedRows('保存结果未知，请刷新核对已保存的规则');
+        if (code === 30002 || code === 30005) blockSavedRows('数据或权限已变化，请刷新核对');
         if (code === 30038) {
           message.warning('检测到并发修改或区间锁冲突，请刷新核对最新规则后再重新提交');
         }
@@ -1253,6 +1338,16 @@
     } finally {
       saving.value = false;
     }
+  }
+
+  function blockSavedRows(reason: string) {
+    saveIssue.value = reason;
+    ruleFailed.value = true;
+    matrixFields.reset();
+    ruleTotal.value = 0;
+    draftRows.value = [];
+    originalRows.value = [];
+    selectedRowKeys.value = [];
   }
 
   async function handleSave() {

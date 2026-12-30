@@ -41,12 +41,13 @@
             :refresh="loadPage"
             :show-fullscreen="false"
             @update:model-value="handleColumnsChange"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
 
       <RecordTable
-        :columns="columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :query="query"
         @query-change="handleSearch"
@@ -90,9 +91,11 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, reactive, ref, watch } from 'vue';
   import type { PageParamModel } from '/@/api/base-model/page-param-model';
   import { permittedColumns } from '/@/components/business/design/company-order';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { Id } from '/@/types/id';
@@ -111,6 +114,7 @@
     accessoryFlag: number;
   }
 
+  const props = defineProps<{ referenceContext?: 'salesPackaging' }>();
   const emit = defineEmits<{ confirm: [items: PickedMaterialItem[]] }>();
   const userStore = useUserStore();
 
@@ -125,6 +129,7 @@
 
   const open = ref(false);
   const activeTab = ref<'fabric' | 'accessory'>('fabric');
+  const loadedTab = ref<'fabric' | 'accessory'>();
   const keyword = ref('');
   const query = reactive<PageParamModel>({ pageNum: 1, pageSize: PAGE_SIZE });
   const total = ref(0);
@@ -140,6 +145,24 @@
   const fields = computed(() => activeTab.value === 'fabric' ? fabricFields.value : accessoryFields.value);
   const columnSignature = computed(() => [tableId.value, ...fields.value].join(','));
   const columns = ref<Array<{ title: string; dataIndex: string; width: number }>>([]);
+  const canShowReferences = computed(() => props.referenceContext === 'salesPackaging'
+    ? userStore.hasPermission('sales:packaging:query') && userStore.canViewField('salesPackaging', 'lines') &&
+      userStore.canViewField('salesPackaging', 'materialId')
+    : userStore.hasPermission('material:control:query') && userStore.canViewField('materialControl', 'materialId'));
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => visibleColumns.value,
+  );
+  const materialFields = useReferenceFields<MaterialItemVO>({
+    source: () => activeTab.value === 'fabric' ? 'materialItem' : 'materialAccessory',
+    slot: 'controlPicker', label: '当前物料', view: 'list',
+    enabled: () => open.value && canShowReferences.value && fields.value.length > 0 && referenceVisible('code', 'name'),
+    rows: () => loading.value || loadedTab.value !== activeTab.value ? [] : rows.value,
+    id: (row) => row.id === '0' ? undefined : row.id,
+  });
+  const visibleColumns = computed(() => [
+    ...columns.value,
+    ...materialFields.columns.value.map((column) => ({ ...column, headerQuery: 'resize' as const })),
+  ]);
 
   watch(columnSignature, () => {
     columns.value = fields.value.map((dataIndex) => ({
@@ -183,6 +206,8 @@
 
   async function loadPage() {
     const seq = ++querySeq;
+    const tab = activeTab.value;
+    loadedTab.value = undefined;
     rows.value = [];
     if (!fields.value.length) {
       total.value = 0;
@@ -192,14 +217,15 @@
     const session = captureSession();
     loading.value = true;
     try {
-      const api = activeTab.value === 'fabric' ? materialItemApi : materialAccessoryApi;
+      const api = tab === 'fabric' ? materialItemApi : materialAccessoryApi;
       const res = await api.queryPage({
         ...query,
         keyword: keyword.value || undefined,
         disabledFlag: false,
       });
-      if (seq !== querySeq || !isCurrentSession(session)) return;
+      if (seq !== querySeq || !open.value || tab !== activeTab.value || !isCurrentSession(session)) return;
       rows.value = res.data?.list || [];
+      loadedTab.value = tab;
       total.value = Number(res.data?.total || 0);
     } catch (error) {
       if (seq === querySeq && isCurrentSession(session) && !isStaleSessionError(error)) {
@@ -212,6 +238,7 @@
 
   function openModal() {
     pickedMap.value = new Map();
+    loadedTab.value = undefined;
     activeTab.value = canQueryFabric.value ? 'fabric' : 'accessory';
     open.value = true;
     handleReset();

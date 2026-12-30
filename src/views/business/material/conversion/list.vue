@@ -61,6 +61,7 @@
             :model-value="columns"
             :table-id="tableId"
             :refresh="requestRefresh"
+            @columns-state="referenceSettingsChanged"
             @update:model-value="changeColumns"
           />
         </div>
@@ -69,7 +70,7 @@
       <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
       <RecordTable
         v-else
-        :columns="companyTools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="displayRows"
         :pagination="false"
         :loading="loading"
@@ -114,7 +115,9 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
@@ -162,6 +165,23 @@
     view,
     refresh,
   } = useCatalogTable('materialConversion', baseColumns);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => displayColumns.value, () => !props.pickForItem,
+  );
+  // 物料选用模式没有 CompanyTools，按换算规则 ID 投影。带入时仍只传两端单位。
+  const ruleFields = useReferenceFields<MaterialConversionVO>({
+    source: 'materialConversion',
+    slot: 'conversionCandidate',
+    label: '换算规则',
+    rows: () => displayRows.value,
+    id: (row) => row.id,
+    enabled: () => !!props.pickForItem && !failed.value && user.hasPermission('material:conversion:query') &&
+      view('disabledFlag') && view('purchaseUnitId') && view('processUnitId') &&
+      referenceVisible('purchaseUnitId') && referenceVisible('processUnitId'),
+  });
+  const displayColumns = computed(() => props.pickForItem
+    ? [...columns.value, ...ruleFields.columns.value.map((column) => ({ ...column, headerQuery: 'resize' as const }))]
+    : companyTools.value?.arranged ?? columns.value);
   // 过滤或自选列顺序下相邻的可见行未必在完整列表中相邻。
   const canMove = computed(() => {
     const applied = appliedQuery();

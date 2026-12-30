@@ -70,6 +70,7 @@
             :model-value="columns"
             :table-id="tableId"
             :refresh="requestRefresh"
+            @columns-state="referenceSettingsChanged"
             @update:model-value="changeColumns"
           />
         </div>
@@ -78,7 +79,7 @@
       <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
       <RecordTable
         v-else
-        :columns="companyTools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="displayRows"
         default-expand-all-rows
         :pagination="false"
@@ -112,7 +113,10 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import type { MaterialCategoryVO } from '/@/api/business/material/category/category-model';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
@@ -121,7 +125,7 @@
   import DictLabel from '/@/components/support/dict-label/index.vue';
   import { MATERIAL_KIND } from '/@/constants/support/dict-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import { onMounted } from 'vue';
+  import { computed, onMounted } from 'vue';
   import { useCatalogTable } from '/@/components/business/product/catalog';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -157,5 +161,29 @@
     view,
     refresh,
   } = useCatalogTable('materialCategory', baseColumns, true);
+  // displayRows 为筛选后的树，父项可能已被数据范围过滤。只取当前可见的父级和真实 parentId。
+  type CategoryRow = Pick<MaterialCategoryVO, 'id' | 'parentId'> & { children?: CategoryRow[] };
+  const treeRows = computed(() => {
+    const rows: CategoryRow[] = [...displayRows.value];
+    for (const row of rows) if (row.children) rows.push(...row.children);
+    return rows;
+  });
+  const visibleIds = computed(() => new Set(treeRows.value.map((row) => row.id)));
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => displayColumns.value,
+  );
+  const parentFields = useReferenceFields<CategoryRow>({
+    source: 'materialCategory',
+    slot: 'materialParentCategory',
+    label: '上级分类现值',
+    rows: () => treeRows.value,
+    id: (row) => row.parentId && visibleIds.value.has(row.parentId) ? row.parentId : undefined,
+    enabled: () => user.permissionsReady && user.hasPermission('material:category:query') && !failed.value &&
+      view('parentId') && ((view('code') && referenceVisible('code')) || (view('name') && referenceVisible('name'))),
+  });
+  const displayColumns = computed(() => [
+    ...(companyTools.value?.arranged ?? columns.value),
+    ...parentFields.columns.value.map((column) => ({ ...column, headerQuery: 'resize' as const })),
+  ]);
   onMounted(refresh);
 </script>

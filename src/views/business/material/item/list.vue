@@ -113,10 +113,11 @@
           <a-button v-if="view('barcodes') && view('colors') && view('specifications')" :disabled="locked || !list.single" @click="openActions('barcodes')">规格条码</a-button>
           <a-button
             v-if="canMerge"
-            :disabled="locked || list.selected.length < 2 || list.selected.length > 500"
-            title="勾选 2 到 500 份同类档案后选择保留项"
+            :disabled="locked || !!mergeIssue"
+            :title="mergeIssue || '勾选 2 到 500 份同类档案后选择保留项'"
             @click="openActions('merge')"
           >合并物料</a-button>
+          <span v-if="canMerge && list.selected.length >= 2 && mergeIssue" class="issue" role="status">{{ mergeIssue }}</span>
           <ArchiveImport
             v-if="props.accessory ? user.hasPermission('material:accessory:import') : user.hasPermission('material:item:import')"
             :target="resource"
@@ -176,6 +177,7 @@
             :table-id="tableId"
             :show-fullscreen="!archiveId"
             :refresh="reload"
+            @columns-state="referenceSettingsChanged"
             @update:model-value="changeColumns"
           />
         </div>
@@ -195,6 +197,9 @@
               <strong>{{ [view('code') && row.code, view('name') && row.name].filter(Boolean).join(' · ') || '物料详情' }}</strong>
             </div>
             <span v-if="view('supplierArchiveName') && row.supplierArchiveName">{{ row.supplierArchiveName }}</span>
+            <template v-for="field in references" :key="field.dataIndex">
+              <small v-if="field.companyDisplay(row) !== '—'">{{ field.title }} · {{ field.companyDisplay(row) }}</small>
+            </template>
             <span v-if="view('costPrice') && row.costPrice != null">成本单价 {{ displayDecimal(row.costPrice) }}</span>
             <span v-if="view('normalizeIssue') && row.normalizeIssue" class="issue">{{ row.normalizeIssue }}</span>
           </article>
@@ -202,7 +207,7 @@
       </a-spin>
       <RecordTable
         v-else
-        :columns="visibleColumns"
+        :columns="personalListColumns"
         :data-source="displayRows"
         :pagination="false"
         :loading="loading"
@@ -255,9 +260,9 @@
     </a-card>
     <CatalogForm ref="form" :prefer-directory="query.normalized != null" :archive-id="archiveId" :block-create="blockCreate || former"
       :navigation="list.navigation" @reload-list="onSaved" />
-    <MaterialActions ref="actions" :resource="resource" :names="names" @reload-list="saved" />
+    <MaterialActions ref="actions" :resource="resource" :names="names" :selected="list.selected" @reload-list="saved" />
     <a-modal
-      v-if="canMove"
+      v-if="canMove || moving"
       v-model:open="moving"
       title="批量移动分类"
       :mask-closable="false"
@@ -265,12 +270,15 @@
       :keyboard="!working"
       destroy-on-close
     >
-      <p>将已勾选的 {{ moveRows.length }} 条面辅料移至以下分类。原编码保持不变。</p>
-      <CategoryTreeSelect :archive="resource" material v-model:value="destination" :disabled="working" />
+      <a-alert v-if="moveIssue" type="warning" show-icon :message="moveIssue" />
+      <template v-else-if="canMove">
+        <p>将已勾选的 {{ moveRows.length }} 条面辅料移至以下分类。原编码保持不变。</p>
+        <CategoryTreeSelect :archive="resource" material v-model:value="destination" :disabled="working" />
+      </template>
       <template #footer
         ><a-space style="display: flex"
-          ><a-button :disabled="working" @click="moving = false">取消</a-button>
-          <a-button type="primary" :disabled="!destination" :loading="working" @click="move">确认移动</a-button></a-space
+          ><a-button :disabled="working" @click="moving = false">{{ moveIssue || movedTo === destination ? '关闭' : '取消' }}</a-button>
+          <a-button v-if="!moveIssue && canMove" type="primary" :disabled="!destination || movedTo === destination" :loading="working" @click="move">确认移动</a-button></a-space
         ></template
       >
     </a-modal>
@@ -302,7 +310,9 @@
         <a-checkbox v-for="(row, index) in targets" :key="row.id" :value="row.id">{{
           [user.canViewField('productItem', 'code') && row.code, user.canViewField('productItem', 'name') && row.name].filter(Boolean).join(' · ') ||
           '款号 ' + (index + 1)
-        }}</a-checkbox>
+        }}<small v-for="field in targetFields.columns.value" :key="field.dataIndex" class="target-field">
+          {{ field.title }} · {{ field.companyDisplay(row) }}
+        </small></a-checkbox>
       </a-checkbox-group>
       <a-alert v-if="targets.length > 500" type="info" message="一次最多同步 500 个款号，可在列表再次选择同步款号。" />
       <template #footer
@@ -318,6 +328,7 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
@@ -343,7 +354,11 @@
   import { materialColorLabel, type MaterialTarget, type MaterialItemVO } from '/@/api/business/material/item/item-model';
   import type { Id } from '/@/types/id';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
+  import { matchesMovedSelection } from './components/move-selection';
+  import { materialMergeIssue } from './components/merge-selection';
+  import { useMaterialReferences } from './components/reference-columns';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { useCatalogTable, type CatalogRow } from '/@/components/business/product/catalog';
   import { useUsageLink } from '/@/components/business/product/usage-link';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -452,10 +467,20 @@
     () => view('categoryId') && user.hasPermission('material:category:query') &&
       (user.canViewField('materialCategory', 'code') || user.canViewField('materialCategory', 'name'))
   );
-  const visibleColumns = computed(() => {
+  const baseVisible = computed(() => {
     const arranged = companyTools.value?.arranged ?? columns.value;
     return canReadCategory.value ? arranged : arranged.filter((column: { dataIndex?: string }) => column.dataIndex !== 'categoryId');
   });
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => visibleColumns.value,
+  );
+  const references = useMaterialReferences(() => displayRows.value, (field) =>
+    allowed.value && !(gallery.value && view('imageIds')) && view(field) && referenceVisible(field) &&
+      baseVisible.value.some((column) => column.dataIndex === field)
+  );
+  const visibleColumns = computed(() => [
+    ...baseVisible.value, ...references.value.map((column) => ({ ...column, headerQuery: 'resize' as const })),
+  ]);
   const { names, reload } = useCatalogNames('materialCategory', () => canReadCategory.value, requestRefresh);
   function selectAllTargets(checked: boolean) {
     selected.value = checked ? targets.value.map((row) => row.id) : [];
@@ -484,8 +509,15 @@
     selected = ref<Id[]>([]);
   const source = ref<MaterialItemVO>(),
     destination = ref<Id>();
+  const targetFields = useReferenceFields<MaterialTarget>({
+    source: 'productItem', label: '当前款号档案', slot: 'materialSyncItem', view: 'list',
+    rows: () => targets.value, id: (row) => row.id,
+    enabled: () => syncing.value && allowed.value && canSync.value &&
+      ['code', 'name'].some((field) => user.canViewField('productItem', field)),
+  });
   const session = captureSession();
   const actions = ref<InstanceType<typeof MaterialActions>>();
+  const mergeIssue = computed(() => materialMergeIssue(list.selected, view('disabledFlag')));
   const canMerge = computed(() => canSync.value && edit('disabledFlag') && view('name') && view('mergedIntoId')
     && (props.accessory
       ? user.hasPermission('material:accessory:merge') && user.hasPermission('material:accessory:disabled')
@@ -493,7 +525,7 @@
   const actionTargets = useRecordAction({ targets: () => list.targets, blocked: () => locked.value || !allowed.value, leave });
   async function openActions(type: 'change' | 'barcodes' | 'merge') {
     const action = actionTargets.capture(() => {
-      if (type === 'merge') return canMerge.value && list.selected.length >= 2 && list.selected.length <= 500;
+      if (type === 'merge') return canMerge.value && !materialMergeIssue(list.selected, view('disabledFlag'));
       if (!list.single) return false;
       return type === 'change' ? view('changeState') : view('barcodes') && view('colors') && view('specifications');
     });
@@ -554,44 +586,77 @@
     }
   }
   let moveSelection: ReturnType<typeof actionTargets.capture>;
+  const movedTo = ref<Id>();
+  const moveIssue = ref('');
+  function blockMove(reason: string) {
+    moveIssue.value = reason;
+    moveSelection = undefined;
+    moveRows.value = [];
+    destination.value = movedTo.value = undefined;
+  }
+  watch([canMove, allowed], ([permitted, visible]) => {
+    if (moving.value && (!permitted || !visible)) blockMove('物料操作权限已变化，请关闭后重新查询');
+  }, { flush: 'sync' });
   async function startMove() {
+    if (moving.value || working.value) return;
     const selection = actionTargets.capture(() => canMove.value, () => list.selected);
     if (!selection || !(await selection.prepare())) return;
     moveSelection = selection;
     moveRows.value = selection.items;
-    destination.value = undefined;
+    destination.value = movedTo.value = undefined;
+    moveIssue.value = '';
     moving.value = true;
   }
   async function move() {
-    if (!moving.value || working.value || !destination.value || !active()) return;
+    const categoryId = destination.value;
+    if (!moving.value || working.value || moveIssue.value || !categoryId || movedTo.value === categoryId || !active()) return;
     if (!moveSelection?.valid()) {
-      moving.value = false;
-      message.warning('所选物料、版本或权限已变化，请重新选择');
+      blockMove('所选物料、版本或权限已变化，请关闭后重新选择');
       return;
     }
+    const previous = moveSelection.items;
+    let committed = false;
     working.value = true;
     try {
-      await materialItemApi.move(destination.value, moveRows.value);
-      if (active()) {
-        message.success('分类已更新');
-        moving.value = false;
-        await saved();
-      }
-    } catch (e) {
-      errorReporter.captureError(e);
-      moving.value = false;
+      await materialItemApi.move(categoryId, previous);
+      committed = true;
+      if (!active() || !moving.value) return;
+      movedTo.value = categoryId;
       await saved();
+      if (!active() || !moving.value) return;
+      const refreshed = actionTargets.capture(() => canMove.value, () => list.selected);
+      if (moveIssue.value || !refreshed || !matchesMovedSelection(previous, list.selected, categoryId)) {
+        blockMove('分类已更新，但当前列表无法完整核对这批物料，请关闭后重新查询');
+        return;
+      }
+      moveRows.value = refreshed.items;
+      moveSelection = refreshed;
+      message.success('分类已更新');
+    } catch (e) {
+      if (!active() || !moving.value) return;
+      const { code } = readSaveFailure(e);
+      if (committed) blockMove('分类已更新，未能读取最新物料，请关闭后重新查询');
+      else if (!code || code === 30004) blockMove('移动结果未知，请关闭后刷新核对');
+      else if ([30002, 30005, 30038].includes(code)) blockMove('所选物料、版本或权限已变化，请关闭后重新选择');
+      errorReporter.captureError(e);
+      if (!committed && moveIssue.value) await saved();
     } finally {
       working.value = false;
     }
   }
-  async function onSaved(id?: Id, updated?: boolean) {
+  let syncGeneration = 0;
+  watch(() => form.value?.open, (opened) => {
+    if (opened) syncGeneration++;
+  }, { flush: 'sync' });
+  async function onSaved(id?: Id, updated?: boolean, version?: number) {
+    const token = ++syncGeneration;
     await saved(id);
-    if (id && updated && active() && canSync.value) await promptTargets(id);
+    if (id && updated && active() && canSync.value && token === syncGeneration) await promptTargets(id, false, version);
   }
   let manualSource: ReturnType<typeof actionTargets.capture>;
   watch(canSync, (allowed) => {
     if (!allowed) {
+      syncGeneration++;
       syncing.value = false;
       manualSource = undefined;
       source.value = undefined;
@@ -599,20 +664,21 @@
       targets.value = [];
     }
   });
-  async function promptTargets(id: Id, manual = false) {
+  async function promptTargets(id: Id, manual = false, version?: number) {
     if (!canSync.value || busy.value || !active() || !allowed.value || syncing.value) return;
+    const token = syncGeneration;
     const request = manual ? actionTargets.capture(() => canSync.value && list.single?.id === id) : undefined;
     if (manual && (!request || !(await request.prepare()))) return;
     busy.value = true;
     try {
       const { data } = await materialItemApi.queryDetail(id);
-      if (!active() || !canSync.value || !allowed.value) return;
-      if (data.id !== id || (request && data.version !== request.items[0].version)) {
+      if (!active() || !canSync.value || !allowed.value || token !== syncGeneration) return;
+      if (data.id !== id || (version != null && data.version !== version) || (request && data.version !== request.items[0].version)) {
         message.warning('来源档案已变化，请刷新后重新选择');
         return;
       }
       const response = await materialItemApi.references(id);
-      if (!active() || !canSync.value || !allowed.value) return;
+      if (!active() || !canSync.value || !allowed.value || token !== syncGeneration) return;
       if (!response.data.length) {
         if (manual) message.info('没有可同步的待更新款号');
         return;
@@ -657,6 +723,7 @@
 </script>
 
 <style scoped lang="less">
+  .target-field { display: block; overflow-wrap: anywhere; color: var(--di-secondary); }
   .issue { color: var(--di-secondary); overflow-wrap: anywhere; }
   .material-gallery {
     display: grid;

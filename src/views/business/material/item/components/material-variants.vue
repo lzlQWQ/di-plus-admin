@@ -304,9 +304,9 @@
       .map(([field, title]) => title + ' ' + row[field])
       .join(' · ');
   }
-  watch(() => props.id, () => {
+  watch(() => props.id, (id, previous) => {
     checked.value = false;
-    expanded.value = false;
+    if (previous || !id) expanded.value = false;
   });
 
   function amountField(dataIndex: string, title: string, required = false) {
@@ -387,8 +387,9 @@
   });
   let sequence = 0;
   watch(
-    () => [props.id, props.version],
+    () => props.id,
     () => {
+      // 试算仅在已有档案可见。切换档案才整体重置，有效单位仍按候选集核验。
       amount.value = '1';
       rollMode.value = undefined;
       from.value = props.purchase ?? undefined;

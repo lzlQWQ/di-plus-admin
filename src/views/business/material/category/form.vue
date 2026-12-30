@@ -14,11 +14,11 @@
     @close="close"
   >
     <template #sections>
-      <ArchiveTabBar v-if="open && !loading" v-model="tab" :tabs="tabs" />
+      <ArchiveTabBar v-if="open && !loading && !unavailable" v-model="tab" :tabs="tabs" />
     </template>
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
-      <a-form v-if="open && !loading" ref="formRef" :model="draft" layout="vertical" :disabled="busy" class="material-form">
+      <a-form v-if="open && !loading && !unavailable" ref="formRef" :model="draft" layout="vertical" :disabled="busy" class="material-form">
         <a-card v-if="tabs.includes('分类信息')" v-show="tab === '分类信息'" title="分类信息" size="small">
           <a-row :gutter="20">
             <a-col v-if="view('code')" :xs="24" :md="12"
@@ -33,13 +33,13 @@
                   :maxlength="32"
                   allow-clear
                 />
-                <div v-if="!writable('code') && !blocked" class="denied">无修改权限</div></a-form-item
+                <div v-if="!readOnly && !writable('code') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
             <a-col v-if="view('name')" :xs="24" :md="12"
               ><a-form-item name="name" label="分类名称" :rules="writable('name') ? [{ required: true, message: '请填写分类名称' }] : []"
                 ><a-input v-model:value="draft.name" :disabled="!writable('name') || busy" :maxlength="100" allow-clear />
-                <div v-if="!writable('name') && !blocked" class="denied">无修改权限</div></a-form-item
+                <div v-if="!readOnly && !writable('name') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
             <a-col v-if="view('parentId')" :xs="24" :md="12"
@@ -51,7 +51,7 @@
                   :exclude-id="original.id"
                   placeholder="留空为顶级分类"
                 />
-                <div v-if="!writable('parentId') && !blocked" class="denied">无修改权限</div></a-form-item
+                <div v-if="!readOnly && !writable('parentId') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
             <a-col v-if="view('kindId')" :xs="24" :md="12"
@@ -65,7 +65,7 @@
                   width="100%"
                   :dict-code="MATERIAL_KIND"
                 />
-                <div v-if="!writable('kindId') && !blocked" class="denied">无修改权限</div></a-form-item
+                <div v-if="!readOnly && !writable('kindId') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
             <a-col v-if="view('sortOrder')" :xs="24" :md="12"
@@ -77,13 +77,13 @@
                   :min="0"
                   style="width: 100%"
                 />
-                <div v-if="!writable('sortOrder') && !blocked" class="denied">无修改权限</div></a-form-item
+                <div v-if="!readOnly && !writable('sortOrder') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
             <a-col v-if="view('remark')" :xs="24" :md="24"
               ><a-form-item name="remark" label="备注"
                 ><a-textarea v-model:value="draft.remark" :disabled="!writable('remark') || busy" :maxlength="1000" :rows="3" show-count />
-                <div v-if="!writable('remark') && !blocked" class="denied">无修改权限</div></a-form-item
+                <div v-if="!readOnly && !writable('remark') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
           </a-row>
@@ -97,7 +97,7 @@
                   @update:checked="draft.inspectionFree = !!$event"
                   :disabled="!writable('inspectionFree') || busy"
                 />
-                <div v-if="!writable('inspectionFree') && !blocked" class="denied">无修改权限</div></a-form-item
+                <div v-if="!readOnly && !writable('inspectionFree') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
             <a-col v-if="view('shelfLife')" :xs="24" :md="12"
@@ -109,7 +109,7 @@
                   :min="0"
                   style="width: 100%"
                 />
-                <div v-if="!writable('shelfLife') && !blocked" class="denied">无修改权限</div></a-form-item
+                <div v-if="!readOnly && !writable('shelfLife') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
             <a-col v-if="view('qualifiedLine')" :xs="24" :md="12" :xl="8">
@@ -122,7 +122,7 @@
                   :precision="0"
                   style="width: 100%"
                 />
-                <div v-if="!writable('qualifiedLine') && !blocked" class="denied">无修改权限</div>
+                <div v-if="!readOnly && !writable('qualifiedLine') && !blocked" class="denied">无修改权限</div>
               </a-form-item>
             </a-col>
             <a-col v-if="view('weaveType')" :xs="24" :md="12" :xl="8">
@@ -134,7 +134,7 @@
                   allow-clear
                   placeholder="请选择"
                 />
-                <div v-if="!writable('weaveType') && !blocked" class="denied">无修改权限</div>
+                <div v-if="!readOnly && !writable('weaveType') && !blocked" class="denied">无修改权限</div>
               </a-form-item>
             </a-col>
             <a-col v-if="view('inspectionMinutes')" :xs="24" :md="12" :xl="8">
@@ -147,7 +147,7 @@
                   :precision="0"
                   style="width: 100%"
                 />
-                <div v-if="!writable('inspectionMinutes') && !blocked" class="denied">无修改权限</div>
+                <div v-if="!readOnly && !writable('inspectionMinutes') && !blocked" class="denied">无修改权限</div>
               </a-form-item>
             </a-col>
             <a-col v-if="view('readyMaterials')" :xs="24" :md="12" :xl="8">
@@ -158,7 +158,7 @@
                   style="width: 100%"
                   @update:value="draft.readyMaterials = $event"
                 />
-                <div v-if="!writable('readyMaterials') && !blocked" class="denied">无修改权限</div>
+                <div v-if="!readOnly && !writable('readyMaterials') && !blocked" class="denied">无修改权限</div>
               </a-form-item>
             </a-col>
             <a-col v-if="view('seasonal')" :xs="24" :md="12" :xl="8">
@@ -169,7 +169,7 @@
                   style="width: 100%"
                   @update:value="draft.seasonal = $event"
                 />
-                <div v-if="!writable('seasonal') && !blocked" class="denied">无修改权限</div>
+                <div v-if="!readOnly && !writable('seasonal') && !blocked" class="denied">无修改权限</div>
               </a-form-item>
             </a-col>
             <a-col v-if="view('fancyShape')" :xs="24" :md="12" :xl="8">
@@ -180,7 +180,7 @@
                   style="width: 100%"
                   @update:value="draft.fancyShape = $event"
                 />
-                <div v-if="!writable('fancyShape') && !blocked" class="denied">无修改权限</div>
+                <div v-if="!readOnly && !writable('fancyShape') && !blocked" class="denied">无修改权限</div>
               </a-form-item>
             </a-col>
             <a-col v-if="view('sizeRuleType')" :xs="24" :md="12" :xl="8">
@@ -192,7 +192,7 @@
                   allow-clear
                   placeholder="请选择"
                 />
-                <div v-if="!writable('sizeRuleType') && !blocked" class="denied">无修改权限</div>
+                <div v-if="!readOnly && !writable('sizeRuleType') && !blocked" class="denied">无修改权限</div>
               </a-form-item>
             </a-col>
           </a-row>
@@ -202,31 +202,31 @@
             <a-col v-if="view('nameEn')" :xs="24" :md="12" :xl="8">
               <a-form-item name="nameEn" label="英文名" data-change-field="nameEn">
                 <a-input v-model:value="draft.nameEn" :disabled="!writable('nameEn') || busy" :maxlength="500" allow-clear />
-                <div v-if="!writable('nameEn') && !blocked" class="denied">无修改权限</div>
+                <div v-if="!readOnly && !writable('nameEn') && !blocked" class="denied">无修改权限</div>
               </a-form-item>
             </a-col>
             <a-col v-if="view('nameTw')" :xs="24" :md="12" :xl="8">
               <a-form-item name="nameTw" label="繁体中文名" data-change-field="nameTw">
                 <a-input v-model:value="draft.nameTw" :disabled="!writable('nameTw') || busy" :maxlength="500" allow-clear />
-                <div v-if="!writable('nameTw') && !blocked" class="denied">无修改权限</div>
+                <div v-if="!readOnly && !writable('nameTw') && !blocked" class="denied">无修改权限</div>
               </a-form-item>
             </a-col>
             <a-col v-if="view('nameVi')" :xs="24" :md="12" :xl="8">
               <a-form-item name="nameVi" label="越南语名" data-change-field="nameVi">
                 <a-input v-model:value="draft.nameVi" :disabled="!writable('nameVi') || busy" :maxlength="500" allow-clear />
-                <div v-if="!writable('nameVi') && !blocked" class="denied">无修改权限</div>
+                <div v-if="!readOnly && !writable('nameVi') && !blocked" class="denied">无修改权限</div>
               </a-form-item>
             </a-col>
             <a-col v-if="view('nameJa')" :xs="24" :md="12" :xl="8">
               <a-form-item name="nameJa" label="日文名" data-change-field="nameJa">
                 <a-input v-model:value="draft.nameJa" :disabled="!writable('nameJa') || busy" :maxlength="500" allow-clear />
-                <div v-if="!writable('nameJa') && !blocked" class="denied">无修改权限</div>
+                <div v-if="!readOnly && !writable('nameJa') && !blocked" class="denied">无修改权限</div>
               </a-form-item>
             </a-col>
           </a-row>
         </a-card>
       </a-form>
-      <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
+      <InlineFields :unsaved="dirty" v-if="open && !loading && !unavailable" :disabled="saving || readOnly" />
       <ArchiveSummary
         v-if="(!tabs.length || tab === tabs[0]) && open && !loading && original.id"
         :key="original.id"
@@ -272,6 +272,7 @@
     changeLabels,
     trackedDraft,
     blocked,
+    unavailable,
     formRef,
     tab,
     tabs,

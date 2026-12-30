@@ -40,8 +40,13 @@
           show-search
           option-filter-prop="label"
           placeholder="选择仓库"
+          @dropdown-visible-change="warehouseOpen = $event"
           @change="chooseWarehouse(line, $event)"
-        />
+        >
+          <template #option="{ label: title, value }">
+            <span>{{ title }}</span><small v-if="warehouseHint(value)" class="reference-hint">{{ warehouseHint(value) }}</small>
+          </template>
+        </a-select>
         <span v-else class="location-name">{{ row.warehouseName || '—' }}</span>
       </template>
       <div v-else-if="column.dataIndex === 'locationName'" class="location-cell">
@@ -55,8 +60,13 @@
             show-search
             option-filter-prop="label"
             placeholder="选择启用库位"
+            @dropdown-visible-change="locationOpen = $event"
             @change="chooseLocation(line, $event)"
-          />
+          >
+            <template #option="{ label: title, value }">
+              <span>{{ title }}</span><small v-if="locationHint(value)" class="reference-hint">{{ locationHint(value) }}</small>
+            </template>
+          </a-select>
           <a-button @click="stopPicking">取消</a-button>
         </template>
         <template v-else>
@@ -143,6 +153,8 @@
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { detailHeader } from '/@/components/business/design/detail-page';
   import MaterialGrid from '/@/views/business/material/item/components/material-grid.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import { useChoiceReferences } from './components/reference-columns';
 
   type Group = 'elements' | 'attributes' | 'risks';
   type Permission = 'locations' | 'composition' | 'attributes' | 'risks';
@@ -214,6 +226,20 @@
     && (row.specName === '' || (showSpec.value && editColumn('locationSpecName')))
     && (row.colorCode === '' || (showColor.value && editColumn('locationColorCode'))));
   const blankLocation = () => ({ specName: '', colorCode: '' });
+  const showLocationReferences = () => props.tab === '货位' && props.view('locations') &&
+    user.canViewField(props.resource, 'locationId') && user.hasPermission('basic:warehouse:query') &&
+    user.hasPermission('basic:location:query') && user.canViewField('basicLocation', 'name');
+  const showWarehouseReferences = () => showLocationReferences() &&
+    ['code', 'name'].some((key) => user.canViewField('basicWarehouse', key));
+  const locationFieldsSource = useReferenceFields<MaterialLocationView>({
+    source: 'basicLocation', label: '当前库位', slot: 'materialLocation', rows: () => locations.value ?? [],
+    id: (row) => row.locationId, enabled: showLocationReferences, view: 'detail',
+  });
+  const warehouseFields = useReferenceFields<MaterialLocationView>({
+    source: 'basicWarehouse', label: '当前仓库', slot: 'materialWarehouse', rows: () => locations.value ?? [],
+    // 选择新仓库仅是查找范围。确认具体货位后，才按对应仓库展示。
+    id: (row) => row.locationId ? row.warehouseId : undefined, enabled: showWarehouseReferences, view: 'detail',
+  });
   const locationFields = computed(() => [
     ...(showSpec.value && (specNames.value.length || locations.value?.some(row => row.specName))
       ? [{ dataIndex: 'specName', title: '规格', width: 198, permission: 'locationSpecName', options: specNames.value, configurable: false }] : []),
@@ -222,6 +248,8 @@
     { dataIndex: 'warehouseName', title: '仓库', width: 222, configurable: false },
     { dataIndex: 'locationName', title: '库位 *', width: 292, headerValue: (row: MaterialLocationView) =>
       [row.locationName || '待选择', row.enabled === false ? '停用' : ''].join(' ').trim() },
+    ...warehouseFields.columns.value,
+    ...locationFieldsSource.columns.value,
   ]);
   type Option = { value: Id; label: string };
   const session = captureSession();
@@ -231,6 +259,12 @@
   const warehouse = ref<Id>();
   const loadingWarehouses = ref(false);
   const fetching = ref(false);
+  const warehouseOpen = ref(false);
+  const locationOpen = ref(false);
+  const warehouseHint = useChoiceReferences('basicWarehouse', '仓库', 'materialWarehouseChoice',
+    () => warehouses.value, () => warehouseOpen.value && !!picking.value && editColumn('locationId') && showWarehouseReferences());
+  const locationHint = useChoiceReferences('basicLocation', '库位', 'materialLocationChoice',
+    () => options.value, () => locationOpen.value && !!picking.value && editColumn('locationId') && showLocationReferences());
   let generation = 0;
   let shown: string[] = [];
   function syncLocations(keys: string[]) {
@@ -242,6 +276,7 @@
   function stopPicking() {
     generation++;
     picking.value = undefined;
+    warehouseOpen.value = locationOpen.value = false;
     warehouse.value = undefined;
     warehouses.value = [];
     options.value = [];
@@ -364,6 +399,12 @@
   defineExpose({ validate });
 </script>
 <style scoped>
+  .reference-hint {
+    display: block;
+    color: var(--di-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .hint {
     color: var(--di-secondary);
     font-size: 13px;

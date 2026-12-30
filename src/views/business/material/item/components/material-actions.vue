@@ -11,6 +11,8 @@
     @cancel="cancel"
   >
     <p v-if="mode !== 'merge'">{{ label(row) }}</p>
+    <ReferenceValues v-if="mode !== 'merge'" :source="resource" :label="referenceLabel" :id="row.id"
+      :enabled="open && can('query') && (view('code') || view('name')) && (mode === 'change' ? view('changeState') : readableCodes)" />
     <template v-if="mode === 'barcodes' && readableCodes">
       <a-alert message="按档案色号与规格组合补发缺少的条码。已发码的色号和规格不能移除或改名。" type="info" show-icon />
       <a-alert v-if="colorIssue" :message="colorIssue" type="warning" show-icon />
@@ -25,18 +27,25 @@
       </a-list>
     </template>
     <template v-if="mode === 'merge' && mergeAllowed">
-      <a-alert message="选择保留的档案。其他档案将永久停用，其可变款号用料将转到所选档案，已有业务占用会阻止合并。" type="warning" show-icon />
-      <a-radio-group v-model:value="keep" :disabled="working" class="merge-options">
-        <a-radio v-for="item in pair" :key="item.id" :value="item.id">{{ label(item) }}</a-radio>
+      <a-alert :message="mergeIssue || '选择保留的档案。其余档案将永久停用，可变款号用料将转到保留档案。其余档案有不可转移的业务引用时无法合并。'" type="warning" show-icon />
+      <a-radio-group v-if="!mergeIssue" v-model:value="keep" :disabled="working" class="merge-options">
+        <a-radio v-for="item in pair" :key="item.id" :value="item.id">
+          {{ label(item) }}
+          <div v-for="field in mergeFields.columns.value" :key="field.dataIndex">{{ field.title }} · {{ field.companyDisplay(item) }}</div>
+        </a-radio>
       </a-radio-group>
     </template>
     <template v-if="mode === 'change' && view('changeState')">
       <a-alert v-if="view('mergedIntoId') && view('name') && row.mergedIntoName" type="info" :message="'此档案已合并至 ' + row.mergedIntoName" />
+      <ReferenceValues v-if="row.mergedIntoId" :source="resource" label="合并后物料档案" :id="row.mergedIntoId"
+        :enabled="can('query') && view('mergedIntoId') && view('name')" />
       <a-descriptions bordered size="small" :column="1" v-if="row.changeState">
         <a-descriptions-item label="最近申请">{{ changeLabel(row.changeState) }}</a-descriptions-item>
         <a-descriptions-item v-if="view('changeName') && view('name') && row.changeName" label="申请名称">{{ row.changeName }}</a-descriptions-item>
         <a-descriptions-item v-if="view('changeCategoryId') && categoryVisible && row.changeCategoryId" label="申请分类">
           {{ props.names.get(row.changeCategoryId) || '—' }}
+          <ReferenceValues source="materialCategory" label="申请分类当前资料" :id="row.changeCategoryId"
+            :enabled="can('query') && categoryVisible && view('changeCategoryId')" />
         </a-descriptions-item>
         <a-descriptions-item v-if="view('changeReason')" label="变更原因">{{ row.changeReason }}</a-descriptions-item>
       </a-descriptions>
@@ -56,7 +65,7 @@
     <template #footer>
       <a-space style="display: flex" wrap>
         <a-button :disabled="working" @click="cancel">取消</a-button>
-        <a-button v-if="mode === 'merge' && mergeAllowed" type="primary" danger :disabled="!keep" :loading="working" @click="submit('merge')">确认合并</a-button>
+        <a-button v-if="mode === 'merge' && mergeAllowed" type="primary" danger :disabled="!keep || !!mergeIssue" :loading="working" @click="submit('merge')">确认合并</a-button>
         <a-button v-if="mode === 'barcodes' && readableCodes && can('barcode')" :disabled="!!colorIssue" type="primary" :loading="working" @click="submit('barcode')">补齐条码</a-button>
         <template v-if="mode === 'change' && view('changeState')">
           <a-button v-if="revokeAllowed && !amending" danger :disabled="working" @click="submit('revoke')">{{ pending ? '撤销申请' : '撤审并恢复原值' }}</a-button>
@@ -78,10 +87,15 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import { changeLabel } from '/@/constants/business/material/item/item-const';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import type { Id } from '/@/types/id';
+  import { materialMergeIssue } from './merge-selection';
 
-  const props = defineProps<{ resource: 'materialItem' | 'materialAccessory'; names: Map<Id, string> }>();
+  const props = defineProps<{
+    resource: 'materialItem' | 'materialAccessory'; names: Map<Id, string>; selected: readonly MaterialItemVO[];
+  }>();
   const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore();
   const session = captureSession();
@@ -96,6 +110,7 @@
   const title = computed(() => ({ barcodes: '规格条码', change: '物料变更申请', merge: '合并物料' })[mode.value]);
   const row = ref<MaterialItemVO>();
   const pair = ref<MaterialItemVO[]>([]);
+  const referenceLabel = props.resource === 'materialAccessory' ? '当前辅料档案' : '当前面料档案';
   const keep = ref<Id>();
   const draft = ref<Partial<MaterialChange>>({});
   const codes = ref<MaterialBarcode[]>([]);
@@ -128,6 +143,9 @@
   const revokeAllowed = computed(() => (pending.value || row.value?.changeState === 'APPROVED') && can('revoke') && reviewAllowed.value);
   const mergeAllowed = computed(() => can('merge') && can('update') && can('disabled') && edit('disabledFlag') && view('name') && view('mergedIntoId')
     && user.hasPermission('product:item:query') && user.hasPermission('product:item:update') && user.canEditField('productItem', 'materials'));
+  const currentMergeIssue = () => materialMergeIssue(props.selected, view('disabledFlag'), pair.value);
+  const mergeIssue = computed(() => open.value && mode.value === 'merge' ? currentMergeIssue() : '');
+  watch(mergeIssue, (issue) => { if (issue) keep.value = undefined; });
   const ready = computed(() => !!draft.value.changeReason?.trim() && (amending.value || (writeName.value && !!draft.value.changeName?.trim())
     || (writeCategory.value && !!draft.value.changeCategoryId)));
 
@@ -137,6 +155,11 @@
     draft.value = { changeReason: row.value.changeReason || '' };
   }
 
+  const mergeFields = useReferenceFields<MaterialItemVO>({
+    source: props.resource, label: referenceLabel, slot: 'materialMerge', view: 'list',
+    rows: () => pair.value, id: (item) => item.id,
+    enabled: () => open.value && mode.value === 'merge' && can('query') && mergeAllowed.value && !mergeIssue.value,
+  });
   function clear() {
     open.value = false;
     amending.value = false;
@@ -152,7 +175,7 @@
     if (Object.values(draft.value).some(Boolean)) Modal.confirm({ title: '放弃未提交的申请？', onOk: clear });
     else clear();
   }
-  watch(() => user.permissionsReady && can('query'), (ok) => { if (!ok) clear(); });
+  watch(() => user.permissionsReady && can('query') && (mode.value !== 'merge' || mergeAllowed.value), (ok) => { if (!ok) clear(); });
   async function showModal(type: Mode, records: MaterialItemVO[]) {
     clear();
     const first = records[0];
@@ -167,8 +190,11 @@
       codes.value = result.data;
     }
     if (type === 'merge') {
-      if (!mergeAllowed.value || records.length < 2 || records.length > 500) return;
-      pair.value = records;
+      if (!mergeAllowed.value || materialMergeIssue(props.selected, view('disabledFlag'), records)) return;
+      // 只保留本次选项的键、版本和已授权标签，提交时重新核对当前勾选。
+      pair.value = records.map((item) => ({
+        id: item.id, version: item.version, name: item.name, ...(view('code') ? { code: item.code } : {}),
+      }));
     }
     open.value = isCurrentSession(session) && can('query');
   }
@@ -186,7 +212,7 @@
       } else if (action === 'approve' && approveAllowed.value) await api.approveChange({ id, version });
       else if (action === 'revoke' && revokeAllowed.value) await api.revokeChange({ id, version });
       else if (action === 'barcode' && readableCodes.value && !colorIssue.value) await api.generateBarcodes({ id, version });
-      else if (action === 'merge' && mergeAllowed.value) {
+      else if (action === 'merge' && mode.value === 'merge' && mergeAllowed.value && !currentMergeIssue()) {
         const target = pair.value.find((item) => item.id === keep.value);
         const [source, ...others] = pair.value.filter((item) => item.id !== keep.value);
         if (!target || !source) return;

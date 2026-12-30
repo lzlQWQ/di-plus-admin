@@ -13,6 +13,7 @@
           :refresh="load"
           :show-fullscreen="false"
           @update:model-value="changeColumns"
+          @columns-state="referenceSettingsChanged"
         />
       </div>
     </div>
@@ -20,7 +21,7 @@
     <a-empty v-else-if="!columns.length" description="无可见列" />
     <RecordTable
       v-else
-      :columns="columns"
+      :columns="personalListColumns"
       :data-source="rows"
       row-key="id"
       :loading="loading"
@@ -54,6 +55,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { ref, shallowRef, computed, watch, nextTick, onBeforeUnmount } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -61,6 +63,7 @@
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { permittedColumns } from '/@/components/business/design/company-order';
   import OrderForm from '/@/components/business/order/form.vue';
@@ -116,6 +119,19 @@
   }
   const query = ref<PageParamModel>({ pageNum: 1, pageSize: PAGE_SIZE });
   const rows = shallowRef<Array<BidVO | Order>>([]);
+  // 供方档案中引用的历史单据按其主键查看当前扩展，不用供方 ID 或单号替代单据主键。
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => visibleColumns.value,
+  );
+  const referenced = useReferenceFields<BidVO | Order>({
+    source: resource, label: kind === 'bid' ? '当前询价单' : '当前采购单', slot: 'materialSupplyHistory',
+    rows: () => rows.value, refreshKey: () => rows.value, id: (row) => row.id, view: 'list',
+    enabled: () => !!props.archiveId && permitted.value && referenceVisible(kind === 'bid' ? 'bidNo' : 'orderNo') &&
+      !loading.value && !failed.value,
+  });
+  const visibleColumns = computed(() => [
+    ...columns.value, ...referenced.columns.value.map((column) => ({ ...column, headerQuery: 'resize' as const })),
+  ]);
   const total = ref(0);
   const loading = ref(false);
   const failed = ref(false);

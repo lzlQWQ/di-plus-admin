@@ -36,6 +36,8 @@
       </a-button>
     </template>
   </div>
+  <ReferenceValues v-if="enabled && value" source="partnerSupplier" label="当前供应商档案" :id="value"
+    :enabled="!!active && canReference('supplier')" />
   <a-button v-if="failed" type="link" @click="reload">选商校验失败，重试</a-button>
   <small v-else-if="checking">正在核对供货范围…</small>
   <template v-else-if="enabled">
@@ -47,6 +49,7 @@
         <a-tag>{{ gradeLabel(line.grade) }}</a-tag
         >{{ stateLabel(line.state) }}
         <div>{{ [line.mainName, line.firstName, line.categoryName].join(' / ') }}</div>
+        <div v-for="field in directory.columns.value" :key="field.dataIndex">{{ field.title }} · {{ field.companyDisplay(line) }}</div>
         <div v-if="line.explanation && user.canViewField('srmScore', 'gradeReason')">{{ line.explanation }}</div>
       </div>
       <a v-if="website" :href="website.href" rel="noopener noreferrer" target="_blank">{{ website.host }}</a>
@@ -62,6 +65,8 @@
   import PartnerSelect from '/@/components/business/partner/reference-select.vue';
   import { canReference } from '/@/components/business/partner/reference';
   import SupplierPicker from '/@/components/business/srm/supplier-picker.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { selectionApi } from '/@/api/business/srm/selection/selection-api';
   import {
     canSelect,
@@ -70,6 +75,7 @@
     supplierWebsite,
     type SupplierChoice,
     type Candidate,
+    type CandidateLine,
   } from '/@/api/business/srm/selection/selection-model';
   import { useUserStore } from '/@/store/modules/system/user';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -77,6 +83,8 @@
   import type { Id } from '/@/types/id';
 
   const props = defineProps<{
+    active?: boolean;
+    showCategory?: boolean;
     accessory: boolean;
     library?: boolean;
     editable: boolean;
@@ -96,6 +104,12 @@
   const checking = ref(false);
   const failed = ref(false);
   const candidate = shallowRef<Candidate>();
+  const directory = useReferenceFields<CandidateLine>({
+    source: 'srmDirectory', label: '当前供货分类', slot: 'materialCandidateDirectory', view: 'detail',
+    rows: () => candidate.value?.lines ?? [], id: (line) => line.categoryId,
+    enabled: () => !!props.active && !!props.showCategory && !!enabled.value && authorized.value &&
+      !!props.value && candidate.value?.archiveId === props.value && user.hasPermission('srm:directory:query'),
+  });
   const choice = shallowRef<SupplierChoice>();
   const website = computed(() => (user.canViewField('srmProfile', 'website') ? supplierWebsite(candidate.value?.website) : undefined));
   const picking = ref(false);
@@ -163,7 +177,10 @@
       if (active()) checking.value = false;
     }
   }
-  watch([() => props.categoryId, authorized, () => user.permissionVersion], reload, { immediate: true });
+  // 重新读取已保存物料后，旧选商凭据不再适用。按最新基线核对，不能沿用上一笔确认。
+  watch([() => props.categoryId, () => props.originalId, () => props.originalCategory, authorized, () => user.permissionVersion], reload, {
+    immediate: true,
+  });
   function validate() {
     if (!changed.value || (!props.value && !props.originalId && !props.fixed && !props.name)) return;
     if (checking.value || failed.value || enabled.value == null) return '请先完成供方校验';

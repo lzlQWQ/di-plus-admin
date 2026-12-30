@@ -15,7 +15,7 @@
   >
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
-      <a-form v-if="open && !loading" ref="formRef" :model="draft" layout="vertical" :disabled="busy" class="material-form">
+      <a-form v-if="open && !loading && !unavailable" ref="formRef" :model="draft" layout="vertical" :disabled="busy" class="material-form">
         <a-alert
           type="info"
           show-icon
@@ -40,7 +40,7 @@
             <a-col v-if="view('name')" :xs="24" :md="12"
               ><a-form-item name="name" label="换算名称" :rules="writable('name') ? [{ required: true, message: '请填写换算名称' }] : []"
                 ><a-input v-model:value="draft.name" :disabled="!writable('name') || busy" :maxlength="100" allow-clear />
-                <div v-if="!writable('name') && !blocked" class="denied">无修改权限</div></a-form-item
+                <div v-if="!readOnly && !writable('name') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
             <a-col v-if="view('purchaseUnitId')" :xs="24" :md="12"
@@ -57,7 +57,7 @@
                   width="100%"
                   :dict-code="MATERIAL_UNIT"
                 />
-                <div v-if="!writable('purchaseUnitId') && !blocked" class="denied">无修改权限</div></a-form-item
+                <div v-if="!readOnly && !writable('purchaseUnitId') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
             <a-col v-if="view('processUnitId')" :xs="24" :md="12"
@@ -74,13 +74,13 @@
                   width="100%"
                   :dict-code="MATERIAL_UNIT"
                 />
-                <div v-if="!writable('processUnitId') && !blocked" class="denied">无修改权限</div></a-form-item
+                <div v-if="!readOnly && !writable('processUnitId') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
             <a-col v-if="view('byWeight')" :xs="24" :md="12"
               ><a-form-item name="byWeight" label="按克重幅宽换算"
                 ><a-switch :checked="draft.byWeight ?? false" @update:checked="switchFormula(!!$event)" :disabled="!writable('byWeight') || busy" />
-                <div v-if="!writable('byWeight') && !blocked" class="denied">无修改权限</div></a-form-item
+                <div v-if="!readOnly && !writable('byWeight') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
             <a-col v-if="view('purchaseQty') && !draft.byWeight" :xs="24" :md="12"
@@ -92,7 +92,7 @@
                   :min="0"
                   style="width: 100%"
                 />
-                <div v-if="!writable('purchaseQty') && !blocked" class="denied">无修改权限</div></a-form-item
+                <div v-if="!readOnly && !writable('purchaseQty') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
             <a-col v-if="view('processQty') && !draft.byWeight" :xs="24" :md="12"
@@ -104,13 +104,13 @@
                   :min="0"
                   style="width: 100%"
                 />
-                <div v-if="!writable('processQty') && !blocked" class="denied">无修改权限</div></a-form-item
+                <div v-if="!readOnly && !writable('processQty') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
             <a-col v-if="view('remark')" :xs="24" :md="24"
               ><a-form-item name="remark" label="备注"
                 ><a-textarea v-model:value="draft.remark" :disabled="!writable('remark') || busy" :maxlength="1000" :rows="3" show-count />
-                <div v-if="!writable('remark') && !blocked" class="denied">无修改权限</div></a-form-item
+                <div v-if="!readOnly && !writable('remark') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
           </a-row></a-card
@@ -146,7 +146,7 @@
             /></strong>
           </a-space> </a-card
       ></a-form>
-      <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
+      <InlineFields :unsaved="dirty" v-if="open && !loading && !unavailable" :disabled="saving || readOnly" />
       <ArchiveSummary v-if="open && !loading && original.id" :key="original.id" :fields="auditSummary" />
       <a-card v-if="canHistory" size="small" title="换算变更历史">
         <template #extra>
@@ -212,6 +212,7 @@
     changeLabels,
     trackedDraft,
     blocked,
+    unavailable,
     formRef,
     open,
     saving,
@@ -235,10 +236,12 @@
   const canHistory = computed(() => open.value && !loading.value && !!original.value.id && view('disabledFlag') &&
     user.hasPermission('material:conversion:query') && user.hasPermission('material:conversion:history'));
   let historyRequest = 0;
-  watch([original, canHistory], () => {
+  watch([original, canHistory], ([row, allowed], [previous]) => {
+    const refresh = allowed && row.id && row.id === previous.id && (history.value || readingHistory.value);
     historyRequest++;
     history.value = undefined;
     readingHistory.value = false;
+    if (refresh) void readHistory();
   }, { flush: 'sync' });
   async function readHistory() {
     if (!canHistory.value || readingHistory.value || !original.value.id) return;
@@ -330,7 +333,9 @@
     result = ref<string>();
   let revision = 0;
   // 换算方向和试算参数只属于当前规则，切换记录时不能带到另一组单位。
-  watch(original, () => {
+  watch([() => original.value.id, open], ([id, visible], [previous]) => {
+    // 新增转为已保存记录、或原记录重新读取时保留试算输入，计算结果按下方监听重新失效。
+    if (id && !previous && visible) return;
     quantity.value = '1';
     reverse.value = false;
     gramWeight.value = undefined;

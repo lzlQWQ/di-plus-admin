@@ -21,8 +21,13 @@
         option-filter-prop="label"
         :disabled="disabled || loading || !first"
         :options="secondOptions"
+        @dropdown-visible-change="directoryOpen = $event"
         @change="setSecond"
-      />
+      >
+        <template #option="{ label, value: key }">
+          <span>{{ label }}</span><small v-if="directoryHint(key)">{{ directoryHint(key) }}</small>
+        </template>
+      </a-select>
       <a-select
         v-if="nodes.length > 1"
         :value="categoryId ? value : undefined"
@@ -31,13 +36,22 @@
         option-filter-prop="label"
         :disabled="disabled"
         :options="nodes"
+        @dropdown-visible-change="nodeOpen = $event"
         @change="emit('update:value', $event)"
-      />
+      >
+        <template #option="{ label, value: key }">
+          <span>{{ label }}</span><small v-if="nodeHint(key)">{{ nodeHint(key) }}</small>
+        </template>
+      </a-select>
       <small v-if="selected">{{ [mainName, selected.firstName, selected.name].join(' / ') }} · {{ nodeName }}</small>
       <small v-else-if="existingPath && value">{{ existingPath }}</small>
       <a-button v-if="failed" type="link" @click="load">加载分类失败，重试</a-button>
       <small v-else-if="!loading && !firstOptions.length">{{ archiveId ? '该供方暂无可选的对应分类' : '暂无已映射的可用分类' }}</small>
     </template>
+    <ReferenceValues v-if="currentDirectory" source="srmDirectory" label="当前供货分类" :id="currentDirectory"
+      :enabled="!!active && allowed" />
+    <ReferenceValues v-if="value" source="materialCategory" label="当前物料分类" :id="value"
+      :enabled="!!active && allowed" />
     <small v-if="editable && !allowed">请核对供货分类、对应节点及物料分类的查看权</small>
   </div>
 </template>
@@ -54,6 +68,8 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import type { Id } from '/@/types/id';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useChoiceReferences } from './reference-columns';
 
   const props = defineProps<{
     mainName: '面料' | '辅料';
@@ -62,6 +78,9 @@
     disabled: boolean;
     archiveId?: Id;
     existingPath?: string;
+    existingCategoryId?: Id;
+    active?: boolean;
+    version?: number;
   }>();
   const emit = defineEmits<{ 'update:value': [value?: Id | null] }>();
   const user = useUserStore();
@@ -87,6 +106,14 @@
   );
   const nodeName = computed(() => nodes.value.find((node) => node.value === props.value)?.label ?? '请选择对应节点');
   const categoryId = computed(() => (allowed.value && nodes.value.some((n) => n.value === props.value) ? second.value : undefined));
+  const currentDirectory = computed(() => props.editable ? second.value : props.existingCategoryId);
+  const directoryOpen = ref(false);
+  const nodeOpen = ref(false);
+  const canRead = () => !!props.active && allowed.value && props.editable && !loading.value;
+  const directoryHint = useChoiceReferences('srmDirectory', '供货分类', 'materialDirectoryChoice',
+    () => secondOptions.value, () => canRead() && directoryOpen.value && !!first.value);
+  const nodeHint = useChoiceReferences('materialCategory', '物料分类', 'materialNodeChoice',
+    () => nodes.value, () => canRead() && nodeOpen.value && nodes.value.length > 1);
   function setFirst(value?: string) {
     first.value = value;
     setSecond();
@@ -94,6 +121,15 @@
   function setSecond(value?: Id) {
     second.value = value;
     emit('update:value', nodes.value.length === 1 ? nodes.value[0].value : null);
+  }
+  // 多条供货分类可能指向同一个物料节点。回读优先显示已保存且仍可见的分类，不按返回顺序猜测。
+  function alignSelection() {
+    const matches = rows.value.filter((row) => props.value && row.materialCategoryIds?.includes(props.value));
+    const current = props.existingCategoryId
+      ? matches.find((row) => row.id === props.existingCategoryId)
+      : matches.length === 1 ? matches[0] : undefined;
+    first.value = current?.firstName;
+    second.value = current?.id;
   }
   let seq = 0;
   onBeforeUnmount(() => {
@@ -136,9 +172,7 @@
       rows.value = validChoices(directory.data, { mainName: props.mainName }).filter(
         (row) => (!scope || allowedIds?.includes(row.id)) && row.materialCategoryIds?.some((id) => names.value.has(id))
       );
-      const current = rows.value.find((row) => props.value && row.materialCategoryIds?.includes(props.value));
-      first.value = current?.firstName;
-      second.value = current?.id;
+      alignSelection();
     } catch (e) {
       if (token !== seq || !isCurrentSession(session)) return;
       failed.value = true;
@@ -148,6 +182,7 @@
     }
   }
   watch([allowed, () => props.archiveId, () => props.editable, () => user.permissionVersion], load, { immediate: true });
+  watch([() => props.existingCategoryId, () => props.version], alignSelection);
   defineExpose({ categoryId });
 </script>
 <style scoped>
@@ -157,6 +192,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
   small {
+    display: block;
     color: var(--di-secondary);
     overflow-wrap: anywhere;
   }
