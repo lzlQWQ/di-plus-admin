@@ -76,7 +76,7 @@
         <a-card v-else size="small" :bordered="false">
           <div class="table-btn-block">
             <div class="table-operate-block">
-              <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()">
+              <a-button :disabled="locked || !list.single" @click="handleOpenDetail">
                 <template #icon><EyeOutlined /></template>
                 详情
               </a-button>
@@ -178,9 +178,13 @@
       @cancel="moveModalOpen = false"
     >
       <a-form layout="vertical">
+        <a-form-item label="待移动尺寸部位">
+          <span class="move-source">共 {{ moveSourceRows.length }} 条 · {{ targetNames(moveSourceRows) }}</span>
+        </a-form-item>
         <a-form-item label="目标尺寸部位分类">
           <a-tree-select
             v-model:value="moveTargetCategoryId"
+            :disabled="operating"
             :tree-data="moveCategoryTreeOptions"
             v-bind="treeScrollProps(moveCategoryTreeOptions)"
             tree-default-expand-all
@@ -189,12 +193,13 @@
             placeholder="请选择目标尺寸部位分类"
             style="width: 100%"
           />
+          <a-alert v-if="moveTargetCategoryId && !moveTarget" type="warning" message="目标分类已变化，请重新选择。" />
         </a-form-item>
       </a-form>
       <template #footer>
         <a-space style="display: flex; justify-content: flex-start">
           <a-button :disabled="operating" @click="moveModalOpen = false">取消</a-button>
-          <a-button type="primary" :loading="operating" :disabled="!moveTargetCategoryId" @click="handleConfirmMove">确定</a-button>
+          <a-button type="primary" :loading="operating" :disabled="!moveTarget || !moveAction?.valid()" @click="handleConfirmMove">确认移动</a-button>
         </a-space>
       </template>
     </a-modal>
@@ -213,7 +218,8 @@
   import { shallowRef as companyRef } from 'vue';
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
-  import { Modal, message } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
+  import { useRecordAction } from '/@/components/business/record-action';
   import {
     DeleteOutlined,
     ExportOutlined,
@@ -227,7 +233,6 @@
     ProductSizePartCategoryVO,
     ProductSizePartImportDTO,
     ProductSizePartQueryDTO,
-    ProductSizePartTargetDTO,
     ProductSizePartVO,
   } from '/@/api/business/product/size-part/size-part-model';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
@@ -295,7 +300,7 @@
   const canDelete = computed(() => userStore.hasPermission('product:sizePart:delete'));
   const canEnable = computed(() => userStore.hasPermission('product:sizePart:enable') && canEdit('status'));
   const canDisable = computed(() => userStore.hasPermission('product:sizePart:disable') && canEdit('status'));
-  const canMove = computed(() => userStore.hasPermission('product:sizePart:move') && canEdit('categoryId'));
+  const canMove = computed(() => canQueryCategory.value && userStore.hasPermission('product:sizePart:move') && canEdit('categoryId'));
   const canImport = computed(() => userStore.hasPermission('product:sizePart:import'));
   const canExport = computed(() => userStore.hasPermission('product:sizePart:export'));
 
@@ -373,7 +378,7 @@
   const columnSignature = computed(() => allowedColumns.value.map((col) => col.dataIndex).join(','));
   const columns = ref<SizePartColumnDef[]>([]);
 
-  const list = useRecordList<ProductSizePartVO>(() => rows.value, {
+  const list = useRecordList<ProductSizePartVO>(() => selectedCategoryId.value ? [] : rows.value, {
     key: (row) => row.id,
     disabled: () => locked.value,
     isOpen: () => Boolean(detailFormRef.value?.open),
@@ -401,9 +406,26 @@
     });
   }
 
-  const actionTargets = computed<ProductSizePartVO[]>(() => {
-    if (list.selected.length) return list.selected;
-    return list.current ? [list.current] : [];
+  const actionTargets = computed(() => list.targets);
+  const actions = useRecordAction({
+    targets: () => list.targets,
+    blocked: () => locked.value || failed.value || !canQuery.value || !!selectedCategoryId.value,
+    leave: guardBeforeSwitch,
+  });
+  const moves = useRecordAction({
+    targets: () => selectedCategoryId.value ? matrixRef.value?.savedActionTargets ?? [] : list.targets,
+    blocked: () => locked.value || !canQuery.value || (!selectedCategoryId.value && failed.value),
+  });
+  const moveAction = shallowRef<ReturnType<typeof moves.capture>>();
+  const moveTarget = computed(() => findCategoryById(categoryTree.value, moveTargetCategoryId.value));
+  watch(() => !operating.value && moveAction.value?.valid() === false, (invalid) => {
+    if (invalid) moveModalOpen.value = false;
+  });
+  watch(moveModalOpen, (open) => {
+    if (open) return;
+    moveAction.value = undefined;
+    moveSourceRows.value = [];
+    moveTargetCategoryId.value = undefined;
   });
 
   const canBatchEnable = computed(
@@ -480,6 +502,9 @@
     } catch (error) {
       if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
       failed.value = true;
+      rows.value = [];
+      total.value = 0;
+      list.clear();
       errorReporter.captureError(error);
     } finally {
       if (mounted && seq === querySeq) loading.value = false;
@@ -562,48 +587,64 @@
   }
 
   function handleOpenDetail() {
-    if (!list.current || locked.value) return;
-    return list.open(list.current);
+    const target = list.single;
+    if (locked.value || !canQuery.value || !target) return;
+    const open = () => list.open(target);
+    return companyTools.value ? companyTools.value.detail(target.id, open) : open();
   }
 
   function handleOpenRowLogs(row: ProductSizePartVO) {
     detailFormRef.value?.showDetail(row, 'logs');
   }
 
-  async function handleSummaryStatus(status: number) {
-    const allowed = status === 1 ? canEnable.value && canBatchEnable.value : canDisable.value && canBatchDisable.value;
-    if (!allowed || operating.value || !actionTargets.value.length) return;
-    const items: ProductSizePartTargetDTO[] = actionTargets.value.map((row) => ({ id: row.id, version: row.version }));
-    const session = captureSession();
-    operating.value = true;
-    try {
-      await productSizePartApi.updateStatus({ items, status });
-      if (!mounted || !isCurrentSession(session)) return;
-      message.success(status === 1 ? `已启用 ${items.length} 条尺寸部位` : `已停用 ${items.length} 条尺寸部位`);
-      await queryPage();
-    } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
-      errorReporter.captureError(error);
-    } finally {
-      if (mounted) operating.value = false;
-    }
+  function targetNames(rows: ProductSizePartVO[]) {
+    const names = rows.slice(0, 5)
+      .map((row) => (canView('name') && row.name) || (canView('code') && row.code) || '所选记录')
+      .join('、');
+    return names + (rows.length > 5 ? ' 等' : '');
+  }
+
+  function handleSummaryStatus(status: 0 | 1) {
+    const signature = columnSignature.value;
+    const action = actions.capture(() => columnSignature.value === signature &&
+      (status === 1 ? canEnable.value && canBatchEnable.value : canDisable.value && canBatchDisable.value));
+    if (!action) return;
+    const { items, session } = action;
+    const verb = status === 1 ? '启用' : '停用';
+    action.confirm({
+      title: `确认${verb}选中的 ${items.length} 条尺寸部位？`,
+      content: targetNames(actionTargets.value),
+      okText: verb,
+      cancelText: '取消',
+      onOk: async () => {
+        operating.value = true;
+        try {
+          await productSizePartApi.updateStatus({ items, status });
+          if (!mounted || !isCurrentSession(session)) return;
+          message.success(`已${verb} ${items.length} 条尺寸部位`);
+          await queryPage();
+        } catch (error) {
+          if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
+          errorReporter.captureError(error);
+        } finally {
+          if (mounted) operating.value = false;
+        }
+      },
+    });
   }
 
   function handleSummaryDelete() {
-    if (!canDelete.value || operating.value || !actionTargets.value.length) return;
-    const targets: ProductSizePartTargetDTO[] = actionTargets.value.map((row) => ({ id: row.id, version: row.version }));
-    const labels = actionTargets.value
-      .slice(0, 5)
-      .map((row) => (canView('name') && row.name) || (canView('code') && row.code) || '所选记录')
-      .join('、');
-    Modal.confirm({
+    const signature = columnSignature.value;
+    const action = actions.capture(() => canDelete.value && columnSignature.value === signature);
+    if (!action) return;
+    const { session, items: targets } = action;
+    action.confirm({
       title: `确认删除选中的 ${targets.length} 条尺寸部位档案？`,
-      content: `${labels}${targets.length > 5 ? ' 等' : ''}，将同步级联逻辑删除对应尺码与跳码明细。`,
+      content: `${targetNames(actionTargets.value)}，将同时删除对应尺码与跳码明细。`,
       okText: '删除',
       okType: 'danger',
       cancelText: '取消',
       onOk: async () => {
-        const session = captureSession();
         operating.value = true;
         try {
           await productSizePartApi.remove({ items: targets });
@@ -620,59 +661,64 @@
     });
   }
 
+  let preparingMove = false;
   async function openMoveModal(targets: ProductSizePartVO[]) {
-    if (!canMove.value || operating.value || !targets.length) return;
-    if (selectedCategoryId.value && matrixRef.value && !(await matrixRef.value.confirmLeaveIfDirty())) return;
-    moveSourceRows.value = targets;
-    moveTargetCategoryId.value = undefined;
-    moveModalOpen.value = true;
-  }
-
-  function confirmDifferentSizeGroupMove(targets: ProductSizePartVO[], targetCategoryId: Id): Promise<boolean> {
-    const targetCat = findCategoryById(categoryTree.value, targetCategoryId);
-    const targetGroupId = targetCat?.sizeGroupId || null;
-    const hasDifferentGroup = targets.some((row) => {
-      const sourceCat = findCategoryById(categoryTree.value, row.categoryId || selectedCategoryId.value);
-      const sourceGroupId = sourceCat?.sizeGroupId || null;
-      return sourceGroupId !== targetGroupId;
-    });
-    if (!hasDifferentGroup) return Promise.resolve(true);
-    return new Promise<boolean>((resolve) => {
-      Modal.confirm({
-        title: '目标分类尺码组不同，确认移动？',
-        content: '所选尺寸部位的源分类与目标分类尺码组不一致，移动后将清空这些部位已有的尺码与跳码明细，是否继续？',
-        okText: '确认移动',
-        okType: 'danger',
-        cancelText: '取消',
-        onOk: () => resolve(true),
-        onCancel: () => resolve(false),
-      });
-    });
+    if (preparingMove || moveModalOpen.value) return;
+    const sourceCategory = selectedCategoryId.value;
+    const action = moves.capture(() => canMove.value && sourceCategory === selectedCategoryId.value);
+    if (!action || action.items.length !== targets.length ||
+      !action.items.every(({ id, version }, index) => id === targets[index].id && version === targets[index].version)) return;
+    preparingMove = true;
+    try {
+      if (!(await guardBeforeSwitch()) || !action.valid()) return;
+      moveSourceRows.value = [...targets];
+      moveTargetCategoryId.value = undefined;
+      moveAction.value = action;
+      moveModalOpen.value = true;
+    } finally {
+      preparingMove = false;
+    }
   }
 
   async function handleConfirmMove() {
-    if (!moveTargetCategoryId.value || operating.value || !moveSourceRows.value.length) return;
-    const confirmed = await confirmDifferentSizeGroupMove(moveSourceRows.value, moveTargetCategoryId.value);
-    if (!confirmed) return;
-    const items: ProductSizePartTargetDTO[] = moveSourceRows.value.map((row) => ({ id: row.id, version: row.version }));
-    const session = captureSession();
-    operating.value = true;
-    try {
-      await productSizePartApi.move({ items, targetCategoryId: moveTargetCategoryId.value });
-      if (!mounted || !isCurrentSession(session)) return;
-      message.success(`已移动 ${items.length} 条尺寸部位`);
-      moveModalOpen.value = false;
-      if (selectedCategoryId.value) {
-        await matrixRef.value?.loadMatrix();
-      } else {
-        await queryPage();
+    const source = moveAction.value;
+    const targetId = moveTargetCategoryId.value;
+    const tree = categoryTree.value;
+    const target = moveTarget.value;
+    if (!target || !targetId || !source?.valid() || !moveModalOpen.value) return;
+    // 切换分类或改选目标后，旧的跨组清空确认不能授权新的移动。
+    const action = moves.capture(() => moveModalOpen.value && moveAction.value === source && source.valid() &&
+      moveTargetCategoryId.value === targetId && tree === categoryTree.value);
+    if (!action) return;
+    const { session, items } = action;
+    const submit = async () => {
+      operating.value = true;
+      try {
+        await productSizePartApi.move({ items, targetCategoryId: targetId });
+        if (!mounted || !isCurrentSession(session)) return;
+        message.success(`已移动 ${items.length} 条尺寸部位`);
+        moveModalOpen.value = false;
+        if (selectedCategoryId.value) await matrixRef.value?.loadMatrix();
+        else await queryPage();
+      } catch (error) {
+        if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
+        errorReporter.captureError(error);
+      } finally {
+        if (mounted) operating.value = false;
       }
-    } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
-      errorReporter.captureError(error);
-    } finally {
-      if (mounted) operating.value = false;
-    }
+    };
+    const groups = moveSourceRows.value.map((row) => findCategoryById(tree, row.categoryId || selectedCategoryId.value)?.sizeGroupId);
+    const unknown = !userStore.canViewField(CATEGORY_RESOURCE, 'sizeGroupId') ||
+      target.sizeGroupId === undefined || groups.includes(undefined);
+    if (!unknown && groups.every((group) => group === target.sizeGroupId)) return submit();
+    action.confirm({
+      title: unknown ? '无法核对尺码组，确认移动？' : '目标分类尺码组不同，确认移动？',
+      content: `本次移动 ${items.length} 条尺寸部位。跨尺码组的部位将清空已有的尺码与跳码明细。`,
+      okText: '确认移动',
+      okType: 'danger',
+      cancelText: '取消',
+      onOk: submit,
+    });
   }
 
   function openImport() {
@@ -735,6 +781,10 @@
 </script>
 
 <style scoped lang="less">
+  .move-source {
+    overflow-wrap: anywhere;
+  }
+
   .product-size-part-page {
     min-width: 0;
     container: size-part / inline-size;

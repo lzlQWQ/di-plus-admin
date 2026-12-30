@@ -59,56 +59,72 @@
         </a-collapse>
         <a-tabs v-if="visibleGroups.length || historyAllowed" v-model:active-key="tab">
           <a-tab-pane v-for="group in visibleGroups" :key="group" :tab="labels[group]">
-            <a-space wrap class="toolbar">
-              <a-button v-if="canAppend(group)" :disabled="busy" @click="add(group)">新增行</a-button>
-              <RowSettings :group="group" :disabled="busy" />
-              <template v-if="group === 'actions' && nodeActionAllowed">
-                <a-select
-                  v-model:value="chosenNode"
-                  :options="nodes"
-                  :disabled="busy || dirty"
-                  style="width: 220px; max-width: 100%"
-                  placeholder="选择已保存的工艺节点"
-                />
-                <a-popconfirm
-                  :title="(selectedNode?.approved ? '撤审' : '审核') + '「' + selectedNode?.node + '」全部 ' + selectedNode?.count + ' 行动作？'"
-                  :disabled="!canSubmitNode"
-                  @confirm="reviewNode"
-                >
-                  <a-button :disabled="!canSubmitNode">{{ selectedNode?.approved ? '撤审节点组' : '审核节点组' }}</a-button>
-                </a-popconfirm>
-                <span v-if="dirty">请先保存修改，再审核节点组。</span>
-              </template>
-            </a-space>
             <div v-if="group === 'actions'" class="toolbar">
               标准秒数按单次秒数 × 频次计算，工价按所选单位换算。保存后重新打开查看结果。
               <span v-if="hasReviewedNode">已审节点组锁定，所有组审完或全部撤审后才可继续按公司规则审核。</span>
             </div>
             <RecordTable
+              :ref="(value) => setTable(group, value)"
               :row-key="rowKey"
               :table-id="tableId(group)"
               :columns="lineColumns(group)"
               :data-source="draft[group] ?? []"
               :pagination="false"
-              :scroll="{ x: 'max-content' }"
+              :scroll="{ x: 'max-content', y: 'clamp(210px, 40dvh, 420px)' }"
               size="small"
               bordered
+              @local-rows="(lines: Line[]) => syncVisible(group, lines)"
             >
+              <template #action>
+                <a-button v-if="canAppend(group)" :disabled="busy || (draft[group]?.length ?? 0) >= 200" @click="add(group)">新增行</a-button>
+                <a-button v-if="tables[group]?.hasQuery" @click="tables[group]?.reset()">重置筛选与排序</a-button>
+                <RowSettings :group="group" :disabled="busy || dirty" />
+                <template v-if="group === 'actions' && nodeActionAllowed">
+                  <a-select
+                    v-model:value="chosenNode"
+                    :options="nodes"
+                    :disabled="busy || dirty"
+                    style="width: 220px; max-width: 100%"
+                    placeholder="选择已保存的工艺节点"
+                  />
+                  <a-popconfirm
+                    :title="(selectedNode?.approved ? '撤审' : '审核') + '「' + selectedNode?.node + '」全部 ' + selectedNode?.count + ' 行动作？'"
+                    :disabled="!canSubmitNode"
+                    @confirm="reviewNode"
+                  >
+                    <a-button :disabled="!canSubmitNode">{{ selectedNode?.approved ? '撤审节点组' : '审核节点组' }}</a-button>
+                  </a-popconfirm>
+                  <span v-if="dirty">请先保存修改，再审核节点组。</span>
+                  <span v-else-if="selectedNode && !nodeVisible">筛选隐藏了该节点的动作，重置筛选后可审核整组。</span>
+                </template>
+              </template>
               <template #bodyCell="{ record, column }">
+                <span v-if="column.key === 'position'">{{ rowNumbers[group](record) }}</span>
                 <RowCell
-                  v-if="column.dynamic"
+                  v-else-if="column.dynamic"
                   :rows="[record]"
                   :item="column.dynamic"
                   :group="group"
                   :editable="writable(group) && !record.nodeApproved && !busy"
                 />
-                <a-button v-else-if="column.key === 'remove'" type="link" danger :disabled="record.nodeApproved" @click="remove(group, record)"
+                <a-button
+                  v-else-if="column.key === 'remove'"
+                  type="link"
+                  danger
+                  :disabled="busy || record.nodeApproved"
+                  @click="remove(group, record)"
                   >删除</a-button
                 >
-                <span v-else-if="column.key === 'nodeApproved'">{{ record.nodeApproved ? '已审' : record.id ? '待审' : '未保存' }}</span>
-                <span v-else-if="record.nodeApproved || !writable(group) || !writable(column.key) || computedKeys.includes(column.key)">{{
-                  column.key === 'rateUnit' ? unitLabel(record.rateUnit) : record[column.key]
-                }}</span>
+                <span
+                  v-else-if="
+                    column.key === 'nodeApproved' ||
+                    record.nodeApproved ||
+                    !writable(group) ||
+                    !writable(column.key) ||
+                    computedKeys.includes(column.key)
+                  "
+                  >{{ cellText(record, column.key) }}</span
+                >
                 <DecimalNumber
                   v-else-if="decimals.includes(column.key)"
                   v-model:value="record[column.key]"
@@ -144,15 +160,16 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, ref, nextTick, onBeforeUnmount, watch } from 'vue';
+  import { computed, ref, shallowReactive, shallowRef, nextTick, onBeforeUnmount, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
+  import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import type { Id } from '/@/types/id';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import type { RecordNavigation, RecordTableHandle } from '/@/components/framework/record-list';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import ItemPicker from '/@/components/business/order/item-picker.vue';
   import FileUpload from '/@/components/support/file-upload/index.vue';
@@ -161,6 +178,7 @@
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
+  import { useSourceRowNumber } from '/@/components/business/design/detail-page';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import RowCell from '/@/components/business/design/row-cell.vue';
   import RowSettings from '/@/components/business/design/row-settings.vue';
@@ -210,9 +228,26 @@
       (original.value ? can('update') && original.value.approved === false && (!pattern || original.value.ieApproved === false) : can('add'))
   );
   const chosenNode = ref<Id>();
+  const tables = shallowReactive<Partial<Record<Group, RecordTableHandle>>>({});
+  function setTable(group: Group, table: unknown) {
+    if (table) tables[group] = table as RecordTableHandle;
+    else delete tables[group];
+  }
+  const rowNumbers = {
+    actions: useSourceRowNumber(computed(() => draft.value.actions ?? [])),
+    sizes: useSourceRowNumber(computed(() => draft.value.sizes ?? [])),
+  };
+  const visibleActions = shallowRef<Line[]>([]);
+  function syncVisible(group: Group, lines: Line[]) {
+    if (group === 'actions') visibleActions.value = lines;
+  }
   const nodes = computed(() => nodeGroups(original.value?.actions ?? []));
   const hasReviewedNode = computed(() => nodes.value.some((node) => node.approved));
   const selectedNode = computed(() => nodes.value.find((group) => group.value === chosenNode.value));
+  const nodeVisible = computed(() => {
+    const selected = selectedNode.value;
+    return !!selected && visibleActions.value.filter((row) => row.id && row.node === selected.node).length === selected.count;
+  });
   const writable = (key: string) =>
     editable.value && !(hasReviewedNode.value && ['itemId', 'patternCode', 'revision'].includes(key)) && write(key, !original.value);
   const required = pattern ? ['name', 'itemId', 'revision'] : ['name'];
@@ -236,6 +271,7 @@
     () =>
       nodeActionAllowed.value &&
       !!selectedNode.value &&
+      nodeVisible.value &&
       !busy.value &&
       !dirty.value &&
       can(selectedNode.value.approved ? 'unapproveNode' : 'approveNode')
@@ -271,7 +307,12 @@
     writable,
     () => original.value
   );
-  const unitLabel = (key: string) => units.find((x) => x.value === key)?.desc;
+  function cellText(row: Line, key: keyof Line) {
+    if (key === 'nodeApproved') return row.nodeApproved ? '已审' : row.id ? '待审' : '未保存';
+    if (key === 'rateUnit') return units.find((x) => x.value === row.rateUnit)?.desc ?? '—';
+    if (decimals.includes(key) || computedKeys.includes(key)) return displayDecimal(row[key]);
+    return String(row[key] ?? '—');
+  }
   const tableId = (group: Group) =>
     !pattern
       ? TABLE_ID_CONST.BUSINESS.PRODUCT_CRAFT_BANK_ACTIONS
@@ -280,29 +321,62 @@
       : TABLE_ID_CONST.BUSINESS.PRODUCT_PATTERN_SIZES;
   const rowKey = (row: Line) => row.id ?? row.localKey!;
   const canAppend = (group: Group) => writable(group) && columns[group].every((key) => computedKeys.includes(key) || writable(key));
+  function lineVisible(key: string) {
+    if (!view(key)) return false;
+    if (!computedKeys.includes(key)) return true;
+    return ['actions', 'frequency', 'seconds'].every(view) && (key !== 'price' || ['rate', 'rateUnit'].every(view));
+  }
   function lineColumns(group: Group) {
     return [
+      { key: 'position', dataIndex: 'position', title: '行号', width: 66, fixed: 'left', headerQuery: false },
       ...(group === 'actions' && view('nodeApproved')
-        ? [{ key: 'nodeApproved', dataIndex: 'nodeApproved', title: labels.nodeApproved, width: 115 }]
+        ? [
+            {
+              key: 'nodeApproved',
+              dataIndex: 'nodeApproved',
+              title: labels.nodeApproved,
+              width: 115,
+              headerValue: (row: Line) => cellText(row, 'nodeApproved'),
+            },
+          ]
         : []),
-      ...columns[group].filter(view).map((key) => ({ key, dataIndex: key, title: labels[key], width: 145 })),
-      ...rows.columns(group),
-      ...(canAppend(group) ? [{ key: 'remove', dataIndex: 'remove', title: '操作', width: 88 }] : []),
+      ...columns[group].filter(lineVisible).map((key) => ({
+        key,
+        dataIndex: key,
+        title: labels[key],
+        width: 145,
+        configurable: computedKeys.includes(key) || !writable(group) || !writable(key),
+        customCell: () => ({ 'data-field': key }),
+        headerValue: (row: Line) => cellText(row, key),
+        headerCompare: decimals.includes(key) || computedKeys.includes(key) ? compareNumber : undefined,
+      })),
+      ...rows.columns(group).map((column) => ({ ...column, customCell: () => ({ 'data-field': column.dataIndex }) })),
+      ...(canAppend(group) ? [{ key: 'remove', dataIndex: 'remove', title: '操作', width: 88, fixed: 'right', headerQuery: false }] : []),
     ];
   }
   let seq = 0,
     local = 0;
+  async function reveal(group: Group, at: number, field: string) {
+    const row = draft.value[group]?.[at];
+    if (!row) return;
+    tab.value = group;
+    await nextTick();
+    if (!isOpen.value || tab.value !== group || row !== draft.value[group]?.[at] || !writable(group)) return;
+    tables[group]?.reset();
+    await tables[group]?.focusRow(rowKey(row), field);
+  }
   function add(group: Group) {
-    if (!canAppend(group)) return;
-    const lines = (draft.value[group] ??= []);
+    if (!canAppend(group) || busy.value) return;
+    const lines = draft.value[group] ?? [];
     if (lines.length >= 200) {
       message.warning('每组最多 200 行');
       return;
     }
-    lines.push({ localKey: 'draft-' + ++local });
+    draft.value[group] = [...lines, { localKey: 'draft-' + ++local }];
+    void reveal(group, lines.length, columns[group][0]);
   }
   function remove(group: Group, row: Line) {
-    if (canAppend(group) && !row.nodeApproved) draft.value[group] = draft.value[group]?.filter((r) => rowKey(r) !== rowKey(row));
+    if (!busy.value && canAppend(group) && !row.nodeApproved) draft.value[group] = draft.value[group]?.filter((r) => rowKey(r) !== rowKey(row));
   }
   function pick(id: Id, code: string) {
     draft.value.itemId = id;
@@ -339,6 +413,7 @@
   function close() {
     ++seq;
     chosenNode.value = undefined;
+    visibleActions.value = [];
     isOpen.value = false;
     draft.value = {};
     original.value = undefined;
@@ -400,18 +475,21 @@
         return false;
       }
       for (const g of visibleGroups.value) {
-        const invalid = draft.value[g]?.findIndex((row) =>
-          columns[g].some((key) => !computedKeys.includes(key) && writable(key) && writable(g) && (row[key] == null || !row[key]?.trim()))
-        );
-        if (invalid != null && invalid >= 0) {
-          tab.value = g;
-          message.warning(labels[g] + '第 ' + (invalid + 1) + ' 行未填写完整');
-          return false;
+        if (!writable(g)) continue;
+        for (const [at, row] of (draft.value[g] ?? []).entries()) {
+          if (row.nodeApproved) continue;
+          const field = columns[g].find((key) => !computedKeys.includes(key) && writable(key) && !row[key]?.trim());
+          if (field) {
+            void reveal(g, at, field);
+            message.warning(labels[g] + '第 ' + (at + 1) + ' 行请填写' + labels[field]);
+            return false;
+          }
         }
       }
       const problem = rows.missing(draft.value, original.value, writable);
       if (problem) {
-        tab.value = problem.group;
+        const group = visibleGroups.value.find((g) => g === problem.group);
+        if (group) void reveal(group, problem.index, problem.code);
         message.warning(problem.message);
         return false;
       }
