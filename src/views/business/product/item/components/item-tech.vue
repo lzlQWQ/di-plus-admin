@@ -35,8 +35,8 @@
           >
             匹配同号纸样
           </a-button>
-          <a-button v-if="canCopyOther" :data-design-button="label + '·从其他款号带入'" :disabled="!editable || full" @click="copyOpen = !copyOpen">
-            {{ copyOpen ? '收起带入' : '从其他款号带入' }}
+          <a-button v-if="canCopyOther" :data-design-button="label + '·从其他款号带入'" :disabled="!editable || full" @click="openCopy">
+            从其他款号带入
           </a-button>
           <a-button
             v-if="canAdd"
@@ -50,7 +50,7 @@
               v-for="axis in axes"
               :key="axis.key"
               :data-design-button="'配色分码·展开' + axis.label"
-              :disabled="!editable || !list.single?.materialLineId || full"
+              :disabled="!editable || !list.single?.materialLineId || (full && (!!list.single[axis.key] || !canWrite(list.single, axis.key)))"
               @click="expand(axis.key)"
               >展开{{ axis.label }}</a-button
             >
@@ -122,23 +122,39 @@
       <span>文件名应与纸样编号一致。只补空位，已有分类和文件保持不变。</span>
       <span v-if="paperCount">本批已绑定 {{ paperCount }} 个文件，请核对后保存。</span>
     </div>
-    <div class="copy-source" v-if="canCopyOther && copyOpen && !approved">
-      <span>来源款号</span>
-      <div class="tech-picker">
-        <ItemPicker
-          kind="productionOrder"
-          show-code
-          show-name
-          :value="picked?.id"
-          :label="picked?.label"
-          :disabled="!editable || full"
-          @pick="pickSource"
-        />
-      </div>
-      <a-checkbox v-if="copyFiles" v-model:checked="pictures" :disabled="!editable">带入图片</a-checkbox>
-      <a-button :disabled="!editable || full || !picked || picked.id === item.id" :loading="copying" @click="copyFromItem"> 追加到本页 </a-button>
-      <span>只带入可新增的字段，核对后保存。</span>
-    </div>
+    <TechSourceBrowser
+      v-if="browser && browserAllowed"
+      :title="browserTitle"
+      :action="browser.mode === 'parts' ? '拆分所选' : '带入所选'"
+      :table-id="browserTable"
+      :rows="choicesToBring"
+      :fields="browserFields"
+      :remaining="200 - rows.length"
+      :fill-first="mayFill"
+      :source-id="picked?.id"
+      :loading="copying"
+      :empty="browserEmpty"
+      :hint="browserHint"
+      @cancel="closeBrowser"
+      @apply="applySelection"
+    >
+      <template v-if="browser.mode === 'copy'">
+        <span>来源款号</span>
+        <div class="tech-picker">
+          <ItemPicker kind="productionOrder" show-code show-name :value="picked?.id" :label="picked?.label" :disabled="false" @pick="pickSource" />
+        </div>
+        <a-button v-if="picked" :loading="copying" @click="loadSource">刷新来源</a-button>
+        <a-checkbox v-if="mayCopyPicture" v-model:checked="pictures">带入图片</a-checkbox>
+      </template>
+      <template v-else-if="browser.mode === 'parts'">
+        <strong>{{ browser.parent?.schemeName }} · {{ browser.parent?.name }}</strong>
+        <span>{{ localValue(browser.parent!, 'styleColor') }}</span>
+      </template>
+      <template v-else>
+        <strong>{{ localValue(browser.parent!, 'materialLineId') }}</strong>
+        <span v-if="rights.view('schemeName') && browser.parent?.schemeName">方案 {{ browser.parent.schemeName }}</span>
+      </template>
+    </TechSourceBrowser>
     <a-alert v-if="stale" type="warning" show-icon message="保存结果待核对，请刷新本页，确认最新资料后再操作。" />
     <a-alert v-else-if="blocked" type="info" show-icon message="请先保存款号资料或放弃主表修改，再维护本页。" />
     <a-alert v-else-if="item.disabledFlag" type="info" show-icon message="已停用款号仅可查看。" />
@@ -288,7 +304,8 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
-  import { useDesign } from '/@/components/business/design/page-design';
+  import { extensionLabel, useDesign } from '/@/components/business/design/page-design';
+  import TechSourceBrowser, { type SourceChoice, type SourceColumn } from '/@/views/business/product/item/components/tech-source-browser.vue';
   import { provideRowSheet, useRowColumns } from '/@/components/business/design/row-columns';
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import RowCell from '/@/components/business/design/row-cell.vue';
@@ -324,11 +341,17 @@
     stale = ref(false),
     uploads = ref(0),
     prompting = ref(false);
+  type Axis = 'styleColor' | 'styleSize';
+  type Browser = { mode: 'copy' | 'parts' | Axis; parent?: TechRow; session: ReturnType<typeof captureSession> };
+  type Choice = SourceChoice & { draft: TechRow };
+  const browser = shallowRef<Browser>();
   const copying = ref(false),
     reviewing = ref(false),
-    copyOpen = ref(false),
     pictures = ref(false);
-  const picked = ref<{ id: string; label: string }>();
+  const picked = shallowRef<{ id: string; label: string }>();
+  const sourceRows = shallowRef<TechRow[]>([]);
+  const sourceError = ref(false);
+  let sourceRequest = 0;
   const paperOptions = shallowRef<{ value: string; label: string }[]>([]);
   const approvedPapers = shallowRef(new Map<string, string>());
   const paperCategory = ref('');
@@ -338,7 +361,7 @@
   const unlocked = computed(() => !reviewable.value || (rights.value.statusVisible && original.value?.approvedFlag === false));
   const mayReview = computed(() => !!original.value && (approved.value ? rights.value.revoke : unlocked.value && rights.value.approve));
   const reviewText = computed(() => (approved.value ? '撤审' : '审核'));
-  const saving = computed(() => posting.value || copying.value || reviewing.value || uploads.value > 0 || prompting.value);
+  const saving = computed(() => posting.value || !!browser.value || copying.value || reviewing.value || uploads.value > 0 || prompting.value);
   const busy = computed(() => saving.value || loading.value || design.busy.value);
   const editable = computed(
     () => !!original.value && unlocked.value && !busy.value && rights.value.save && !props.item.disabledFlag && !props.blocked && !stale.value
@@ -363,48 +386,162 @@
     () =>
       canAdd.value &&
       group.value !== 'consumption' &&
+      (group.value !== 'standard' || rights.value.view('packPartId')) &&
       user.canViewField('productItem', 'name') &&
       user.canViewField('productItem', 'code') &&
       user.canViewField('productItem', 'disabledFlag')
   );
   const copyFiles = computed(() => group.value !== 'fee' && rights.value.write('picture', true) && user.hasPermission('support:file:upload'));
-  function pickSource(id: string, code: string, name: string) {
-    if (id === props.item.id) message.info('请选择其他款号，本款请用“复制所选”');
-    picked.value = { id, label: code + ' · ' + name };
+  const mayCopyPicture = computed(() => copyFiles.value && user.hasPermission('support:file:query'));
+  const browserAllowed = computed(() => {
+    const active = browser.value;
+    if (!active || !original.value || props.item.disabledFlag || props.blocked || stale.value || !unlocked.value || !canAdd.value) return false;
+    if (active.mode === 'copy') return canCopyOther.value;
+    if (!active.parent || !rows.value.includes(active.parent)) return false;
+    if (active.mode === 'parts') return canExpandParts.value && !active.parent.packPartId;
+    return group.value === 'consumption' && !!active.parent.materialLineId && rights.value.write(active.mode, true);
+  });
+  const browserTitle = computed(() => {
+    const mode = browser.value?.mode;
+    if (mode === 'copy') return '从其他款号带入' + label.value;
+    if (mode === 'parts') return '选择要拆分的子款';
+    return mode === 'styleColor' ? '展开款色' : '展开款码';
+  });
+  const copyTables = {
+    pack: TABLE_ID_CONST.ITEM_TECH.copyPack,
+    wash: TABLE_ID_CONST.ITEM_TECH.copyWash,
+    fee: TABLE_ID_CONST.ITEM_TECH.copyFee,
+    standard: TABLE_ID_CONST.ITEM_TECH.copyStandard,
+    customs: TABLE_ID_CONST.ITEM_TECH.copyCustoms,
+    paper: TABLE_ID_CONST.ITEM_TECH.copyPaper,
+    pattern: TABLE_ID_CONST.ITEM_TECH.copyPattern,
+  };
+  const browserTable = computed(() => {
+    if (browser.value?.mode === 'parts') return TABLE_ID_CONST.ITEM_TECH.expandPack;
+    if (browser.value?.mode === 'styleSize') return TABLE_ID_CONST.ITEM_TECH.expandSize;
+    if (browser.value?.mode === 'styleColor') return TABLE_ID_CONST.ITEM_TECH.expandColor;
+    return copyTables[group.value as keyof typeof copyTables];
+  });
+  const browserEmpty = computed(() => {
+    if (browser.value?.mode !== 'copy') return '暂无可选项';
+    if (!picked.value) return '请选择要查看的来源款号';
+    if (sourceError.value) return '读取来源失败，请刷新来源';
+    return '该款号没有可带入的' + label.value;
+  });
+  const browserHint = computed(() => {
+    if (browser.value?.mode === 'parts') return '按每套用量计算配发件数。子款成品价另填，不修改已有行。';
+    if (browser.value?.mode !== 'copy') return mayFill.value
+      ? '按档案顺序将首个所选项填入当前空位，其余所选项新增成行。'
+      : '勾选要新增的明细。已有组合会保留。';
+    if (group.value === 'standard') return '只复制主包装。请按本款套装组成重新拆分子款。';
+    if (group.value === 'paper' || group.value === 'pattern') return '纸样原文件和原款纸样关联不会带入，请在本款重新指定。';
+    return '只带入有权新增的内容，按来源顺序追加到当前草稿。';
+  });
+  function openCopy() {
+    if (!editable.value || full.value || !canCopyOther.value) return;
+    pictures.value = mayCopyPicture.value;
+    browser.value = { mode: 'copy', session: captureSession() };
   }
-  async function copyFromItem() {
+  function clearSource() {
+    sourceRequest++;
+    sourceRows.value = [];
+    sourceError.value = false;
+    picked.value = undefined;
+    copying.value = false;
+  }
+  function closeBrowser() {
+    browser.value = undefined;
+    clearSource();
+  }
+  function pickSource(id: string, code: string, name: string) {
+    if (browser.value?.mode !== 'copy' || !browserAllowed.value) return;
+    if (id === props.item.id) {
+      clearSource();
+      message.info('请选择其他款号，本款请用“复制所选”');
+      return;
+    }
+    picked.value = { id, label: code + ' · ' + name };
+    void loadSource();
+  }
+  async function loadSource() {
     const selected = picked.value;
-    if (!selected || selected.id === props.item.id || !editable.value || !canCopyOther.value) return;
-    const seq = request,
-      session = captureSession();
+    const active = browser.value;
+    if (!selected || active?.mode !== 'copy' || !browserAllowed.value || !isCurrentSession(active.session)) return;
+    const seq = ++sourceRequest;
+    const current = () => seq === sourceRequest && active === browser.value && isCurrentSession(active.session) && browserAllowed.value;
+    sourceRows.value = [];
+    sourceError.value = false;
     copying.value = true;
     try {
-      const { data } = await itemTechApi.read(selected.id, group.value, session);
-      if (seq !== request || !isCurrentSession(session) || !canCopyOther.value || props.blocked || !unlocked.value) return;
-      if (!data.rows.length) return message.info('来源款号没有可带入的' + label.value);
-      // 其他套装的组成主键不可移植，子行更不能误转为主包装。
-      const next = data.rows.filter((row) => !row.packPartId).map((row) => {
-        const copy = copyRow(row);
-        // 不将来源款号的纸样主键及原件绑定到目标款号。
-        delete copy.paperId;
-        delete copy.paperFile;
-        delete copy.paperFileInfo;
-        if (!copyFiles.value || !pictures.value) {
-          delete copy.picture;
-          delete copy.pictureFile;
-        }
-        return copy;
-      });
-      if (next.length + rows.value.length > 200) return message.warning('追加后超过每组 200 条上限');
-      await append(next);
-      copyOpen.value = false;
-      picked.value = undefined;
-      message.success('已追加 ' + next.length + ' 行，' + (next.length < data.rows.length ? '已跳过来源子包装，请按本款重新拆分' : '请核对后保存'));
+      const { data } = await itemTechApi.read(selected.id, group.value, active.session);
+      if (current()) sourceRows.value = data.rows;
     } catch (error) {
-      if (seq === request && isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
+      if (current() && !isStaleSessionError(error)) {
+        sourceError.value = true;
+        errorReporter.captureError(error);
+      }
     } finally {
-      copying.value = false;
+      if (seq === sourceRequest) copying.value = false;
     }
+  }
+  const copyColumns = computed(() => baseColumns.value.filter(({ key }) =>
+    !['packPartId', 'paperId', 'paperFile'].includes(key) && (key !== 'picture' || mayCopyPicture.value) && canWrite({}, key)
+  ));
+  const copyExtensions = computed(() => dynamic.fields(section.value).filter(({ create }) => create));
+  const browserFields = computed<SourceColumn[]>(() => {
+    if (browser.value?.mode === 'parts') return [
+      { key: 'part', title: '包装子款', width: 240 },
+      { key: 'quantity', title: '每套用量', numeric: true },
+      ...(rights.value.write('issueQty', true) ? [{ key: 'issueQty', title: '配发件数', numeric: true }] : []),
+    ];
+    if (browser.value?.mode !== 'copy') return [
+      { key: 'variant', title: browser.value?.mode === 'styleColor' ? '款色' : '款码', width: 216 },
+      ...copyColumns.value.filter(({ key }) => ['quantity', 'lossRate', 'price'].includes(key))
+        .map(({ key, title }) => ({ key, title, numeric: true })),
+    ];
+    return [
+      ...copyColumns.value.map(({ key, title, width, kind }) => ({
+        key, title: title.replace(/ \*$/, ''), width, numeric: kind === 'decimal', photo: key === 'picture',
+      })),
+      ...copyExtensions.value.map(({ field }) => ({
+        key: 'row_' + field.code,
+        title: field.name,
+        numeric: field.kind === 'NUMBER',
+        searchable: !!field.searchable,
+      })),
+    ];
+  });
+  // 与 ProductItemTechRules.checkTechnicalKeys 一致。同号洗唛的不同图示有顺序，不能按编码去重。
+  function uniqueKey(row: TechRow) {
+    const value = (key: TechKey) => row[key]?.trim() || '';
+    if (group.value === 'standard' && row.styleColor) return JSON.stringify([value('schemeName'), value('styleColor'), value('packPartId')]);
+    if (group.value === 'customs') return JSON.stringify([value('country'), value('code'), value('styleColor')]);
+    if (group.value === 'paper' || group.value === 'pattern') return JSON.stringify([value('code')]);
+  }
+  function crossStyleChoices(): Choice[] {
+    const existing = new Set(rows.value.map(uniqueKey));
+    const summaries = new Set(rows.value.map((row) => JSON.stringify(copyColumns.value.map(({ key }) => localValue(row, key)))));
+    return sourceRows.value.flatMap((row) => {
+      if (!row.id) return [];
+      // 组成、图档绑定和原件不能跨款使用。每次勾选图片或改变字段授权都重新计算预览。
+      const draft = copyRow(row);
+      delete draft.packPartId;
+      delete draft.paperId;
+      delete draft.paperFile;
+      delete draft.paperFileInfo;
+      if (!mayCopyPicture.value || !pictures.value) {
+        delete draft.picture;
+        delete draft.pictureFile;
+      }
+      const values: SourceChoice['values'] = {};
+      for (const { key } of copyColumns.value) values[key] = localValue(draft, key);
+      for (const field of copyExtensions.value) values['row_' + field.field.code] = extensionLabel(field, draft.rowExtensions);
+      const unique = uniqueKey(draft);
+      const blocked = row.packPartId ? '来源子包装须重新拆分' : unique && existing.has(unique) ? '本款已有相同组合' : undefined;
+      const notice = row.styleColor && rights.value.view('styleColor') && !draft.styleColor ? '款色未带入，请另选'
+        : !unique && summaries.has(JSON.stringify(copyColumns.value.map(({ key }) => values[key]))) ? '相同内容，请核对' : undefined;
+      return [{ key: row.id, values, unique, blocked, notice, draft, photo: draft.pictureFile ?? undefined }];
+    });
   }
   // 洗唛记录国家地区名称快照。每次打开一组资料按需读取一次，手录历史文字不依赖地区库。
   const countrySource = computed(
@@ -477,18 +614,22 @@
     if (!schemeName || !parent.styleColor || !parent.name?.trim()) return message.warning('请先填写主包装分类、名称和款色');
     const existing = rows.value.filter((row) => row.schemeName?.trim() === schemeName && row.styleColor === parent.styleColor);
     if (existing.filter((row) => !row.packPartId).length !== 1) return message.warning('当前分类和款色有重复主包装，请先整理');
-    const missing = packParts.value.filter((part) => !existing.some((row) => row.packPartId === part.value));
-    if (!missing.length) return message.info('当前主包装已包含全部可选子款');
-    if (rows.value.length + missing.length > 200) return message.warning('拆分后超过 200 行，请改为逐行添加');
     const qty = rights.value.write('issueQty', true) ? parent.issueQty?.trim() : '';
     if (qty && !/^\d{1,10}$/.test(qty)) return message.warning('主包装配发件数应为非负整数');
-    const additions: TechRow[] = [];
-    for (const part of missing) {
+    browser.value = { mode: 'parts', parent, session: captureSession() };
+  }
+  function partChoices(parent: TechRow): Choice[] {
+    const qty = rights.value.write('issueQty', true) ? parent.issueQty?.trim() : '';
+    const existing = new Set(rows.value.map(uniqueKey));
+    return packParts.value.map((part) => {
       const amount = qty ? new Decimal(qty).times(part.quantity) : undefined;
-      if (amount?.gt('4294967295')) return message.warning('子款配发件数超过上限，请核对主包装件数和套装组成');
-      additions.push({ schemeName, name: parent.name, styleColor: parent.styleColor, packPartId: part.value, issueQty: amount?.toFixed(0) });
-    }
-    return append(additions);
+      const draft = {
+        schemeName: parent.schemeName?.trim(), name: parent.name, styleColor: parent.styleColor,
+        packPartId: part.value, issueQty: amount?.toFixed(0),
+      };
+      const blocked = existing.has(uniqueKey(draft)) ? '已拆分' : amount?.gt('4294967295') ? '配发件数超出上限' : undefined;
+      return { key: part.value, draft, blocked, values: { part: part.label, quantity: displayDecimal(part.quantity), issueQty: draft.issueQty } };
+    });
   }
   const keys = new WeakMap<TechRow, string>();
   let serial = 0,
@@ -710,27 +851,58 @@
     if (!editable.value || !canAdd.value || noSource.value) return;
     return append([source ? copyRow(source) : {}]);
   }
-  function expand(axis: 'styleColor' | 'styleSize') {
-    const row = list.single;
-    if (!editable.value || !row?.materialLineId || !canAdd.value || !rights.value.write(axis, true)) return;
+  function expand(axis: Axis) {
+    const parent = list.single;
+    if (!editable.value || !parent?.materialLineId || !canAdd.value || !rights.value.write(axis, true)) return;
     const other = axis === 'styleColor' ? 'styleSize' : 'styleColor';
-    const source = copyRow(row);
-    if (!source.materialLineId || (row[other] && !source[other])) return message.warning('无权复制所选配色分码的关联字段');
-    const missing = options({}, axis).filter(
-      (option) =>
-        !rows.value.some(
-          (existing) =>
-            existing.materialLineId === source.materialLineId &&
-            (existing.schemeName || '') === (source.schemeName || '') &&
-            (existing[other] || '') === (source[other] || '') &&
-            existing[axis] === option.value
-        )
-    );
-    if (!missing.length) return message.info('当前方案已包含全部可用' + (axis === 'styleColor' ? '款色' : '款码'));
-    const fill = !row[axis] && canWrite(row, axis);
-    if (rows.value.length + missing.length - Number(fill) > 200) return message.warning('展开后超过每组 200 条上限');
-    if (fill) row[axis] = missing.shift()!.value;
-    if (missing.length) return append(missing.map(({ value }) => ({ ...copyRow(row), [axis]: value })));
+    const source = copyRow(parent);
+    if (!source.materialLineId || (parent[other] && !source[other])) return message.warning('无权复制所选配色分码的关联字段');
+    browser.value = { mode: axis, parent, session: captureSession() };
+  }
+  const mayFill = computed(() => {
+    const active = browser.value;
+    return !!active?.parent && (active.mode === 'styleColor' || active.mode === 'styleSize') &&
+      !active.parent[active.mode] && canWrite(active.parent, active.mode);
+  });
+  function variantChoices(parent: TechRow, axis: Axis): Choice[] {
+    const other = axis === 'styleColor' ? 'styleSize' : 'styleColor';
+    const source = copyRow(parent);
+    const existing = new Set(rows.value.filter((row) => row.materialLineId === source.materialLineId &&
+      (row.schemeName?.trim() || '') === (source.schemeName || '') && (row[other] || '') === (source[other] || '')).map((row) => row[axis]));
+    return options({}, axis).map(({ value, label }) => {
+      const draft = { ...copyRow(parent), [axis]: value };
+      const values: SourceChoice['values'] = { variant: label };
+      for (const key of ['quantity', 'lossRate', 'price'] as const) {
+        if (rights.value.write(key, true)) values[key] = draft[key] ?? undefined;
+      }
+      return { key: value, draft, values, blocked: existing.has(value) ? '已有相同组合' : undefined };
+    });
+  }
+  const choicesToBring = computed<Choice[]>(() => {
+    const active = browser.value;
+    if (!active || !browserAllowed.value) return [];
+    if (active.mode === 'copy') return crossStyleChoices();
+    if (!active.parent) return [];
+    return active.mode === 'parts' ? partChoices(active.parent) : variantChoices(active.parent, active.mode);
+  });
+  async function applySelection(keys: string[]) {
+    const active = browser.value;
+    if (!active || !browserAllowed.value || copying.value || !isCurrentSession(active.session) || !keys.length) return;
+    const requested = new Set(keys);
+    const selected = choicesToBring.value.filter((row) => requested.has(row.key) && !row.blocked);
+    const unique = selected.flatMap((row) => row.unique ? [row.unique] : []);
+    if (selected.length !== keys.length || new Set(unique).size !== unique.length) return;
+    const additions = selected.map((row) => row.draft);
+    const fill = mayFill.value;
+    if (additions.length + rows.value.length - Number(fill) > 200) return;
+    closeBrowser();
+    if (!editable.value) return;
+    if (fill && active.parent && (active.mode === 'styleColor' || active.mode === 'styleSize')) {
+      active.parent[active.mode] = additions.shift()![active.mode];
+      table.value?.reset();
+    }
+    if (additions.length) await append(additions);
+    message.success('已带入 ' + selected.length + ' 项，请核对后保存');
   }
   function remove() {
     if (!editable.value || !removable.value) return;
@@ -797,9 +969,7 @@
     original.value = { version: sheet.version, approvedFlag: sheet.approvedFlag, rows: rows.value.map((row) => ({ ...row })) };
     paperCategory.value = '';
     paperCount.value = 0;
-    picked.value = undefined;
-    copyOpen.value = false;
-    pictures.value = copyFiles.value && user.hasPermission('support:file:query');
+    closeBrowser();
     list.clear();
     list.locate(undefined);
     table.value?.reset();
@@ -811,7 +981,7 @@
     original.value = undefined;
     rows.value = [];
     visible.value = [];
-    copyOpen.value = false;
+    closeBrowser();
     countryRequest = 0;
     countries.value = [];
     paperOptions.value = [];
@@ -959,12 +1129,16 @@
   async function reload() {
     if (!busy.value && (await requestClose())) await load();
   }
+  watch([browserAllowed, () => user.permissionVersion], ([allowed, version], [, old]) => {
+    if (browser.value && (!allowed || version !== old)) closeBrowser();
+  });
   watch(available, (keys) => {
     if (keys.length && !keys.includes(group.value)) group.value = keys[0];
   });
   watch([group, () => props.item.id, () => props.item.version, () => user.sessionGeneration], load, { immediate: true });
   onBeforeUnmount(() => {
     request++;
+    closeBrowser();
   });
   defineExpose({ hasUnsavedChanges, requestClose, saving });
 </script>
@@ -980,7 +1154,6 @@
     margin: 0;
   }
   .tech-bar,
-  .copy-source,
   .tech-caption {
     display: flex;
     align-items: center;
@@ -989,12 +1162,6 @@
   }
   .tech-bar {
     justify-content: space-between;
-  }
-  .copy-source {
-    padding: 10px 12px;
-    background: var(--di-canvas);
-    border-radius: 6px;
-    color: var(--di-secondary);
   }
   .tech-picker {
     width: min(100%, 320px);

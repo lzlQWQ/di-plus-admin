@@ -129,24 +129,34 @@ export const units = [
 ];
 const cellKey = (line: Line) => JSON.stringify([line.name?.trim(), line.styleSize?.trim()]);
 
-/** 旧表没有单位字段，必须由用户指定。公差未分正负，不能据此推断两个独立值。 */
-export function missingMeasurements(source: Item['measurements'], rows: Line[], codes: string[], measureUnit: string) {
-  if (!units.some((o) => o.value === measureUnit)) return [];
+/** 多条来源落在同一个格子时，不擅自决定采用第一条或最后一条。 */
+export function measurementSources(source: Item['measurements'], rows: Line[], codes: string[]) {
   const seen = new Set(rows.map(cellKey));
-  const all = new Map<string, Line[]>();
-  for (const item of source ?? []) {
-    const name = item.position?.trim(),
-      styleSize = item.sizeCode?.trim();
-    if (!name || name.length > 120 || !styleSize || !codes.includes(styleSize)) continue;
-    const measureValue = displayDecimal(item.length);
-    const line = { name, styleSize, measureValue, measureUnit };
+  const enabled = new Set(codes);
+  const counts = new Map<string, number>();
+  const candidates = (source ?? []).map((item) => {
+    const line = { name: item.position?.trim(), styleSize: item.sizeCode?.trim(), measureValue: displayDecimal(item.length) };
     const key = cellKey(line);
-    if (seen.has(key)) continue;
-    const choices = all.get(key) ?? [];
-    choices.push(line);
-    all.set(key, choices);
-  }
-  return [...all.values()].flatMap((items) => (items.length === 1 && validNumber(items[0].measureValue || '', 'measureValue') ? items : []));
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    return { key, line };
+  });
+  return candidates.map(({ key, line }, index) => {
+    const blocked = !line.name || line.name.length > 120 ? '部位无效'
+      : !line.styleSize || !enabled.has(line.styleSize) ? '无可用款码'
+      : seen.has(key) ? '已有相同部位和款码'
+      : counts.get(key)! > 1 ? '来源部位和款码重复'
+      : !validNumber(line.measureValue, 'measureValue') ? '尺寸无效'
+      : undefined;
+    // 历史尺寸表不含单行 ID。不可用的重复项也需要独立显示，不参与选择。
+    return { key: blocked ? 'disabled-' + index : key, line, blocked };
+  });
+}
+/** 旧表没有单位字段，必须由用户指定。公差未分正负，不能据此推断两个独立值。 */
+export function selectedMeasurements(source: ReturnType<typeof measurementSources>, measureUnit: string | undefined, keys: string[]) {
+  if (!keys.length || !measureUnit || !units.some((o) => o.value === measureUnit)) return [];
+  const requested = new Set(keys);
+  const lines = source.filter(({ key, blocked }) => !blocked && requested.has(key)).map(({ line }) => ({ ...line, measureUnit }));
+  return lines.length === keys.length ? lines : [];
 }
 export function duplicateSize(rows: Line[]) {
   const cells = new Set<string>();
@@ -252,7 +262,7 @@ export function convertLine(group: 'grade' | 'fitting', row: Line, unit: string,
 }
 
 // 由基码向左右逐档推算，本码档差优先。只生成预览，确认前不修改已有行。
-export function gradePlan(rows: Line[], bases: Line[], codes: string[]) {
+export function gradePlan(rows: Line[], bases: Line[], codes: string[], mode: 'preview' | 'apply' = 'apply') {
   const insert: Line[] = [];
   const replace: { row: Line; value: string }[] = [];
   const seen = new Set<string>();
@@ -288,6 +298,6 @@ export function gradePlan(rows: Line[], bases: Line[], codes: string[]) {
       }
     }
   }
-  if (insert.length + rows.length > 200) throw new Error('推码后超过 200 行上限');
+  if (mode === 'apply' && insert.length + rows.length > 200) throw new Error('推码后超过 200 行上限');
   return { insert, replace };
 }

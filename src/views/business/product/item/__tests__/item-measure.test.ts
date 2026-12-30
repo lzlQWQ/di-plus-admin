@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
   convertLine,
   gradePlan,
-  missingMeasurements,
+  measurementSources,
+  selectedMeasurements,
   duplicateSize,
   customerPositions,
   duplicateCustomer,
@@ -71,8 +72,12 @@ describe('款号独立尺寸资料', () => {
       length: sizeCode === 'XL' ? '0' : '20.50',
       tolerance: '1',
     }));
-    expect(missingMeasurements(source, [base], codes, '')).toEqual([]);
-    expect(missingMeasurements(source, [base], codes, 'in')).toEqual([{ name: '胸围', styleSize: 'S', measureUnit: 'in', measureValue: '20.5' }]);
+    const choices = measurementSources(source, [base], codes);
+    const keys = choices.filter((row) => !row.blocked).map((row) => row.key);
+    expect(selectedMeasurements(choices, '', keys)).toEqual([]);
+    expect(selectedMeasurements(choices, 'in', [])).toEqual([]);
+    expect(selectedMeasurements(choices, 'in', [...keys, choices[0].key])).toEqual([]);
+    expect(selectedMeasurements(choices, 'in', keys)).toEqual([{ name: '胸围', styleSize: 'S', measureUnit: 'in', measureValue: '20.5' }]);
     expect(duplicateSize([base, { ...base, name: '胸围 ' }])).toBe(1);
     expect(duplicateSize([base, { ...base, styleSize: 'L' }])).toBe(-1);
   });
@@ -96,6 +101,7 @@ describe('款号独立尺寸资料', () => {
     expect(() => gradePlan([base, { ...base, measureUnit: 'in', styleSize: 'S' }], [base], codes)).toThrow('单位');
     expect(() => gradePlan([base], [{ ...base, stepBefore: '60' }], codes)).toThrow('大于零');
     expect(() => gradePlan(new Array(198).fill({}), [base], codes)).toThrow('200');
+    expect(gradePlan(new Array(198).fill({}), [base], codes, 'preview').insert).toHaveLength(3);
   });
   it('换算正负公差和档差，保留四位，不修改原数据', () => {
     const row = { ...base, measureValue: '25.4', positiveError: '2.54', negativeError: '0', stepAfter: '-1.27' };

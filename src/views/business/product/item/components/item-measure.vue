@@ -32,10 +32,7 @@
             data-design-button="尺寸推码·带入尺寸表"
             data-design-trigger="saved"
             :disabled="!editable || full || noSource"
-            @click="
-              sourceUnit = undefined;
-              choosing = true;
-            "
+            @click="openBrowser('source')"
             >带入尺寸表</a-button
           >
           <a-button
@@ -94,18 +91,36 @@
       </a-space>
     </div>
 
-    <a-modal
-      v-if="choosing"
-      :open="choosing"
+    <TechSourceBrowser
+      v-if="choosing === 'source'"
       title="带入本款已保存的尺寸表"
-      ok-text="补入缺少的部位和款码"
-      :ok-button-props="{ disabled: !sourceUnit || !canBring }"
-      @ok="bring"
-      @cancel="choosing = false"
+      action="带入所选"
+      :table-id="TABLE_ID_CONST.ITEM_MEASURE.gradeSource"
+      :rows="sourceChoices"
+      :fields="measureFields"
+      :remaining="200 - rows.length"
+      :require="sourceUnit ? '' : '请指定来源尺寸单位'"
+      hint="原表未记录单位。请按实际单位勾选尺寸，数值不换算，公差不带入。"
+      empty="当前款号没有已保存的尺寸明细"
+      @cancel="closeBrowser"
+      @apply="bring"
     >
-      <p>原表未逐行保存单位，请确认全部来源尺寸的单位。仅补入未重复且款码启用的有效尺寸，保留原数值，不换算、不带入公差。</p>
+      <span>来源尺寸单位</span>
       <a-radio-group v-model:value="sourceUnit" :options="units" aria-label="来源尺寸单位" />
-    </a-modal>
+    </TechSourceBrowser>
+    <TechSourceBrowser
+      v-if="choosing === 'plan'"
+      title="按基码推算"
+      action="应用所选"
+      :table-id="TABLE_ID_CONST.ITEM_MEASURE.gradePlan"
+      :rows="planChoices"
+      :fields="planFields"
+      :remaining="200 - rows.length"
+      hint="只更新勾选的部位和款码，原行的档差、公差和备注保持不变。"
+      empty="没有需要调整的尺寸"
+      @cancel="closeBrowser"
+      @apply="applyPlan"
+    />
     <ExcelImport
       v-if="mayImport && original"
       :key="sheetKey"
@@ -262,7 +277,8 @@
     convertLine,
     compactLine,
     duplicateSize,
-    missingMeasurements,
+    measurementSources,
+    selectedMeasurements,
     type Group,
     type Field,
     type Line,
@@ -274,6 +290,7 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import TechSourceBrowser, { type SourceChoice, type SourceColumn } from '/@/views/business/product/item/components/tech-source-browser.vue';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import { useDesign } from '/@/components/business/design/page-design';
   import { provideRowSheet, useRowColumns } from '/@/components/business/design/row-columns';
@@ -313,8 +330,26 @@
   const mayReview = computed(() => !!original.value && (approved.value ? rights.value.revoke : unlocked.value && rights.value.approve));
   const reviewText = computed(() => (approved.value ? '撤审' : '审核'));
   const sourceUnit = ref<string>();
-  const choosing = ref(false);
-  const saving = computed(() => posting.value || exporting.value || reviewing.value || uploads.value > 0 || prompting.value || choosing.value);
+  const choosing = ref<'source' | 'plan'>();
+  let browserSession: ReturnType<typeof captureSession> | undefined;
+  const planBases = shallowRef<Line[]>([]);
+  function openBrowser(mode: 'source' | 'plan') {
+    if (!editable.value || (mode === 'source' ? !canBring.value || noSource.value || full.value : !canGrade.value)) return;
+    browserSession = captureSession();
+    sourceUnit.value = undefined;
+    choosing.value = mode;
+  }
+  function closeBrowser() {
+    choosing.value = undefined;
+    browserSession = undefined;
+    planBases.value = [];
+    planChoices.value = [];
+  }
+  function currentBrowser(mode: 'source' | 'plan') {
+    return choosing.value === mode && !!browserSession && isCurrentSession(browserSession) && rights.value.save &&
+      !props.blocked && !props.item.disabledFlag && !stale.value && unlocked.value && !design.busy.value;
+  }
+  const saving = computed(() => posting.value || exporting.value || reviewing.value || uploads.value > 0 || prompting.value || !!choosing.value);
   const busy = computed(() => saving.value || loading.value || design.busy.value);
   const editable = computed(
     () => !!original.value && unlocked.value && !busy.value && rights.value.save && !props.item.disabledFlag && !props.blocked && !stale.value
@@ -325,20 +360,28 @@
   const positions = computed(() => group.value === 'customer' && rights.value.view('name') ? customerPositions(props.item.measurements) : []);
   const noSource = computed(() => canAdd.value && (group.value === 'customer' ? !positions.value.length : group.value !== 'fitting' && !sizes.value.length));
   const canBring = computed(() => group.value === 'grade' && canAdd.value && user.canViewField('productItem', 'measurements'));
-  async function bring() {
-    if (!choosing.value || !sourceUnit.value) return;
-    choosing.value = false;
-    if (!editable.value || !canBring.value) return;
-    const lines = missingMeasurements(
-      props.item.measurements,
-      rows.value,
-      sizes.value.map((s) => s.value),
-      sourceUnit.value
-    );
-    if (!lines.length) return message.info('没有可补入的尺寸，请检查本款尺寸表的部位、启用款码和尺寸。');
-    if (lines.length + rows.value.length > 200) return message.warning('带入后超过 200 行，请先减少行数');
+  const measureFields: SourceColumn[] = [
+    { key: 'name', title: '部位', width: 200 },
+    { key: 'styleSize', title: '款码', width: 180 },
+    { key: 'measureValue', title: '尺寸', numeric: true },
+  ];
+  const sizeLabels = computed(() => new Map(sizes.value.map((s) => [s.value, s.label])));
+  const sourceChoices = computed(() => {
+    if (choosing.value !== 'source' || !canBring.value) return [];
+    const source = measurementSources(props.item.measurements, rows.value, [...sizeLabels.value.keys()]);
+    return source.map(({ key, line, blocked }) => ({
+      key, line, blocked,
+      values: { ...line, styleSize: sizeLabels.value.get(line.styleSize || '') || line.styleSize },
+    }));
+  });
+  async function bring(keys: string[]) {
+    if (!currentBrowser('source') || !canBring.value) return;
+    const lines = selectedMeasurements(sourceChoices.value, sourceUnit.value, keys);
+    if (!lines.length || rows.value.length + lines.length > 200) return;
+    closeBrowser();
+    if (!editable.value) return;
     await append(lines);
-    message.success('已补入 ' + lines.length + ' 行尺寸，跳过重复或无效记录。原表公差未拆分，请分别填写正负公差。');
+    message.success('已补入 ' + lines.length + ' 行尺寸。原表公差未拆分，请分别填写正负公差。');
   }
   const canGrade = computed(
     () =>
@@ -447,49 +490,71 @@
       },
     });
   }
+  const planFields: SourceColumn[] = [
+    ...measureFields.slice(0, 2),
+    { key: 'measureUnit', title: '单位', width: 106 },
+    { key: 'before', title: '原尺寸', numeric: true, width: 126 },
+    { key: 'measureValue', title: '推算尺寸', numeric: true, width: 126 },
+  ];
+  type PlanChoice = SourceChoice & { line: Line; value: string };
+  function planFor(bases: Line[]): PlanChoice[] {
+    // 先按整组基码、档差连续推算。挑选结果只决定落在哪些格，不改变其他码的计算依据。
+    const plan = gradePlan(rows.value, bases, [...sizeLabels.value.keys()], 'preview');
+    const option = (line: Line, value: string, update: boolean): PlanChoice => ({
+      key: JSON.stringify([line.name?.trim(), line.styleSize]),
+      line, value, update,
+      blocked: (update ? !canWrite(line, 'measureValue') : !canAdd.value) ? (update ? '无修改权限' : '无新增权限') : undefined,
+      values: {
+        name: line.name || '',
+        styleSize: sizeLabels.value.get(line.styleSize || ''),
+        measureUnit: localValue(line, 'measureUnit'),
+        before: update ? line.measureValue || undefined : undefined,
+        measureValue: value,
+      },
+    });
+    return [
+      ...plan.insert.map((line) => option(line, line.measureValue!, false)),
+      ...plan.replace.map(({ row, value }) => option(row, value, true)),
+    ];
+  }
+  const planChoices = shallowRef<PlanChoice[]>([]);
   function grade() {
     if (!editable.value || !canGrade.value || table.value?.hasQuery) return;
-    const seq = request;
-    const session = captureSession();
     try {
-      const { insert, replace } = gradePlan(
-        rows.value,
-        list.targets,
-        sizes.value.map((s) => s.value)
-      );
-      if (!insert.length && !replace.length) return message.info('各部位尺寸已与推算一致');
-      if (insert.length && !canAdd.value) return message.warning('缺少新增尺寸的字段权限');
-      if (replace.some(({ row }) => !canWrite(row, 'measureValue'))) return message.warning('缺少修改已有尺寸的权限');
-      const examples = [
-        ...insert.map((r) => r.name + ' ' + r.styleSize + ' → ' + r.measureValue + ' ' + r.measureUnit),
-        ...replace.map((r) => r.row.name + ' ' + r.row.styleSize + ' ' + (r.row.measureValue || '空') + ' → ' + r.value + ' ' + r.row.measureUnit),
-      ];
-      prompting.value = true;
-      Modal.confirm({
-        title: '补入 ' + insert.length + ' 行，更新 ' + replace.length + ' 行已有尺寸？',
-        content: examples.slice(0, 6).join('、') + (examples.length > 6 ? ' 等。' : '。') + '仅更新本页草稿，核对后请保存。',
-        okText: '应用推算',
-        cancelText: '取消',
-        onOk: async () => {
-          prompting.value = false;
-          if (
-            seq !== request ||
-            !isCurrentSession(session) ||
-            !editable.value ||
-            !canGrade.value ||
-            (insert.length && !canAdd.value) ||
-            replace.some(({ row }) => !canWrite(row, 'measureValue'))
-          )
-            return;
-          for (const change of replace) change.row.measureValue = change.value;
-          if (insert.length) await append(insert);
-        },
-        afterClose: () => {
-          prompting.value = false;
-        },
-      });
+      const bases = [...list.targets];
+      const choices = planFor(bases);
+      if (!choices.length) return message.info('各部位尺寸已与推算一致');
+      planBases.value = bases;
+      planChoices.value = choices;
+      openBrowser('plan');
     } catch (e) {
       message.warning((e as Error).message);
+    }
+  }
+  async function applyPlan(keys: string[]) {
+    if (!currentBrowser('plan') || !canGrade.value || table.value?.hasQuery || !keys.length) return;
+    const wanted = new Set(keys);
+    const reviewed = new Map(planChoices.value.map((row) => [row.key, row]));
+    try {
+      const next = planFor(planBases.value).filter(({ key }) => wanted.has(key));
+      if (next.length !== keys.length || next.some((row) => {
+        const before = reviewed.get(row.key);
+        return row.blocked || !before || before.update !== row.update || before.value !== row.value ||
+          before.values.before !== row.values.before || before.values.measureUnit !== row.values.measureUnit;
+      })) {
+        closeBrowser();
+        return message.warning('推算依据或权限已变化，请重新推算');
+      }
+      const insert = next.filter((row) => !row.update).map((row) => row.line);
+      if (insert.length + rows.value.length > 200) return message.warning('推码后超过 200 行上限');
+      closeBrowser();
+      if (!editable.value) return;
+      for (const row of next) if (row.update) row.line.measureValue = row.value;
+      if (insert.length) await append(insert);
+      message.success('已应用 ' + keys.length + ' 项尺寸，请核对后保存');
+    } catch (error) {
+      closeBrowser();
+      message.warning((error as Error).message);
     }
   }
   function pending(start: boolean) {
@@ -591,7 +656,7 @@
     stale.value = false;
   }
   async function load() {
-    choosing.value = false;
+    closeBrowser();
     const seq = ++request,
       session = captureSession();
     original.value = undefined;
@@ -723,6 +788,9 @@
   async function reload() {
     if (!busy.value && (await requestClose())) await load();
   }
+  watch([() => props.blocked, () => props.item.disabledFlag, () => user.permissionVersion, canBring, canGrade], () => {
+    if (choosing.value) closeBrowser();
+  });
   watch(available, (keys) => {
     if (keys.length && !keys.includes(group.value)) group.value = keys[0];
   });

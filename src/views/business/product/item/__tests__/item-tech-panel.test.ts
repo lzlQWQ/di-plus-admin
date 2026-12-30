@@ -1,8 +1,4 @@
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
-import * as Vue from 'vue';
-import { h, ref, ssrContextKey } from 'vue';
+import { h, ref } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import ItemTech from '../components/item-tech.vue';
@@ -10,6 +6,8 @@ import type { Item } from '/@/api/business/product/item/item-model';
 import type { TechGroup, TechRow, TechSheet } from '/@/api/business/product/item/item-tech-model';
 
 const mocks = vi.hoisted(() => ({
+  view: vi.fn(),
+  edit: vi.fn(),
   read: vi.fn(),
   save: vi.fn(),
   approve: vi.fn(),
@@ -24,7 +22,7 @@ vi.mock('/@/api/business/product/item/item-tech-api', () => ({
 }));
 vi.mock('/@/api/business/basic/country/country-api', () => ({ basicCountryApi: { queryOptions: mocks.countries } }));
 vi.mock('/@/store/modules/system/user', () => ({
-  useUserStore: () => ({ permissionsReady: true, hasPermission: () => true, canViewField: () => true, canEditField: () => true }),
+  useUserStore: () => ({ permissionsReady: true, hasPermission: () => true, canViewField: mocks.view, canEditField: mocks.edit }),
 }));
 vi.mock('/@/lib/session-response', () => ({
   captureSession: () => ({}),
@@ -59,7 +57,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
   const { defineComponent, h, watch } = await import('vue');
   return {
     default: defineComponent({
-      props: ['dataSource', 'columns', 'rowSelection'],
+      props: ['dataSource', 'columns', 'rowSelection', 'loading'],
       emits: ['rowsChange'],
       inheritAttrs: false,
       setup(props, { emit, slots, expose }) {
@@ -72,7 +70,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
         return () =>
           h(
             'grid',
-            { onCheck: props.rowSelection.onChange },
+            { onCheck: props.rowSelection.onChange, loading: props.loading },
             props.dataSource.map((row: TechRow) =>
               h(
                 'row',
@@ -105,26 +103,20 @@ const stylesheet: Record<TechGroup, TechSheet> = {
   fee: { version: 9, approvedFlag: false, rows: [{ id: '4', name: '运费', price: '12.3400' }] },
 };
 
+function panelFor(root: ReturnType<typeof node>, label: string) {
+  return all(root).find((el) => el.type === 'a-button' && content(el).trim() === label)!.props;
+}
+function selectSources(root: ReturnType<typeof node>, ids: string[]) {
+  const dialog = all(root).find((el) => el.type === 'a-modal')!;
+  all(dialog)
+    .find((el) => el.type === 'grid')!
+    .props.onCheck(ids);
+}
 async function mount(source: Item = item) {
-  const component = ItemTech as unknown as Record<string, unknown>;
-  if (!component.render) {
-    const filename = fileURLToPath(new URL('../components/item-tech.vue', import.meta.url));
-    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
-    const { bindings } = compileScript(descriptor, { id: 'item-tech' });
-    const compiled = compileTemplate({
-      source: descriptor.template!.content,
-      filename,
-      id: 'item-tech',
-      ssr: false,
-      compilerOptions: { mode: 'function', bindingMetadata: bindings },
-    });
-    component.render = new Function('Vue', compiled.code)(Vue);
-  }
   const root = node('root'),
     panel = ref<InstanceType<typeof ItemTech>>(),
     blocked = ref(false);
   const app = renderer.createApp({ render: () => h(ItemTech, { ref: panel, item: source, blocked: blocked.value }) });
-  app.provide(ssrContextKey, { modules: new Set() });
   for (const name of [
     'a-button',
     'a-tabs',
@@ -138,6 +130,8 @@ async function mount(source: Item = item) {
     'a-auto-complete',
     'a-checkbox',
     'a-tag',
+    'a-modal',
+    'a-pagination',
   ])
     app.component(name, container(name));
   app.mount(root);
@@ -157,6 +151,8 @@ async function mount(source: Item = item) {
 }
 
 beforeEach(() => {
+  mocks.view.mockReturnValue(true);
+  mocks.edit.mockReturnValue(true);
   mocks.read.mockImplementation(async (_id: string, key: TechGroup) => ({ data: stylesheet[key] }));
   mocks.save.mockImplementation(async (_id: string, key: TechGroup) => ({ data: stylesheet[key] }));
 });
@@ -184,6 +180,11 @@ describe('款号技术资料交互', () => {
     find('grid')[0].props.onCheck(['41']);
     await settle();
     await click(root, '按套装拆分');
+    expect(content(root)).toContain('已拆分');
+    expect(panelFor(root, '拆分所选（0）').disabled).toBe(true);
+    selectSources(root, ['2002']);
+    await settle();
+    await click(root, '拆分所选（1）');
     expect(find('row')).toHaveLength(3);
     expect(find('print-preview')[0].props.disabled).toBe(true);
     await click(root, '保存标准包装');
@@ -211,7 +212,13 @@ describe('款号技术资料交互', () => {
     expect(mocks.save).toHaveBeenCalledWith(
       '123',
       'paper',
-      { version: 2, rows: [{ id: '5', paperFile: '20' }, { code: '002', name: '002', schemeName: '冬季', paperFile: '22' }] },
+      {
+        version: 2,
+        rows: [
+          { id: '5', paperFile: '20' },
+          { code: '002', name: '002', schemeName: '冬季', paperFile: '22' },
+        ],
+      },
       {}
     );
     app.unmount();
@@ -293,16 +300,179 @@ describe('款号技术资料交互', () => {
     const { app, tab, root, find } = await mount();
     await tab('pack');
     await click(root, '从其他款号带入');
+    mocks.read.mockResolvedValueOnce({
+      data: {
+        version: 10,
+        approvedFlag: true,
+        rows: [
+          { id: '99', name: '测试纸箱', picture: '11', pictureFile: { fileUrl: 'preview' } },
+          { id: '100', name: '防尘袋' },
+        ],
+      },
+    });
     find('item-picker')[0].props.onPick('22', 'KH02', '风衣');
     await settle();
-    mocks.read.mockResolvedValueOnce({
-      data: { version: 10, approvedFlag: true, rows: [{ id: '99', name: '测试纸箱', picture: '11', pictureFile: { fileUrl: 'preview' } }] },
-    });
-    await click(root, '追加到本页');
+    expect(panelFor(root, '带入所选（0）').disabled).toBe(true);
+    selectSources(root, ['99']);
+    await settle();
+    await click(root, '带入所选（1）');
     expect(mocks.save).not.toHaveBeenCalled();
     expect(mocks.read).toHaveBeenLastCalledWith('22', 'pack', {});
     await click(root, '保存包装');
     expect(mocks.save).toHaveBeenCalledWith('123', 'pack', { version: 5, rows: [{ name: '测试纸箱', picture: '11' }] }, {});
+    app.unmount();
+  });
+  it('当前已有 199 行时，可从两条来源中选一条补至 200 行', async () => {
+    const { app, tab, root, find } = await mount();
+    const rows = Array.from({ length: 199 }, (_, i) => ({ id: String(i + 1), name: '包装' + i }));
+    mocks.read.mockResolvedValueOnce({ data: { version: 4, approvedFlag: false, rows } });
+    await tab('pack');
+    await click(root, '从其他款号带入');
+    mocks.read.mockResolvedValueOnce({
+      data: {
+        rows: [
+          { id: '200', name: '纸箱' },
+          { id: '201', name: '防尘袋' },
+        ],
+      },
+    });
+    find('item-picker')[0].props.onPick('22', 'KH02', '风衣');
+    await settle();
+    selectSources(root, ['200', '201']);
+    await settle();
+    expect(panelFor(root, '带入所选（2）').disabled).toBe(true);
+    expect(content(root)).toContain('请减少 1 项新增明细');
+    selectSources(root, ['201']);
+    await settle();
+    await click(root, '带入所选（1）');
+    expect(find('row')).toHaveLength(200);
+    await click(root, '保存包装');
+    expect(mocks.save).toHaveBeenCalledWith('123', 'pack', { version: 4, rows: [...rows.map(({ id }) => ({ id })), { name: '防尘袋' }] }, {});
+    app.unmount();
+  });
+  it('跨款切换时废弃上一请求，误选本款清空旧来源和勾选，取消后草稿不变', async () => {
+    const { app, tab, root, find, panel } = await mount();
+    await tab('pack');
+    await click(root, '从其他款号带入');
+    const pick = find('item-picker')[0].props.onPick;
+    let finish!: (value: unknown) => void;
+    mocks.read.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    pick('22', 'KH02', '风衣');
+    await settle();
+    expect(find('grid')[0].props.loading).toBe(true);
+    mocks.read.mockResolvedValueOnce({ data: { rows: [{ id: '91', name: '新款纸箱' }] } });
+    pick('23', 'KH03', '短袖');
+    await settle();
+    finish({ data: { rows: [{ id: '90', name: '过期纸箱' }] } });
+    await settle();
+    expect(content(root)).toContain('新款纸箱');
+    expect(content(root)).not.toContain('过期纸箱');
+    selectSources(root, ['91']);
+    await settle();
+    expect(panelFor(root, '带入所选（1）').disabled).toBe(false);
+    pick('123', '本款', '新款');
+    await settle();
+    expect(find('item-picker')[0].props.value).toBeUndefined();
+    expect(content(root)).not.toContain('新款纸箱');
+    expect(panelFor(root, '带入所选（0）').disabled).toBe(true);
+    await click(root, '取消');
+    expect(panel.value?.hasUnsavedChanges()).toBe(false);
+    expect(mocks.save).not.toHaveBeenCalled();
+    app.unmount();
+  });
+  it('主档锁定后关闭来源选择框并丢弃未返回的明细', async () => {
+    const { app, tab, root, find, panel, blocked } = await mount();
+    await tab('pack');
+    await click(root, '从其他款号带入');
+    let finish!: (value: unknown) => void;
+    mocks.read.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    find('item-picker')[0].props.onPick('22', 'KH02', '风衣');
+    await settle();
+    blocked.value = true;
+    await settle();
+    expect(find('a-modal')).toHaveLength(0);
+    finish({ data: { rows: [{ id: '90', name: '过期纸箱' }] } });
+    blocked.value = false;
+    await settle();
+    await click(root, '从其他款号带入');
+    expect(content(root)).not.toContain('过期纸箱');
+    expect(panel.value?.hasUnsavedChanges()).toBe(false);
+    app.unmount();
+  });
+  it('标准包装跳过原款子包装和本款已有主包装，只保存所选新组合', async () => {
+    const { app, tab, root, find } = await mount();
+    const base = { schemeName: '春季', name: '套装', styleColor: 'B' };
+    mocks.read.mockResolvedValueOnce({ data: { version: 4, rows: [{ id: '21', ...base }] } });
+    await tab('standard');
+    await click(root, '从其他款号带入');
+    mocks.read.mockResolvedValueOnce({
+      data: {
+        rows: [
+          { id: '1', ...base },
+          { id: '2', ...base, packPartId: '5' },
+          { id: '3', ...base, styleColor: 'R' },
+        ],
+      },
+    });
+    find('item-picker')[0].props.onPick('22', 'KH02', '风衣');
+    await settle();
+    expect(content(root)).toContain('本款已有相同组合');
+    expect(content(root)).toContain('来源子包装须重新拆分');
+    selectSources(root, ['1', '2', '3']);
+    await settle();
+    await click(root, '带入所选（1）');
+    await click(root, '保存标准包装');
+    expect(mocks.save).toHaveBeenCalledWith('123', 'standard', { version: 4, rows: [{ id: '21' }, { ...base, styleColor: 'R' }] }, {});
+    app.unmount();
+  });
+  it('包装子款字段不可见时禁止把子包装当成主包装跨款带入', async () => {
+    mocks.view.mockImplementation((_: string, field: string) => field !== 'packPartId');
+    const { app, tab, root } = await mount();
+    await tab('standard');
+    expect(content(root)).not.toContain('从其他款号带入');
+    app.unmount();
+  });
+  it('洗唛同号多图示遵循来源顺序，只预览和提交有权新增的字段', async () => {
+    mocks.edit.mockImplementation((_: string, field: string) => field !== 'remark');
+    const { app, tab, root, find } = await mount();
+    await tab('wash');
+    await click(root, '从其他款号带入');
+    const base = { code: '001', name: '织唛' };
+    mocks.read.mockResolvedValueOnce({
+      data: {
+        rows: [
+          { id: '9', ...base, washSymbol: '冷水洗', remark: '无权带入的备注' },
+          { id: '5', ...base, washSymbol: '不可烘干' },
+        ],
+      },
+    });
+    find('item-picker')[0].props.onPick('22', 'KH02', '风衣');
+    await settle();
+    expect(content(root)).not.toContain('无权带入的备注');
+    selectSources(root, ['5', '9']);
+    await settle();
+    await click(root, '带入所选（2）');
+    await click(root, '保存洗唛');
+    expect(mocks.save).toHaveBeenCalledWith(
+      '123',
+      'wash',
+      {
+        version: 8,
+        rows: [
+          { ...base, washSymbol: '冷水洗' },
+          { ...base, washSymbol: '不可烘干' },
+        ],
+      },
+      {}
+    );
     app.unmount();
   });
   it('独立费用审核锁定并按最新版本撤审', async () => {
@@ -395,6 +565,10 @@ describe('款号技术资料交互', () => {
     fields[5].props['onUpdate:value']('7');
     await settle();
     await click(root, '展开款色');
+    expect(panelFor(root, '带入所选（0）').disabled).toBe(true);
+    selectSources(root, ['R']);
+    await settle();
+    await click(root, '带入所选（1）');
     expect(find('row')).toHaveLength(2);
     await click(root, '发送所选');
     expect(mocks.send).not.toHaveBeenCalled();
