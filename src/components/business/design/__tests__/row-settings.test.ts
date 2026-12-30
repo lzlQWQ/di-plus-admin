@@ -33,9 +33,10 @@ if (!component.render && component.ssrRender) {
 
 let unmount: () => void;
 afterEach(() => unmount?.());
-function mount(group = 'lines', resource = 'productionOrder') {
+function mount(group = 'lines', resource = 'productionOrder', duplicate = false) {
   const root = node('root');
-  const draft = Vue.reactive({ id: '1', lines: [{ id: '2' }, { id: '3' }] as DetailRow[] });
+  const layoutStale = Vue.ref(false);
+  const draft = Vue.reactive({ id: '1', version: 3, lines: [{ id: '2' }, { id: '3' }] as DetailRow[] });
   const fields = Vue.ref(['ext_a', 'ext_b'].map(code => ({
     field: { code, anchor: 'rows.' + group, active: true }, edit: true, create: false,
   })));
@@ -43,11 +44,12 @@ function mount(group = 'lines', resource = 'productionOrder') {
     setup() {
       Vue.provide(designKey, {
         resource,
+        layoutStale,
         schema: Vue.computed(() => ({ fields: fields.value, revision: 1 })),
         rights: Vue.ref({ rows: false, required: false }),
       } as unknown as ReturnType<typeof provideDesign>);
       provideRowSheet(() => draft, () => true);
-      return () => Vue.h(RowSettings, { group, poGroups: group === 'poRows' ? [draft.lines] : undefined });
+      return () => Vue.h(RowSettings, { group, poGroups: group === 'poRows' ? (duplicate ? [draft.lines, [draft.lines[0]]] : [draft.lines]) : undefined });
     },
   });
   app.provide(Vue.ssrContextKey, { modules: new Set() });
@@ -59,7 +61,8 @@ function mount(group = 'lines', resource = 'productionOrder') {
     Object.assign(input, { files: [new Blob(['sheet'])] });
     return input.props.onChange();
   }
-  return { fields, draft, importSheet };
+  const hasExcel = () => all(root).some(item => item.type === 'input');
+  return { fields, draft, importSheet, layoutStale, hasExcel };
 }
 
 const result = { data: { '2': { ext_a: ['蓝色'] } } };
@@ -95,6 +98,81 @@ describe('明细表格工作簿', () => {
     expect(state.warn).toHaveBeenCalled();
     expect(prior.rowExtensions).toBeUndefined();
     expect(view.draft.lines[0].rowExtensions).toBeUndefined();
+  });
+
+  it.each(['上传前', '回包前', '确认前'])('发布后尚未取得新设置，%s失效不得沿用旧工作簿', async stage => {
+    const view = mount();
+    if (stage === '上传前') {
+      view.layoutStale.value = true;
+      await view.importSheet();
+      expect(state.upload).not.toHaveBeenCalled();
+    } else {
+      state.upload.mockResolvedValueOnce(result);
+      const pending = view.importSheet();
+      if (stage === '回包前') view.layoutStale.value = true;
+      await pending;
+      if (stage === '确认前') {
+        expect(state.confirm).toHaveBeenCalledOnce();
+        view.layoutStale.value = true;
+        state.confirm.mock.lastCall![0].onOk();
+      } else expect(state.confirm).not.toHaveBeenCalled();
+      expect(state.warn).toHaveBeenCalled();
+    }
+    await settle();
+    expect(view.hasExcel()).toBe(false);
+    expect(view.draft.lines[0].rowExtensions).toBeUndefined();
+    expect(state.success).not.toHaveBeenCalled();
+  });
+
+  it('只有新增填写权时不允许把预览补丁写入已保存明细', async () => {
+    const view = mount();
+    Object.assign(view.fields.value[0], { create: true, edit: false });
+    state.upload.mockResolvedValueOnce(result);
+    await view.importSheet();
+    expect(state.confirm).not.toHaveBeenCalled();
+    expect(state.warn).toHaveBeenCalledWith(expect.stringContaining('权限'));
+    expect(view.draft.lines[0].rowExtensions).toBeUndefined();
+  });
+
+  it('同一尺码重复出现在两个 PO 分组时拒绝整组回填', async () => {
+    const view = mount('poRows', 'productionOrder', true);
+    state.upload.mockResolvedValueOnce(result);
+    await view.importSheet();
+    expect(state.confirm).not.toHaveBeenCalled();
+    expect(state.warn).toHaveBeenCalledWith(expect.stringContaining('PO'));
+  });
+
+  it('草稿存在重复主键时不按首条猜行，也不发送预览请求', async () => {
+    const view = mount();
+    view.draft.lines.push({ id: '2' });
+    await view.importSheet();
+    expect(state.upload).not.toHaveBeenCalled();
+    expect(state.confirm).not.toHaveBeenCalled();
+    expect(state.warn).toHaveBeenCalledWith(expect.stringContaining('主键重复'));
+  });
+
+  it('未保存的空行不抢占稳定行键，只能写到精确匹配的原行', async () => {
+    const view = mount();
+    view.draft.lines.unshift({}, {});
+    state.upload.mockResolvedValueOnce(result);
+    await view.importSheet();
+    state.confirm.mock.lastCall![0].onOk();
+    expect(view.draft.lines.map(row => row.rowExtensions)).toEqual([undefined, undefined, { ext_a: ['蓝色'] }, undefined]);
+  });
+
+  it.each(['仅新增填写', '版本变更', '同单换序'])('预览后%s，整次导入取消', async change => {
+    const view = mount();
+    state.upload.mockResolvedValueOnce(result);
+    await view.importSheet();
+    expect(state.confirm).toHaveBeenCalledOnce();
+    if (change === '仅新增填写') Object.assign(view.fields.value[0], { create: true, edit: false });
+    if (change === '版本变更') view.draft.version++;
+    if (change === '同单换序') view.draft.lines.reverse();
+    await settle();
+    state.confirm.mock.lastCall![0].onOk();
+    expect(state.warn).toHaveBeenCalled();
+    expect(state.success).not.toHaveBeenCalled();
+    expect(view.draft.lines.every(row => !row.rowExtensions)).toBe(true);
   });
 
   it('PO 分码同步到整组，独立保存各行的值，重复确认不会二次填入', async () => {

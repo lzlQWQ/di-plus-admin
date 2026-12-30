@@ -46,7 +46,8 @@
   const canDownload=computed(()=>meta && user.hasPermission(meta.permission+':export'));
   const active = computed(() => fields.value.filter(v => v.field.active));
   const canUpload=computed(()=>meta && context?.writable(propsGroup.value) && user.hasPermission(meta.permission+':import') && active.value.some(v=>v.edit));
-  const excel = computed(() => context && active.value.length && id.value && (canDownload.value || canUpload.value));
+  // 发布后回读期间会暂存旧 schema。与明细列一同停用下载、导入和已经打开的确认框。
+  const excel = computed(() => context && !design?.layoutStale?.value && active.value.length && id.value && (canDownload.value || canUpload.value));
   const file=ref<HTMLInputElement>(), busy=ref(false);
   const base=()=>{
     // 供应链接口以枚举名区分单据，页面路由使用短横线。
@@ -79,6 +80,14 @@
     if(!selected || !saved || busy.value || !excel.value || props.disabled || !canUpload.value) return;
     const ticket = ++sequence;
     const rows: DetailRow[] = [...(Reflect.get(saved, group) ?? [])];
+    // 仅已保存且能唯一定位的行可接收预览，新增空行不参与匹配。
+    const byKey = new Map<string, DetailRow>();
+    for (const row of rows) {
+      const key = group === 'factories' ? row.factoryId : row.id;
+      if (!key) continue;
+      if (byKey.has(String(key))) return message.warning('明细主键重复，请重新打开后再导入');
+      byKey.set(String(key), row);
+    }
     const snapshot = () => JSON.stringify([
       id.value, Reflect.get(saved, 'version'), design?.schema.value?.revision, sheetParams(), Reflect.get(saved, group),
       props.poGroups?.map(lines => lines.map(line => rows.indexOf(line))),
@@ -101,11 +110,13 @@
       }
       const patches=Object.entries(data as Record<string, Values>).filter(([,v])=>Object.keys(v).length);
       if (!patches.length) return message.info('没有可导入的值');
-      let entries=patches.map(([key,patch])=>({row:rows.find(r=>String(group==='factories'?r.factoryId:r.id)===key),patch}));
+      let entries=patches.map(([key,patch])=>({row:byKey.get(key),patch}));
       if(entries.some(x=>!x.row)) return message.warning('明细已变化，请重新打开后再导入');
       if (section==='poRows') {
         const groups = props.poGroups;
-        if (!groups || entries.some(({row}) => !row || !groups.some(lines => lines.includes(row))))
+        const members = groups?.flat() ?? [];
+        const unique = new Set(members);
+        if (!groups || unique.size !== members.length || entries.some(({row}) => !row || !unique.has(row)))
           return message.warning('PO 配码已变化，请重新导入');
         const next:typeof entries=[];
         for (const lines of groups) {
