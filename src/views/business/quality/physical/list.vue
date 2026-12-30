@@ -22,7 +22,7 @@
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-if="can('add')" type="primary" :disabled="busy || !!form?.isOpen" @click="form?.showModal()"><PlusOutlined />新增送检</a-button>
+          <a-button v-if="canCreatePhysical(user)" type="primary" :disabled="busy || !!form?.isOpen" @click="startCreate"><PlusOutlined />新增送检</a-button>
           <a-button :disabled="busy || !list.single" @click="list.single && list.open(list.single)">详情</a-button>
           <a-button
             v-for="op in available"
@@ -61,6 +61,7 @@
             :model-value="columns"
             :refresh="refresh"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -71,7 +72,7 @@
         empty-hint="理化送检可来自采购、送货、入库、检验或生产单据。"
         v-bind="list.table"
         row-key="id"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :query="query"
         :loading="loading"
@@ -82,14 +83,14 @@
         @query-change="search"
       >
         <template #bodyCell="{ record, column }">
-          <a v-if="column.dataIndex === 'number'" @click.stop="list.open(record)" @dblclick.stop>{{ record.number }}</a>
+          <a v-if="column.dataIndex === 'number'" class="physical-reference" @click.stop="list.open(record)" @dblclick.stop>{{ record.number }}</a>
           <a-tag
             v-else-if="column.dataIndex === 'status' && record.status"
             :color="record.status === 'APPROVED' ? 'green' : record.status === 'WAIT' ? 'gold' : 'blue'"
             >{{ states[record.status as State] }}</a-tag
           >
           <template v-else-if="column.dataIndex === 'sourceType'">{{ sources[record.sourceType as Source] }}</template>
-          <template v-else-if="column.dataIndex === 'sourceId'">{{ record.sourceNumber }}</template>
+          <span v-else-if="column.dataIndex === 'sourceId'" class="physical-reference">{{ record.sourceNumber }}</span>
           <template v-else-if="column.dataIndex === 'passed'">{{ record.passed == null ? '—' : record.passed ? '合格' : '不合格' }}</template>
           <template v-else-if="column.dataIndex === 'createBy'">{{ record.createByName ?? '—' }}</template>
           <template v-else-if="column.dataIndex === 'updateBy'">{{ record.updateByName ?? '—' }}</template>
@@ -111,7 +112,7 @@
         />
       </div>
     </a-card>
-    <PhysicalForm ref="form" :key="'form' + epoch" :navigation="list.navigation" @reload-list="reload" />
+    <PhysicalForm ref="form" :key="'form' + epoch" :navigation="list.navigation" @reload-list="list.refreshAfterSave(() => fetchRows(true), $event)" />
     <a-modal :open="!!pending" :title="pending ? actions[pending.op] : ''" :closable="!saving" :mask-closable="false" @cancel="cancel">
       <p>确认对 {{ pending?.row.number ?? '所选理化单' }} 执行“{{ pending ? actions[pending.op] : '' }}”？</p>
       <p v-if="pending?.op === 'generate'">若公司已开启默认项目，系统会按来源带入项目名称和物测界限。实测值需在待检测报告中填写。</p>
@@ -133,6 +134,8 @@
   <a-result v-else status="403" title="请核对理化单查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, onBeforeUnmount, onDeactivated, reactive, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { PlusOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue';
@@ -155,6 +158,7 @@
   import {
     actions,
     allowedMoves,
+    canCreatePhysical,
     orderColorPaper,
     orderColorPrintIssue,
     resource,
@@ -202,6 +206,10 @@
     barcode = ref(''),
     actual = ref<string | null>();
   const busy = computed(() => loading.value || exporting.value || printing.value || saving.value || !!pending.value || !!form.value?.busy);
+  function startCreate() {
+    if (busy.value || form.value?.isOpen || !canCreatePhysical(user)) return;
+    void form.value?.showModal();
+  }
   const list = useRecordList<Physical>(() => rows.value, {
     disabled: () => busy.value,
     isOpen: () => !!form.value?.isOpen,
@@ -257,14 +265,19 @@
     columns.value = permittedColumns(next, (c) => view(String(c.dataIndex)));
   }
   let serial = 0;
-  async function reload() {
+  function reload() {
+    return fetchRows(false);
+  }
+  async function fetchRows(afterSave: boolean) {
     if (!can('query')) return;
     const token = ++serial,
       session = captureSession(),
       params = { ...query };
     applied.value = undefined;
-    list.clear();
-    list.locate(undefined);
+    if (!afterSave) {
+      list.clear();
+      list.locate(undefined);
+    }
     loading.value = true;
     failed.value = false;
     try {
@@ -367,8 +380,8 @@
           dataIndex,
           key: dataIndex,
           title: labels[dataIndex],
-          ellipsis: true,
-          width: dataIndex === 'sourceId' ? 280 : dataIndex.endsWith('Time') ? 180 : 150,
+          ellipsis: dataIndex !== 'number' && dataIndex !== 'sourceId',
+          width: dataIndex === 'sourceId' ? 280 : dataIndex === 'number' ? 185 : dataIndex.endsWith('Time') ? 180 : 150,
           headerQuery: ['number', 'sourceType', 'status', 'remark', 'createTime'].includes(dataIndex) ? true : 'resize',
         }));
       void reload();
@@ -380,11 +393,65 @@
     cancelPrint();
     ++serial;
   });
+
+  const displayedColumns = computed(() => company.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: includesColumn, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => recordColumns.value
+  );
+  const referenceColumns = useProductionReferences(() => rows.value, [
+    {
+      source: 'fabricPurchase', label: '面料采购', slot: 'FabricPurchaseSource',
+      enabled: () => view('sourceType') && view('sourceId') && includesColumn('sourceId') && rows.value.some(row => row.sourceType === 'FabricPurchase'),
+      id: row => row.sourceType === 'FabricPurchase' ? row.sourceDocumentId : undefined,
+    },
+    {
+      source: 'accessoryPurchase', label: '辅料采购', slot: 'AccessoryPurchaseSource',
+      enabled: () => view('sourceType') && view('sourceId') && includesColumn('sourceId') && rows.value.some(row => row.sourceType === 'AccessoryPurchase'),
+      id: row => row.sourceType === 'AccessoryPurchase' ? row.sourceDocumentId : undefined,
+    },
+    {
+      source: 'productionOrder', label: '生产订单', slot: 'OrderColorSource',
+      enabled: () => view('sourceType') && view('sourceId') && includesColumn('sourceId') && rows.value.some(row => row.sourceType === 'OrderColor'),
+      id: row => row.sourceType === 'OrderColor' ? row.sourceDocumentId : undefined,
+    },
+    {
+      source: 'mpsOrder', label: '制单', slot: 'MpsLineSource',
+      enabled: () => view('sourceType') && view('sourceId') && includesColumn('sourceId') && rows.value.some(row => row.sourceType === 'MpsLine'),
+      id: row => row.sourceType === 'MpsLine' ? row.sourceDocumentId : undefined,
+    },
+    {
+      source: 'supplyFabricDelivery', label: '面料送货', slot: 'FabricDeliverySource',
+      enabled: () => view('sourceType') && view('sourceId') && rows.value.some(row => row.sourceType === 'FabricDelivery') && includesColumn('sourceId'), id: row => row.sourceType === 'FabricDelivery' ? row.sourceId : undefined,
+    },
+    {
+      source: 'supplyAccessoryDelivery', label: '辅料送货', slot: 'AccessoryDeliverySource',
+      enabled: () => view('sourceType') && view('sourceId') && rows.value.some(row => row.sourceType === 'AccessoryDelivery') && includesColumn('sourceId'), id: row => row.sourceType === 'AccessoryDelivery' ? row.sourceId : undefined,
+    },
+    {
+      source: 'supplyFabricQuality', label: '面料检验', slot: 'FabricQualitySource',
+      enabled: () => view('sourceType') && view('sourceId') && rows.value.some(row => row.sourceType === 'FabricQuality') && includesColumn('sourceId'), id: row => row.sourceType === 'FabricQuality' ? row.sourceId : undefined,
+    },
+    {
+      source: 'supplyAccessoryQuality', label: '辅料检验', slot: 'AccessoryQualitySource',
+      enabled: () => view('sourceType') && view('sourceId') && rows.value.some(row => row.sourceType === 'AccessoryQuality') && includesColumn('sourceId'), id: row => row.sourceType === 'AccessoryQuality' ? row.sourceId : undefined,
+    },
+    {
+      source: 'supplyInbound', label: '采购入库', slot: 'InboundSource',
+      enabled: () => view('sourceType') && view('sourceId') && rows.value.some(row => row.sourceType === 'Inbound') && includesColumn('sourceId'), id: row => row.sourceType === 'Inbound' ? row.sourceId : undefined,
+    },
+  ]);
+  const recordColumns = computed(() => [...displayedColumns.value, ...referenceColumns.value]);
 </script>
 <style scoped>
   .physical-list {
     min-width: 0;
     container-type: inline-size;
+  }
+  /* 同一订单的不同色行只在来源末尾有区别，保留用户列宽也要能看全。 */
+  .physical-reference {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: normal;
   }
   .left {
     display: flex;

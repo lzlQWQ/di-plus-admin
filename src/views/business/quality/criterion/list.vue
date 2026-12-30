@@ -82,6 +82,7 @@
             :table-id="TABLE_ID_CONST.BUSINESS.QUALITY_CRITERION"
             :refresh="refresh"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -90,7 +91,7 @@
         v-else
         v-bind="list.table"
         row-key="id"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :query="query"
         @query-change="search"
@@ -131,11 +132,14 @@
       </div>
     </a-card>
     <CriterionForm ref="form" :key="'form' + epoch" :navigation="list.navigation" @saved="saved" />
-    <CriterionTreeCopy ref="tree" :key="'tree' + epoch" @saved="saved" />
+    <CriterionTreeCopy ref="tree" :key="'tree' + epoch" @saved="saved" @open-root="form?.showModal($event)" />
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, ref, reactive, shallowRef, nextTick, watch, onBeforeUnmount } from 'vue';
+  import type { Id } from '/@/types/id';
   import { Modal, message } from 'ant-design-vue';
   import { SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -205,7 +209,10 @@
     return result;
   });
   let request = 0;
-  async function reload() {
+  function reload() {
+    return fetchRows(false);
+  }
+  async function fetchRows(afterSave: boolean) {
     if (!can('query')) return;
     const token = ++request,
       session = captureSession();
@@ -221,8 +228,10 @@
       headerFilters: query.headerFilters,
     };
     applied.value = undefined;
-    list.clear();
-    list.locate(undefined);
+    if (!afterSave) {
+      list.clear();
+      list.locate(undefined);
+    }
     loading.value = true;
     failed.value = false;
     try {
@@ -241,7 +250,7 @@
       if (token === request) loading.value = false;
     }
   }
-  const saved = () => nextTick(reload);
+  const saved = (id?: Id) => list.refreshAfterSave(() => nextTick(() => fetchRows(true)), id);
   async function page(pageNum: number, pageSize: number) {
     if (tree.value?.isOpen || switching.value || exporting.value || !((await form.value?.requestClose()) ?? true)) return;
     Object.assign(query, { pageNum, pageSize });
@@ -371,6 +380,22 @@
     ++request;
     ++epoch.value;
   });
+
+  const displayedColumns = computed(() => company.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: includesColumn, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => recordColumns.value
+  );
+  const referenceColumns = useProductionReferences(() => rows.value, [
+    {
+      source: 'qualityCriterion', label: '上级', slot: 'parentId',
+      enabled: () => view('parentId') && includesColumn('parentId'), id: row => row.parentId,
+    },
+    {
+      source: 'qualityCriterion', label: '其他上级', slot: 'extraParentIds',
+      enabled: () => view('extraParentIds') && includesColumn('extraParentIds'), id: row => row.extraParentIds,
+    },
+  ]);
+  const recordColumns = computed(() => [...displayedColumns.value, ...referenceColumns.value]);
 </script>
 <style scoped>
   .quality-criterion {

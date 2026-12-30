@@ -5,6 +5,7 @@
     <a-button v-if="hidden" :disabled="disabled" @click="showAll">查看全部标段（{{ rows.length }}）</a-button>
   </div>
   <RecordTable
+    @column-visibility="rowAnchors.changed"
     ref="table"
     :table-id="TABLE_ID_CONST.BUSINESS.BID_AWARD_RESULT"
     row-key="id"
@@ -54,22 +55,29 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, ref, shallowRef } from 'vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import type { RecordTableHandle } from '/@/components/framework/record-list';
   import type { Row } from '/@/api/business/project/project-model';
+  import { useProjectReference } from '/@/views/business/project/use-project-reference';
 
   const rows = defineModel<Row[]>({ required: true });
   const props = defineProps<{ disabled: boolean; view: (field: string) => boolean }>();
+  const rowAnchors = useReferenceAnchors();
+  const quoteFields = useProjectReference('bid', 'quote', () => rows.value,
+    () => props.view('targetId') && rowAnchors.visible('targetIdLabel') && !!rows.value.length);
   const columns = computed(() => [
     { title: '标段', dataIndex: 'seq', width: 66, headerQuery: false },
     ...(props.view('itemName') ? [{ title: '款名', dataIndex: 'itemName', width: 180 }] : []),
     ...(props.view('targetId') ? [{ title: '关联报价', dataIndex: 'targetIdLabel', width: 196 }] : []),
+    ...quoteFields.value,
     ...(props.view('quantity') ? [{ title: '件数', dataIndex: 'quantity', width: 96 }] : []),
     { title: '结果 *', dataIndex: 'passed', width: 192, headerQuery: false },
     { title: '说明', dataIndex: 'opinion', width: 220, headerQuery: false },
   ]);
-  const table = ref<{ reset: () => void }>();
+  const table = ref<RecordTableHandle>();
   const visible = shallowRef<readonly Row[]>([]);
   const hidden = computed(() => rows.value.length - visible.value.length);
   const selected = ref<string[]>([]);
@@ -124,7 +132,7 @@
     if (current !== pending.rows) return;
     apply(current, pending.passed);
   }
-  defineExpose({ ready });
+  defineExpose({ ready, captureScroll: () => table.value?.captureScroll?.() });
 </script>
 <style scoped>
   .scope {

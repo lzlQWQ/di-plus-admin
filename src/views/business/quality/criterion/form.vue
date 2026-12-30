@@ -4,12 +4,12 @@
     :open="isOpen"
     :dialog-width="740"
     :busy="busy"
-    :navigation="original ? navigation : undefined"
+    :navigation="original && (navigation?.recordKey == null || navigation.recordKey === original.id) ? navigation : undefined"
     :title="title"
     :draft="draft"
     :change-labels="labels"
-    :dirty="dirty"
-    :tracking-ready="!loading"
+    :dirty="!savedIssue && dirty"
+    :tracking-ready="!savedIssue && !loading"
     :save-changes="editableDraft ? save : undefined"
     @close="close"
   >
@@ -17,7 +17,8 @@
       <a-button :disabled="busy" @click="showHistory">变更记录</a-button>
     </template>
     <a-spin :spinning="loading">
-      <a-alert v-if="failed" type="error" show-icon message="检验参数加载失败，请关闭后重试" />
+      <a-alert v-if="savedIssue" type="warning" show-icon :message="savedIssue" />
+      <a-alert v-else-if="failed" type="error" show-icon message="检验参数加载失败，请关闭后重试" />
       <a-form v-else-if="isOpen && !loading" layout="vertical" :model="draft" class="criterion-form" :disabled="busy" @finish="save">
         <a-alert v-if="original?.disabledFlag" type="info" show-icon message="已停用，请启用后再修改。" />
         <a-row :gutter="16">
@@ -35,6 +36,7 @@
               />
               <a-space v-else-if="key === 'parentId'">
                 <a-input :value="parentName" readonly placeholder="请选择上级" />
+                <ReferenceValues inline source="qualityCriterion" label="上级" :id="draft.parentId" :enabled="view('parentId')" />
                 <CriterionPicker
                   v-if="writable(key) && draft.kind && parents[draft.kind]"
                   :kind="parents[draft.kind]!"
@@ -45,7 +47,7 @@
               <a-space v-else-if="key === 'extraParentIds'" wrap>
                 <a-tag v-for="id in draft.extraParentIds" :key="id" :closable="!busy && writable(key)" @close.prevent="removeParent(id)">{{
                   extraNames.get(id) || '已失效'
-                }}</a-tag>
+                }}<ReferenceValues inline source="qualityCriterion" label="其他上级" :id="id" :enabled="view('extraParentIds')" /></a-tag>
                 <CriterionPicker
                   v-if="writable(key) && draft.kind && parents[draft.kind]"
                   :kind="parents[draft.kind]!"
@@ -140,6 +142,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { ref, computed, nextTick, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -176,7 +179,7 @@
   } from '/@/constants/business/quality/criterion/criterion-const';
 
   defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ saved: [] }>();
+  const emit = defineEmits<{ saved: [id?: Id] }>();
   const { can, view, write } = criterionAccess(useUserStore());
   const historyAllowed = computed(() => can('history') && view('disabledFlag'));
   const extra = useInlineFields(resource);
@@ -184,6 +187,7 @@
   const isOpen = ref(false),
     loading = ref(false),
     saving = ref(false),
+    savedIssue = ref(''),
     failed = ref(false),
     copying = ref(false);
   const original = ref<QualityCriterionVO>(),
@@ -289,6 +293,21 @@
     if (busy.value) return false;
     return panel.value?.requestClose() ?? false;
   }
+  async function fill(row: QualityCriterionVO | undefined, adding: boolean, copy: boolean, afterSave = false) {
+    const source = row;
+    original.value = adding ? undefined : row;
+    draft.value = {};
+    if (source) {
+      for (const key of editable) {
+        if (!view(key) || (adding && !write(key, true))) continue;
+        if (source[key] != null) Object.assign(draft.value, { [key]: source[key] });
+      }
+    }
+    parentName.value = view('parentId') ? row?.parentName || '' : '';
+    extraNames.value = new Map((draft.value.extraParentIds ?? []).map((id, index) => [id, row?.extraParentNames?.[index] ?? '已失效']));
+    const mayEdit = adding ? can('add') : can('update') && view('disabledFlag') && row?.disabledFlag === false && view('kind');
+    await extra.load(row?.id, row?.version, copy && !!row, row, mayEdit, afterSave);
+  }
   async function showModal(id?: Id, copy = false) {
     if (busy.value || isOpen.value || !can('query')) return;
     const adding = !id || copy;
@@ -296,6 +315,7 @@
     const seq = ++sequence,
       session = captureSession();
     const valid = () => seq === sequence && isCurrentSession(session);
+    savedIssue.value = '';
     failed.value = false;
     copying.value = copy;
     loading.value = true;
@@ -313,18 +333,7 @@
           return;
         }
       }
-      original.value = adding ? undefined : row;
-      draft.value = {};
-      if (source) {
-        for (const key of editable) {
-          if (!view(key) || (adding && !write(key, true))) continue;
-          if (source[key] != null) Object.assign(draft.value, { [key]: source[key] });
-        }
-      }
-      parentName.value = view('parentId') ? row?.parentName || '' : '';
-      extraNames.value = new Map((draft.value.extraParentIds ?? []).map((id, index) => [id, row?.extraParentNames?.[index] ?? '已失效']));
-      const mayEdit = adding ? can('add') : can('update') && view('disabledFlag') && row?.disabledFlag === false && view('kind');
-      await extra.load(row?.id, row?.version, copy && !!row, row, mayEdit);
+      await fill(row, adding, copy);
       if (!valid()) return;
       loading.value = false;
       await nextTick();
@@ -352,23 +361,49 @@
       if (!extra.validate()) return false;
       const values = patch.value;
 
-      if (!row) await api.create(extra.attach(values));
+      const restore = panel.value?.captureScroll?.();
+      let id = row?.id;
+      if (!row) id = (await api.create(extra.attach(values))).data;
       else if (Object.keys(values).length || extra.dirty.value) await api.update(extra.attach({ ...values, id: row.id, version: row.version }));
       else {
         message.info('没有需要保存的修改');
         return true;
       }
-      if (seq !== sequence || !isCurrentSession(session)) return false;
+      const current = () => seq === sequence && isOpen.value && isCurrentSession(session);
+      if (!current()) return false;
       message.success('检验参数已保存');
-      close();
-      emit('saved');
-      return true;
+      try {
+        if (!id || !can('query')) throw new Error('无法读取最新记录');
+        const record = (await api.detail(id)).data;
+        if (!current()) return false;
+        if (record?.id !== id || record.version == null || !can('query')) throw new Error('记录已不可用');
+        copying.value = false;
+        await fill(record, false, false, true);
+        if (!current()) return false;
+        if (!extra.ready.value || extra.problem.value) throw new Error('扩展资料不可用');
+        await nextTick();
+        if (!current()) return false;
+        panel.value?.resetChanges?.();
+        await restore?.();
+        return current();
+      } catch {
+        if (current()) {
+          failed.value = true;
+          savedIssue.value = '已保存，暂时无法读取最新记录。请关闭后从列表重新打开。';
+          original.value = undefined;
+          draft.value = {};
+        }
+        return false;
+      } finally {
+        if (current()) emit('saved', id);
+      }
     } catch (error) {
       if (seq !== sequence || !isCurrentSession(session)) return false;
       errorReporter.captureError(error);
       if (uncertain(error)) {
         message.warning('保存结果或版本已变化，请刷新核对后再操作');
-        close();
+        failed.value = true;
+        savedIssue.value = '保存结果或版本待核对。请关闭后从列表重新打开，确认后再操作。';
         emit('saved');
       }
       return false;

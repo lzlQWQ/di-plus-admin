@@ -78,7 +78,14 @@
           />
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="columnKey" :table-id="meta.tableId" :model-value="columns" :refresh="refresh" @update:model-value="setColumns" />
+          <TableOperator
+            :key="columnKey"
+            :table-id="meta.tableId"
+            :model-value="columns"
+            :refresh="refresh"
+            @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="failed" message="加载失败，请刷新重试" type="error" show-icon />
@@ -88,7 +95,7 @@
         v-bind="list.table"
         row-key="id"
         :query="query"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :loading="loading"
         :pagination="false"
@@ -126,12 +133,13 @@
     <a-modal :open="summaryOpen" title="车间质检汇总" width="min(1220px, 96vw)" centered :footer="null" @cancel="closeSummary"
       :body-style="{ maxHeight: 'calc(90dvh - 82px)', overflow: 'auto' }">
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         v-if="summaryOpen"
         :key="level"
         :table-id="TABLE_ID_CONST.BUSINESS.QUALITY_WORKSHOP_SUMMARY"
         :custom-row="summaryList.customRow"
         :record-view="summaryList.table.recordView"
-        :columns="summaryColumns"
+        :columns="summaryDisplayColumns"
         :data-source="totals"
         :loading="summaryBusy"
         :row-key="summaryKey"
@@ -157,7 +165,7 @@
         </template>
       </RecordTable>
     </a-modal>
-    <InspectionForm ref="editor" :navigation="list.navigation" @reload-list="refresh" />
+    <InspectionForm ref="editor" :navigation="list.navigation" @reload-list="list.refreshAfterSave(refresh, $event)" />
     <a-modal v-model:open="historyOpen" title="变更记录" :footer="null">
       <a-list class="history-events" :data-source="events" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }" size="small">
         <template #renderItem="{ item }">
@@ -171,6 +179,8 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors, useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { DownOutlined, UpOutlined, SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -516,6 +526,35 @@
     generation++;
     summaryRequest++;
   });
+
+  const displayedColumns = computed(() => company.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: includesColumn, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => recordColumns.value
+  );
+  const referenceColumns = useProductionReferences(() => rows.value, [
+    {
+      source: 'dispatchJob', label: '派工单', slot: 'dispatchId',
+      enabled: () => view('dispatchId') && includesColumn('dispatchNo'), id: row => row.dispatchId,
+    },
+    {
+      source: 'mpsOrder', label: '制单', slot: 'mpsId',
+      enabled: () => view('mpsId') && includesColumn('mpsNo'), id: row => row.mpsId,
+    },
+    {
+      source: 'bidProject', label: '中标项目', slot: 'projectId',
+      enabled: () => view('projectId') && includesColumn('projectNumber'), id: row => row.projectId,
+    },
+  ]);
+  const recordColumns = computed(() => [...displayedColumns.value, ...referenceColumns.value]);
+
+  const rowAnchors = useReferenceAnchors();
+  const summaryReferences = useProductionReferences(() => totals.value, [
+    {
+      source: 'mpsOrder', label: '制单', slot: 'mpsId',
+      enabled: () => summaryOpen.value && canSummarize.value && rowAnchors.visible('mpsNo'), id: row => row.mpsId,
+    },
+  ]);
+  const summaryDisplayColumns = computed(() => [...(summaryColumns.value), ...summaryReferences.value]);
 </script>
 <style scoped>
   .inspection-list {

@@ -4,12 +4,12 @@
     :open="isOpen"
     :dialog-width="910"
     :busy="busy"
-    :navigation="original ? navigation : undefined"
+    :navigation="original && (navigation?.recordKey == null || navigation.recordKey === original.id) ? navigation : undefined"
     :title="title"
     :draft="draft"
     :change-labels="labels"
-    :dirty="dirty"
-    :tracking-ready="!loading"
+    :dirty="!savedIssue && dirty"
+    :tracking-ready="!savedIssue && !loading"
     :save-changes="editableDraft ? save : undefined"
     @close="close"
   >
@@ -17,7 +17,8 @@
       <a-button :disabled="busy" @click="showHistory">变更记录</a-button>
     </template>
     <a-spin :spinning="loading">
-      <a-alert v-if="failed" type="error" show-icon message="方案加载失败，请关闭后重试" />
+      <a-alert v-if="savedIssue" type="warning" show-icon :message="savedIssue" />
+      <a-alert v-else-if="failed" type="error" show-icon message="方案加载失败，请关闭后重试" />
       <a-form v-else-if="isOpen && !loading" layout="vertical" :model="draft" class="plan-form" :disabled="busy" @finish="save">
         <a-alert
           v-if="original && view('published') && original.published === true"
@@ -238,7 +239,7 @@
   } from './plan';
 
   defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ saved: [] }>();
+  const emit = defineEmits<{ saved: [id?: Id] }>();
   const { can, view, write } = planAccess(useUserStore());
   const historyAllowed = computed(() => can('history') && view('published'));
   const extra = useInlineFields(resource);
@@ -246,6 +247,7 @@
   const isOpen = ref(false),
     loading = ref(false),
     saving = ref(false),
+    savedIssue = ref(''),
     failed = ref(false),
     copying = ref(false);
   const original = ref<QualityPlanVO>(),
@@ -335,6 +337,22 @@
     if (busy.value) return false;
     return panel.value?.requestClose() ?? false;
   }
+  async function fill(row: QualityPlanVO | undefined, adding: boolean, copy: boolean, baseline?: PlanFields, afterSave = false) {
+    const source = baseline ? { ...baseline, kind: 'AQL' as const } : row;
+    original.value = adding ? undefined : row;
+    draft.value = {};
+    if (source) {
+      for (const key of editable) {
+        if (!view(key) || (adding && (!write(key, true) || key === 'effectiveDate'))) continue;
+        if (source[key] != null) Object.assign(draft.value, { [key]: source[key] });
+      }
+    }
+    brandLabels.value = view('brandId') && row?.brandId && row.brandName ? { [row.brandId]: row.brandName } : {};
+    materialLabel.value = view('materialCategoryId') ? row?.materialCategoryName || '' : '';
+    categoryLabel.value = view('categoryId') ? row?.categoryName || '' : '';
+    customerLabels.value = view('customerId') && row?.customerId && row.customerName ? { [row.customerId]: row.customerName } : {};
+    await extra.load(row?.id, row?.version, copy && !!row, undefined, undefined, afterSave);
+  }
   async function showModal(id?: Id, copy = false, baseline?: PlanFields) {
     if (busy.value || isOpen.value || !can('query')) return;
     const adding = !id || copy;
@@ -342,6 +360,7 @@
     const seq = ++sequence,
       session = captureSession();
     const valid = () => seq === sequence && isCurrentSession(session);
+    savedIssue.value = '';
     failed.value = false;
     copying.value = copy;
     loading.value = true;
@@ -381,19 +400,7 @@
           return;
         }
       }
-      original.value = adding ? undefined : row;
-      draft.value = {};
-      if (source) {
-        for (const key of editable) {
-          if (!view(key) || (adding && (!write(key, true) || key === 'effectiveDate'))) continue;
-          if (source[key] != null) Object.assign(draft.value, { [key]: source[key] });
-        }
-      }
-      brandLabels.value = view('brandId') && row?.brandId && row.brandName ? { [row.brandId]: row.brandName } : {};
-      materialLabel.value = view('materialCategoryId') ? row?.materialCategoryName || '' : '';
-      categoryLabel.value = view('categoryId') ? row?.categoryName || '' : '';
-      customerLabels.value = view('customerId') && row?.customerId && row.customerName ? { [row.customerId]: row.customerName } : {};
-      await extra.load(row?.id, row?.version, copy && !!row);
+      await fill(row, adding, copy, baseline);
       if (!valid()) return;
       loading.value = false;
       await nextTick();
@@ -422,24 +429,50 @@
       const values = patch.value;
       if (copying.value) extra.design.markCopy();
       const config = extra.design.actionConfig();
-      if (!row) await api.create(extra.attach(values), config);
+      const restore = panel.value?.captureScroll?.();
+      let id = row?.id;
+      if (!row) id = (await api.create(extra.attach(values), config)).data;
       else if (Object.keys(values).length) await api.update(extra.attach({ ...values, id: row.id, version: row.version }), config);
       else if (extra.dirty.value) await extra.saveOnly();
       else {
         message.info('没有需要保存的修改');
         return true;
       }
-      if (seq !== sequence || !isCurrentSession(session)) return false;
+      const current = () => seq === sequence && isOpen.value && isCurrentSession(session);
+      if (!current()) return false;
       message.success('方案草稿已保存');
-      close();
-      emit('saved');
-      return true;
+      try {
+        if (!id || !can('query')) throw new Error('无法读取最新记录');
+        const record = (await api.detail(id)).data;
+        if (!current()) return false;
+        if (record?.id !== id || record.version == null || !can('query')) throw new Error('记录已不可用');
+        copying.value = false;
+        await fill(record, false, false, undefined, true);
+        if (!current()) return false;
+        if (!extra.ready.value || extra.problem.value) throw new Error('扩展资料不可用');
+        await nextTick();
+        if (!current()) return false;
+        panel.value?.resetChanges?.();
+        await restore?.();
+        return current();
+      } catch {
+        if (current()) {
+          failed.value = true;
+          savedIssue.value = '已保存，暂时无法读取最新记录。请关闭后从列表重新打开。';
+          original.value = undefined;
+          draft.value = {};
+        }
+        return false;
+      } finally {
+        if (current()) emit('saved', id);
+      }
     } catch (error) {
       if (seq !== sequence || !isCurrentSession(session)) return false;
       errorReporter.captureError(error);
       if (uncertain(error)) {
         message.warning('保存结果或版本已变化，请刷新核对后再操作');
-        close();
+        failed.value = true;
+        savedIssue.value = '保存结果或版本待核对。请关闭后从列表重新打开，确认后再操作。';
         emit('saved');
       }
       return false;

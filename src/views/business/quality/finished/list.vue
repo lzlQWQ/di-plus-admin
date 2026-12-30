@@ -91,7 +91,14 @@
           />
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="columnKey" :table-id="meta.tableId" :model-value="columns" :refresh="refresh" @update:model-value="setColumns" />
+          <TableOperator
+            :key="columnKey"
+            :table-id="meta.tableId"
+            :model-value="columns"
+            :refresh="refresh"
+            @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="failed" message="加载失败，请刷新重试" type="error" show-icon />
@@ -101,7 +108,7 @@
         v-bind="list.table"
         row-key="id"
         :query="query"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :loading="loading"
         :pagination="false"
@@ -153,7 +160,7 @@
       @pick="accept"
       @cancel="choosing = false"
     />
-    <InspectionForm ref="editor" :navigation="list.navigation" @reload-list="refresh" />
+    <InspectionForm ref="editor" :navigation="list.navigation" @reload-list="list.refreshAfterSave(refresh, $event)" />
     <a-modal v-model:open="historyOpen" title="变更记录" :footer="null">
       <a-list class="history-events" :data-source="events" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }" size="small">
         <template #renderItem="{ item }">
@@ -167,6 +174,8 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, onActivated, onBeforeUnmount, reactive, ref, watch, nextTick } from 'vue';
   import { DownOutlined, UpOutlined, SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -604,6 +613,38 @@
   onBeforeUnmount(() => {
     generation++;
   });
+
+  const displayedColumns = computed(() => company.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: includesColumn, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => recordColumns.value
+  );
+  const referenceColumns = useProductionReferences(() => rows.value, [
+    {
+      source: 'sampleOrder', label: '样品订单', slot: 'sampleId',
+      enabled: () => view('sampleId') && includesColumn('sampleNo'), id: row => row.sampleId,
+    },
+    {
+      source: 'mpsOrder', label: '制单', slot: 'mpsId',
+      enabled: () => view('mpsId') && includesColumn('mpsNo'), id: row => row.mpsId,
+    },
+    {
+      source: 'productionOrder', label: '生产订单', slot: 'productionId',
+      enabled: () => view('mpsId') && view('productionNo') && includesColumn('productionNo'), id: row => row.productionId,
+    },
+    {
+      source: 'productItem', label: '款号', slot: 'itemId',
+      enabled: () => view('mpsId') && view('itemCode') && includesColumn('itemCode'), id: row => row.itemId,
+    },
+    {
+      source: 'finishedInspection', label: '原检验单', slot: 'parentId',
+      enabled: () => view('parentId') && includesColumn('parentNo'), id: row => row.parentId,
+    },
+    {
+      source: 'qualityPlan', label: '检验方案', slot: 'planId',
+      enabled: () => view('planId') && includesColumn('planName'), id: row => row.planId,
+    },
+  ]);
+  const recordColumns = computed(() => [...displayedColumns.value, ...referenceColumns.value]);
 </script>
 <style scoped>
   .prenatal-filter {

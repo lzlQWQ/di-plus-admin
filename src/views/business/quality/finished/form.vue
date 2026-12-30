@@ -3,18 +3,19 @@
     ref="panel"
     class="finished-panel"
     :open="visible"
-    :title="title"
-    :navigation="original ? props.navigation : undefined"
+    :title="savedIssue ? '保存结果' : title"
+    :navigation="savedIssue ? undefined : original && (props.navigation?.recordKey == null || props.navigation.recordKey === original.id) ? props.navigation : undefined"
     :busy="locked"
-    :dirty="dirty"
+    :dirty="!savedIssue && dirty"
     :draft="tracked"
     :change-labels="titles"
-    :tracking-ready="extra.ready.value"
-    :save-changes="editable ? save : undefined"
+    :tracking-ready="!savedIssue && extra.ready.value"
+    :save-changes="savedIssue ? undefined : editable ? save : undefined"
     save-label="保存草稿"
     @close="reset"
   >
-    <div class="sheet">
+    <a-alert v-if="savedIssue" type="warning" show-icon :message="savedIssue" />
+    <div v-else class="sheet">
       <RecordSection class="sheet-card" title="检验信息">
         <template #meta>
           <a-tag v-if="original?.status && view('status')" :color="colors[original.status]">{{ states[original.status] }}</a-tag>
@@ -46,6 +47,12 @@
                   >{{ draft.sampleNo }}</a
                 >
                 <template v-else>{{ headerText(key) }}</template>
+                <ReferenceValues v-if="key === 'productionNo' && draft.productionId" inline source="productionOrder" label="生产订单" :id="draft.productionId" :enabled="!collapsed && view('mpsId') && view('productionNo')" />
+                <ReferenceValues v-if="key === 'itemCode' && draft.itemId" inline source="productItem" label="款号" :id="draft.itemId" :enabled="!collapsed && view('mpsId') && view('itemCode')" />
+                <ReferenceValues v-if="key === 'mpsNo'" inline source="mpsOrder" label="制单" :id="draft.mpsId" :enabled="!collapsed && view('mpsId')" />
+                <ReferenceValues v-if="key === 'sampleNo'" inline source="sampleOrder" label="样品订单" :id="draft.sampleId" :enabled="!collapsed && view('sampleId')" />
+                <ReferenceValues v-if="key === 'planName'" inline source="qualityPlan" label="检验方案" :id="draft.planId" :enabled="!collapsed && view('planId')" />
+                <ReferenceValues v-if="key === 'parentNo'" inline source="finishedInspection" label="原检验单" :id="draft.parentId" :enabled="!collapsed && view('parentId')" />
               </dd>
             </div>
           </dl>
@@ -184,10 +191,11 @@
             <span class="hint">待确认项目可存草稿，完成判定后才能审核。</span>
           </a-space>
           <RecordTable
+            @column-visibility="rowAnchors.changed"
             :table-id="TABLE_ID_CONST.EMBEDDED.FINISHED_LINES"
             :key="tab"
             :row-key="lineKey"
-            :columns="columns"
+            :columns="sourceDisplayColumns"
             ref="detailTable"
             :data-source="activeRows"
             :local-page="localPage"
@@ -315,7 +323,8 @@
       >
     </div>
     <template #footer="{ close }">
-      <a-space wrap>
+      <a-button v-if="savedIssue" @click="requestClose">关闭</a-button>
+      <a-space v-else wrap>
         <a-button :disabled="locked" @click="close">{{ editable ? '取消' : '关闭' }}</a-button>
         <a-button
           v-if="editable"
@@ -352,7 +361,10 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, inject, onBeforeUnmount, ref, toRaw, watch } from 'vue';
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
+  import { nextTick, computed, inject, onBeforeUnmount, ref, toRaw, watch } from 'vue';
   import { routerKey } from 'vue-router';
   import dayjs from 'dayjs';
   import Decimal from 'decimal.js';
@@ -412,11 +424,12 @@
     groups,
   } from './access';
   const props = defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore();
   const router = inject(routerKey, null);
   const stageOptions = Object.entries(stages).map(([value, label]) => ({ value, label }));
   const { can, view, write: canWrite, missing, allowed, transfer, sampleTransfer, recheck } = useFinishedAccess();
+  const savedIssue = ref('');
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const extra = useInlineFields(meta.resource);
   const rows = useRowColumns(extra.design);
@@ -750,6 +763,7 @@
       lines.value.some((row) => verdict(row) === false)
   );
   function reset() {
+    savedIssue.value = '';
     detailTable.value?.reset?.();
     epoch++;
     confirm?.destroy();
@@ -977,18 +991,20 @@
       },
     });
   }
-  function writeFailed(error: unknown) {
+  function writeFailed(error: unknown, retain = false) {
     const e = error as { data?: { code?: number }; response?: { status?: number } };
     const code = e?.data?.code;
     if (code === 30004 || code === 30038 || (code == null && e?.response?.status !== 403)) {
       if (code === 30004) message.warning('请求结果未知，请刷新核对后再操作');
-      reset();
+      if (retain) savedIssue.value = '保存结果或版本待核对。请关闭后从列表重新打开，确认后再操作。';
+      else reset();
       emit('reloadList');
     }
   }
   async function save() {
-    if (!editable.value || locked.value || !visible.value || !isCurrentSession(session) || (original.value && !dirty.value)) return;
+    if (savedIssue.value || !editable.value || locked.value || !visible.value || !isCurrentSession(session) || (original.value && !dirty.value)) return;
     const token = epoch;
+    const restore = panel.value?.captureScroll?.();
     busy.value = true;
     try {
       if (!extra.validate()) {
@@ -997,6 +1013,7 @@
       }
       const body = payload();
       if (!body || !editable.value || !isCurrentSession(session)) return;
+      let id = original.value?.id;
       try {
         if (original.value && !Object.keys(body).length) {
           if (!extra.dirty.value) {
@@ -1006,14 +1023,40 @@
           await extra.saveOnly();
         } else {
           if (original.value) Object.assign(body, { id: original.value.id, version: original.value.version });
-          await api.save(extra.attach(body), extra.design.actionConfig());
+          const result = await api.save(extra.attach(body), extra.design.actionConfig());
+          id ??= result.data;
         }
-        if (token !== epoch || !isCurrentSession(session)) return;
-        message.success('已保存草稿');
-        reset();
-        emit('reloadList');
       } catch (error) {
-        if (token === epoch && isCurrentSession(session)) writeFailed(error);
+        if (token === epoch && isCurrentSession(session)) writeFailed(error, true);
+        return false;
+      }
+      if (token !== epoch || !isCurrentSession(session)) return false;
+      message.success('已保存草稿');
+      const current = () => token === epoch && visible.value && isCurrentSession(session) && can('query');
+      try {
+        if (!id || !current()) throw new Error('无法回读已保存草稿');
+        const record = (await api.detail(id)).data;
+        if (!current()) return false;
+        if (!record || record.id !== id || record.version == null) throw new Error('草稿版本不可用');
+        await extra.load(record.id, record.version, false, undefined, undefined, true);
+        if (!current()) return false;
+        if (!extra.ready.value || extra.problem.value) throw new Error('扩展资料不可用');
+        original.value = record;
+        draft.value = JSON.parse(JSON.stringify(record));
+        parent.value = undefined;
+        source.value = undefined;
+        files.value = view('defectImages') ? record.defectFiles ?? [] : [];
+        initial.value = draftValue(toRaw(draft.value));
+        await nextTick();
+        if (!current()) return false;
+        panel.value?.resetChanges?.();
+        await restore?.();
+        return current();
+      } catch {
+        if (token === epoch && isCurrentSession(session)) savedIssue.value = '已保存，暂时无法读取最新记录。请关闭后从列表重新打开。';
+        return false;
+      } finally {
+        if (token === epoch && isCurrentSession(session)) emit('reloadList', id);
       }
     } finally {
       if (token === epoch) busy.value = false;
@@ -1047,6 +1090,16 @@
   watch([() => user.loginStamp, () => user.permissionsReady, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query')], reset);
   onBeforeUnmount(reset);
   defineExpose({ visible, busy: locked, showModal, startRecheck, requestClose });
+
+  const rowAnchors = useReferenceAnchors();
+  const sourceReferences = useProductionReferences(() => activeRows.value, [
+    {
+      source: 'qualityCriterion', label: '检验项目', slot: 'criterionId',
+      enabled: () => visible.value && shown('lines') && view('criterionId') && shown('label') && activeRows.value.some(row => !!row.criterionId)
+        && rowAnchors.visible('label'), id: row => row.criterionId,
+    },
+  ], 'detail');
+  const sourceDisplayColumns = computed(() => [...(columns.value), ...sourceReferences.value]);
 </script>
 <style scoped>
   :global(.record-panel.finished-panel .record-panel-body) {

@@ -1,8 +1,9 @@
 <template>
-  <a-modal :open="!!project" title="企划分配" width="min(1160px, 96vw)" :closable="!busy" :mask-closable="false" @cancel="close">
+  <a-modal :open="!!project || !!blocked" title="企划分配" width="min(1160px, 96vw)" :closable="!busy" :mask-closable="false" @cancel="close">
+    <a-alert v-if="blocked" type="warning" :message="blocked" />
     <template v-if="project">
       <p>{{ project.number }} {{ project.name }} · 共 {{ lines.length }} 行，已分配 {{ allocated }} 行</p>
-      <a-alert v-if="!writable" type="info" :message="lockedReason" />
+      <a-alert v-if="!writable && !blocked" type="info" :message="lockedReason" />
       <a-alert
         v-else-if="allocated && allocated !== lines.length"
         type="warning"
@@ -46,6 +47,8 @@
             ref="table"
             row-key="id"
             :data-source="visibleRows"
+            :table-id="TABLE_ID_CONST.EMBEDDED.PROJECT_DESIGN_ALLOCATION"
+            @column-visibility="rowAnchors.changed"
             :columns="columns"
             :row-selection="selection"
             size="small"
@@ -60,7 +63,7 @@
     <template #footer>
       <div class="actions">
         <a-space>
-          <a-button :disabled="busy" @click="close">{{ writable ? '取消' : '关闭' }}</a-button>
+          <a-button :disabled="busy" @click="close">{{ dirty ? '取消' : '关闭' }}</a-button>
           <a-button v-if="writable" type="primary" :loading="busy" :disabled="!dirty" @click="save">保存分配</a-button>
         </a-space>
       </div>
@@ -68,26 +71,35 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { computed, ref, watch } from 'vue';
-  import { Modal, message } from 'ant-design-vue';
-  import { projectApi } from '/@/api/business/project/project-api';
+  import { Modal } from 'ant-design-vue';
+  import { useProjectSave } from '/@/views/business/project/use-project-save';
+  import { useProjectReference } from '/@/views/business/project/use-project-reference';
   import { allocationTree, type Project, type Row } from '/@/api/business/project/project-model';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import type { RecordTableHandle } from '/@/components/framework/record-list';
   import CommonSelect from '/@/components/system/common-select/index.vue';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   const emit = defineEmits(['reloadList']);
-  const api = projectApi('design');
   const user = useUserStore();
   const view = (key: string) => user.canViewField('designTask', key);
+  const readable = () => user.hasPermission('project:design:query') && ['lines', 'itemName', 'series', 'designerId', 'status'].every(view);
+  const { api, busy, blocked, begin, end, persist } = useProjectSave('design', readable, clear, (id) => emit('reloadList', id));
   const project = ref<Project>();
   const lines = ref<Row[]>([]);
-  const busy = ref(false);
-  const dirty = ref(false);
+  const dirty = computed(() => {
+    const before = new Map(project.value?.lines?.map((row) => [row.id, row]));
+    return lines.value.some((row) => {
+      const old = before.get(row.id);
+      return (old?.series ?? '') !== (row.series ?? '') || (old?.designerId ?? '') !== (row.designerId ?? '');
+    });
+  });
   const byDesigner = ref(false);
   const selectedKeys = ref<string[]>([]);
   const checked = ref<string[]>([]);
-  const table = ref<{ hasQuery: boolean; reset(): void }>();
+  const table = ref<RecordTableHandle>();
   let matched = new Set<string>();
   const designerId = ref<string>();
   const designerLabel = ref<string>();
@@ -105,7 +117,7 @@
       return '请先核对原设计师的人员范围和姓名查看权限。';
     return '';
   });
-  const writable = computed(() => !!project.value && !lockedReason.value);
+  const writable = computed(() => !!project.value && readable() && !blocked.value && !lockedReason.value);
   const tree = computed(() => allocationTree(lines.value, byDesigner.value));
   const visibleRows = computed(() => {
     const nodes = tree.value.flatMap((parent) => [parent, ...parent.children]);
@@ -119,11 +131,15 @@
   watch(writable, (allowed) => {
     if (!allowed) checked.value = [];
   });
+  const rowAnchors = useReferenceAnchors();
+  const styleFields = useProjectReference('design', 'style', () => visibleRows.value, () => !!project.value && !blocked.value &&
+    readable() && rowAnchors.visible('styleIdLabel'));
   const columns = computed(() => [
     { title: '款名', dataIndex: 'itemName', width: 162 },
     { title: '企划系列', dataIndex: 'series', width: 140 },
     { title: '设计师', dataIndex: 'designerIdLabel', width: 138 },
     ...(view('styleId') ? [{ title: '款号', dataIndex: 'styleIdLabel', width: 182 }] : []),
+    ...styleFields.value,
     ...(view('color') ? [{ title: '颜色', dataIndex: 'color', width: 100 }] : []),
     ...(view('size') ? [{ title: '尺码', dataIndex: 'size', width: 88 }] : []),
     ...(view('quantity') ? [{ title: '样衣件数', dataIndex: 'quantity', width: 116 }] : []),
@@ -161,47 +177,60 @@
       row.designerIdLabel = clear ? undefined : designerLabel.value;
       row.series = clear ? undefined : series.value.trim();
     }
-    dirty.value = true;
     selectNode([]);
   }
-  function showModal(detail: Project) {
-    table.value?.reset();
+  function fill(detail: Project) {
     project.value = detail;
     lines.value = (detail.lines ?? []).map((row) => ({ ...row }));
-    dirty.value = false;
+    const key = selectedKeys.value[0];
+    if (key && !tree.value.some((node) => node.key === key || node.children.some((child) => child.key === key))) selectedKeys.value = [];
+    return true;
+  }
+  function showModal(detail: Project) {
+    if (busy.value || !readable()) return;
+    begin();
+    table.value?.reset();
+    fill(detail);
     series.value = '';
     designerId.value = undefined;
     designerLabel.value = undefined;
     byDesigner.value = false;
     selectNode([]);
   }
-  function reset() {
+  function clear() {
     project.value = undefined;
     lines.value = [];
-    checked.value = [];
+    selectNode([]);
+    series.value = '';
+    designerId.value = undefined;
+    designerLabel.value = undefined;
     matched.clear();
-    dirty.value = false;
+  }
+  function reset() {
+    end();
+    clear();
   }
   function close() {
     if (busy.value) return;
     if (!dirty.value) return reset();
-    Modal.confirm({ title: '放弃未保存的企划分配？', okText: '放弃', cancelText: '继续编辑', onOk: reset });
+    const target = project.value;
+    Modal.confirm({
+      title: '放弃未保存的企划分配？',
+      okText: '放弃',
+      cancelText: '继续编辑',
+      onOk: () => {
+        if (!busy.value && project.value === target) reset();
+      },
+    });
   }
   async function save() {
     if (!project.value || !dirty.value || !writable.value || busy.value) return;
     const { id, version } = project.value;
-    const session = captureSession();
-    busy.value = true;
-    try {
-      const items = lines.value.map((row) => ({ id: row.id, designerId: row.designerId, series: row.series }));
-      await api.transition('allocate', { id, version, lines: items });
-      if (!isCurrentSession(session)) return;
-      message.success('企划分配已保存');
-      reset();
-      emit('reloadList');
-    } finally {
-      busy.value = false;
-    }
+    const items = lines.value.map((row) => ({ id: row.id, designerId: row.designerId, series: row.series }));
+    const restore = table.value?.captureScroll?.();
+    const saved = await persist(project.value, () => api.transition('allocate', { id, version, lines: items }), fill, '企划分配已保存');
+    if (saved) await restore?.();
+    return saved;
   }
   defineExpose({ showModal });
 </script>

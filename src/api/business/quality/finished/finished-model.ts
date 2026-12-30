@@ -35,6 +35,8 @@ export interface InspectionLine {
   rowExtensions?: Values;
 }
 export interface Inspection {
+  readonly itemId?: Id;
+  readonly productionId?: Id;
   id: Id;
   version: number;
   number?: string;

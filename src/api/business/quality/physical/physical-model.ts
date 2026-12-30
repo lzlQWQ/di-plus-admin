@@ -5,6 +5,23 @@ import type { UploadPreviewFile } from '/@/components/support/file-upload/file-p
 import { displayDecimal } from '/@/lib/decimal';
 
 export const resource = 'qualityPhysical';
+
+// 来源的查看权与新增填写权分别核对。状态只要求可见，编辑既有报告不依赖新增权限。
+export function canCreatePhysical(user: {
+  permissionsReady: boolean;
+  hasPermission(key: string): boolean;
+  canViewField(resourceCode: string, fieldCode: string): boolean;
+  canEditField(resourceCode: string, fieldCode: string): boolean;
+}) {
+  return (
+    user.permissionsReady &&
+    user.hasPermission('quality:physical:query') &&
+    user.hasPermission('quality:physical:add') &&
+    user.canViewField(resource, 'status') &&
+    ['sourceType', 'sourceId'].every((key) => user.canViewField(resource, key) && user.canEditField(resource + 'Create', key))
+  );
+}
+
 export const sources = {
   FabricPurchase: '面料采购明细',
   AccessoryPurchase: '辅料采购明细',
@@ -61,6 +78,7 @@ export interface Query extends HeaderQuery {
   extensionFilter?: string;
 }
 export interface Candidate {
+  readonly sourceDocumentId?: Id;
   sourceId: Id;
   sourceVersion: number;
   sourceNumber: string;
@@ -78,6 +96,7 @@ export interface TestLine {
   rowExtensions?: Values;
 }
 export interface Physical {
+  readonly sourceDocumentId?: Id;
   id: Id;
   version: number;
   number?: string;

@@ -2,22 +2,26 @@
   <RecordPanel
     ref="panel"
     :open="visible"
-    :title="draft.number || '车间质检任务'"
-    :navigation="original && !confirming && !generating ? navigation : undefined"
+    :title="savedIssue ? '保存结果' : draft.number || '车间质检任务'"
+    :navigation="savedIssue ? undefined : original && (navigation?.recordKey == null || navigation.recordKey === original.id) && !confirming && !generating ? navigation : undefined"
     :busy="locked"
-    :dirty="dirty"
+    :dirty="!savedIssue && dirty"
     :draft="tracked"
     :change-labels="titles"
-    :tracking-ready="extra.ready.value"
-    :save-changes="editable || confirming || generating ? save : undefined"
+    :tracking-ready="!savedIssue && extra.ready.value"
+    :save-changes="savedIssue ? undefined : editable || confirming || generating ? save : undefined"
     :save-label="saveLabel"
     @close="reset"
   >
-    <RecordSection title="车间检验">
+    <a-alert v-if="savedIssue" type="warning" show-icon :message="savedIssue" />
+    <RecordSection v-else title="车间检验">
       <template #meta
         ><a-tag v-if="draft.status && view('status')">{{ states[draft.status] }}</a-tag></template
       >
       <ArchiveSummary v-if="original" class="task-summary" :fields="summary" />
+      <ReferenceValues v-if="original?.dispatchId" source="dispatchJob" label="派工单" :id="original.dispatchId" :enabled="view('dispatchId') && summary.some(row => row.key === 'dispatchNo')" />
+      <ReferenceValues v-if="original?.mpsId" source="mpsOrder" label="制单" :id="original.mpsId" :enabled="view('mpsId') && summary.some(row => row.key === 'mpsNo')" />
+      <ReferenceValues v-if="original?.projectId" source="bidProject" label="中标项目" :id="original.projectId" :enabled="view('projectId') && summary.some(row => row.key === 'projectNumber')" />
       <a-alert
         v-if="needsRepair"
         type="warning"
@@ -55,7 +59,10 @@
                 @change="chooseProject($event.target.value)"
               >
                 <a-space wrap
-                  ><a-radio v-for="entry in projects" :key="entry.id" :value="entry.id">{{ entry.number }} {{ entry.name }}</a-radio></a-space
+                  ><a-radio v-for="entry in projects" :key="entry.id" :value="entry.id">
+                    {{ entry.number }} {{ entry.name }}
+                    <ReferenceValues inline source="bidProject" label="中标项目" view="list" :id="entry.id" :enabled="view('projectId') && view('projectNumber')" />
+                  </a-radio></a-space
                 >
               </a-radio-group>
               <a-empty v-if="!selecting && !projects.length" description="本页没有可送检的中标项目" />
@@ -66,6 +73,7 @@
                   <a-radio v-for="line in materials" :key="line.id" :value="line.id">
                     第 {{ line.position }} 行 · {{ line.materialIdLabel }}<template v-if="line.itemName"> · {{ line.itemName }}</template> ·
                     {{ line.quantity }} 件
+                      <small v-if="describeMaterial(line.materialId)" style="display:block;white-space:normal">{{ describeMaterial(line.materialId) }}</small>
                   </a-radio>
                 </a-space>
               </a-radio-group>
@@ -134,7 +142,8 @@
       </a-form>
     </RecordSection>
     <template #footer="{ close }">
-      <a-space wrap>
+      <a-button v-if="savedIssue" @click="requestClose">关闭</a-button>
+      <a-space v-else wrap>
         <a-button :disabled="locked" @click="close">{{ editable || confirming || generating ? '取消' : '关闭' }}</a-button>
         <a-button
           v-if="editable || confirming || generating"
@@ -151,7 +160,9 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, ref, watch } from 'vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { nextTick, computed, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -183,9 +194,10 @@
   } from '/@/constants/business/quality/workshop/workshop-const';
 
   defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore();
   const { view, write, can } = useWorkshop();
+  const savedIssue = ref('');
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const extra = useInlineFields(resource);
   const original = ref<Workshop>(),
@@ -281,6 +293,7 @@
   let session = captureSession(),
     generation = 0;
   function reset() {
+    savedIssue.value = '';
     generation++;
     visible.value = false;
     busy.value = false;
@@ -295,6 +308,7 @@
     original.value = undefined;
   }
   watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap], reset);
+  onBeforeUnmount(reset);
   async function requestClose() {
     return !visible.value || !!(await panel.value?.requestClose());
   }
@@ -341,8 +355,9 @@
     }
   }
   async function save() {
-    if (locked.value || !visible.value || !isCurrentSession(session)) return;
+    if (savedIssue.value || locked.value || !visible.value || !isCurrentSession(session)) return;
     const token = generation;
+    const restore = panel.value?.captureScroll?.();
     busy.value = true;
     try {
       const row = original.value;
@@ -390,17 +405,47 @@
         if (write('taskImages', !row) && row?.taskImages !== draft.value.taskImages) body.taskImages = draft.value.taskImages;
         if (write('inspectorId', !row) && draft.value.inspectorId !== row?.inspectorId) body.inspectorId = draft.value.inspectorId;
         if (write('remark', !row) && draft.value.remark !== row?.remark) body.remark = draft.value.remark || '';
-        await api.save(extra.attach(body), extra.design.actionConfig());
+        const result = await api.save(extra.attach(body), extra.design.actionConfig());
+        if (token !== generation || !isCurrentSession(session)) return false;
+        const id = row?.id ?? result.data;
+        message.success('任务已保存');
+        const current = () => token === generation && isCurrentSession(session) && visible.value && can('query');
+        try {
+          if (!id || !current()) throw new Error('无法回读已保存记录');
+          const record = (await api.detail(id)).data;
+          if (!current()) return false;
+          if (!record || record.id !== id || record.version == null) throw new Error('最新记录版本不可用');
+          await extra.load(record.id, record.version, false, record, record.status === 'DRAFT' && can('update'), true);
+          if (!current()) return false;
+          if (!extra.ready.value || extra.problem.value) throw new Error('扩展资料不可用');
+          original.value = record;
+          projectMode.value = false;
+          projects.value = [];
+          materials.value = [];
+          draft.value = JSON.parse(JSON.stringify(record));
+          initial.value = JSON.stringify(draft.value);
+          await nextTick();
+          if (!current()) return false;
+          panel.value?.resetChanges?.();
+          await restore?.();
+          return current();
+        } catch {
+          if (token === generation && isCurrentSession(session)) savedIssue.value = '已保存，暂时无法读取最新记录。请关闭后从列表重新打开。';
+          return false;
+        } finally {
+          if (token === generation && isCurrentSession(session)) emit('reloadList', id);
+        }
       }
-      if (token !== generation || !isCurrentSession(session)) return;
-      message.success(confirming.value ? '检验已确认' : generating.value ? '已生成结果' : '任务已保存');
+      if (token !== generation || !isCurrentSession(session)) return false;
+      message.success(confirming.value ? '检验已确认' : '已生成结果');
       reset();
       emit('reloadList');
     } catch (error) {
       const code = (error as { data?: { code?: number } })?.data?.code;
       if (token === generation && isCurrentSession(session) && (!code || code === 30004 || code === 30038)) {
         message.warning('请刷新核对任务状态后再操作');
-        reset();
+        if (confirming.value || generating.value) reset();
+        else savedIssue.value = '保存结果或版本待核对。请关闭后从列表重新打开，确认后再操作。';
         emit('reloadList');
       }
     } finally {
@@ -408,6 +453,16 @@
     }
   }
   defineExpose({ visible, busy: locked, showModal, requestClose });
+
+  // 项目用料统一引用 material_item，档案种类由源端按同一主键及各自的读权限过滤。
+  const materialOptions = {
+    rows: () => materials.value.map(line => ({ value: line.materialId })),
+    enabled: () => visible.value && projectMode.value && !original.value && !!draft.value.projectId && view('projectLineId')
+      && user.canViewField('bidProject', 'lines') && user.canViewField('bidProject', 'materialId'),
+  };
+  const fabric = useReferenceOptions({ ...materialOptions, source: 'materialItem', label: '面料' });
+  const accessory = useReferenceOptions({ ...materialOptions, source: 'materialAccessory', label: '辅料' });
+  const describeMaterial = (key?: Id) => fabric(key) ?? accessory(key);
 </script>
 <style scoped>
   .task-summary {

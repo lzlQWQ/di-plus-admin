@@ -18,7 +18,13 @@
           :loading="loading"
           :options="orders"
           @change="detail"
-        />
+        >
+          <template #option="{ value, label }">
+            <div>{{ label }}</div>
+            <small v-if="describeSample(value)">{{ describeSample(value) }}</small>
+          </template>
+        </a-select>
+        <ReferenceValues v-if="document" inline source="sampleOrder" label="样品订单" :id="document" :enabled="allowed()" />
         <div v-if="total > pageSize" class="query-table-page">
           <a-pagination
             size="small"
@@ -39,6 +45,8 @@
 </template>
 
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
   import { ref, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
@@ -137,6 +145,10 @@
   });
   if (props.sampleId) void detail(props.sampleId);
   else void search(1);
+
+  const describeSample = useReferenceOptions({
+    source: 'sampleOrder', label: '样品订单', rows: () => orders.value, enabled: () => allowed(),
+  });
 </script>
 
 <style scoped>

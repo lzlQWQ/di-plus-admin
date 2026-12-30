@@ -1,7 +1,9 @@
 <template>
   <a-tag v-if="result != null" :color="result ? 'green' : 'red'">已审物测 · {{ result ? '合格' : '不合格' }}</a-tag>
+  <ReferenceValues v-if="result != null && reportId" inline source="qualityPhysical" label="已审物测" :id="reportId" :enabled="user.hasPermission('quality:physical:query')" />
 </template>
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { ref, watch, onBeforeUnmount } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -15,12 +17,14 @@
   const user = useUserStore(),
     result = ref<boolean>();
   let serial = 0;
+  const reportId = ref<Id>();
   watch(
     () => [props.kind, props.sourceId, user.permissionVersion, user.fieldPermissionMap],
     async () => {
       const token = ++serial,
         session = captureSession();
       result.value = undefined;
+      reportId.value = undefined;
       if (
         !props.sourceId ||
         !user.permissionsReady ||
@@ -40,7 +44,9 @@
           status: 'APPROVED',
         });
         if (token !== serial || !isCurrentSession(session)) return;
-        result.value = data.list.find((row) => row.sourceId === props.sourceId && row.sourceType === props.kind && row.status === 'APPROVED')?.passed;
+        const report = data.list.find((row) => row.sourceId === props.sourceId && row.sourceType === props.kind && row.status === 'APPROVED');
+        result.value = report?.passed;
+        reportId.value = report?.id;
       } catch (error) {
         if (token === serial) errorReporter.captureError(error);
       }

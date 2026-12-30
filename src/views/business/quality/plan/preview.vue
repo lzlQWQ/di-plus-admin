@@ -35,6 +35,11 @@
       <a-alert v-else-if="result === null" type="info" message="没有符合条件的已发布方案" show-icon />
       <template v-else-if="result">
         <strong>适用版本</strong>
+        <ReferenceValues source="qualityPlan" label="匹配方案" :id="result.id" :enabled="visible && view('name')" />
+        <ReferenceValues v-if="result.customerId" source="customer" label="客户" :id="result.customerId" :enabled="shown.includes('customerId')" />
+        <ReferenceValues v-if="result.brandId" source="productBrand" label="品牌" :id="result.brandId" :enabled="shown.includes('brandId')" />
+        <ReferenceValues v-if="result.categoryId" source="productCategory" label="款号分类" :id="result.categoryId" :enabled="shown.includes('categoryId')" />
+        <ReferenceValues v-if="result.materialCategoryId" source="materialCategory" label="物料分类" :id="result.materialCategoryId" :enabled="shown.includes('materialCategoryId')" />
         <p v-for="key in shown" :key="key">
           <b>{{ labels[key] }}</b> {{ display(result, key) }}
         </p>
@@ -44,6 +49,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';

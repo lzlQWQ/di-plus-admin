@@ -2,17 +2,18 @@
   <RecordPanel
     ref="panel"
     :open="isOpen"
-    :navigation="original ? navigation : undefined"
-    :title="title"
+    :navigation="savedIssue ? undefined : original && (navigation?.recordKey == null || navigation.recordKey === original.id) ? navigation : undefined"
+    :title="savedIssue ? '保存结果' : title"
     :dialog-width="1140"
     :busy="locked"
-    :dirty="dirty"
+    :dirty="!savedIssue && dirty"
     :draft="tracked"
-    :tracking-ready="extra.ready.value"
-    :save-changes="editable ? save : undefined"
+    :tracking-ready="!savedIssue && extra.ready.value"
+    :save-changes="savedIssue ? undefined : editable ? save : undefined"
     @close="reset"
   >
-    <div class="sheet">
+    <a-alert v-if="savedIssue" type="warning" show-icon :message="savedIssue" />
+    <div v-else class="sheet">
       <RecordSection title="送检信息">
         <template #meta>
           <a-tag v-if="original?.status">{{ states[original.status] }}</a-tag>
@@ -28,6 +29,8 @@
             <a-descriptions-item label="来源单号">{{ original.sourceNumber }}</a-descriptions-item>
             <a-descriptions-item v-if="original.countNumber" label="预缩盘点">{{ original.countNumber }}</a-descriptions-item>
           </a-descriptions>
+          <ReferenceValues v-if="original" :source="physicalDocument(original.sourceType)" label="来源单" :id="physicalDocumentId(original.sourceType, original)" :enabled="view('sourceType') && view('sourceId')" />
+          <ReferenceValues v-if="original?.countNumber" source="stockCount" label="预缩盘点" :id="original.countId" :enabled="view('countId')" />
           <a-form layout="vertical" :disabled="locked">
             <template v-if="!original">
               <a-row :gutter="16">
@@ -53,10 +56,11 @@
                 ></a-col>
               </a-row>
               <RecordTable
+                @column-visibility="rowAnchors.changed"
                 ref="sourcesTable"
                 :table-id="TABLE_ID_CONST.BUSINESS.QUALITY_PHYSICAL_SOURCE"
                 row-key="sourceId"
-                :columns="sourceColumns"
+                :columns="candidateDisplayColumns"
                 :data-source="candidates"
                 :loading="finding"
                 :pagination="false"
@@ -71,6 +75,7 @@
                 >
               </RecordTable>
               <p class="tip">仅显示最近 100 条可送检来源。已选 {{ draft.sourceNumber || '—' }}</p>
+              <ReferenceValues v-if="draft.sourceId && draft.sourceType === selectedType" :source="physicalDocument(draft.sourceType)" label="已选来源单" :id="physicalDocumentId(draft.sourceType, draft)" :enabled="isOpen && view('sourceId') && view('sourceType')" />
             </template>
             <a-form-item v-if="view('remark') && extra.design.shown('remark')" label="送检说明" data-design-field="remark">
               <a-textarea
@@ -164,19 +169,23 @@
         >
       </RecordSection>
     </div>
-    <template #footer
-      ><a-space wrap>
+    <template #footer>
+      <a-button v-if="savedIssue" @click="requestClose">关闭</a-button>
+      <a-space v-else wrap>
         <a-button :disabled="locked" @click="requestClose">{{ editable ? '取消' : '关闭' }}</a-button>
-        <a-button v-if="editable" type="primary" :disabled="locked || !extra.ready.value" :loading="busy" @click="save">{{
+        <a-button v-if="editable" type="primary" :disabled="locked || !extra.ready.value || (!!original && !dirty)" :loading="busy" @click="save">{{
           original ? '保存草稿' : '确认送检'
         }}</a-button>
         <a-button v-if="printing && can('print')" type="primary" :disabled="locked" @click="printReport">打印报告</a-button>
-      </a-space></template
-    >
+      </a-space>
+    </template>
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, ref, shallowRef, onBeforeUnmount, toRaw } from 'vue';
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useProductionReferences, physicalDocument, physicalDocumentId } from '/@/components/business/mps/reference-columns';
+  import { nextTick, computed, ref, shallowRef, onBeforeUnmount, toRaw } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -202,6 +211,7 @@
   import { mainViolation } from '/@/components/business/design/value-rule';
   import { physicalApi as api } from '/@/api/business/quality/physical/physical-api';
   import {
+    canCreatePhysical,
     resource,
     sources,
     states,
@@ -214,9 +224,10 @@
   } from '/@/api/business/quality/physical/physical-model';
 
   defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore(),
     panel = shallowRef<InstanceType<typeof RecordPanel>>();
+  const savedIssue = ref('');
   const can = (op: string) => user.permissionsReady && user.hasPermission('quality:physical:query') && user.hasPermission('quality:physical:' + op);
   const view = (key: string) => can('query') && user.canViewField(resource, key);
   const original = shallowRef<Physical>(),
@@ -240,7 +251,7 @@
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
   const dirty = computed(() => isOpen.value && (initial.value !== draftValue(draft.value) || extra.dirty.value));
   const locked = computed(() => busy.value || finding.value || pendingFiles.value.size > 0);
-  const editable = computed(() => !printing.value && (original.value ? can('update') && original.value.status === 'DRAFT' : can('add')));
+  const editable = computed(() => !printing.value && (original.value ? can('update') && original.value.status === 'DRAFT' : canCreatePhysical(user)));
   const writable = (key: string, add = false) => editable.value && view(key) && user.canEditField(add ? resource + 'Create' : resource, key);
   const canWriteRows = computed(() => !!original.value && writable('tests'));
   const cell = (row: TestLine, key: string) => canWriteRows.value && writable(key, !row.rowKey);
@@ -346,6 +357,7 @@
     }
   }
   function reset() {
+    savedIssue.value = '';
     ++seq;
     isOpen.value = busy.value = finding.value = collapsed.value = false;
     original.value = undefined;
@@ -366,8 +378,8 @@
       !locked.value &&
       selectedType.value &&
       candidates.value.includes(row) &&
-      writable('sourceId', true) &&
-      writable('sourceType', true)
+      canCreatePhysical(user) &&
+      !printing.value
     )
       Object.assign(draft.value, { ...row, sourceType: selectedType.value });
   }
@@ -383,11 +395,12 @@
   }
   async function find() {
     const type = selectedType.value;
-    if (!type || !sourceOptions.value.some((option) => option.value === type) || locked.value || !can('add')) return;
+    const permitted = () => isOpen.value && !original.value && canCreatePhysical(user) && sourceOptions.value.some((option) => option.value === type);
+    if (!type || locked.value || !permitted()) return;
     const token = seq,
       request = ++searchSeq,
       session = captureSession();
-    const active = () => token === seq && request === searchSeq && isCurrentSession(session) && type === selectedType.value;
+    const active = () => token === seq && request === searchSeq && isCurrentSession(session) && type === selectedType.value && permitted();
     finding.value = true;
     candidates.value = [];
     try {
@@ -404,7 +417,7 @@
     if (locked.value || isOpen.value || !can('query')) return;
     reset();
     printing.value = print;
-    if (!id && (!writable('sourceId', true) || !writable('sourceType', true) || !view('status'))) {
+    if (!id && (print || !canCreatePhysical(user))) {
       message.warning('请核对送检来源、来源类型的新增权和状态查看权');
       return;
     }
@@ -420,7 +433,7 @@
       original.value = row;
       draft.value = row ? JSON.parse(JSON.stringify(row)) : {};
       await extra.load(row?.id, row?.version, false, row, editable.value);
-      if (token !== seq || !isCurrentSession(session)) return;
+      if (token !== seq || !isCurrentSession(session) || (!id && !canCreatePhysical(user))) return;
       if (!extra.ready.value || extra.problem.value) {
         message.warning(extra.problem.value || '页面设置更新中，请重新打开');
         return;
@@ -447,13 +460,15 @@
     }
   }
   async function save() {
-    if (locked.value || !editable.value || !extra.ready.value) return false;
+    if (savedIssue.value || !isOpen.value || (original.value && !dirty.value) || locked.value || !editable.value || !extra.ready.value) return false;
     const token = seq,
       session = captureSession();
+    const restore = panel.value?.captureScroll?.();
     busy.value = true;
     try {
       const row = original.value,
         d = draft.value;
+      if (!row && !canCreatePhysical(user)) return false;
       if (!row && (!d.sourceId || !d.sourceType || d.sourceVersion == null)) {
         message.warning('请先选择送检来源');
         return false;
@@ -494,13 +509,37 @@
         });
         if (submitted.length !== prior.size || submitted.some((item) => Object.keys(item).some((k) => k !== 'rowKey'))) body.tests = submitted;
       }
+      let id = row?.id;
       if (row) await api.update(extra.attach(body), extra.design.actionConfig());
-      else await api.create(extra.attach(body), extra.design.actionConfig());
+      else id = (await api.create(extra.attach(body), extra.design.actionConfig())).data;
       if (token !== seq || !isCurrentSession(session)) return false;
       message.success(row ? '理化报告已保存' : '已加入理化待转');
-      reset();
-      emit('reloadList');
-      return true;
+      const current = () => token === seq && isCurrentSession(session) && isOpen.value && can('query');
+      try {
+        if (!id || !current()) throw new Error('无法回读已保存记录');
+        const record = (await api.detail(id)).data;
+        if (!current()) return false;
+        if (!record || record.id !== id || record.version == null) throw new Error('最新记录版本不可用');
+        record.tests?.forEach((line) => { line.id = line.rowKey; });
+        await extra.load(record.id, record.version, false, record, record.status === 'DRAFT' && can('update'), true);
+        if (!current()) return false;
+        if (!extra.ready.value || extra.problem.value) throw new Error('扩展资料不可用');
+        original.value = record;
+        draft.value = JSON.parse(JSON.stringify(record));
+        candidates.value = [];
+        logs.value = undefined;
+        initial.value = draftValue(toRaw(draft.value));
+        await nextTick();
+        if (!current()) return false;
+        panel.value?.resetChanges?.();
+        await restore?.();
+        return current();
+      } catch {
+        if (token === seq && isCurrentSession(session)) savedIssue.value = '已保存，暂时无法读取最新记录。请关闭后从列表重新打开。';
+        return false;
+      } finally {
+        if (token === seq && isCurrentSession(session)) emit('reloadList', id);
+      }
     } catch (error) {
       errorReporter.captureError(error);
       const e = error as { data?: { code?: number }; response?: { status?: number } };
@@ -509,7 +548,7 @@
         isCurrentSession(session) &&
         (e.data?.code === 30004 || e.data?.code === 30038 || (!e.data?.code && e.response?.status !== 403))
       ) {
-        reset();
+        savedIssue.value = '保存结果或版本待核对。请关闭后从列表重新打开，确认后再操作。';
         emit('reloadList');
       }
       return false;
@@ -556,6 +595,16 @@
     ++seq;
   });
   defineExpose({ showModal, requestClose, isOpen, busy: locked, dirty });
+
+  const rowAnchors = useReferenceAnchors();
+  const candidateReferences = useProductionReferences(() => candidates.value, [
+    {
+      source: () => physicalDocument(selectedType.value), label: '来源单', slot: 'sourceId',
+      enabled: () => isOpen.value && !original.value && view('sourceId') && view('sourceType') && rowAnchors.visible('sourceNumber'),
+      id: row => physicalDocumentId(selectedType.value, row),
+    },
+  ]);
+  const candidateDisplayColumns = computed(() => [...(sourceColumns), ...candidateReferences.value]);
 </script>
 <style scoped>
   .sheet {

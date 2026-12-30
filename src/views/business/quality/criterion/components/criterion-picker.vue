@@ -23,11 +23,12 @@
     </a-form>
     <a-alert v-if="problem" show-icon type="warning" :message="problem" class="picker-warning" />
     <RecordTable
+      @column-visibility="rowAnchors.changed"
       :key="review ? 'selected' : 'candidates'"
       ref="table"
       :table-id="review ? TABLE_ID_CONST.BUSINESS.QUALITY_CRITERION_SELECTED : TABLE_ID_CONST.BUSINESS.QUALITY_CRITERION_PICKER"
       :data-source="records"
-      :columns="columns"
+      :columns="sourceDisplayColumns"
       :custom-row="list.customRow"
       :row-selection="selection"
       :query="review ? undefined : query"
@@ -87,6 +88,8 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -407,6 +410,20 @@
   });
   watch(() => [props.kind, props.target, props.disabled, props.withLevels, multiple.value, user.permissionVersion, user.fieldPermissionMap, allowed.value, getSessionGeneration()], close);
   onBeforeUnmount(close);
+
+  const rowAnchors = useReferenceAnchors();
+  const sourceReferences = useProductionReferences(() => records.value, [
+    {
+      source: 'qualityCriterion', label: '检验参数', slot: 'criterionId',
+      enabled: () => open.value && allowed.value && !loading.value && rowAnchors.visible('name'), id: row => row.id,
+    },
+    {
+      source: 'qualityCriterion', label: '上级', slot: 'parentId',
+      enabled: () => open.value && allowed.value && !!parents[props.kind] && !loading.value && rowAnchors.visible('parentName'),
+      id: row => row.parentId,
+    },
+  ]);
+  const sourceDisplayColumns = computed(() => [...(columns.value), ...sourceReferences.value]);
 </script>
 <style scoped>
   .picker-hint { color: var(--di-secondary); }
