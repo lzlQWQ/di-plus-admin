@@ -257,6 +257,10 @@ httpClient.interceptors.response.use(
       return Promise.reject(error);
     }
     const config = error?.config as SessionRequestConfig | undefined;
+    // 用户主动停止读取（如以图检索）仍要拒绝原 Promise。写请求即使取消也须提醒核对结果。
+    if (config?.method?.toLowerCase() === 'get' && config.signal?.aborted && axios.isCancel(error)) {
+      return Promise.reject(error);
+    }
     const snapshot = config?.sessionSnapshot;
     const mode: SessionMode = config?.sessionMode || 'authenticated';
     if (!config?.backgroundProbe && (!snapshot || isSnapshotValidForMode(snapshot, mode))) {

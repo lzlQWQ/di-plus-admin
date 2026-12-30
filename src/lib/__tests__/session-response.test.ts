@@ -186,6 +186,28 @@ function compileAppComponent(mockUserStore: {
 }
 
 describe('会话响应边界与清理重试', () => {
+  it('主动停止图片候选和内容读取时拒绝原请求，不误报网络故障', async () => {
+    for (const path of ['/admin/product/image-search/candidates', '/admin/product/image-search/style/100/200/content']) {
+      const controller = new AbortController();
+      instance.defaults.adapter = async (config) => {
+        controller.abort();
+        throw Object.assign(new axios.CanceledError('canceled'), { config });
+      };
+      await expect(getRequest(path, undefined, { signal: controller.signal })).rejects.toMatchObject({ code: 'ERR_CANCELED' });
+      expect(effects.notify).not.toHaveBeenCalled();
+    }
+  });
+
+  it('有取消错误但没有主动取消的读取仍提示失败，写请求被取消仍须核对结果', async () => {
+    instance.defaults.adapter = async (config) => { throw Object.assign(new axios.CanceledError('canceled'), { config }); };
+    await expect(getRequest('/admin/user/page', undefined, { signal: new AbortController().signal })).rejects.toMatchObject({ code: 'ERR_CANCELED' });
+    expect(effects.notify).toHaveBeenLastCalledWith({ key: 'network-error', content: '网络连接失败，请重试' });
+    const controller = new AbortController();
+    controller.abort();
+    await expect(putRequest('/admin/product/item', {}, { signal: controller.signal })).rejects.toMatchObject({ code: 'ERR_CANCELED' });
+    expect(effects.notify).toHaveBeenLastCalledWith({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+  });
+
   it('以图检索只汇总明确失效的候选图，主动读取及其他拒绝仍然提示', async () => {
     const path = '/admin/product/image-search/style/100/200/content';
     respond(30002, '图片已失效', true);
