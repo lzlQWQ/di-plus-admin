@@ -1,5 +1,5 @@
 <template>
-  <RecordPanel v-if="options && allowed" open title="选择供方" :dialog-width="1060" :dirty="!!reason.trim()" @close="close">
+  <RecordPanel v-if="options && allowed" open title="选择供方" :dialog-width="1080" :dirty="!!reason.trim()" @close="close">
     <div :hidden="!!pending" class="picker">
       <a-form class="query-form" @submit="search">
         <a-row class="query-form-row">
@@ -161,7 +161,7 @@
   const website = (row: Candidate) => (user.canViewField('srmProfile', 'website') ? supplierWebsite(row.website) : undefined);
   const makeColumns = () => [
     { title: '供方名称', dataIndex: 'name', width: 180 },
-    { title: '供方编码', dataIndex: 'code', width: 126 },
+    { title: '供方编码', dataIndex: 'code', width: 168 },
     { title: '等级', dataIndex: 'grade', width: 92 },
     { title: '合作状态', dataIndex: 'state', width: 118 },
     { title: '逐行分类及等级依据', dataIndex: 'lines', width: 320 },
