@@ -1,0 +1,42 @@
+/* 不改 display 和盒尺寸，避免打断表格尺寸监听、虚拟滚动和抽屉布局。 */
+html[data-di-return] body > :not([data-di-return-notice]),
+html[data-di-return] body dialog:not([data-di-return-notice]),
+html[data-di-return] body [popover] {
+  opacity: 0 !important;
+  transition: none !important;
+  animation: none !important;
+  pointer-events: none !important;
+}
+
+/* 没有原生模态隔离时也阻止 Tab 移入正文，包括自行设置了 visibility 的子项。 */
+html[data-di-return-fallback] body > :not([data-di-return-notice]),
+html[data-di-return-fallback] body > :not([data-di-return-notice]) * {
+  visibility: hidden !important;
+}
+
+dialog[data-di-return-notice][open] {
+  position: fixed;
+  z-index: 2147483647;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 1rem;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  background: white;
+  color: black;
+  background: Canvas;
+  color: CanvasText;
+  border: 0;
+  font-size: 1rem;
+  line-height: 1.6;
+  text-align: center;
+}
+
+dialog[data-di-return-notice]::backdrop {
+  background: Canvas;
+}
