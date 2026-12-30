@@ -11,6 +11,8 @@ export const physicalApi = {
   sources: (sourceType: Source, keyword?: string) => response<Candidate[]>(getRequest(`${base}/sources`, { sourceType, keyword })),
   detail: (id: Id) => response<Physical>(getRequest(`${base}/${id}`)),
   print: (id: Id) => response<Physical>(getRequest(`${base}/${id}/print`)),
+  orderColorPrints: (rows: readonly Pick<Physical, 'id' | 'version'>[]) =>
+    response<Physical[]>(getRequest(`${base}/order-color-prints`, { ids: rows.map((row) => row.id), versions: rows.map((row) => row.version) })),
   history: (id: Id) => response<{ time: string; action: string }[]>(getRequest(`${base}/${id}/history`)),
   create: (data: Record<string, unknown>, config?: Parameters<typeof postRequest>[2]) => response<Id>(postRequest(base, data, config)),
   update: (data: Record<string, unknown>, config?: Parameters<typeof putRequest>[2]) => response<Id>(putRequest(base, data, config)),

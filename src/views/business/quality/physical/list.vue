@@ -34,9 +34,11 @@
           >
           <a-button
             v-if="can('print')"
-            :disabled="busy || !list.single || !!form?.isOpen"
-            @click="list.single && form?.showModal(list.single.id, true)"
-            >打印</a-button
+            :loading="printing"
+            :disabled="busy || !list.targets.length || !!form?.isOpen || !!printIssue"
+            title="选择一份可预览，勾选同一生产订单的多份色行报告可合并打印"
+            @click="printSelected"
+            >{{ list.selected.length > 1 ? `合并打印（${list.selected.length}）` : '打印' }}</a-button
           >
           <a-button v-if="can('export')" v-privilege="'quality:physical:export'" :disabled="busy || !applied" :loading="exporting" @click="download"
             >导出</a-button
@@ -62,6 +64,7 @@
           />
         </div>
       </div>
+      <a-alert v-if="printIssue" :message="printIssue" type="info" show-icon />
       <a-alert v-if="failed" message="理化单加载失败，请重新查询" type="error" show-icon />
       <RecordTable
         v-else
@@ -130,7 +133,7 @@
   <a-result v-else status="403" title="请核对理化单查询权限" />
 </template>
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+  import { computed, onBeforeUnmount, onDeactivated, reactive, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { PlusOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -147,11 +150,15 @@
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
+  import { printPaper } from '/@/components/business/supply/inspection/print-inspection';
   import { physicalApi as api } from '/@/api/business/quality/physical/physical-api';
   import {
     actions,
     allowedMoves,
+    orderColorPaper,
+    orderColorPrintIssue,
     resource,
+    sameColorReports,
     sources,
     states,
     type Physical,
@@ -188,12 +195,13 @@
   const loading = ref(false),
     failed = ref(false),
     exporting = ref(false),
+    printing = ref(false),
     saving = ref(false),
     applied = shallowRef<Query>();
   const pending = shallowRef<{ op: Operation; row: Physical }>(),
     barcode = ref(''),
     actual = ref<string | null>();
-  const busy = computed(() => loading.value || exporting.value || saving.value || !!pending.value || !!form.value?.busy);
+  const busy = computed(() => loading.value || exporting.value || printing.value || saving.value || !!pending.value || !!form.value?.busy);
   const list = useRecordList<Physical>(() => rows.value, {
     disabled: () => busy.value,
     isOpen: () => !!form.value?.isOpen,
@@ -203,6 +211,36 @@
       return company.value ? company.value.detail(row.id, open) : open();
     },
   });
+  const printIssue = computed(() => (can('print') ? orderColorPrintIssue(list.selected, view) : ''));
+  let printSequence = 0;
+  function cancelPrint() {
+    ++printSequence;
+    printing.value = false;
+  }
+  async function printSelected() {
+    if (busy.value || form.value?.isOpen || !can('print') || printIssue.value) return;
+    if (list.single) return form.value?.showModal(list.single.id, true);
+    if (list.selected.length < 2) return;
+    const session = captureSession(),
+      token = ++printSequence,
+      selected = list.selected.map(({ id, version, sourceType, sourceId, sourceNumber, status }) => ({ id, version, sourceType, sourceId, sourceNumber, status }));
+    const active = () => token === printSequence && isCurrentSession(session) && can('print') && !form.value?.isOpen;
+    printing.value = true;
+    try {
+      const { data } = await api.orderColorPrints(selected);
+      if (!active()) return;
+      if (!sameColorReports(selected, list.selected) || !Array.isArray(data) || !sameColorReports(selected, data)) {
+        return message.warning('勾选或报告版本已变化，请刷新列表后重新选择。');
+      }
+      const paper = orderColorPaper(data, view);
+      if (!paper) return message.warning('报告内容不全，请核对检测明细和字段权限。');
+      printPaper(paper);
+    } catch (error) {
+      if (active()) errorReporter.captureError(error);
+    } finally {
+      if (token === printSequence) printing.value = false;
+    }
+  }
   const available = computed(() =>
     (Object.keys(actions) as Operation[]).filter(
       (op) =>
@@ -313,6 +351,7 @@
   watch(
     () => [user.permissionVersion, user.fieldPermissionMap, can('query')],
     () => {
+      cancelPrint();
       ++epoch.value;
       ++serial;
       clear();
@@ -336,7 +375,9 @@
     },
     { immediate: true }
   );
+  onDeactivated(cancelPrint);
   onBeforeUnmount(() => {
+    cancelPrint();
     ++serial;
   });
 </script>
