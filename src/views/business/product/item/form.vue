@@ -66,6 +66,7 @@
           <a-tab-pane v-if="view('materials')" key="materials" :tab="'面辅料（' + draft.materials.length + '）'">
             <a-alert v-if="original?.ownerSetId" type="info" show-icon message="按一件子款填写单耗，色码以本子款为准。整套共用的物料请在套装主档填写，避免重复计入。" />
             <StyleMaterials
+              ref="materialPanel"
               :colors="draft.colors"
               :sizes="draft.sizes"
               v-model="draft.materials"
@@ -79,6 +80,7 @@
               <RowSettings group="factories" />
               <div v-if="factoryEditable && draft.factories.length < 200" class="factory-picker">
                 <PartnerSelect
+                  :key="selectedFactories.join(',')"
                   kind="factory"
                   placeholder="搜索编码或名称，选择后添加"
                   :exclude="selectedFactories"
@@ -110,7 +112,7 @@
             <div ref="photoHost" class="photo-host"></div>
           </a-tab-pane>
           <a-tab-pane v-for="section in techSections" :key="section.key" :tab="section.title">
-            <ItemTechnical :fields="section.fields" v-model="draft" :readonly="readonly || busy || stale || (section.key === 'attachments' && !!original?.attachmentsApprovedFlag)" @pending="pendingPhoto" />
+            <ItemTechnical ref="technicalPanels" :fields="section.fields" v-model="draft" :readonly="readonly || busy || stale || (section.key === 'attachments' && !!original?.attachmentsApprovedFlag)" @pending="pendingPhoto" />
           </a-tab-pane>
           <a-tab-pane v-if="original && !original.ownerSetId && measureVisible()" key="measure" tab="尺寸与充绒">
             <ItemMeasure ref="measurePanel" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
@@ -206,7 +208,7 @@
   import ItemFields from './components/item-fields.vue';
   import ItemVariants from './components/item-variants.vue';
   import ItemRelations from './components/item-relations.vue';
-  import { copyDraft } from '/@/api/business/product/item/item-model';
+  import { copyDraft, materialProblem } from '/@/api/business/product/item/item-model';
   import ItemTechnical from './components/item-technical.vue';
   import ItemMeasure, { measureVisible } from './components/item-measure.vue';
   import ItemPacking, { packingVisible } from './components/item-packing.vue';
@@ -244,6 +246,8 @@
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const specs = ref<InstanceType<typeof ItemSkus>>();
   const routePanel = ref<InstanceType<typeof ItemRoutePanel>>();
+  const materialPanel = ref<InstanceType<typeof StyleMaterials>>();
+  const technicalPanels = ref<InstanceType<typeof ItemTechnical>[]>([]);
   const techPanel = ref<InstanceType<typeof ItemTech>>();
   const measurePanel = ref<InstanceType<typeof ItemMeasure>>();
   const packingPanel = ref<InstanceType<typeof ItemPacking>>();
@@ -603,6 +607,14 @@
     }
     if (edit('colors') && d.colors.some((row) => !!row.liningColorCode?.trim() !== !!row.liningColorName?.trim()))
       return invalid('variants', '内胆色号和色名须同时填写或清空');
+    if (view('materials') && (edit('materials') || edit('colors') || edit('sizes'))) {
+      const issue = materialProblem(d.materials, view('colors') ? d.colors : undefined, view('sizes') ? d.sizes : undefined, original.value?.materials);
+      if (issue) {
+        invalid('materials', issue.message);
+        void nextTick(() => materialPanel.value?.revealRow(issue.index, issue.field));
+        return false;
+      }
+    }
     if (edit('brands') && d.brands.some((row) => !row.brandId)) return invalid('relations', '请选择关联品牌');
     // 未变更的历史客户不参与其他分组的保存校验，实际提交仍由服务端检查。
     if (canEditCustomers.value && d.customers.length && draftValue(d.customers) !== draftValue(original.value?.customers ?? [])) {
@@ -640,6 +652,13 @@
       const invalidRow=rowColumns.missing(draft.value,original.value,writable);
       if (invalidRow) {
         locate(invalidRow.group);
+        if (invalidRow.group === 'materials') {
+          await nextTick();
+          void materialPanel.value?.revealRow(invalidRow.index, invalidRow.code);
+        } else if (['measurements', 'crafts', 'operations'].includes(invalidRow.group)) {
+          await nextTick();
+          for (const panel of technicalPanels.value) void panel.revealRow(invalidRow.group, invalidRow.index, invalidRow.code);
+        }
         return message.warning(invalidRow.message);
       }
       const missing = fieldIssue(design.fields.value, design.values.value, design.initial.value, design.creating.value);

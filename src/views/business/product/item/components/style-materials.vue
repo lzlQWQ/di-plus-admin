@@ -1,35 +1,170 @@
 <template>
-  <div class="style-materials">
-    <a-space wrap>
-      <RowSettings group="materials" />
-      <a-button data-design-button="引用面料" v-if="canUse(false) && !readonly" type="primary" :disabled="pending || model.length >= 200" @click="choose(false)">引用面料</a-button>
-      <a-button data-design-button="引用辅料" v-if="canUse(true) && !readonly" :disabled="pending || model.length >= 200" @click="choose(true)">引用辅料</a-button>
-      <span class="muted">保存时复制规格、色号、单位和年份季节。仅在确认同步后更新。</span>
-    </a-space>
-    <a-space wrap v-if="model.length">
-      <a-segmented v-model:value="kind" :options="['全部', '面料', '辅料']" />
-      <a-button data-design-button="用料清单试算" @click="preview = true">用料清单试算</a-button>
-    </a-space>
-    <div v-if="canConfirm || canUnconfirm || canApprove || canRevoke" class="material-switcher">
-      <a-select v-model:value="selectedLines" mode="multiple" :options="confirmationOptions" :disabled="confirmationBlocked"
-        placeholder="选择已保存的用料行" :max-tag-count="2" class="confirmation-lines" option-filter-prop="label" allow-clear />
-      <a-button v-if="canConfirm" data-design-button="用料确认" :disabled="confirmationBlocked || !canChange(true)" @click="emit('confirmMaterial', selectedLines, true)">用料确认</a-button>
-      <a-button v-if="canUnconfirm" data-design-button="用料反确认" :disabled="confirmationBlocked || !canChange(false)" @click="emit('confirmMaterial', selectedLines, false)">用料反确认</a-button>
-      <a-button v-if="canApprove" data-design-button="用料审核" :disabled="confirmationBlocked || !canChange(true, true)" @click="emit('confirmMaterial', selectedLines, true, true)">用料审核</a-button>
-      <a-button v-if="canRevoke" data-design-button="用料撤审" :disabled="confirmationBlocked || !canChange(false, true)" @click="emit('confirmMaterial', selectedLines, false, true)">用料撤审</a-button>
-      <span v-if="confirmationBlocked" class="muted">请先保存修改并打开有效款号</span>
+  <div ref="host" class="style-materials">
+    <RecordTable
+      ref="grid"
+      class="material-lines"
+      :table-id="TABLE_ID_CONST.BUSINESS.PRODUCT_MATERIAL_LINES"
+      :columns="columns"
+      :row-key="rowKey"
+      :row-selection="selection"
+      :data-source="filtered"
+      :pagination="false"
+      :scroll="{ x: 'max-content', y: tableHeight }"
+      :expand-column-width="38"
+      :row-expandable="canExpand"
+      :expanded-row-keys="expanded"
+      :row-class-name="rowClass"
+      size="small"
+      bordered
+      @expanded-rows-change="setExpanded"
+      @local-rows="syncVisible"
+    >
+      <template #action>
+        <a-button v-if="canUse(false) && !readonly" data-design-button="引用面料" type="primary" :disabled="full" @click="choose('面料')">引用面料</a-button>
+        <a-button v-if="canUse(true) && !readonly" data-design-button="引用辅料" :disabled="full" @click="choose('辅料')">引用辅料</a-button>
+        <a-button v-if="model.length" data-design-button="用料清单试算" @click="preview = true">用料清单试算</a-button>
+        <RowSettings group="materials" />
+        <a-segmented v-if="model.length" v-model:value="kind" aria-label="物料类型" :options="kinds" />
+        <a-input v-if="model.length" v-model:value="keyword" aria-label="搜索用料" placeholder="编码、名称、规格或部位" allow-clear class="material-search" />
+        <a-button v-if="restricted" type="link" @click="resetGrid">清除筛选与排序</a-button>
+        <span v-if="model.length" role="status" class="muted">{{ visible.length === model.length ? '共 ' + model.length + ' 行' : '显示 ' + visible.length + ' / ' + model.length + ' 行' }}</span>
+        <div v-if="checked.length" class="batch-tools">
+          <span>已选 {{ checked.length }} 行</span>
+          <a-button v-if="canConfirm" data-design-button="用料确认" :disabled="!canChange(true)" @click="changeStatus(true)">用料确认</a-button>
+          <a-button v-if="canUnconfirm" data-design-button="用料反确认" :disabled="!canChange(false)" @click="changeStatus(false)">用料反确认</a-button>
+          <a-button v-if="canApprove" data-design-button="用料审核" :disabled="!canChange(true, true)" @click="changeStatus(true, true)">用料审核</a-button>
+          <a-button v-if="canRevoke" data-design-button="用料撤审" :disabled="!canChange(false, true)" @click="changeStatus(false, true)">用料撤审</a-button>
+          <a-popconfirm v-if="!readonly" :title="'从当前草稿移除所选 ' + checked.length + ' 行？'" ok-text="移除" cancel-text="取消"
+            :open="!!removing" :disabled="!canRemove" @update:open="setRemoving" @confirm="removeChecked">
+            <a-button danger :disabled="!canRemove" data-design-button="移除">批量移除</a-button>
+          </a-popconfirm>
+          <a-button type="link" @click="checked = []">取消选择</a-button>
+          <span v-if="reviewHint" role="status" class="muted">{{ reviewHint }}</span>
+        </div>
+      </template>
+      <template #emptyText>
+        <a-empty :description="model.length ? '未找到匹配的用料' : '尚未引用面辅料'">
+          <a-button v-if="restricted" @click="resetGrid">查看全部用料</a-button>
+        </a-empty>
+      </template>
+      <template #bodyCell="{ column, record: row }">
+        <template v-if="column.dataIndex === 'seq'">{{ indexOf(row) + 1 }}</template>
+        <div v-else-if="column.dataIndex === 'material'" class="material-label">
+          <template v-if="canRead(row)">
+            <strong>{{ row.snapshot?.name || snapshot(row)?.code || '未命名物料' }}</strong>
+            <span class="muted" v-if="row.snapshot?.name && snapshot(row)?.code">{{ snapshot(row)?.code }}</span>
+          </template>
+          <span v-else class="muted">来源不可访问</span>
+        </div>
+        <template v-else-if="column.dataIndex === 'kind'">
+          <template v-if="canRead(row)">
+            <a-checkbox
+              v-if="!row.snapshot?.accessory"
+              :disabled="rowLocked(row) || primaryLocked"
+              :checked="!!row.primaryFlag"
+              :aria-label="'第 ' + (indexOf(row) + 1) + ' 行主面料'"
+              title="勾选设为主面料"
+              @update:checked="setPrimary(row, $event)"
+            >{{ row.primaryFlag ? '主面料' : '面料' }}</a-checkbox>
+            <span v-else>辅料</span>
+          </template>
+          <span v-else>—</span>
+        </template>
+        <template v-else-if="column.dataIndex === 'status'">
+          <span v-if="!row.id" class="muted">未保存</span>
+          <div v-else class="line-state">
+            <a-tag v-if="row.confirmation?.confirmed != null && showResult('confirmed')" :color="row.confirmation.confirmed ? 'green' : 'default'">
+              {{ row.confirmation.confirmed ? '已确认' : '待确认' }}
+            </a-tag>
+            <a-tag v-if="row.confirmation?.approved != null && showResult('approved')" :color="row.confirmation.approved ? 'green' : 'default'">
+              {{ row.confirmation.approved ? '已审核' : '待审核' }}
+            </a-tag>
+          </div>
+        </template>
+        <template v-else-if="column.dataIndex === 'actions'">
+          <div class="line-actions">
+            <a-button v-if="canRead(row)" data-design-button="复制用料行" type="link" size="small" :disabled="full" @click="duplicate(row)">复制</a-button>
+            <a-button v-if="!rowLocked(row)" data-design-button="移除" type="link" danger size="small" @click="remove([row])">移除</a-button>
+            <span v-if="!canRead(row)" class="muted">只读</span>
+          </div>
+        </template>
+        <template v-else-if="column.dataIndex === 'position'">
+          <a-button type="text" size="small" :aria-label="'上移第 ' + (indexOf(row) + 1) + ' 行'" :disabled="!movable(row, -1)" :title="moveHint || '上移'" @click="move(row, -1)"><ArrowUpOutlined /></a-button>
+          <a-button type="text" size="small" :aria-label="'下移第 ' + (indexOf(row) + 1) + ' 行'" :disabled="!movable(row, 1)" :title="moveHint || '下移'" @click="move(row, 1)"><ArrowDownOutlined /></a-button>
+        </template>
+        <template v-else-if="column.dataIndex === 'grossUsage'">{{ row.quantity ? gross(row) : '—' }}</template>
+        <template v-else-if="column.dataIndex === 'unit'">{{ snapshot(row)?.processUnit || '—' }}</template>
+        <div v-else-if="column.dynamic" :data-material-field="column.dataIndex"><RowCell :rows="[row]" :item="column.dynamic" group="materials" :editable="!rowLocked(row)" /></div>
+        <div v-else :data-material-field="column.dataIndex" @focusin="beginEdit(row)" @focusout="endEdit(row, $event)"
+          @keydown="stepCell($event, row, column.dataIndex)">
+          <MaterialCell
+            :row="row"
+            :field="column.dataIndex"
+            :label="'第 ' + (indexOf(row) + 1) + ' 行' + column.title"
+            :colors="colorOptions"
+            :sizes="sizeOptions"
+            :readable="canSeeValue(row, column.dataIndex)"
+            :disabled="rowLocked(row) || (column.dataIndex === 'alternateColor' && (!canAlternate || !row.colorNumber))"
+            :compact="model.length > 20"
+            @write="(field, value) => write(row, field, value)"
+          />
+        </div>
+      </template>
+      <template #expandedRowRender="{ record: row }">
+        <div v-if="canRead(row)" class="line-details">
+          <div class="snapshot-header">第 {{ indexOf(row) + 1 }} 行 · {{ row.snapshot?.name }} <span class="muted">来源版本 {{ row.sourceVersion }}</span></div>
+          <a-descriptions size="small" :column="{ xs: 1, sm: 1, md: 2 }">
+            <a-descriptions-item v-if="row.confirmation?.confirmed != null && showResult('confirmed')" label="确认状态">
+              <a-tag :color="row.confirmation.confirmed ? 'green' : 'default'">{{ row.confirmation.confirmed ? '已确认' : '待确认' }}</a-tag>
+            </a-descriptions-item>
+            <a-descriptions-item v-if="row.confirmation?.confirmedByName && showResult('confirmedByName')" label="确认人">{{ row.confirmation.confirmedByName }}</a-descriptions-item>
+            <a-descriptions-item v-if="row.confirmation?.confirmedAt && showResult('confirmedAt')" label="确认时间">{{ row.confirmation.confirmedAt }}</a-descriptions-item>
+            <a-descriptions-item v-if="row.confirmation?.approved != null && showResult('approved')" label="审核状态">
+              <a-tag :color="row.confirmation.approved ? 'green' : 'default'">{{ row.confirmation.approved ? '已审核' : '待审核' }}</a-tag>
+            </a-descriptions-item>
+            <a-descriptions-item v-if="row.confirmation?.approvedByName && showResult('approvedByName')" label="审核人">{{ row.confirmation.approvedByName }}</a-descriptions-item>
+            <a-descriptions-item v-if="row.confirmation?.approvedAt && showResult('approvedAt')" label="审核时间">{{ row.confirmation.approvedAt }}</a-descriptions-item>
+            <a-descriptions-item v-if="snapshot(row)?.specs?.length" label="规格">
+              <a-space wrap
+                ><a-tag v-for="s in snapshot(row)?.specs" :key="s.name" class="spec-label">{{ describeSpec(s) }}</a-tag></a-space
+              >
+            </a-descriptions-item>
+            <a-descriptions-item v-if="snapshot(row)?.colors?.length" label="颜色色号">{{ snapshot(row)?.colors?.join('、') }}</a-descriptions-item>
+            <a-descriptions-item v-if="snapshot(row)?.composition" label="成分">{{ snapshot(row)?.composition }}</a-descriptions-item>
+            <a-descriptions-item v-if="snapshot(row)?.gramWeight" label="克重">{{ displayDecimal(snapshot(row)?.gramWeight) }} g/㎡</a-descriptions-item>
+            <a-descriptions-item v-if="snapshot(row)?.fabricWidth" label="幅宽">{{ displayDecimal(snapshot(row)?.fabricWidth) }} cm</a-descriptions-item>
+            <a-descriptions-item v-if="snapshot(row)?.purchaseUnit" label="采购单位">{{ snapshot(row)?.purchaseUnit }}</a-descriptions-item>
+            <a-descriptions-item v-if="snapshot(row)?.purchasePrice != null" label="含税采购价">{{ displayDecimal(snapshot(row)?.purchasePrice) }}</a-descriptions-item>
+            <a-descriptions-item v-if="snapshot(row)?.processUnit" label="工艺单位">{{ snapshot(row)?.processUnit }}</a-descriptions-item>
+            <a-descriptions-item v-if="snapshot(row)?.units?.length" label="辅助单位">{{ snapshot(row)?.units?.join('、') }}</a-descriptions-item>
+            <a-descriptions-item v-if="snapshot(row)?.seasons?.length" label="年份季节">{{ snapshot(row)?.seasons?.join('、') }}</a-descriptions-item>
+          </a-descriptions>
+        </div>
+      </template>
+    </RecordTable>
+    <div v-if="model.length" class="grid-foot">
+      <span v-if="full">用料已达 200 行上限</span>
+      <span v-if="moveHint">{{ moveHint }}</span>
+      <span>展开行查看物料来源。保存时保留当时的规格、色号和单位，后续可按需同步。</span>
     </div>
+    <a-alert v-if="issue" type="warning" show-icon :message="issue.message">
+      <template #action><a-button size="small" @click="revealRow(issue.index, issue.field)">定位用料</a-button></template>
+    </a-alert>
+    <a-modal :open="!!primaryChange" title="更换主面料" ok-text="确认更换" cancel-text="保留原主面料"
+      @ok="confirmPrimary" @cancel="primaryChange = undefined">
+      <p v-if="primaryChange">第 {{ indexOf(primaryChange.before) + 1 }} 行主面料已被筛选隐藏。确认将第 {{ indexOf(primaryChange.after) + 1 }} 行设为主面料，并取消原标记？</p>
+    </a-modal>
     <a-modal v-model:open="preview" title="用料清单试算" :width="860" :footer="null">
       <a-space wrap>
         <a-select
-          v-if="colors.length"
+          v-if="canViewColors && colors.length"
           v-model:value="pickedColor"
           :options="colors.filter((c) => c.code).map((c) => ({ label: c.name + ' · ' + c.code, value: c.code }))"
           style="width: 180px"
           placeholder="选择款色"
         />
         <a-select
-          v-if="sizes.length"
+          v-if="canViewSizes && sizes.length"
           v-model:value="pickedSize"
           :options="sizes.filter((s) => s.code).map((s) => ({ label: s.name + ' · ' + s.code, value: s.code }))"
           style="width: 160px"
@@ -38,7 +173,8 @@
         <a-input-number v-model:value="pieces" :min="1" :max="9999999" :precision="0" addon-after="件" style="width: 155px" />
       </a-space>
       <p class="muted">按当前款色、款码包含通用用料。相同物料、版本、规格、色号和工艺单位合并。试算不写入采购或库存。</p>
-      <a-alert v-if="!ready" type="info" message="请先选择款色、款码并填写件数" />
+      <a-alert v-if="previewError" type="warning" :message="previewError" />
+      <a-alert v-else-if="!ready" type="info" message="请先选择款色、款码并填写件数" />
       <template v-else>
         <a-alert v-if="missing" class="margin-bottom10" type="warning" :message="missing + ' 行没有填写用量，未计入试算'" />
         <div class="table-btn-block">
@@ -74,144 +210,36 @@
         </div>
       </template>
     </a-modal>
-    <div class="material-switcher" v-if="options.length">
-      <a-select aria-label="选择用料行" show-search option-filter-prop="label" :options="options" :value="currentIndex" @change="selectRow" />
-      <a-space>
-        <a-button :disabled="position <= 0" @click="selectRow(options[position - 1].value)">上一行</a-button>
-        <span>{{ position + 1 }} / {{ options.length }}</span>
-        <a-button :disabled="position + 1 >= options.length" @click="selectRow(options[position + 1].value)">下一行</a-button>
-      </a-space>
-    </div>
-    <a-empty v-else :description="kind === '全部' ? '尚未引用面辅料' : '没有匹配的' + kind" />
-    <a-card
-      v-for="{ row, index } in currentRows"
-      :key="row.id || index"
-      size="small"
-      :title="[row.snapshot?.code, row.snapshot?.name].filter(Boolean).join(' · ') || '面辅料 ' + (index + 1)"
-    >
-      <template #extra
-        ><a-space
-          ><a-tag v-if="row.snapshot" :color="row.snapshot.accessory ? 'gold' : 'blue'">{{ row.snapshot.accessory ? '辅料' : '面料' }}</a-tag>
-          <a-tag v-else>来源不可访问</a-tag>
-          <a-checkbox v-if="row.snapshot && !row.snapshot.accessory" :disabled="rowLocked(row) || primaryLocked" :checked="row.primaryFlag" @update:checked="setPrimary(index, $event)"
-            >主面料</a-checkbox
-          >
-          <a-tag>来源版本 {{ row.sourceVersion }}</a-tag
-          ><a-button data-design-button="移除" v-if="!rowLocked(row)" danger size="small" @click="remove(index)">移除</a-button></a-space
-        ></template
-      >
-      <a-descriptions size="small" :column="{ xs: 1, sm: 1, md: 2 }">
-        <a-descriptions-item v-if="row.confirmation?.confirmed != null && showResult('confirmed')" label="确认状态">
-          <a-tag :color="row.confirmation.confirmed ? 'green' : 'default'">{{ row.confirmation.confirmed ? '已确认' : '待确认' }}</a-tag>
-        </a-descriptions-item>
-        <a-descriptions-item v-if="row.confirmation?.confirmedByName && showResult('confirmedByName')" label="确认人">{{ row.confirmation.confirmedByName }}</a-descriptions-item>
-        <a-descriptions-item v-if="row.confirmation?.confirmedAt && showResult('confirmedAt')" label="确认时间">{{ row.confirmation.confirmedAt }}</a-descriptions-item>
-        <a-descriptions-item v-if="row.confirmation?.approved != null && showResult('approved')" label="审核状态">
-          <a-tag :color="row.confirmation.approved ? 'green' : 'default'">{{ row.confirmation.approved ? '已审核' : '待审核' }}</a-tag>
-        </a-descriptions-item>
-        <a-descriptions-item v-if="row.confirmation?.approvedByName && showResult('approvedByName')" label="审核人">{{ row.confirmation.approvedByName }}</a-descriptions-item>
-        <a-descriptions-item v-if="row.confirmation?.approvedAt && showResult('approvedAt')" label="审核时间">{{ row.confirmation.approvedAt }}</a-descriptions-item>
-        <a-descriptions-item v-if="row.snapshot?.specs?.length" label="规格">
-          <a-space wrap
-            ><a-tag v-for="s in row.snapshot.specs" :key="s.name" class="spec-label">{{ describeSpec(s) }}</a-tag></a-space
-          >
-        </a-descriptions-item>
-        <a-descriptions-item v-if="row.snapshot?.colors?.length" label="颜色色号">{{ row.snapshot.colors.join('、') }}</a-descriptions-item>
-        <a-descriptions-item v-if="row.snapshot?.composition" label="成分">{{ row.snapshot.composition }}</a-descriptions-item>
-        <a-descriptions-item v-if="row.snapshot?.gramWeight" label="克重">{{ displayDecimal(row.snapshot.gramWeight) }} g/㎡</a-descriptions-item>
-        <a-descriptions-item v-if="row.snapshot?.fabricWidth" label="幅宽">{{ displayDecimal(row.snapshot.fabricWidth) }} cm</a-descriptions-item>
-        <a-descriptions-item v-if="row.snapshot?.purchaseUnit" label="采购单位">{{ row.snapshot.purchaseUnit }}</a-descriptions-item>
-        <a-descriptions-item
-          v-if="
-            row.snapshot?.purchasePrice != null && user.canViewField(row.snapshot?.accessory ? 'materialAccessory' : 'materialItem', 'purchasePrice')
-          "
-          label="含税采购价"
-          >{{ displayDecimal(row.snapshot.purchasePrice) }}</a-descriptions-item
-        >
-        <a-descriptions-item v-if="row.snapshot?.processUnit" label="工艺单位">{{ row.snapshot.processUnit }}</a-descriptions-item>
-        <a-descriptions-item v-if="row.snapshot?.units?.length" label="辅助单位">{{ row.snapshot.units.join('、') }}</a-descriptions-item>
-        <a-descriptions-item v-if="row.snapshot?.seasons?.length" label="年份季节">{{ row.snapshot.seasons.join('、') }}</a-descriptions-item>
-      </a-descriptions>
-      <div class="usage">
-        <label v-if="colors.length"
-          >适用款色<a-select
-            v-model:value="row.styleColor"
-            placeholder="所有款色"
-            allow-clear
-            :disabled="rowLocked(row)"
-            :options="colors.filter((c) => c.code).map((c) => ({ label: c.code + ' · ' + c.name, value: c.code }))"
-        /></label>
-        <label v-if="row.snapshot?.colors?.length"
-          >选用色号<a-select
-            :disabled="rowLocked(row)"
-            v-model:value="row.colorNumber"
-            @change="resetAlternate(row)"
-            placeholder="未指定"
-            allow-clear
-            :options="row.snapshot.colors.map((value) => ({ value }))"
-        /></label>
-        <label v-if="row.snapshot?.colors?.length && showResult('alternateColor')">替代色号
-          <a-select v-model:value="row.alternateColor" :disabled="rowLocked(row) || !canAlternate || !row.colorNumber"
-            placeholder="先选主色，再选替代色" allow-clear :options="row.snapshot.colors.filter((value) => value !== row.colorNumber).map((value) => ({ value }))" />
-        </label>
-        <label v-if="sizes.length"
-          >适用款码<a-select
-            :disabled="rowLocked(row)"
-            v-model:value="row.styleSize"
-            placeholder="所有款码"
-            allow-clear
-            :options="sizes.filter((s) => s.code).map((s) => ({ label: s.code + ' · ' + s.name, value: s.code }))"
-        /></label>
-        <label v-if="row.snapshot?.specs?.length"
-          >选用规格<a-select
-            :disabled="rowLocked(row)"
-            v-model:value="row.specName"
-            allow-clear
-            placeholder="未指定"
-            :options="row.snapshot.specs.map((v) => ({ value: v.name, label: [v.code, v.name].filter(Boolean).join(' · ') }))"
-        /></label>
-        <label>损耗率（%）<DecimalNumber v-model:value="row.lossRate" :disabled="rowLocked(row)" :min="0" :precision="8" style="width: 100%" /></label>
-        <label>使用部位<ArchiveText kind="part" :context="row" :disabled="rowLocked(row)" v-model:value="row.usageName" :maxlength="120" placeholder="使用部位" /></label>
-        <label
-          >用量（{{ row.snapshot?.processUnit || '工艺单位' }}）<DecimalNumber
-            :precision="8"
-            style="width: 100%"
-            v-model:value="row.quantity"
-            :disabled="rowLocked(row)"
-        /></label>
-        <label>款号用料说明<a-input v-model:value="row.remark" :disabled="rowLocked(row)" :maxlength="300" /></label>
-      </div>
-      <a-space wrap style="margin-top: 10px">
-        <a-button data-design-button="复制用料行" v-if="!readonly && row.snapshot && canUse(!!row.snapshot.accessory)" size="small" :disabled="model.length >= 200" @click="duplicate(index)">复制用料行</a-button>
-        <span v-if="row.quantity">含损耗用量 {{ gross(row) }} {{ row.snapshot?.processUnit }}</span>
-      </a-space>
-      <RowFields group="materials" :row="row" :editable="!rowLocked(row)" />
-    </a-card>
+    <StyleMaterialPicker
+      v-if="pickerKind"
+      :accessory="pickerKind === '辅料'"
+      :remaining="200 - model.length"
+      :readonly="readonly"
+      @cancel="pickerKind = undefined"
+      @add="appendRows"
+    />
   </div>
-  <a-modal v-model:open="open" :title="accessory ? '选择辅料' : '选择面料'" :width="720"
-    :body-style="{ display: 'flex', flexDirection: 'column', gap: '8px' }" @cancel="close">
-    <a-input-search v-model:value="keyword" style="flex: none" placeholder="按编码或名称搜索" allow-clear enter-button="查询" @search="search(1, pickerSize, keyword.trim())" />
-    <a-list :data-source="rows" :loading="pending" size="small" style="min-height: 72px; overflow: auto; overflow-wrap: anywhere">
-      <template #renderItem="{ item }">
-        <a-list-item>
-          <a-list-item-meta :title="[item.code, item.name].filter(Boolean).join(' · ')" :description="item.specifications?.join('、')" />
-          <a-button size="small" type="link" :disabled="pending || readonly" @click="add(item)">选用</a-button>
-        </a-list-item>
-      </template>
-    </a-list>
-    <template #footer>
-      <a-pagination :total="total" :page-size="pickerSize" :current="page" :page-size-options="PAGE_SIZE_OPTIONS"
-        :show-total="showTableTotal" show-size-changer show-less-items show-quick-jumper @change="search" />
-    </template>
-  </a-modal>
 </template>
 <script setup lang="ts">
+  import { computed, ref, nextTick, shallowRef, toRaw, watch } from 'vue';
+  import { ArrowUpOutlined, ArrowDownOutlined } from '@ant-design/icons-vue';
+  import RowCell from '/@/components/business/design/row-cell.vue';
   import RowSettings from '/@/components/business/design/row-settings.vue';
-  import RowFields from '/@/components/business/design/row-fields.vue';
-
-  import ArchiveText from '/@/components/business/archive-text.vue';
-  import DecimalNumber from '/@/components/framework/decimal-number.vue';
+  import { useDesign } from '/@/components/business/design/page-design';
+  import MaterialCell from './style-material-cell.vue';
+  import StyleMaterialPicker from './style-material-picker.vue';
   import type { MaterialSpec } from '/@/api/business/material/item/item-model';
+  import { displayDecimal } from '/@/lib/decimal';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { useDetailPage } from '/@/components/business/design/detail-page';
+  import { compareNumber, useRowColumns } from '/@/components/business/design/row-columns';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { usageTotals, gross, materialProblem, type StyleMaterial } from '/@/api/business/product/item/item-model';
+
   function describeSpec(spec: MaterialSpec) {
     return [
       spec.defaultSpec ? '默认' : undefined,
@@ -233,40 +261,66 @@
       .filter(Boolean)
       .join(' · ');
   }
-  import { displayDecimal } from '/@/lib/decimal';
-  import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
-  import { permittedColumns } from '/@/components/business/design/company-order';
-  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
-  import TableOperator from '/@/components/support/table-operator/index.vue';
-  import { useDetailPage } from '/@/components/business/design/detail-page';
-  import { compareNumber, useRowColumns } from '/@/components/business/design/row-columns';
-  import { computed, ref, onBeforeUnmount, watch } from 'vue';
-  import { useUserStore } from '/@/store/modules/system/user';
-  import { useDictStore } from '/@/store/modules/system/dict';
-  import { MATERIAL_YEAR, MATERIAL_SEASON, MATERIAL_UNIT, MATERIAL_COLOR } from '/@/constants/support/dict-const';
-  import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
-  import type { MaterialItemVO } from '/@/api/business/material/item/item-model';
-  import { usageTotals, gross, type StyleMaterial } from '/@/api/business/product/item/item-model';
-  import { errorReporter } from '/@/lib/error-reporter';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import {useDesign} from '/@/components/business/design/page-design';
-  const design=useDesign();
+
+  const design = useDesign();
   const props = defineProps<{ readonly: boolean; confirmationBlocked?: boolean; colors: { code: string; name: string }[]; sizes: { code: string; name: string }[] }>();
   const emit = defineEmits<{ confirmMaterial: [lineIds: string[], confirm: boolean, reviewing?: boolean] }>();
   const model = defineModel<StyleMaterial[]>({ required: true });
   const user = useUserStore();
-  const accessory = ref(false);
   const canUse = (a: boolean) =>
     user.hasPermission(a ? 'material:accessory:query' : 'material:item:query') && user.canViewField(a ? 'materialAccessory' : 'materialItem', 'name');
-  const canPick = computed(() => canUse(accessory.value));
-  const rowLocked = (row: StyleMaterial) => props.readonly || !!row.confirmation?.confirmed || !!row.confirmation?.approved || !row.snapshot;
+  const canRead = (row: StyleMaterial) => !!row.snapshot && user.canViewField('productItem', 'materials') && canUse(!!row.snapshot.accessory);
+  const canViewColors = computed(() => user.canViewField('productItem', 'colors'));
+  const canViewSizes = computed(() => user.canViewField('productItem', 'sizes'));
+  const issue = computed(() => materialProblem(model.value, canViewColors.value ? props.colors : undefined, canViewSizes.value ? props.sizes : undefined));
+  const sourceView = (row: StyleMaterial, key: string) =>
+    canRead(row) && user.canViewField(row.snapshot?.accessory ? 'materialAccessory' : 'materialItem', key);
+  // 打开详情后权限可能被收回。整表、展开、搜索和试算都只使用当前可见的来源资料，草稿原值留作保存核对。
+  const snapshots = computed(() => {
+    const result = new Map<StyleMaterial, NonNullable<StyleMaterial['snapshot']>>();
+    for (const row of model.value) {
+      if (!row.snapshot || !canRead(row)) continue;
+      const data = row.snapshot;
+      const readable = (key: string) => sourceView(row, key);
+      result.set(toRaw(row), {
+        name: data.name,
+        code: readable('code') ? data.code : undefined,
+        accessory: data.accessory,
+        colors: readable('colors') ? data.colors : undefined,
+        specs: readable('specifications') ? data.specs?.map((spec) => Object.fromEntries(
+          Object.entries(spec).filter(([key]) => ['code', 'name', 'remark'].includes(key) || readable(key))
+        ) as MaterialSpec) : undefined,
+        composition: readable('composition') ? data.composition : undefined,
+        gramWeight: readable('gramWeight') ? data.gramWeight : undefined,
+        fabricWidth: readable('fabricWidth') ? data.fabricWidth : undefined,
+        purchaseUnit: readable('purchaseUnitId') ? data.purchaseUnit : undefined,
+        purchasePrice: readable('purchasePrice') ? data.purchasePrice : undefined,
+        processUnit: readable('processUnitId') ? data.processUnit : undefined,
+        units: readable('purchaseUnitId') && readable('units') ? data.units : undefined,
+        seasons: readable('seasons') ? data.seasons : undefined,
+      });
+    }
+    return result;
+  });
+  const snapshot = (row: StyleMaterial) => snapshots.value.get(toRaw(row));
+  const rowLocked = (row: StyleMaterial) => props.readonly || !!row.confirmation?.confirmed || !!row.confirmation?.approved || !canRead(row);
   const primaryLocked = computed(() => model.value.some((row) => row.primaryFlag && rowLocked(row)));
-  const selectedLines = ref<string[]>([]);
   const showResult = (field: string) => user.canViewField('productMaterialConfirmation', field);
   const canAlternate = computed(() => user.canEditField('productMaterialConfirmation', 'alternateColor'));
-  function resetAlternate(row: StyleMaterial) {
-    if (canAlternate.value && (!row.colorNumber || row.colorNumber === row.alternateColor)) row.alternateColor = undefined;
+  type Field = 'quantity' | 'lossRate' | 'usageName' | 'remark' | 'styleColor' | 'styleSize' | 'specName' | 'colorNumber' | 'alternateColor';
+  function canSeeValue(row: StyleMaterial, field: Field) {
+    if (field === 'specName') return sourceView(row, 'specifications');
+    if (field === 'alternateColor') return sourceView(row, 'colors') && showResult('alternateColor');
+    if (field === 'colorNumber') return sourceView(row, 'colors');
+    if (field === 'styleColor') return canViewColors.value;
+    if (field === 'styleSize') return canViewSizes.value;
+    return canRead(row);
+  }
+  function write(row: StyleMaterial, field: Field, value?: string) {
+    if (!isCurrent(row) || rowLocked(row) || !canSeeValue(row, field)) return;
+    if (field === 'alternateColor' && (!canAlternate.value || !showResult(field) || !row.colorNumber || row.colorNumber === value)) return;
+    row[field] = value;
+    if (field === 'colorNumber' && canAlternate.value && (!row.colorNumber || row.colorNumber === row.alternateColor)) row.alternateColor = undefined;
   }
   const canReview = computed(() => user.hasPermission('product:item:query') &&
     user.canViewField('productItem', 'materials') && user.canEditField('productItem', 'materials'));
@@ -274,60 +328,317 @@
   const canUnconfirm = computed(() => canReview.value && showResult('confirmed') && user.hasPermission('product:item:unconfirmMaterial'));
   const canApprove = computed(() => canReview.value && showResult('approved') && user.hasPermission('product:item:materialApprove'));
   const canRevoke = computed(() => canReview.value && showResult('approved') && user.hasPermission('product:item:materialRevoke'));
-  const confirmationOptions = computed(() => model.value.flatMap((row, index) => {
-    if (!row.id || !row.confirmation || !row.snapshot || !canUse(!!row.snapshot.accessory)) return [];
-    const { confirmed, approved } = row.confirmation;
-    return [{ value: row.id, label: [index + 1, row.snapshot.name, row.usageName, confirmed != null && (confirmed ? '已确认' : '待确认'),
-      approved != null && (approved ? '已审核' : '待审核')].filter(Boolean).join(' · '), confirmed, approved }];
-  }));
-  const canChange = (confirm: boolean, reviewing = false) => !!selectedLines.value.length && selectedLines.value.every((id) =>
-    confirmationOptions.value.some((line) => line.value === id && (reviewing ? line.approved === !confirm : !line.approved && line.confirmed === !confirm)));
-  const api = computed(() => (accessory.value ? materialAccessoryApi : materialItemApi));
+  const reviewEnabled = computed(() => canConfirm.value || canUnconfirm.value || canApprove.value || canRevoke.value);
   const rowColumns = useRowColumns();
-  function duplicate(index: number) {
-    if (props.readonly || model.value.length >= 200 || !model.value[index]) return;
-    const row = { ...model.value[index], id: undefined, primaryFlag: false, confirmation: undefined };
-    rowColumns.copy('materials', model.value[index], row);
-    model.value.splice(index + 1, 0, row);
-    selectRow(index + 1);
-  }
+  const full = computed(() => model.value.length >= 200);
   const kind = ref('全部'),
     preview = ref(false),
     pickedColor = ref<string>(),
     pickedSize = ref<string>(),
     pieces = ref(1);
-  // 选择值始终指向原草稿行，筛选和翻行不改变整单的顺序或试算范围。
-  const selected = ref(0);
-  const options = computed(() =>
-    model.value.flatMap((row, index) => {
-      if (kind.value !== '全部' && (!row.snapshot || (kind.value === '辅料') !== !!row.snapshot.accessory)) return [];
-      const parts = [row.snapshot?.code, row.snapshot?.name, row.specName, row.usageName].filter(Boolean);
-      return [{ value: index, label: index + 1 + ' · ' + (parts.join(' / ') || '面辅料') }];
-    })
-  );
-  const position = computed(() =>
-    Math.max(
-      0,
-      options.value.findIndex((option) => option.value === selected.value)
-    )
-  );
-  const currentIndex = computed(() => options.value[position.value]?.value);
-  const currentRows = computed(() => {
-    const index = currentIndex.value;
-    return index == null ? [] : [{ row: model.value[index], index }];
+  const keyword = ref('');
+  const pickerKind = ref<'面料' | '辅料'>();
+  const host = ref<HTMLElement>();
+  const grid = ref<{ hasQuery: boolean; reset: () => void }>();
+  const checked = ref<string[]>([]);
+  const expanded = ref<string[]>([]);
+  const visible = shallowRef<StyleMaterial[]>([]);
+  const colorOptions = computed(() => props.colors.filter((c) => c.code).map((c) => ({ label: c.code + ' · ' + c.name, value: c.code })));
+  const sizeOptions = computed(() => props.sizes.filter((s) => s.code).map((s) => ({ label: s.code + ' · ' + s.name, value: s.code })));
+
+  // 保存过的行按明细 ID 定位。草稿使用对象身份，筛选、复制和重排都不能把光标或勾选转到别行。
+  let nextId = 0;
+  const draftIds = new WeakMap<StyleMaterial, string>();
+  function rowKey(row: StyleMaterial) {
+    if (row.id) return row.id;
+    const key = toRaw(row);
+    if (!draftIds.has(key)) draftIds.set(key, 'draft-' + ++nextId);
+    return draftIds.get(key)!;
+  }
+  const positions = computed(() => new Map(model.value.map((row, index) => [rowKey(row), index])));
+  const indexOf = (row: StyleMaterial) => positions.value.get(rowKey(row)) ?? -1;
+  const isCurrent = (row: StyleMaterial) => toRaw(model.value[indexOf(row)]) === toRaw(row);
+  // 表头筛选和排序在单元格结束编辑时才使用新值，避免输入首字后整行消失或跳走。
+  const editing = shallowRef<{ row: StyleMaterial; before: StyleMaterial }>();
+  const queryRow = (row: StyleMaterial) => editing.value?.row === row ? editing.value.before : row;
+  function beginEdit(row: StyleMaterial) {
+    if (editing.value?.row !== row && !rowLocked(row)) editing.value = { row, before: { ...row } };
+  }
+  function endEdit(row: StyleMaterial, event: FocusEvent) {
+    if (editing.value?.row !== row || (event.currentTarget as HTMLElement)?.contains?.(event.relatedTarget as Node)) return;
+    editing.value = undefined;
+  }
+  function stepCell(event: KeyboardEvent, row: StyleMaterial, field: Field) {
+    if (event.key !== 'Enter' || event.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
+        !['quantity', 'lossRate', 'remark'].includes(field) || !(event.target as HTMLElement)?.matches?.('input')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const step = event.shiftKey ? -1 : 1;
+    for (let i = visible.value.indexOf(row) + step; i >= 0 && i < visible.value.length; i += step) {
+      const next = visible.value[i];
+      if (rowLocked(next)) continue;
+      const cell = (event.currentTarget as HTMLElement).closest('tr');
+      const body = cell?.parentElement;
+      const tr = Array.from(body?.querySelectorAll('tr[data-row-key]') ?? []).find((item) => item.getAttribute('data-row-key') === rowKey(next));
+      const target = tr?.querySelector<HTMLElement>('[data-material-field="' + field + '"] input:not(:disabled), [data-material-field="' + field + '"] .cell-preview:not(:disabled)');
+      if (target?.matches('button')) target.click();
+      else {
+        target?.focus();
+        if (target instanceof HTMLInputElement) target.select();
+      }
+      return;
+    }
+  }
+  const canExpand = (row: StyleMaterial) => canRead(row);
+  const materialKind = (row: StyleMaterial) => !canRead(row) ? '' : row.snapshot?.accessory ? '辅料' : '面料';
+  const kinds = computed(() => ['全部', '面料', '辅料'].map((value) => {
+    const count = value === '全部' ? model.value.length : model.value.filter((row) => materialKind(row) === value).length;
+    return { value, label: value + ' ' + count };
+  }));
+  const restricted = computed(() => kind.value !== '全部' || !!keyword.value.trim() || !!grid.value?.hasQuery);
+  const moveHint = computed(() => !props.readonly && restricted.value && model.value.length > 1 ? '清除筛选和排序后可调整行序。' : '');
+  const filtered = computed(() => {
+    const term = keyword.value.trim().toLocaleLowerCase();
+    return model.value.filter((row) => {
+      if (kind.value !== '全部' && materialKind(row) !== kind.value) return false;
+      if (!term) return true;
+      const before = queryRow(row);
+      const values = [snapshot(row)?.code, snapshot(row)?.name, sourceView(row, 'specifications') ? before.specName : undefined, before.usageName];
+      return values.some((value) => value?.toLocaleLowerCase().includes(term));
+    });
   });
-  function selectRow(index: number) {
-    selected.value = index;
+  function resetGrid() {
+    grid.value?.reset();
+    kind.value = '全部';
+    keyword.value = '';
   }
-  function remove(index: number) {
-    if (!model.value[index] || rowLocked(model.value[index])) return;
-    const oldPosition = position.value;
-    // 通过后续的原始行号保持“下一行优先，末行回退”的行为。
-    const remaining = options.value.filter((o) => o.value !== index);
-    const next = remaining[Math.min(oldPosition, remaining.length - 1)]?.value ?? 0;
-    model.value = model.value.filter((_, i) => i !== index);
-    selectRow(next > index ? next - 1 : next);
+  function setExpanded(keys: string[]) {
+    expanded.value = keys;
   }
+  function syncVisible(rows: StyleMaterial[]) {
+    visible.value = rows;
+    const keys = new Set(rows.map(rowKey));
+    checked.value = checked.value.filter((key) => keys.has(key));
+    expanded.value = expanded.value.filter((key) => keys.has(key));
+  }
+  const selectedRows = computed(() => {
+    const keys = new Set(checked.value);
+    return visible.value.filter((row) => keys.has(rowKey(row)) && isCurrent(row));
+  });
+  const selectable = (row: StyleMaterial) => !rowLocked(row) ||
+    (reviewEnabled.value && !props.confirmationBlocked && !!row.id && !!row.confirmation && canRead(row));
+  const selection = computed(() => props.readonly && (!reviewEnabled.value || props.confirmationBlocked) ? undefined : ({
+    fixed: pinLeft.value,
+    columnWidth: 48,
+    selectedRowKeys: checked.value,
+    getCheckboxProps: (row: StyleMaterial) => ({ disabled: !selectable(row), 'aria-label': '选择第 ' + (indexOf(row) + 1) + ' 行' }),
+    onChange(keys: string[]) {
+      const allowed = new Set(visible.value.filter(selectable).map(rowKey));
+      checked.value = keys.filter((key) => allowed.has(key));
+    },
+  }));
+  const canRemove = computed(() => !!checked.value.length && checked.value.length === selectedRows.value.length && selectedRows.value.every((row) => !rowLocked(row)));
+  const removing = shallowRef<StyleMaterial[]>();
+  function setRemoving(open: boolean) {
+    removing.value = open && canRemove.value ? [...selectedRows.value] : undefined;
+  }
+  const selectionUnchanged = () => removing.value && canRemove.value && removing.value.length === selectedRows.value.length &&
+    removing.value.every((row, i) => row === selectedRows.value[i]);
+  watch([selectedRows, canRemove], () => {
+    if (!selectionUnchanged()) removing.value = undefined;
+  });
+  function removeChecked() {
+    if (!selectionUnchanged()) return;
+    remove(selectedRows.value);
+    removing.value = undefined;
+    design.queue('详情·移除');
+  }
+  const canChange = (confirm: boolean, reviewing = false) => {
+    if (props.confirmationBlocked || !checked.value.length || checked.value.length !== selectedRows.value.length) return false;
+    if (reviewing ? !(confirm ? canApprove.value : canRevoke.value) : !(confirm ? canConfirm.value : canUnconfirm.value)) return false;
+    return selectedRows.value.every((row) => {
+      if (!row.id || !row.confirmation || !canRead(row)) return false;
+      const { confirmed, approved } = row.confirmation;
+      return reviewing ? approved === !confirm : !approved && confirmed === !confirm;
+    });
+  };
+  function changeStatus(confirm: boolean, reviewing = false) {
+    if (!canChange(confirm, reviewing)) return;
+    emit('confirmMaterial', selectedRows.value.map((row) => row.id!), confirm, reviewing);
+  }
+  const reviewHint = computed(() => {
+    if (!reviewEnabled.value) return '';
+    if (props.confirmationBlocked) return '确认或审核前，请先保存修改并打开有效款号。';
+    if (!canChange(true) && !canChange(false) && !canChange(true, true) && !canChange(false, true)) return '请勾选可执行同一操作的用料行。';
+    return '';
+  });
+  watch(model, () => {
+    editing.value = undefined;
+    removing.value = undefined;
+    primaryChange.value = undefined;
+    preview.value = false;
+    checked.value = [];
+    expanded.value = [];
+    pickerKind.value = undefined;
+    resetGrid();
+  });
+  watch([() => props.readonly, () => props.confirmationBlocked, reviewEnabled], () => {
+    checked.value = checked.value.filter((key) => visible.value.some((row) => rowKey(row) === key && selectable(row)));
+    if (props.readonly) pickerKind.value = undefined;
+  });
+
+  const pinLeft = ref(false);
+  const pinRight = ref(false);
+  const tableHeight = ref(420);
+  watch(host, (el, _, cleanup) => {
+    if (!el || typeof ResizeObserver === 'undefined' || !el.closest) return;
+    const frame = el.closest<HTMLElement>('.record-panel-body');
+    const update = () => {
+      const width = el.clientWidth;
+      pinLeft.value = width >= 780;
+      pinRight.value = width >= 990;
+      const start = el.querySelector('.material-lines .ant-table-body')?.getBoundingClientRect().top;
+      const end = frame?.getBoundingClientRect().bottom || window.innerHeight - 64;
+      if (start && el.offsetWidth) tableHeight.value = Math.max(196, Math.floor(end - start - 55));
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    if (frame) observer.observe(frame);
+    window.addEventListener('resize', update);
+    cleanup(() => {
+      observer.disconnect();
+      window.removeEventListener('resize', update);
+    });
+  }, { flush: 'post' });
+
+  const rowStatus = (row: StyleMaterial) => !row.id ? '未保存' : [
+    row.confirmation?.confirmed != null && showResult('confirmed') && (row.confirmation.confirmed ? '已确认' : '待确认'),
+    row.confirmation?.approved != null && showResult('approved') && (row.confirmation.approved ? '已审核' : '待审核'),
+  ].filter(Boolean).join(' ');
+  const columns = computed(() => {
+    const fixed = pinLeft.value ? 'left' : undefined;
+    const reading = model.value.filter(canRead);
+    const hasSpecs = reading.some((row) => sourceView(row, 'specifications') && (row.snapshot?.specs?.length || row.specName));
+    const hasColors = reading.some((row) => sourceView(row, 'colors') && (row.snapshot?.colors?.length || row.colorNumber || row.alternateColor));
+    const numeric = { align: 'right', headerCompare: compareNumber };
+    const ordinary = [
+      { dataIndex: 'seq', title: '行号', width: 52, headerQuery: false, fixed, align: 'center' },
+      { dataIndex: 'material', title: '物料名称 / 编码', width: 215, fixed, configurable: false,
+        headerValue: (row: StyleMaterial) => canRead(row) ? [snapshot(row)?.name, snapshot(row)?.code].filter(Boolean).join(' ') : '来源不可访问' },
+      { dataIndex: 'kind', title: '类型', width: 104, headerValue: (row: StyleMaterial) => canRead(row) && row.primaryFlag ? '主面料' : materialKind(row) },
+      { dataIndex: 'usageName', title: '使用部位', width: 190, headerValue: (row: StyleMaterial) => queryRow(row).usageName },
+      { dataIndex: 'quantity', title: '用量', width: 122, ...numeric, configurable: false, headerValue: (row: StyleMaterial) => displayDecimal(queryRow(row).quantity) },
+      { dataIndex: 'unit', title: '单位', width: 96, headerValue: (row: StyleMaterial) => snapshot(row)?.processUnit || '' },
+      { dataIndex: 'lossRate', title: '损耗率%', width: 120, ...numeric, headerValue: (row: StyleMaterial) => displayDecimal(queryRow(row).lossRate) },
+      { dataIndex: 'grossUsage', title: '含损耗用量', width: 140, ...numeric, headerValue: (row: StyleMaterial) => queryRow(row).quantity ? gross(queryRow(row)) : '' },
+      ...(hasSpecs ? [{ dataIndex: 'specName', title: '选用规格', width: 175, headerValue: (row: StyleMaterial) => sourceView(row, 'specifications') ? queryRow(row).specName || '' : '' }] : []),
+      ...(hasColors ? [{ dataIndex: 'colorNumber', title: '选用色号', width: 162, headerValue: (row: StyleMaterial) => sourceView(row, 'colors') ? queryRow(row).colorNumber || '' : '' }] : []),
+      ...(hasColors && showResult('alternateColor') ? [{ dataIndex: 'alternateColor', title: '替代色号', width: 160, headerValue: (row: StyleMaterial) => canSeeValue(row, 'alternateColor') ? queryRow(row).alternateColor || '' : '' }] : []),
+      ...(canViewColors.value && (props.colors.length || reading.some((row) => row.styleColor)) ? [{ dataIndex: 'styleColor', title: '适用款色', width: 155, headerValue: (row: StyleMaterial) => queryRow(row).styleColor }] : []),
+      ...(canViewSizes.value && (props.sizes.length || reading.some((row) => row.styleSize)) ? [{ dataIndex: 'styleSize', title: '适用款码', width: 155, headerValue: (row: StyleMaterial) => queryRow(row).styleSize }] : []),
+      { dataIndex: 'remark', title: '款号用料说明', width: 195, headerValue: (row: StyleMaterial) => queryRow(row).remark },
+      ...rowColumns.columns('materials'),
+      ...(showResult('confirmed') || showResult('approved') ? [{ dataIndex: 'status', title: '确认与审核', width: 160, headerValue: rowStatus }] : []),
+    ];
+    if (props.readonly) return ordinary;
+    return [
+      ...ordinary,
+      { dataIndex: 'position', title: '调序', width: 84, align: 'center', headerQuery: false },
+      { dataIndex: 'actions', title: '操作', width: 108, fixed: pinRight.value ? 'right' : undefined, align: 'center', headerQuery: false },
+    ];
+  });
+  const currentKey = ref<string>();
+  const rowClass = (row: StyleMaterial) => currentKey.value === rowKey(row) ? 'material-target' : '';
+  async function revealRow(index: number, field?: string) {
+    const row = model.value[index];
+    if (!row) return;
+    resetGrid();
+    currentKey.value = rowKey(row);
+    await nextTick();
+    if (!host.value?.querySelector) return;
+    const target = host.value.querySelector<HTMLElement>('.material-lines .material-target');
+    const body = target?.closest<HTMLElement>('.ant-table-body');
+    if (!body || !target) return;
+    const top = target.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    if (top < 0 || top + target.offsetHeight > body.clientHeight) {
+      body.scrollTop += top - (body.clientHeight - target.offsetHeight) / 2;
+    }
+    if (!field) {
+      body.scrollLeft = 0;
+      return;
+    }
+    const cell = Array.from(target.querySelectorAll<HTMLElement>('[data-material-field]')).find((el) => el.dataset.materialField === field);
+    cell?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    cell?.querySelector<HTMLElement>('input:not(:disabled),button:not(:disabled),textarea:not(:disabled)')?.focus({ preventScroll: true });
+  }
+  defineExpose({ revealRow });
+  function duplicate(source: StyleMaterial) {
+    if (props.readonly || full.value || !isCurrent(source) || !canRead(source)) return;
+    const index = indexOf(source) + 1;
+    const row = { ...source, id: undefined, primaryFlag: false, confirmation: undefined };
+    if (!showResult('alternateColor') || !canAlternate.value) delete row.alternateColor;
+    rowColumns.copy('materials', source, row);
+    model.value.splice(index, 0, row);
+    void revealRow(index);
+  }
+  function remove(rows: StyleMaterial[]) {
+    if (!rows.length || rows.some((row) => rowLocked(row) || !isCurrent(row))) return;
+    const indexes = rows.map(indexOf).sort((a, b) => b - a);
+    for (const index of indexes) model.value.splice(index, 1);
+    if (kind.value !== '全部' && !model.value.some((row) => materialKind(row) === kind.value)) kind.value = '全部';
+    if (!model.value.length) resetGrid();
+  }
+  function movable(row: StyleMaterial, step: number) {
+    const adjacent = model.value[indexOf(row) + step];
+    return !restricted.value && isCurrent(row) && !rowLocked(row) && !!adjacent && !rowLocked(adjacent);
+  }
+  function move(row: StyleMaterial, step: number) {
+    if (!movable(row, step)) return;
+    const index = indexOf(row);
+    model.value.splice(index, 1);
+    model.value.splice(index + step, 0, row);
+    currentKey.value = rowKey(row);
+  }
+  const primaryChange = shallowRef<{ before: StyleMaterial; after: StyleMaterial }>();
+  function confirmPrimary() {
+    const change = primaryChange.value;
+    primaryChange.value = undefined;
+    if (!change || !change.before.primaryFlag || !isCurrent(change.before) || !visible.value.includes(change.after)) return;
+    setPrimary(change.after, true, change.before);
+  }
+  function setPrimary(row: StyleMaterial, checked: boolean, previous?: StyleMaterial) {
+    if (primaryLocked.value || rowLocked(row) || row.snapshot?.accessory || !isCurrent(row)) return;
+    const prior = model.value.find((item) => item.primaryFlag && item !== row);
+    if (checked && prior && prior !== previous && !visible.value.includes(prior)) {
+      primaryChange.value = { before: prior, after: row };
+      return;
+    }
+    for (const item of model.value) {
+      if (item.primaryFlag || item === row) item.primaryFlag = checked && item === row;
+    }
+  }
+  function choose(type: '面料' | '辅料') {
+    if (props.readonly || full.value || !canUse(type === '辅料')) return;
+    pickerKind.value = type;
+  }
+  function appendRows(rows: StyleMaterial[]) {
+    const chosen = pickerKind.value;
+    if (!chosen || !rows.length || props.readonly || rows.length + model.value.length > 200 ||
+        rows.some((row) => !!row.id || materialKind(row) !== chosen)) return;
+    const index = model.value.length;
+    model.value.push(...rows);
+    design.queue(chosen === '辅料' ? '详情·引用辅料' : '详情·引用面料');
+    pickerKind.value = undefined;
+    void revealRow(index);
+  }
+
+  const previewError = computed(() => {
+    if (model.value.some((row) => !canRead(row))) return '有用料来源不可访问，请重新打开款号核对，暂不能试算。';
+    if (model.value.some((row) => (row.styleColor && !canViewColors.value) || (row.styleSize && !canViewSizes.value) ||
+        (row.specName && !sourceView(row, 'specifications')) || (row.colorNumber && !sourceView(row, 'colors'))))
+      return '部分用料的适用范围、规格或色号不可见，暂不能试算。';
+    return issue.value?.message;
+  });
   const ready = computed(
     () =>
       !!pieces.value &&
@@ -348,156 +659,45 @@
   function setColumns(next: typeof previewSource) {
     previewColumns.value = permittedColumns(next, (item) => previewSource.some((col) => col.dataIndex === item.dataIndex));
   }
-  const totals = computed(() => usageTotals(relevant.value, pieces.value));
+  const totals = computed(() => previewError.value ? [] : usageTotals(relevant.value.map((row) => ({ ...row, snapshot: snapshot(row) })), pieces.value));
   const { detailTable, localPage, matched, page: previewPage, size, hasPages, switchPage, queryChanged, syncRows, reveal } = useDetailPage(totals);
   const resetView = () => reveal(0);
   watch([pickedColor, pickedSize, pieces], resetView);
-  const dict = useDictStore();
-  const session = captureSession();
-  const open = ref(false),
-    pending = ref(false),
-    keyword = ref(''),
-    pickerSize = ref(PAGE_SIZE),
-    page = ref(1),
-    total = ref(0),
-    rows = ref<MaterialItemVO[]>([]);
-  let seq = 0;
-  function setPrimary(index: number, checked: boolean) {
-    if (!primaryLocked.value && !rowLocked(model.value[index])) model.value = model.value.map((row, i) => ({ ...row, primaryFlag: checked && index === i }));
-  }
-  function choose(isAccessory: boolean) {
-    if (props.readonly || !canUse(isAccessory) || model.value.length >= 200) return;
-    kind.value = '全部';
-    accessory.value = isAccessory;
-    open.value = true;
-    keyword.value = '';
-    void search(1, pickerSize.value, '');
-  }
-  function close() {
-    open.value = false;
-    seq++;
-    pending.value = false;
-    rows.value = [];
-    total.value = 0;
-    page.value = 1;
-  }
-  onBeforeUnmount(close);
-  watch([canPick, () => props.readonly], () => {
-    if (open.value && (!canPick.value || props.readonly)) close();
-  });
-  let appliedKeyword = '';
-  async function search(at: number, limit = pickerSize.value, term = appliedKeyword) {
-    if (!open.value || props.readonly || !canPick.value) return;
-    const n = limit === pickerSize.value ? at : 1;
-    const key = ++seq;
-    pending.value = true;
-    try {
-      const { data } = await api.value.queryPage({
-        pageNum: n,
-        pageSize: limit,
-        keyword: term,
-        disabledFlag: user.canViewField(accessory.value ? 'materialAccessory' : 'materialItem', 'disabledFlag') ? false : undefined,
-      });
-      if (key === seq && isCurrentSession(session) && canPick.value) {
-        rows.value = data.list;
-        total.value = data.total;
-        page.value = n;
-        pickerSize.value = limit;
-        appliedKeyword = term;
-      }
-    } catch (e) {
-      if (key === seq && isCurrentSession(session)) {
-        rows.value = [];
-        total.value = 0;
-        errorReporter.captureError(e);
-      }
-    } finally {
-      if (key === seq) pending.value = false;
-    }
-  }
-  type Option = { id: string; dataValue: string; dataLabel: string };
-  function label(code: string, id?: string | null) {
-    return (dict.getDictData(code) as Option[]).find((v) => v.id === id)?.dataLabel;
-  }
-  async function add(item: MaterialItemVO) {
-    if (!open.value || props.readonly || pending.value || !canPick.value || model.value.length >= 200) return;
-    const key = ++seq;
-    pending.value = true;
-    try {
-      const { data: r } = await api.value.queryDetail(item.id);
-      if (key !== seq || props.readonly || !canPick.value || !isCurrentSession(session) || model.value.length >= 200) return;
-      const purchaseUnit = label(MATERIAL_UNIT, r.purchaseUnitId);
-      const newIndex = model.value.length;
-      model.value = [
-        ...model.value,
-        {
-          materialId: r.id,
-          sourceVersion: r.version,
-          specName: r.specs?.find((spec) => spec.defaultSpec)?.name,
-          snapshot: {
-            accessory: accessory.value,
-            code: r.code ?? undefined,
-            name: r.name ?? undefined,
-            specs: r.specs,
-            composition: r.composition ?? undefined,
-            gramWeight: r.gramWeight ?? undefined,
-            fabricWidth: r.fabricWidth ?? undefined,
-            colors: r.colors?.map((v) => {
-              const name = (dict.getDictData(MATERIAL_COLOR) as Option[]).find((o) => o.dataValue === v)?.dataLabel;
-              return name && name !== v ? name + ' (' + v + ')' : v;
-            }),
-            purchaseUnit,
-            purchasePrice: r.purchasePrice ?? undefined,
-            processUnit: label(MATERIAL_UNIT, r.processUnitId),
-            units: purchaseUnit
-              ? r.units?.map((u) => displayDecimal(u.purchaseQty) + purchaseUnit + ' = ' + displayDecimal(u.unitQty) + label(MATERIAL_UNIT, u.unitId))
-              : undefined,
-            seasons: r.seasons?.map((s) => label(MATERIAL_YEAR, s.yearId) + ' ' + label(MATERIAL_SEASON, s.seasonId)),
-          },
-        },
-      ];
-      kind.value = '全部';
-      design.queue(accessory.value?'详情·引用辅料':'详情·引用面料');
-      selectRow(newIndex);
-      close();
-    } catch (e) {
-      errorReporter.captureError(e);
-    } finally {
-      if (key === seq) pending.value = false;
-    }
-  }
 </script>
 <style scoped>
   .style-materials {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    gap: 8px;
+    min-width: 0;
   }
-  .material-switcher {
+  .style-materials :deep(.table-btn-block) { margin: 0; }
+  .material-search { width: 218px; max-width: 100%; }
+  .batch-tools, .grid-foot, .line-actions, .line-state, .snapshot-header {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    flex-wrap: wrap;
+    gap: 6px;
   }
-  .material-switcher > .ant-select {
-    flex: 1 1 320px;
+  .batch-tools { flex-basis: 100%; }
+  .line-actions { flex-wrap: nowrap; justify-content: center; gap: 0; }
+  .line-state :deep(.ant-tag) { margin-inline-end: 0; }
+  .material-label { display: grid; gap: 2px; line-height: 1.45; overflow-wrap: anywhere; }
+  .material-label strong, .snapshot-header { font-weight: 500; }
+  .line-details {
+    position: sticky;
+    left: 0;
     min-width: 0;
     max-width: 100%;
-  }
-  .material-switcher > .confirmation-lines {
-    flex: 0 1 310px;
-  }
-  .spec-label {
-    max-width: 100%;
+    padding: 4px 12px;
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  .muted {
-    color: var(--ant-color-text-secondary, var(--di-secondary));
-  }
-  .usage {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-    gap: 12px;
-  }
+  .snapshot-header { margin-bottom: 8px; gap: 16px; }
+  .spec-label { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .muted, .grid-foot { color: var(--ant-color-text-secondary, var(--di-secondary)); }
+  .grid-foot { font-size: 13px; column-gap: 16px; }
+  .material-lines :deep(.ant-table-cell) { font-variant-numeric: tabular-nums; }
+  .material-lines :deep(.material-target > td:first-child) { box-shadow: inset 3px 0 var(--di-link); }
+  .material-lines :deep(.ant-table-cell:focus-within) { box-shadow: inset 0 0 0 1px var(--di-link); }
 </style>

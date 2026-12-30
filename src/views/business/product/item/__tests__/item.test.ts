@@ -5,12 +5,33 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import * as VueRuntime from 'vue';
 import { defineComponent, h, ref, ssrContextKey } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildItemInput, copyDraft, draftOf, identity, matchingChildSku, replacePhoto, skuLabel, usageTotals, type Draft, type Item } from '/@/api/business/product/item/item-model';
+import { buildItemInput, copyDraft, draftOf, identity, matchingChildSku, replacePhoto, skuLabel, usageTotals, materialProblem, type Draft, type Item } from '/@/api/business/product/item/item-model';
 import { useRowColumns } from '/@/components/business/design/row-columns';
 import type { provideDesign, Visible } from '/@/components/business/design/page-design';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import ItemRelations from '../components/item-relations.vue';
 import ItemOverview from '../components/item-overview.vue';
+
+describe('面辅料原行校验', () => {
+  const row = { id: '1', materialId: '2', sourceVersion: 1 };
+  it('末条款码或款色已删时定位引用，未授权的维度不按空表处理', () => {
+    const rows = [row, { ...row, id: '3', styleColor: 'RED', styleSize: 'S' }];
+    expect(materialProblem(rows, [], [])).toMatchObject({ index: 1, field: 'styleColor' });
+    expect(materialProblem(rows, [{ code: 'RED' }], [])).toMatchObject({ index: 1, field: 'styleSize' });
+    expect(materialProblem(rows, undefined, [{ code: 'S' }])).toBeUndefined();
+  });
+  it('合法留空和最小用量可保存，拒绝零用量、负值和超限损耗', () => {
+    expect(materialProblem([row, { ...row, quantity: '1E-8', lossRate: '0E-8' }])).toBeUndefined();
+    for (const quantity of ['0', '00', '00.00', '0E-8', '-1', '1E-9', '1000000000000']) {
+      expect(materialProblem([{ ...row, quantity }])?.field).toBe('quantity');
+    }
+    for (const lossRate of ['-1', '10000', '0.000000001']) {
+      expect(materialProblem([{ ...row, lossRate }])?.field).toBe('lossRate');
+    }
+    const historical = { ...row, quantity: '0' };
+    expect(materialProblem([historical], [], [], [historical])).toBeUndefined();
+  });
+});
 
 const { permState } = vi.hoisted(() => ({
   permState: {
@@ -114,6 +135,8 @@ describe('款号编辑契约', () => {
     const values = usageTotals([line, line, { ...line, sourceVersion: 1 }, { ...line, specName: '160' }], 10);
     expect(values.map((v) => v.gross)).toEqual(['24.72', '12.36', '12.36']);
     expect(usageTotals([{ ...line, quantity: '0.00000001', lossRate: '50' }], 3)[0].gross).toBe('0.00000005');
+    expect(usageTotals([{ ...line, quantity: '1E-8', lossRate: '50' }], 3)[0].gross).toBe('0.00000005');
+    expect(usageTotals([{ ...line, quantity: '1000', lossRate: '1E-8' }], 1)[0].gross).toBe('1000.0000001');
   });
   it('复制保留选用规格和历史来源，重置档案与明细身份', () => {
     const source = {
