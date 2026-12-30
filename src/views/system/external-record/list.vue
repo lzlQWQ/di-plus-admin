@@ -5,7 +5,7 @@
       <a-button @click="loadModules">重新加载</a-button>
     </a-empty>
     <template v-else>
-      <a-form class="query-form" @finish="search">
+      <a-form class="query-form" @submit="search">
         <a-row class="query-form-row">
           <a-form-item class="query-form-item" label="业务模块">
             <a-select

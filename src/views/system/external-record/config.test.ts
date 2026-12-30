@@ -112,6 +112,18 @@ describe('管理端外部已办记录', () => {
     expect(content(root)).not.toContain('更多');
     app.unmount();
   });
+  it('无校验模型的查询表单通过提交事件按外部主键查第一页', async () => {
+    const { app, root, nodes, grid } = await mount();
+    await click(root, '更多');
+    grid().query.pageNum = 2;
+    grid().query.externalId = ' DEMO-KEY ';
+    const form = nodes('a-form')[0].props;
+    expect(form.onFinish).toBeUndefined();
+    await form.onSubmit();
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(get).toHaveBeenLastCalledWith(rootPath + '/order/page', expect.objectContaining({ pageNum: 1, externalId: 'DEMO-KEY' }));
+    app.unmount();
+  });
   it('仅查询已授权模块，保留有效状态 false，重置清除精确条件和表头筛选', async () => {
     const { app, root, nodes, grid } = await mount();
     expect(nodes('a-select')[0].props.options).toEqual(modules);
