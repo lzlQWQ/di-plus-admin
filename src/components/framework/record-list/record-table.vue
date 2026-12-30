@@ -249,6 +249,7 @@
         ]);
       }
       return () => {
+        const { action, ...tableSlots } = slots;
         const grid = h(
           table,
           {
@@ -273,7 +274,7 @@
             },
           },
           {
-            ...slots, headerCell,
+            ...tableSlots, headerCell,
             ...(props.emptyHint && !slots.emptyText && !attrs.loading ? { emptyText } : {}),
             ...(columns.value.some(c => c.companyDisplay) ? {
               bodyCell: (data: {column:Column;record:object;text:unknown}) => data.column.companyDisplay
@@ -281,17 +282,21 @@
             } : {}),
           }
         );
-        if (!props.tableId) return grid;
-        if (!settings.value.length) return [null, grid];
+        // 内嵌表格共用一行工具栏。列设置权限不影响业务操作。
+        const actions = action?.();
+        if (!actions?.length && !props.tableId) return grid;
+        if (!actions?.length && !settings.value.length) return [null, grid];
         const tools = h('div', { class: 'table-btn-block' }, [
-          h('div', { class: 'table-setting-block' }, [
+          actions?.length ? h('div', { class: 'table-operate-block' }, actions) : null,
+          settings.value.length ? h('div', { class: 'table-setting-block' }, [
             h(TableOperator, {
               key: props.tableId, tableId: props.tableId, embedded: true, showFullscreen: false,
               modelValue: preferences.value,
               onPreferences: (preferences: SavedColumn[]) => { saved.value = preferences; },
             }),
-          ]),
+          ]) : null,
         ]);
+        if (!settings.value.length) return [tools, grid];
         // 所有数据列都被隐藏时仍保留齿轮，避免单独显示移除按钮或擅自还原个人偏好。
         const hasData = visible.value.some(c => !controls.has(c.dataIndex || c.key || ''));
         return [tools, hasData ? grid : h('div', { role: 'status' }, '所有列已隐藏，请在列设置中重新勾选')];

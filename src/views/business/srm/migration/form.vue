@@ -99,7 +99,7 @@
           <a-tab-pane v-if="view('result')" key="skipped" tab="已跳过" />
           <a-tab-pane v-if="reconcile && view('pendingSync')" key="pending" tab="待同步" />
         </a-tabs>
-        <a-space v-if="tab === 'failed' && problems.length" class="problems" wrap>
+        <div v-if="tab === 'failed' && problems.length" class="problems">
           <a-button
             v-for="[description, count] in problems"
             :key="description"
@@ -108,14 +108,6 @@
           >
             {{ description }}（{{ count }}）
           </a-button>
-        </a-space>
-        <div class="table-btn-block">
-          <div class="table-operate-block">
-            <a-button @click="resetDetails">重置筛选</a-button>
-            <a-button v-if="mayResolve" :disabled="!canResolve" :title="canResolve ? undefined : '请选择一条异常记录'" @click="ask('resolve')"
-              >跳过异常行</a-button
-            >
-          </div>
         </div>
         <RecordTable
           ref="detailTable"
@@ -135,6 +127,12 @@
           @query-change="resetSelection"
           @rows-change="pageRows = $event"
         >
+          <template #action>
+            <a-button @click="resetDetails">重置筛选</a-button>
+            <a-button v-if="mayResolve" :disabled="!canResolve" :title="canResolve ? undefined : '请选择一条异常记录'" @click="ask('resolve')"
+              >跳过异常行</a-button
+            >
+          </template>
           <template #bodyCell="{ column, record }">
             <EnumTag v-if="column.dataIndex === 'result'" enum-name="SRM_MIGRATION_RESULT_ENUM" :value="record.result" />
             <span v-else class="cell">{{ lineText(record, column.dataIndex) ?? '—' }}</span>
@@ -524,6 +522,9 @@
   .problems {
     max-width: 100%;
     margin-bottom: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
   .problems :deep(.ant-btn) {
     white-space: normal;

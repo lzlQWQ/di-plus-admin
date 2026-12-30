@@ -16,6 +16,18 @@ async function render(props: Record<string, unknown>, override?: string) {
 }
 
 describe('主列表空结果说明', () => {
+  it.each([undefined, 123])('没有列设置权限仍显示内嵌操作，表格标识 %s', async (tableId) => {
+    const app = createSSRApp({
+      render: () => h(RecordTable, { tableId }, { action: () => h('button', '重置筛选') }),
+    });
+    app.component('a-table', defineComponent({ inheritAttrs: false, render: () => h('table') }));
+    app.component('a-button', defineComponent({ render: () => null }));
+    const html = await renderToString(app);
+    expect(html).toContain('table-operate-block');
+    expect(html).not.toContain('table-setting-block');
+    expect(html.match(/重置筛选/g)).toHaveLength(1);
+    expect(html).toContain('</table>');
+  });
   it('仅在声明提示且查询结束时展示，并按纯文本渲染', async () => {
     const html = await render({ emptyHint: '核对<可用余额>' });
     expect(html).toContain('当前查询暂无记录');
