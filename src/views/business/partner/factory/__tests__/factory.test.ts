@@ -598,6 +598,8 @@ const SAMPLE_FACTORY: PartnerFactoryVO = {
   id: '1933058779095905001',
   version: 2,
   extensionVersion: 3,
+  codeWritable: true,
+  nameWritable: true,
   code: 'PF2612230001',
   name: '顺德制衣厂',
   shortName: '顺德制衣',
@@ -673,6 +675,7 @@ function grantAllFactoryPermissions() {
     'process:outsource:query',
     'aps:node:query',
     'partner:factory:lineQuery',
+    'partner:factory:accountQuery',
     'partner:factory:lineCreate',
     'partner:factory:lineUpdate',
     'partner:factory:lineDelete',
@@ -841,6 +844,29 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     app.unmount();
   });
 
+  it.each([[false, true], [false, false], [true, true]])('加工厂准入和客户绑定状态隐藏时，改码 %s 和改名 %s 分别复核', async (codeWritable, nameWritable) => {
+    queryDetailMock.mockResolvedValue(ok({ ...SAMPLE_FACTORY, codeWritable, nameWritable, isGenCustomer: undefined, admitted: undefined }));
+    let form: FactoryFormExposed | null = null;
+    const root = node('root');
+    const app = createTestApp(defineComponent({
+      setup() {
+        return () => h(FactoryForm, {
+          configuration: BASE_CONFIG, factoryTypes: [],
+          ref: (value: unknown) => { form = value as FactoryFormExposed | null; },
+        });
+      },
+    }));
+    app.mount(root);
+    await settle();
+    await form!.showDetail(SAMPLE_FACTORY.id);
+    await settle();
+    expect(findNode(root, (n) => n.type === 'a-input' && n.props.value === SAMPLE_FACTORY.code)?.props.disabled).toBe(!codeWritable);
+    expect(findNode(root, (n) => n.type === 'a-input' && n.props.value === SAMPLE_FACTORY.name)?.props.disabled).toBe(!nameWritable);
+    expect(findNode(root, (n) => n.type === 'a-button' && content(n).trim() === '保存')?.props.disabled).toBe(true);
+    expect(content(root)).not.toContain('修改关联客户编码需要');
+    app.unmount();
+  });
+
   it('详情表单：无改名权禁用名称与简称、无修改权红字提示、保留历史交接点与存量 NULL 排产开关', async () => {
     permState.permissions.delete('partner:factory:rename');
     permState.readonlyFields.add('partnerFactory.address');
@@ -898,6 +924,30 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     expect(logStub?.props.archiveType).toBe('factory');
     expect(logStub?.props.archiveId).toBe('1933058779095905001');
 
+    app.unmount();
+  });
+
+  it('加工厂不显示整组无权的图片备注、账户、生产线和操作日志', async () => {
+    for (const field of ['imageFileId1', 'imageFileId2', 'imageFileId3', 'extendStr1', 'extendStr2', 'extendStr3', 'remark']) {
+      permState.hiddenFields.add('partnerFactory.' + field);
+    }
+    for (const action of ['accountQuery', 'lineQuery', 'logQuery']) permState.permissions.delete('partner:factory:' + action);
+    let form: FactoryFormExposed | null = null;
+    const root = node('root');
+    const app = createTestApp(defineComponent({
+      setup() {
+        return () => h(FactoryForm, { configuration: BASE_CONFIG, factoryTypes: [],
+          ref: (value: unknown) => { form = value as FactoryFormExposed | null; } });
+      },
+    }));
+    app.mount(root);
+    await settle();
+    await form!.showDetail('1933058779095905001');
+    await settle();
+    expect(content(root)).toContain('基本资料');
+    expect(content(root)).not.toContain('基本图片与备注');
+    expect(findNode(root, (item) => item.type === 'account-list-stub' || item.type === 'archive-log-stub')).toBeUndefined();
+    expect(findNode(root, (item) => item.props.tab === '生产线')).toBeUndefined();
     app.unmount();
   });
 
@@ -1876,5 +1926,76 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
       }
       hiddenApp.unmount();
     }
+  });
+
+  it.each([true, false])('加工厂独立保存子表后按原始值核对草稿，冲突场景 %s', async (conflict) => {
+    const detail = { ...SAMPLE_FACTORY, remark: '打开时的备注' };
+    const latest = { ...detail, version: 5, extensionVersion: 7, name: '新版名称', remark: conflict ? '另一人已修改' : detail.remark };
+    queryDetailMock.mockResolvedValueOnce(ok(detail)).mockResolvedValueOnce(ok(latest));
+    const root = node('root');
+    const app = createTestApp(FactoryForm);
+    const form = app.mount(root) as unknown as FactoryFormExposed;
+    await form.showDetail(detail.id);
+    await settle();
+    form.draft.remark = '本地修改';
+    const account = findNode(root, (item) => item.type === 'account-list-stub')!;
+    (account.props.onTriggerUpdated as () => void)();
+    expect(await form.handleSave()).toBe(false);
+    await settle();
+    expect(form.draft.remark).toBe('本地修改');
+    if (conflict) {
+      expect(findNode(root, (n) => n.type === 'a-alert' && String(n.props.message).includes('暂停保存'))).toBeTruthy();
+      expect(account.props.archiveVersion).toBe(detail.version);
+      expect(await form.handleSave()).toBe(false);
+      expect(updateMock).not.toHaveBeenCalled();
+    } else {
+      expect(form.draft.name).toBe(latest.name);
+      expect(await form.handleSave()).toBe(true);
+      expect(updateMock).toHaveBeenCalledExactlyOnceWith({ id: detail.id, version: 5, extensionVersion: 7, remark: '本地修改' });
+    }
+    app.unmount();
+  });
+
+  it('加工厂子表回读迟于下一条详情时，不覆盖新目标及其输入', async () => {
+    const root = node('root');
+    const app = createTestApp(FactoryForm);
+    const form = app.mount(root) as unknown as FactoryFormExposed;
+    await form.showDetail(SAMPLE_FACTORY.id);
+    await settle();
+    const next = { ...SAMPLE_FACTORY, id: '1933058779095905998', version: 8, name: '下一条' };
+    let finish!: (v: unknown) => void;
+    queryDetailMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; })).mockResolvedValueOnce(ok(next));
+    const account = findNode(root, (item) => item.type === 'account-list-stub')!;
+    (account.props.onTriggerUpdated as () => void)();
+    await form.showDetail(next.id);
+    form.draft.remark = '新目标的草稿';
+    finish(ok({ ...SAMPLE_FACTORY, version: 11, extensionVersion: 14 }));
+    await settle();
+    expect(form.draft.name).toBe(next.name);
+    expect(form.draft.remark).toBe('新目标的草稿');
+    await form.handleSave();
+    expect(updateMock).toHaveBeenCalledExactlyOnceWith({
+      id: next.id, version: 8, extensionVersion: next.extensionVersion, remark: '新目标的草稿',
+    });
+    app.unmount();
+  });
+
+  it('加工厂子表回读发现改名权已丢失时，不能忽略名称只保存其他字段', async () => {
+    const root = node('root');
+    const app = createTestApp(FactoryForm);
+    const form = app.mount(root) as unknown as FactoryFormExposed;
+    await form.showDetail(SAMPLE_FACTORY.id);
+    await settle();
+    form.draft.name = '新名称';
+    form.draft.remark = '待提交备注';
+    queryDetailMock.mockResolvedValueOnce(ok({ ...SAMPLE_FACTORY, nameWritable: false, extensionVersion: 5 }));
+    const account = findNode(root, (item) => item.type === 'account-list-stub')!;
+    (account.props.onTriggerUpdated as () => void)();
+    await settle();
+    expect(form.draft.name).toBe('新名称');
+    expect(form.draft.remark).toBe('待提交备注');
+    expect(await form.handleSave()).toBe(false);
+    expect(updateMock).not.toHaveBeenCalled();
+    app.unmount();
   });
 });

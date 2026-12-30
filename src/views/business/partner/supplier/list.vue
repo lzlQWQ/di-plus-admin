@@ -97,9 +97,14 @@
                 <template #icon><ArrowDownOutlined /></template>
                 下移
               </a-button>
-              <a-button v-if="canSyncRates" :disabled="locked || !hasLocalTargets" @click="previewRates">同步币种汇率</a-button>
+              <a-button v-if="canSyncRates" :disabled="locked || !actionCandidates.length" @click="previewRates">同步币种汇率</a-button>
               <!-- 双击的第一击会切换选中行，避免增删按钮导致表格换位。 -->
-              <a-button v-if="canEnable" :disabled="locked || !allowBaseStatus || !enableTargets.length" @click="handleChangeStatus(1)">
+              <a-button
+                v-if="canEnable"
+                :disabled="locked || !allowBaseStatus || !enableTargets.length || !!enableIssue"
+                :title="enableIssue || undefined"
+                @click="handleChangeStatus(1)"
+              >
                 <template #icon><CheckOutlined /></template>
                 {{ canSeeAdmission ? '启用未准入档案' : '启用' }}
               </a-button>
@@ -204,35 +209,8 @@
                   <EnumTag enum-name="PARTNER_SUPPLIER_EXTERNAL_MODE_ENUM" :value="record.externalMode" />
                 </div>
               </template>
-              <template v-else-if="record.externalManaged && ['checkState', 'financeState', 'filesState'].includes(column.dataIndex)">
-                <span title="外部系统维护的供应商不参与本地审核">不适用</span>
-              </template>
-              <template v-else-if="column.dataIndex === 'checkState'">
-                <a-tag
-                  :color="
-                    record.checkState === 1 ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.color : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.color
-                  "
-                >
-                  {{ record.checkState === 1 ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.desc : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.desc }}
-                </a-tag>
-              </template>
-              <template v-else-if="column.dataIndex === 'financeState'">
-                <a-tag
-                  :color="
-                    record.financeState === 1 ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.color : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.color
-                  "
-                >
-                  {{ record.financeState === 1 ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.desc : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.desc }}
-                </a-tag>
-              </template>
-              <template v-else-if="column.dataIndex === 'filesState'">
-                <a-tag
-                  :color="
-                    record.filesState === 1 ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.color : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.color
-                  "
-                >
-                  {{ record.filesState === 1 ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.desc : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.desc }}
-                </a-tag>
+              <template v-else-if="['checkState', 'financeState', 'filesState'].includes(column.dataIndex)">
+                <EnumTag enum-name="PARTNER_SUPPLIER_AUDIT_STATE_ENUM" :value="record[column.dataIndex]" />
               </template>
               <template v-else-if="column.dataIndex === 'categoryNames'">
                 <span>{{ (record.categoryNames || []).join('、') || '—' }}</span>
@@ -369,7 +347,7 @@
   import { helpDocApi } from '/@/api/support/help-doc-api';
   import { supplierApi } from '/@/api/business/partner/supplier/supplier-api';
   import {
-    isExternalSupplier,
+    externalActivationIssue,
     type PartnerConfigurationVO,
     type PartnerSupplierQueryModel,
     type PartnerSupplierTargetModel,
@@ -605,13 +583,12 @@
       userStore.canViewField(RESOURCE_CODE, 'currencyId') &&
       userStore.canEditField(RESOURCE_CODE, 'exchangeRate')
   );
-  const hasLocalTargets = computed(() => actionCandidates.value.some((row) => !isExternalSupplier(row)));
   const ratesOpen = ref(false),
     syncing = ref(false);
   const rates = ref<{ row: PartnerSupplierVO; money?: BasicCurrencyVO; selected: boolean; reason: string }[]>([]);
   const selectedRates = computed(() => rates.value.filter((item) => item.selected && !item.reason));
   async function previewRates() {
-    if (!canSyncRates.value || !hasLocalTargets.value || locked.value) return;
+    if (!canSyncRates.value || !actionCandidates.value.length || locked.value) return;
     const targets = [...actionCandidates.value],
       session = captureSession();
     busy.value = true;
@@ -623,7 +600,7 @@
         const money = matches.length === 1 ? matches[0] : undefined;
         let reason = '';
         if (row.status === 0) reason = '供应商已停用';
-        else if (isExternalSupplier(row) || row.checkState === 1) reason = '外部或已审核';
+        else if (row.checkState === 1) reason = '供应商已审核';
         else if (!money) reason = matches.length ? '名称重复' : '无有效匹配';
         else if (!row.currencyId && !userStore.canEditField(RESOURCE_CODE, 'currencyId')) reason = '缺少币种修改权';
         else if (row.currencyId && displayDecimal(row.exchangeRate) === displayDecimal(money.exchangeRate)) reason = '无需更新';
@@ -641,7 +618,7 @@
     try {
       const options = (await basicCurrencyApi.effectiveRates()).data;
       for (const item of [...selectedRates.value]) {
-        if (!mounted || !isCurrentSession(session)) return;
+        if (!mounted || !isCurrentSession(session) || !canSyncRates.value) return;
         const { row, money } = item;
         const latest = options.find((c) => c.id === money?.id);
         if (
@@ -674,25 +651,30 @@
   // 仅未准入档案走旧入口，不从混选中静默抽出部分记录。缺少准入查看权时由服务端锁内复核。
   const allowBaseStatus = computed(() => !canSeeAdmission.value || (actionCandidates.value.length > 0 && actionCandidates.value.every((row) => row.admitted === false)));
   const enableTargets = computed(() =>
-    actionCandidates.value.filter((row) => !isExternalSupplier(row) && row.status === PARTNER_SUPPLIER_STATUS_ENUM.DISABLED.value)
+    actionCandidates.value.filter((row) => row.status === PARTNER_SUPPLIER_STATUS_ENUM.DISABLED.value)
   );
+  const enableIssue = computed(() => {
+    if (!canEnable.value || !userStore.canViewField(RESOURCE_CODE, 'status')) return '';
+    if (canSeeAdmission.value && actionCandidates.value.some((row) => row.admitted)) return '已准入档案请通过「启停与清退」办理';
+    const issue = enableTargets.value.map(externalActivationIssue).find(Boolean);
+    return issue ? `${issue}，暂不可启用` : '';
+  });
   const disableTargets = computed(() =>
-    actionCandidates.value.filter((row) => !isExternalSupplier(row) && row.status === PARTNER_SUPPLIER_STATUS_ENUM.ENABLED.value)
+    actionCandidates.value.filter((row) => row.status === PARTNER_SUPPLIER_STATUS_ENUM.ENABLED.value)
   );
   const approveTargets = computed(() =>
     actionCandidates.value.filter(
-      (row) => !isExternalSupplier(row) && row.checkState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.value && row.financeState !== 1
+      (row) => row.checkState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.value && row.financeState !== 1
     )
   );
   const revokeTargets = computed(() =>
     actionCandidates.value.filter(
-      (row) => !isExternalSupplier(row) && row.checkState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.value && row.financeState !== 1
+      (row) => row.checkState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.value && row.financeState !== 1
     )
   );
   const financeApproveTargets = computed(() =>
     actionCandidates.value.filter(
       (row) =>
-        !isExternalSupplier(row) &&
         row.checkState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.value &&
         row.financeState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.value
     )
@@ -700,27 +682,23 @@
   const financeRevokeTargets = computed(() =>
     actionCandidates.value.filter(
       (row) =>
-        !isExternalSupplier(row) &&
         row.checkState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.value &&
         row.financeState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.value
     )
   );
   const extensionTargets = computed(() =>
-    actionCandidates.value.filter((row) => !isExternalSupplier(row) && row.checkState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.value)
+    actionCandidates.value.filter((row) => row.checkState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.value)
   );
 
   const isOrderBlockedByFilter = computed(() => query.supplierType !== undefined || Boolean(query.supplierCategory));
   const orderBlockedTip = computed(() => (isOrderBlockedByFilter.value ? '按供货类型或供应商分类筛选时不支持调整顺序' : ''));
 
   function canMoveCurrent(direction: 'up' | 'down'): boolean {
-    if (isOrderBlockedByFilter.value || !list.current) return false;
+    if (isOrderBlockedByFilter.value || !list.current || !(direction === 'up' ? canOrderUp.value : canOrderDown.value)) return false;
     const index = rows.value.findIndex((item) => item.id === list.current?.id);
     if (index < 0) return false;
     const adjacentIndex = direction === 'up' ? index - 1 : index + 1;
-    if (adjacentIndex < 0 || adjacentIndex >= rows.value.length) return false;
-    const currentRow = rows.value[index];
-    const adjacentRow = rows.value[adjacentIndex];
-    return !isExternalSupplier(currentRow) && !isExternalSupplier(adjacentRow);
+    return adjacentIndex >= 0 && adjacentIndex < rows.value.length;
   }
 
   /** 列配置更新时强按当前已授权可见列过滤，杜绝撤权后从持久化列设置恢复受限列 */
@@ -871,16 +849,16 @@
 
   /** 批量启用或停用供应商档案（不改变审核状态） */
   function handleChangeStatus(targetStatus: number) {
-    if (!allowBaseStatus.value) return;
+    if (!allowBaseStatus.value || (targetStatus === 1 ? !canEnable.value || !!enableIssue.value : !canDisable.value)) return;
     const targets = targetStatus === 1 ? enableTargets.value : disableTargets.value;
     if (!targets.length || locked.value) return;
     const label = targetStatus === 1 ? '启用' : '停用';
+    const session = captureSession();
     Modal.confirm({
       title: `确认${label}选中的 ${targets.length} 条供应商档案？`,
       onOk: async () => {
-        if (locked.value || !(targetStatus === 1 ? canEnable.value : canDisable.value)) return;
+        if (!isCurrentSession(session) || locked.value || !(targetStatus === 1 ? canEnable.value : canDisable.value)) return;
         if (canSeeAdmission.value && targets.some((row) => row.admitted !== false)) return;
-        const session = captureSession();
         busy.value = true;
         try {
           await supplierApi.changeStatus({ targets: toTargets(targets), status: targetStatus });
@@ -902,12 +880,13 @@
   /** 批量办理普通审核或撤审 */
   function handleChangeApproval(approved: boolean) {
     const targets = approved ? approveTargets.value : revokeTargets.value;
-    if (!targets.length || locked.value) return;
+    if (!targets.length || locked.value || !(approved ? canApprove.value : canRevoke.value)) return;
     const label = approved ? '审核' : '撤审';
+    const session = captureSession();
     Modal.confirm({
       title: `确认对选中的 ${targets.length} 条供应商执行${label}？`,
       onOk: async () => {
-        const session = captureSession();
+        if (!isCurrentSession(session) || locked.value || !(approved ? canApprove.value : canRevoke.value)) return;
         busy.value = true;
         try {
           await supplierApi.changeApproval({ targets: toTargets(targets), approved });
@@ -929,12 +908,13 @@
   /** 批量办理财务审核或撤财审 */
   function handleChangeFinanceApproval(approved: boolean) {
     const targets = approved ? financeApproveTargets.value : financeRevokeTargets.value;
-    if (!targets.length || locked.value) return;
+    if (!targets.length || locked.value || !(approved ? canFinanceApprove.value : canFinanceRevoke.value)) return;
     const label = approved ? '财务审核' : '撤销财务审核';
+    const session = captureSession();
     Modal.confirm({
       title: `确认对选中的 ${targets.length} 条供应商执行${label}？`,
       onOk: async () => {
-        const session = captureSession();
+        if (!isCurrentSession(session) || locked.value || !(approved ? canFinanceApprove.value : canFinanceRevoke.value)) return;
         busy.value = true;
         try {
           await supplierApi.changeFinanceApproval({ targets: toTargets(targets), approved });
@@ -954,7 +934,7 @@
   }
 
   function openExtensionModal() {
-    if (!extensionTargets.value.length || locked.value) return;
+    if (!canExtension.value || !extensionTargets.value.length || locked.value) return;
     extensionDraftValue.value = extensionTargets.value.length === 1 ? extensionTargets.value[0].extendStr1 ?? '' : '';
     extensionModalOpen.value = true;
   }
@@ -965,7 +945,7 @@
   }
 
   async function confirmChangeExtension() {
-    if (!extensionTargets.value.length || extensionSubmitting.value) return;
+    if (!canExtension.value || !extensionTargets.value.length || extensionSubmitting.value) return;
     const session = captureSession();
     extensionSubmitting.value = true;
     try {

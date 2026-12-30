@@ -13,16 +13,16 @@
     :dialog-width="1240"
     ref="panelRef"
     :open="open"
-    :title="original ? `供应商档案详情${original.code ? ` · ${original.code}` : ''}` : '新建供应商档案'"
+    :title="original ? `供应商档案详情${original.code ? ` · ${original.code}` : ''}` : detailLoading ? '供应商档案详情' : '新建供应商档案'"
     :navigation="original ? navigation : undefined"
     :dirty="dirty"
-    :busy="saving || detailLoading"
+    :busy="saving || detailLoading || refreshingChild"
     @close="close"
   >
-    <a-spin :spinning="detailLoading">
+    <a-spin :spinning="detailLoading || refreshingChild">
       <a-alert v-if="submitBlockMessage" type="warning" show-icon :message="submitBlockMessage" style="margin-bottom: 12px" />
       <a-alert v-else-if="blockedReason" type="warning" show-icon :message="blockedReason" style="margin-bottom: 12px" />
-      <a-alert v-else-if="readonlyBanner" type="info" show-icon :message="readonlyBanner" style="margin-bottom: 12px" />
+      <a-alert v-else-if="formNotice" type="info" show-icon :message="formNotice" style="margin-bottom: 12px" />
 
       <PrimaryRelation
         v-if="open && original?.id && userStore.hasPermission('srm:relation:query') && userStore.canViewField('srmRelation','archiveId')"
@@ -30,8 +30,8 @@
       />
       <a-tabs v-if="open" v-model:active-key="activeTab" :class="{ 'partner-archive-tabs': !!original?.id }">
         <a-tab-pane key="basic" tab="基本信息">
-          <a-form class="partner-form" :class="{ 'readonly-archive': formReadonly }" ref="formRef" :model="draft" layout="vertical" :disabled="saving || formReadonly">
-            <div class="form-section-card">
+          <a-form class="partner-form" :class="{ 'readonly-archive': formReadonly }" ref="formRef" :model="draft" layout="vertical" :disabled="saving || refreshingChild || formReadonly">
+            <div v-if="visibleSections.basic" class="form-section-card">
               <div class="form-section-title">基础信息</div>
             <a-row :gutter="16">
               <a-col v-if="canView('code')" :xs="24" :md="8">
@@ -47,7 +47,8 @@
                     allow-clear
                     :placeholder="original ? '请输入供应商编码' : '留空由系统自动生成 PS 编码'"
                   />
-                  <p v-if="admitted && !isExternal" class="field-hint">准入后编码固定</p>
+                  <p v-if="admitted" class="field-hint">准入后编码固定</p>
+                  <p v-else-if="original?.codeWritable === false && !formReadonly" class="field-hint">当前档案不能直接修改编码</p>
                   <p v-else-if="isFieldReadonly('code')" class="field-readonly-tip">【无修改权限】</p>
                 </a-form-item>
               </a-col>
@@ -87,7 +88,7 @@
                   </div>
                   <p v-if="canChangeSupplyType && dirty" class="field-hint">请先保存当前修改，再变更供货类型</p>
                   <p v-else-if="isFieldReadonly('supplierType') && !canChangeSupplyType" class="field-readonly-tip">
-                    {{ admitted ? '已准入，需供货类型和资料变更权限' : '【无修改权限】' }}
+                    {{ admitted ? '已准入，需供货类型和资料变更权限' : original?.supplierTypeWritable === false ? '当前档案不能直接修改供货类型' : '【无修改权限】' }}
                   </p>
                 </a-form-item>
               </a-col>
@@ -220,7 +221,7 @@
             </a-row>
 
             </div>
-            <div class="form-section-card">
+            <div v-if="visibleSections.contact" class="form-section-card">
               <div class="form-section-title">联系信息</div>
             <a-row :gutter="16">
               <a-col v-if="canView('contactName')" :xs="24" :md="8">
@@ -378,7 +379,7 @@
             </div>
 
             </div>
-            <div class="form-section-card">
+            <div v-if="visibleSections.purchase" class="form-section-card">
               <div class="form-section-title">采购与条码</div>
             <a-row :gutter="16">
               <a-col v-if="canView('purchasePeriod')" :xs="24" :md="6">
@@ -464,7 +465,7 @@
             </a-row>
 
             </div>
-            <div class="form-section-card">
+            <div v-if="visibleSections.finance" class="form-section-card">
               <div class="form-section-title">银行与税务结算</div>
             <a-row :gutter="16">
               <a-col v-if="canView('bankName1')" :xs="24" :md="12">
@@ -753,7 +754,7 @@
             </a-row>
 
             </div>
-            <div class="form-section-card">
+            <div v-if="visibleSections.assessment" class="form-section-card">
               <div class="form-section-title">评估、角色与备用信息</div>
             <a-row :gutter="16">
               <a-col v-if="canView('isSpecify')" :xs="24" :md="6">
@@ -882,7 +883,7 @@
             </a-row>
 
             </div>
-            <div class="form-section-card">
+            <div v-if="visibleSections.media" class="form-section-card">
               <div class="form-section-title">图片与基本信息主附件</div>
             <a-row :gutter="16">
               <a-col v-if="canView('imageFileId1')" :xs="24" :md="6">
@@ -951,25 +952,25 @@
             </a-row>
 
             </div>
-            <InlineFields :unsaved="dirty" v-if="!detailLoading" :disabled="formReadonly || saving || !!blockedReason || submitBlocked" />
-            <div v-if="original" class="form-section-card">
+            <InlineFields :unsaved="dirty" v-if="!detailLoading" :disabled="formReadonly || saving || refreshingChild || !!blockedReason || submitBlocked" />
+            <div v-if="original && visibleSections.status" class="form-section-card">
               <div class="form-section-title">审核与系统状态（只读）</div>
               <a-descriptions bordered size="small" :column="{ xs: 1, sm: 2, lg: 3 }">
                 <a-descriptions-item v-if="canView('status')" label="启停状态">
                   {{ original.status === 1 ? '启用' : '停用' }}
                   <EnumTag v-if="original.externalMode" enum-name="PARTNER_SUPPLIER_EXTERNAL_MODE_ENUM" :value="original.externalMode" />
                 </a-descriptions-item>
-                <a-descriptions-item v-if="!original.externalManaged && canView('checkState')" label="普通审核">
+                <a-descriptions-item v-if="canView('checkState')" label="普通审核">
                   {{ original.checkState === 1 ? '已审核' : '未审核' }}
-                  <span v-if="original.checkByName">（{{ original.checkByName }}）</span>
+                  <span v-if="canView('checkBy') && original.checkByName">（{{ original.checkByName }}）</span>
                 </a-descriptions-item>
-                <a-descriptions-item v-if="!original.externalManaged && canView('financeState')" label="财务审核">
+                <a-descriptions-item v-if="canView('financeState')" label="财务审核">
                   {{ original.financeState === 1 ? '已审核' : '未审核' }}
-                  <span v-if="original.financeName">（{{ original.financeName }}）</span>
+                  <span v-if="canView('financeName') && original.financeName">（{{ original.financeName }}）</span>
                 </a-descriptions-item>
-                <a-descriptions-item v-if="!original.externalManaged && canView('filesState')" label="附件审核">
+                <a-descriptions-item v-if="canView('filesState')" label="附件审核">
                   {{ original.filesState === 1 ? '已审核' : '未审核' }}
-                  <span v-if="original.filesName">（{{ original.filesName }}）</span>
+                  <span v-if="canView('filesName') && original.filesName">（{{ original.filesName }}）</span>
                 </a-descriptions-item>
                 <a-descriptions-item v-if="canView('createTime')" label="创建时间">
                   {{ original.createTime || '—' }}
@@ -991,62 +992,61 @@
             :supplier-label="original.name || undefined" :block-create="archiveReadonly" />
         </a-tab-pane>
 
-        <a-tab-pane key="accounts" tab="收款账户">
+        <a-tab-pane v-if="userStore.hasPermission('partner:supplier:accountQuery')" key="accounts" tab="收款账户">
           <AccountList
             ref="accountManageRef"
             archive-type="supplier"
             mode="manage"
             :archive-id="original?.id ?? null"
             :archive-version="original?.version"
-            :extension-version="original ? original.extensionVersion ?? 0 : undefined"
-            :readonly="isExternal"
+            :extension-version="original?.extensionVersion"
             @updated="handleSubResourceUpdated"
           />
         </a-tab-pane>
 
         <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:relation:query') && userStore.canViewField('srmRelation','archiveId')" key="relations" tab="供货分类">
-          <ArchiveRelations :key="original.id" :archive-id="original.id" archive-type="SUPPLIER" :archive-readonly="archiveReadonly"
+          <ArchiveRelations :key="original.id" :archive-id="original.id" archive-type="SUPPLIER" :supply-blocked="supplyBlocked"
             :external-managed="original.externalManaged" @changed="primaryRelation?.refresh()"/>
         </a-tab-pane>
         <a-tab-pane v-if="open && original?.id && canViewSupplyItems" key="materials" tab="供货物料">
           <SupplierMaterials :key="original.id" :archive-id="original.id" :archive-name="original.name ?? undefined"
-            :archive-readonly="archiveReadonly" :supplier-type="canView('supplierType') ? original.supplierType : undefined" />
+            :block-create="archiveReadonly" :supplier-type="canView('supplierType') ? original.supplierType : undefined" />
         </a-tab-pane>
         <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:score:query') && userStore.canViewField('srmScore', 'archiveId')" key="scores" tab="分类评分">
-          <ArchiveScores @changed="primaryRelation?.refresh()" :key="original.id" :archive-id="original.id" archive-type="SUPPLIER" :archive-readonly="archiveReadonly"/>
+          <ArchiveScores @changed="primaryRelation?.refresh()" :key="original.id" :archive-id="original.id" archive-type="SUPPLIER" :supply-blocked="supplyBlocked" />
         </a-tab-pane>
         <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:review:query') && userStore.canViewField('srmReview', 'archiveId') && canView('name')" key="reviews" tab="评估任务">
-          <ArchiveReviews :key="original.id" :archive-id="original.id" :archive-readonly="archiveReadonly" />
+          <ArchiveReviews :key="original.id" :archive-id="original.id" :supply-blocked="supplyBlocked" />
         </a-tab-pane>
         <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:profile:query')" key="changes" tab="变更记录">
           <ArchiveChanges :key="original.id" :archive-id="original.id" :archive-type="1"/>
         </a-tab-pane>
-        <a-tab-pane key="logs" tab="操作日志">
+        <a-tab-pane v-if="userStore.hasPermission('partner:supplier:logQuery')" key="logs" tab="操作日志">
           <ArchiveLog archive-type="supplier" :archive-id="original?.id ?? null" />
         </a-tab-pane>
 
-        <a-tab-pane key="attachments" tab="附件列表">
+        <a-tab-pane v-if="userStore.hasPermission('partner:supplier:attachmentList') && userStore.hasPermission('partner:supplier:attachmentQuery')" key="attachments" tab="附件列表">
           <SupplierAttachments
             ref="attachmentsRef"
             :archive-id="original?.id ?? null"
             :archive-version="original?.version"
             :extension-version="original?.extensionVersion"
             :files-state="original?.filesState"
+            :writable="original?.attachmentWritable"
             :files-name="original?.filesName"
             :files-time="original?.filesTime"
-            :external="isExternal"
             @updated="handleSubResourceUpdated"
           />
         </a-tab-pane>
 
-        <a-tab-pane key="payTypes" tab="付款方式">
+        <a-tab-pane v-if="userStore.hasPermission('partner:supplier:payTypeQuery')" key="payTypes" tab="付款方式">
           <SupplierPayTypes
             ref="payTypesRef"
             :archive-id="original?.id ?? null"
             :archive-version="original?.version"
             :extension-version="original?.extensionVersion"
-            :readonly="formReadonly"
-            :readonly-reason="readonlyBanner"
+            :readonly="payTypeReadonly"
+            :readonly-reason="payTypeReadonlyReason"
             @updated="handleSubResourceUpdated"
           />
         </a-tab-pane>
@@ -1067,12 +1067,12 @@
     <template #footer>
       <div class="supplier-form-footer">
         <a-space>
-          <a-button :disabled="saving" @click="requestClose">取消</a-button>
+          <a-button :disabled="saving || refreshingChild" @click="requestClose">取消</a-button>
           <a-button
             v-if="activeTab === 'basic' && !formReadonly && !blockedReason"
             type="primary"
             :loading="saving"
-            :disabled="submitBlocked || detailLoading || !extra.ready.value"
+            :disabled="submitBlocked || detailLoading || refreshingChild || !extra.ready.value || (!!original && !basicDirty)"
             data-design-button="保存" @click="handleSaveBasic"
           >
             保存
@@ -1103,10 +1103,11 @@
   import EnumTag from '/@/components/framework/enum-tag/index.vue';
   import AccountList from '/@/views/business/partner/account/list.vue';
   import { useArchiveRoleOptions } from '/@/views/business/partner/archive/role-options';
+  import { archiveDraftChanges, matchesArchive } from '/@/views/business/partner/archive/child-refresh';
   import { supplierApi } from '/@/api/business/partner/supplier/supplier-api';
   import {
+    externalActivationIssue,
     externalSupplierNotice,
-    isExternalSupplier,
     type DecimalFieldValue,
     type PartnerConfigurationVO,
     type PartnerContactModel,
@@ -1267,6 +1268,7 @@
   const open = ref(false);
   const activeTab = ref('basic');
   const detailLoading = ref(false);
+  const refreshingChild = ref(false);
   const saving = ref(false);
   const original = shallowRef<PartnerSupplierVO | null>(null);
   const extra = useInlineFields('partnerSupplier');
@@ -1389,14 +1391,18 @@
 
   const draft = reactive<SupplierFormDraft>(createEmptyDraft());
 
-  const isExternal = computed(() => isExternalSupplier(original.value));
-  // 外部主档始终只读。仅已核准的来源允许按原业务权限办理本地供货。
+  // 核准范围只约束供货业务。主档、账户和附件分别沿用各自的授权与审核状态。
   const archiveReadonly = computed(() => {
     const row = original.value;
     if (!row || (!row.externalManaged && !row.externalMode)) return false;
-    return !canView('status') || row.status !== 1 || (row.externalMode !== 'MATERIAL' && row.externalMode !== 'PURCHASE');
+    return !canView('status') || row.status !== 1 || !!externalActivationIssue(row);
   });
-  const isNormalApproved = computed(() => original.value?.checkState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.value);
+  // 已有组合和任务沿用各自的权限。只在明确不具备供货资格时限制生效操作，状态不可见时交由业务接口复核。
+  const supplyBlocked = computed(() => {
+    const row = original.value;
+    return !!row && canView('status') && (row.status === 0 || !!externalActivationIssue(row));
+  });
+  const isNormalApproved = computed(() => canView('checkState') && original.value?.checkState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.value);
   const canCreate = computed(() => userStore.hasPermission('partner:supplier:create'));
   const canUpdate = computed(() => userStore.hasPermission('partner:supplier:update'));
   const canDetail = computed(() => userStore.hasPermission('partner:supplier:detail'));
@@ -1405,7 +1411,13 @@
 
   const formReadonly = computed(() => {
     if (!original.value) return !canCreate.value;
-    return !canUpdate.value || isExternal.value || isNormalApproved.value;
+    return !canUpdate.value || original.value.basicWritable !== true || isNormalApproved.value;
+  });
+  // 付款方式使用独立操作权。状态未授权时只依据服务端可办性，不能由可办性反推并展示审核状态。
+  const payTypeReadonly = computed(() => original.value?.payTypeWritable !== true || isNormalApproved.value);
+  const payTypeReadonlyReason = computed(() => {
+    if (!original.value || !payTypeReadonly.value || !userStore.hasPermission('partner:supplier:payTypeUpdate')) return '';
+    return isNormalApproved.value ? '供应商已审核，请先撤销普通审核再修改付款方式。' : '当前付款方式仅供查看。';
   });
   const admitted = computed(() =>
     original.value?.admitted === true && userStore.hasPermission('srm:profile:query') &&
@@ -1440,10 +1452,15 @@
 
   const readonlyBanner = computed(() => {
     if (!original.value) return '';
-    if (isExternal.value) return externalSupplierNotice(original.value, canView('status')) || '外企业下发供应商禁止在本地编辑基本资料或付款方式';
-    if (isNormalApproved.value) return '供应商已审核，基本资料与付款方式已锁定；请先撤销普通审核后再修改';
-    if (!canUpdate.value) return '当前账号无供应商修改权限，基本资料仅供查看';
+    if (!canUpdate.value) return '当前账号无供应商修改权限，基本资料仅供查看。';
+    if (isNormalApproved.value) return '供应商已审核，请先撤销普通审核再修改基本资料与付款方式。';
+    if (original.value.basicWritable !== true) return '当前基本资料仅供查看。';
     return '';
+  });
+  const formNotice = computed(() => {
+    const row = original.value;
+    if (!row) return '';
+    return readonlyBanner.value + externalSupplierNotice(row, canView('status'));
   });
 
   /** 新建时集中校验全部新建必填字段修改权（名称、供货类型），缺任一权限在弹窗顶部提示并禁用保存 */
@@ -1456,7 +1473,7 @@
     return missing.length ? `缺少新建必填字段修改权限（${missing.join('、')}），无法保存` : '';
   });
 
-  const canSubmitBasic = computed(() => !formReadonly.value && !blockedReason.value && !submitBlocked.value);
+  const canSubmitBasic = computed(() => !formReadonly.value && !blockedReason.value && !submitBlocked.value && !refreshingChild.value);
 
   /** 基本信息双击开户行/点“更多”仅在已保存、可编辑、且具备收款账户查询权与 bankName1 修改权时开放 */
   const canShowAccountPickerButton = computed(() => {
@@ -1468,10 +1485,11 @@
     );
   });
 
+  // 付款方式和附件使用独立保存，不能仅因子表有改动就启用主档保存。
+  const basicDirty = computed(() => JSON.stringify(draft) !== baselineJson.value || extra.dirty.value);
   const dirty = computed(() => {
     if (!open.value) return false;
-    const basicChanged = JSON.stringify(draft) !== baselineJson.value;
-    return basicChanged || extra.dirty.value || Boolean(payTypesRef.value?.hasDirtyChanges) || Boolean(attachmentsRef.value?.hasDirtyChanges);
+    return basicDirty.value || Boolean(payTypesRef.value?.hasDirtyChanges) || Boolean(attachmentsRef.value?.hasDirtyChanges);
   });
 
   function canView(field: string): boolean {
@@ -1479,7 +1497,10 @@
   }
 
   function canEdit(field: string): boolean {
-    if (admitted.value && (field === 'code' || field === 'supplierType')) return false;
+    if (original.value) {
+      if (field === 'code' && (admitted.value || original.value.codeWritable !== true)) return false;
+      if (field === 'supplierType' && (admitted.value || original.value.supplierTypeWritable !== true)) return false;
+    }
     if (field === 'voucherSubjectId' && (!canView(field) || !subjectSource.value)) return false;
     const separateCreate = field === 'covenantId' || field === 'voucherSubjectId';
     return !formReadonly.value && userStore.canEditField(separateCreate && !original.value ? 'partnerSupplierCreate' : RESOURCE_CODE, field);
@@ -1496,6 +1517,26 @@
     () => draft,
     () => !formReadonly.value && open.value
   );
+  // 分组沿用具体字段的可见条件，关联字段还需具备来源查看权。
+  const visibleSections = computed(() => ({
+    basic: ['code', 'externalCode', 'supplierType', 'name', 'shortName', 'supplierCategory', 'categoryIds', 'sortOrder'].some(canView) ||
+      (props.configuration.useIntl && ['nameTw', 'nameEn', 'nameVi', 'nameJa'].some(canView)),
+    contact: ['contactName', 'contactPhone', 'contactEmail', 'contactPosition', 'contactRemark', 'email',
+      'address', 'otherAddress', 'wechat', 'qq', 'creditCode', 'fax', 'otherContactSlot'].some(canView),
+    purchase: ['purchasePeriod', 'deliveryType', 'deliveryCycle', 'minimumOrderQuantity', 'placeOrigin',
+      'isSpecified', 'isProviderBarcode', 'bindType'].some(canView),
+    finance: ['bankName1', 'payee', 'payUnit', 'bankCode', 'bankNumber', 'bankAccount1', 'bankAccount2', 'alipayAccount',
+      'payTypeId', 'discountRate', 'invoiceTypeId', 'isInvoice', 'taxRate', 'invoiceTax', 'enterpriseTaxNumber',
+      'taxpayerNumber', 'vatRegNumber', 'trade', 'payTaxType', 'taxCreditEvaluation', 'cspVsPsConsistency'].some(canView) ||
+      (canView('covenantId') && covenantSource.value) || (canView('voucherSubjectId') && subjectSource.value) ||
+      (canView('currencyId') && currencySource.value) || (canView('exchangeRate') && rateSource.value) ||
+      (canView('orderCompanyIds') && companySource.value) || (canView('countryId') && regionSource.value),
+    assessment: ['isSpecify', 'developmentCapability', 'cooperationDegree', 'grade', 'qualityGrade',
+      'priceTier', 'score', 'pcRoleIds', 'extendStr1', 'extendStr2', 'extendStr3', 'remark'].some(canView),
+    media: ['imageFileId1', 'imageFileId2', 'imageFileId3', 'attachmentFileId'].some(canView),
+    status: ['status', 'checkState', 'financeState', 'filesState', 'createTime', 'updateTime'].some(canView),
+  }));
+
   function isFieldReadonly(field: string): boolean {
     if (original.value && ['bankAccount1', 'bankAccount2', 'alipayAccount'].includes(field)) return true;
     return !canEdit(field);
@@ -1530,8 +1571,8 @@
     return [{ id: fileId, fileId, fileKey: fileKey ?? undefined, fileName: fileName ?? '已上传文件' }];
   }
 
-  function applyDetailToDraft(vo: PartnerSupplierVO) {
-    Object.assign(draft, createEmptyDraft(), {
+  function supplierDraft(vo: PartnerSupplierVO): SupplierFormDraft {
+    return {
       code: vo.code ?? '',
       externalCode: vo.externalCode ?? '',
       name: vo.name ?? '',
@@ -1608,18 +1649,24 @@
       extendStr2: vo.extendStr2 ?? '',
       extendStr3: vo.extendStr3 ?? '',
       remark: vo.remark ?? '',
-    });
-    imageFileList1.value = buildSingleFileList(vo.imageFileId1, vo.imageFileKey1, vo.imageFileName1);
-    imageFileList2.value = buildSingleFileList(vo.imageFileId2, vo.imageFileKey2, vo.imageFileName2);
-    imageFileList3.value = buildSingleFileList(vo.imageFileId3, vo.imageFileKey3, vo.imageFileName3);
-    attachmentFileList.value = buildSingleFileList(vo.attachmentFileId, vo.attachmentFileKey, vo.attachmentFileName);
-    contactsDirty.value = false;
+    };
+  }
+
+  function applyDetailToDraft(vo: PartnerSupplierVO, changes: Partial<SupplierFormDraft> = {}) {
+    Object.assign(draft, supplierDraft(vo));
     baselineJson.value = JSON.stringify(draft);
+    Object.assign(draft, changes);
+    contactsDirty.value = Object.hasOwn(changes, 'otherContacts');
+    if (!Object.hasOwn(changes, 'imageFileId1')) imageFileList1.value = buildSingleFileList(vo.imageFileId1, vo.imageFileKey1, vo.imageFileName1);
+    if (!Object.hasOwn(changes, 'imageFileId2')) imageFileList2.value = buildSingleFileList(vo.imageFileId2, vo.imageFileKey2, vo.imageFileName2);
+    if (!Object.hasOwn(changes, 'imageFileId3')) imageFileList3.value = buildSingleFileList(vo.imageFileId3, vo.imageFileKey3, vo.imageFileName3);
+    if (!Object.hasOwn(changes, 'attachmentFileId')) attachmentFileList.value = buildSingleFileList(vo.attachmentFileId, vo.attachmentFileKey, vo.attachmentFileName);
   }
 
   /** 打开新建表单，可选带入当前左侧分类树选中节点 */
   async function openCreate(defaultCategoryId?: Id | null) {
     detailSeq += 1;
+    refreshingChild.value = false;
     resetRoles();
     original.value = null;
     submitBlocked.value = false;
@@ -1641,9 +1688,11 @@
     if (seq === detailSeq && !original.value) baselineJson.value = JSON.stringify(draft);
   }
 
-  /** 按主键加载最新详情并打开五页签窗口 */
+  /** 按主键加载最新详情，准入列表和档案页共用操作权限。 */
   async function openDetail(id: Id, initialTab = 'basic') {
+    if (!canDetail.value) return;
     const seq = ++detailSeq;
+    refreshingChild.value = false;
     resetRoles();
     const session = captureSession();
     submitBlocked.value = false;
@@ -1654,6 +1703,11 @@
     try {
       const detailRes = await supplierApi.queryDetail(id);
       if (!mounted || seq !== detailSeq || !isCurrentSession(session)) return;
+      if (detailRes.data.id !== id || !canDetail.value) {
+        close();
+        message.warning('供应商详情或访问权限已变化，请刷新列表后重试');
+        return;
+      }
       original.value = detailRes.data;
       applyDetailToDraft(detailRes.data);
       await Promise.all([extra.load(id, detailRes.data.version), loadRoles(draft.pcRoleIds.length > 0)]);
@@ -1670,56 +1724,46 @@
     }
   }
 
-  /** 子页签保存或附件审核后仅同步两级版本号、审核状态与未脏的默认付款方式，绝不覆盖基本信息未保存草稿 */
+  /** 子页签单独保存后核对主档和动态字段。发生冲突时保留输入，不把新版锁号交给旧草稿。 */
   async function handleSubResourceUpdated() {
-    if (!original.value?.id) return;
-    if (!canDetail.value) {
-      emit('reloadList');
-      return;
-    }
+    emit('reloadList');
+    const before = original.value;
+    if (!before || !open.value || detailLoading.value || submitBlocked.value) return;
     const seq = ++detailSeq;
     const session = captureSession();
+    const current = () => mounted && open.value && seq === detailSeq && original.value === before && isCurrentSession(session);
+    const block = (reason: string) => {
+      if (!current()) return;
+      submitBlocked.value = true;
+      submitBlockMessage.value = reason + '。已保留本次输入并暂停保存，请核对后重新打开档案。';
+    };
+    refreshingChild.value = true;
     try {
-      const res = await supplierApi.queryDetail(original.value.id);
-      if (!mounted || seq !== detailSeq || !isCurrentSession(session) || !original.value) return;
-      const latest = res.data;
-      const prevPayTypeId = original.value.payTypeId ?? undefined;
-      original.value = {
-        ...original.value,
-        version: latest.version,
-        extensionVersion: latest.extensionVersion,
-        externalManaged: latest.externalManaged,
-        externalMode: latest.externalMode,
-        status: latest.status,
-        checkState: latest.checkState,
-        checkBy: latest.checkBy,
-        checkByName: latest.checkByName,
-        checkTime: latest.checkTime,
-        financeState: latest.financeState,
-        financeName: latest.financeName,
-        financeTime: latest.financeTime,
-        filesState: latest.filesState,
-        filesName: latest.filesName,
-        filesTime: latest.filesTime,
-        payTypeId: latest.payTypeId,
-        payTypeName: latest.payTypeName,
-        updateTime: latest.updateTime,
-      };
-      // 仅当用户未在基本资料中修改过 payTypeId 时才同步服务端默认付款方式回写，并同步更新基线
-      if (draft.payTypeId === prevPayTypeId) {
-        draft.payTypeId = latest.payTypeId ?? undefined;
-        try {
-          const parsedBaseline = JSON.parse(baselineJson.value) as SupplierFormDraft;
-          parsedBaseline.payTypeId = latest.payTypeId ?? undefined;
-          baselineJson.value = JSON.stringify(parsedBaseline);
-        } catch {
-          // 基线不可解析时保持原基线不覆写草稿
-        }
+      if (!canDetail.value) return block('供应商详情权限已变化');
+      const { data: latest } = await supplierApi.queryDetail(before.id);
+      if (!current()) return;
+      if (!canDetail.value || !matchesArchive(before, latest)) return block('无法核对供应商的最新版本');
+      const ready = await extra.refreshVersion(before.id, before.version, latest.version, () => current() && canDetail.value);
+      if (!current()) return;
+      if (!ready || !canDetail.value) return block('动态字段已变化或暂时无法核对');
+      const changes = archiveDraftChanges(supplierDraft(before), draft, supplierDraft(latest), [
+        ['currencyId', 'exchangeRate'],
+        ['isProviderBarcode', 'bindType'],
+      ]);
+      if (!changes) return block('其他人或外部系统也修改了正在编辑的资料');
+      if (((Object.keys(changes).length > 0 || extra.dirty.value) && latest.basicWritable !== true) ||
+          ('code' in changes && latest.codeWritable !== true) ||
+          ('supplierType' in changes && latest.supplierTypeWritable !== true)) {
+        return block('部分已修改的供应商资料现在仅供查看');
       }
-      emit('reloadList');
+      original.value = latest;
+      applyDetailToDraft(latest, changes);
     } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      if (!current() || isStaleSessionError(error)) return;
+      block('读取最新供应商资料失败');
       errorReporter.captureError(error);
+    } finally {
+      if (seq === detailSeq) refreshingChild.value = false;
     }
   }
 
@@ -1970,6 +2014,7 @@
   async function handleSaveBasic() {
     if (!canSubmitBasic.value || saving.value) return;
     const session = captureSession();
+    const seq = detailSeq;
     saving.value = true;
     try {
       if (detailLoading.value || !extra.validate()) return;
@@ -1981,6 +2026,7 @@
         }
       }
       if (!original.value || !extra.dirty.value || JSON.stringify(draft) !== baselineJson.value) await formRef.value?.validate();
+      if (!mounted || !open.value || seq !== detailSeq || !isCurrentSession(session) || !canSubmitBasic.value) return;
       if (!original.value) {
         const res = await supplierApi.create(extra.attach(buildCreatePayload()));
         if (!mounted || !isCurrentSession(session)) return;
@@ -2035,7 +2081,7 @@
   }
 
   async function requestClose(): Promise<boolean> {
-    if (saving.value) return false;
+    if (saving.value || refreshingChild.value) return false;
     if (profileForm.value?.open && !(await profileForm.value.requestClose())) return false;
     if (accountManageRef.value && !(await accountManageRef.value.requestClose())) {
       return false;
@@ -2059,6 +2105,8 @@
 
   function close() {
     detailSeq += 1;
+    refreshingChild.value = false;
+    detailLoading.value = false;
     open.value = false;
     original.value = null;
     contactsDirty.value = false;

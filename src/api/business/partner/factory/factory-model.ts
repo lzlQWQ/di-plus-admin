@@ -48,6 +48,9 @@ export interface PartnerFactoryVO {
   id: Id;
   /** 列表准入状态，未授权时不返回。 */
   admitted?: boolean | null;
+  /** 仅详情返回，仍需复核当前操作及字段授权。 */
+  codeWritable?: boolean;
+  nameWritable?: boolean;
   version: number;
   extensionVersion: number;
   archiveType?: number | null;

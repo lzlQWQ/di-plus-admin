@@ -10,13 +10,13 @@
     <a-result v-else-if="!canQuery" status="403" title="没有供应商附件列表查看权限" />
     <template v-else>
       <div class="attachment-audit-bar">
-        <div class="audit-status">
+        <div v-if="canSeeAudit" class="audit-status">
           <span>附件审核状态：</span>
           <a-tag :color="isFilesApproved ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.color : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.color">
             {{ isFilesApproved ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.desc : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.desc }}
           </a-tag>
-          <span v-if="isFilesApproved && filesName" class="audit-meta">审核人：{{ filesName }}</span>
-          <span v-if="isFilesApproved && filesTime" class="audit-meta">审核时间：{{ filesTime }}</span>
+          <span v-if="isFilesApproved && userStore.canViewField('partnerSupplier', 'filesName') && filesName" class="audit-meta">审核人：{{ filesName }}</span>
+          <span v-if="isFilesApproved && userStore.canViewField('partnerSupplier', 'filesTime') && filesTime" class="audit-meta">审核时间：{{ filesTime }}</span>
         </div>
         <a-button
           v-if="canApproveFiles && !isFilesApproved"
@@ -259,18 +259,18 @@
       archiveVersion?: number;
       extensionVersion?: number;
       filesState?: number | null;
+      writable?: boolean;
       filesName?: string | null;
       filesTime?: string | null;
-      external?: boolean;
     }>(),
     {
       archiveId: null,
       archiveVersion: undefined,
       extensionVersion: undefined,
-      filesState: 0,
+      filesState: undefined,
+      writable: undefined,
       filesName: null,
       filesTime: null,
-      external: false,
     }
   );
 
@@ -290,9 +290,9 @@
   let localRowSeq = 1;
   let mounted = true;
 
-  const isFilesApproved = computed(() => props.filesState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.value);
+  const canSeeAudit = computed(() => userStore.canViewField('partnerSupplier', 'filesState') && props.filesState != null);
+  const isFilesApproved = computed(() => canSeeAudit.value && props.filesState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.value);
   const readonlyReason = computed(() => {
-    if (props.external) return '外企业下发供应商禁止修改、上传或审核附件列表';
     if (isFilesApproved.value) return '供应商附件已审核，当前锁定单传、批量上传与增删改；撤销附件审核后恢复编辑';
     return '';
   });
@@ -300,13 +300,15 @@
   const canQuery = computed(
     () => userStore.hasPermission('partner:supplier:attachmentList') && userStore.hasPermission('partner:supplier:attachmentQuery')
   );
-  const canUpdate = computed(() => !props.external && !isFilesApproved.value && userStore.hasPermission('partner:supplier:attachmentUpdate'));
+  const canUpdate = computed(() => canQuery.value && !isFilesApproved.value && userStore.hasPermission('partner:supplier:attachmentUpdate') &&
+    (props.writable ?? (canSeeAudit.value && props.filesState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.value))
+  );
   const canAddRow = computed(() => canUpdate.value && userStore.canEditField(RESOURCE_CODE, 'name'));
   const canBatchUpload = computed(
     () => canAddRow.value && userStore.canEditField(RESOURCE_CODE, 'fileId') && userStore.hasPermission('support:file:upload')
   );
-  const canApproveFiles = computed(() => !props.external && userStore.hasPermission('partner:supplier:attachmentApprove'));
-  const canRevokeFiles = computed(() => !props.external && userStore.hasPermission('partner:supplier:attachmentRevoke'));
+  const canApproveFiles = computed(() => canQuery.value && canSeeAudit.value && userStore.hasPermission('partner:supplier:attachmentApprove'));
+  const canRevokeFiles = computed(() => canQuery.value && canSeeAudit.value && userStore.hasPermission('partner:supplier:attachmentRevoke'));
   const locked = computed(() => !mounted || loading.value || saving.value || auditing.value);
 
   const persistedRowCount = computed(() => rows.value.filter((item) => !item.isNew && Boolean(item.id)).length);
@@ -505,6 +507,10 @@
     if (issue) return message.warning(issue);
     const dirtyRows = rows.value.filter((item) => item.isNew || item.dirtyFields.size > 0 || extra.patch(item));
     if (!dirtyRows.length) return;
+    if (!canAddRow.value && dirtyRows.some((item) => item.isNew)) {
+      message.warning('缺少附件名称修改权限，请刷新后重新核对');
+      return;
+    }
 
     for (const item of dirtyRows) {
       if ((item.isNew || item.dirtyFields.has('name')) && !item.name.trim()) {
@@ -585,7 +591,8 @@
 
   /** 批量删除选中的附件行 */
   function handleDeleteSelected() {
-    if (!canUpdate.value || locked.value || !props.archiveId) return;
+    const { archiveId, archiveVersion, extensionVersion } = props;
+    if (!canUpdate.value || locked.value || !archiveId) return;
     const targets = selectedTargets.value;
     if (!targets.length) return;
     const draftKeys = new Set(targets.filter((item) => item.isNew).map((item) => item.localKey));
@@ -596,22 +603,23 @@
       list.clear();
       return;
     }
-    if (props.archiveVersion === undefined || props.extensionVersion === undefined) {
+    if (archiveVersion === undefined || extensionVersion === undefined) {
       message.warning('供应商版本信息缺失，请刷新后重试');
       return;
     }
 
+    const session = captureSession();
     Modal.confirm({
       title: `确认删除选中的 ${targets.length} 条附件记录？`,
       okButtonProps: { danger: true },
       onOk: async () => {
-        const session = captureSession();
+        if (locked.value || !canUpdate.value || !isCurrentSession(session) || archiveId !== props.archiveId) return;
         saving.value = true;
         try {
           await supplierApi.deleteAttachments({
-            archiveId: props.archiveId as Id,
-            version: props.archiveVersion as number,
-            extensionVersion: props.extensionVersion as number,
+            archiveId,
+            version: archiveVersion,
+            extensionVersion,
             rows: persisted.map((item) => ({ id: item.id as Id, version: item.version as number })),
           });
           if (!mounted || !isCurrentSession(session)) return;
@@ -636,6 +644,7 @@
   /** 独立办理供应商附件审核或撤销附件审核（与基本资料普通审核独立） */
   async function handleAuditFiles(approved: boolean) {
     if (locked.value || !props.archiveId) return;
+    if (approved === isFilesApproved.value || !(approved ? canApproveFiles.value : canRevokeFiles.value)) return;
     if (approved && persistedRowCount.value <= 0) {
       message.warning('请先保存至少一条有效附件后再执行附件审核');
       return;

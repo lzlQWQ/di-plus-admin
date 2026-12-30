@@ -9,17 +9,18 @@
     :dialog-width="1200"
     ref="panelRef"
     :open="open"
-    :draft="trackedDraft"
+    :draft="refreshedBaseline ?? trackedDraft"
     :change-labels="CHANGE_LABELS"
     :tracking-ready="open && !loadingDetail"
-    :save-changes="activeTab === 'basic' && canSubmitBasic ? handleSave : undefined"
+    :save-changes="activeTab === 'basic' && canSubmitBasic && !childError ? handleSave : undefined"
     :title="panelTitle"
     :navigation="original ? navigation : undefined"
     :dirty="isPanelDirty"
-    :busy="saving || loadingDetail"
+    :busy="saving || loadingDetail || refreshingChild"
     @close="close"
   >
-    <a-spin :spinning="loadingDetail">
+    <a-spin :spinning="loadingDetail || refreshingChild">
+      <a-alert v-if="childError" type="warning" show-icon :message="childError" style="margin-bottom: 12px" />
       <PrimaryRelation
         v-if="open && original?.id && userStore.hasPermission('srm:relation:query') && userStore.canViewField('srmRelation','archiveId')"
         ref="primaryRelation" :key="original.id" :archive-id="original.id"
@@ -29,9 +30,9 @@
           <a-alert v-if="blocked" type="warning" show-icon :message="blocked" style="margin-bottom: 12px" />
           <a-alert v-if="loadFailed" type="error" show-icon message="加工厂详情加载失败，请关闭重试或刷新列表" style="margin-bottom: 12px" />
 
-          <a-form v-if="open && !loadFailed" ref="formRef" :model="draft" layout="vertical" :disabled="saving || formReadonly" class="factory-form partner-form">
+          <a-form v-if="open && !loadFailed" ref="formRef" :model="draft" layout="vertical" :disabled="saving || refreshingChild || !!childError || formReadonly" class="factory-form partner-form">
             <!-- 板块一：基础身份与分类类型 -->
-            <div class="form-section-card">
+            <div v-if="visibleSections.basic" class="form-section-card">
               <div class="form-section-title">基本资料</div>
               <a-row :gutter="16">
                 <a-col v-if="canView('code')" :xs="24" :md="8">
@@ -44,6 +45,7 @@
                       :placeholder="original ? '请输入加工厂编码' : '留空自动生成 PF 编号'"
                     />
                     <p v-if="customerCodeLocked" class="field-readonly-tip">修改关联客户编码需要客户档案编辑权和编码修改权</p>
+                    <p v-else-if="original?.codeWritable === false" class="field-readonly-tip">当前档案不能直接修改编码</p>
                     <p v-else-if="isFieldReadonly('code')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
@@ -82,7 +84,7 @@
                       placeholder="请输入加工厂名称（不可重名）"
                     />
                     <p v-if="isNameFieldReadonly('name')" class="field-readonly-tip">
-                      {{ !canEdit('name') ? '【无修改权限】' : '【无改名权限】' }}
+                      {{ customerNameLocked || original?.nameWritable === false ? '当前档案不能直接修改名称' : !canEdit('name') ? '【无修改权限】' : '【无改名权限】' }}
                     </p>
                   </a-form-item>
                 </a-col>
@@ -180,7 +182,7 @@
             </div>
 
             <!-- 板块二：联系与地址 -->
-            <div class="form-section-card">
+            <div v-if="visibleSections.contact" class="form-section-card">
               <div class="form-section-title">联系与地址</div>
               <a-row :gutter="16">
                 <a-col v-if="canView('email')" :xs="24" :md="8">
@@ -390,7 +392,7 @@
             </div>
 
             <!-- 板块三：财务、银行与税票 -->
-            <div class="form-section-card">
+            <div v-if="visibleSections.finance" class="form-section-card">
               <div class="form-section-title">财务与银行资料（不自动建立收款账户）</div>
               <a-row :gutter="16">
                 <a-col v-if="canView('creditCode')" :xs="24" :md="8">
@@ -637,7 +639,7 @@
             </div>
 
             <!-- 板块四：生产、产能与排产参数 -->
-            <div class="form-section-card">
+            <div v-if="visibleSections.production" class="form-section-card">
               <div class="form-section-title">生产与排产参数</div>
               <a-row :gutter="16">
                 <a-col v-if="canView('produceEfficiency')" :xs="24" :md="6">
@@ -962,7 +964,7 @@
             </div>
 
             <!-- 板块五：基本图片与扩展备注 -->
-            <div class="form-section-card">
+            <div v-if="visibleSections.media" class="form-section-card">
               <div class="form-section-title">基本图片与备注</div>
               <a-row :gutter="16">
                 <a-col v-if="canView('imageFileId1')" :xs="24" :md="8">
@@ -1039,11 +1041,11 @@
                 </a-col>
               </a-row>
             </div>
-            <InlineFields :unsaved="isPanelDirty" v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
+            <InlineFields :unsaved="isPanelDirty" v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || refreshingChild || !!childError || !!blocked" />
           </a-form>
         </a-tab-pane>
 
-        <a-tab-pane key="account" tab="收款账户" :disabled="!savedId">
+        <a-tab-pane v-if="userStore.hasPermission('partner:factory:accountQuery')" key="account" tab="收款账户" :disabled="!savedId">
           <AccountList
             ref="accountListRef"
             archive-type="factory"
@@ -1054,7 +1056,7 @@
           />
         </a-tab-pane>
 
-        <a-tab-pane key="lines" tab="生产线" :disabled="!savedId">
+        <a-tab-pane v-if="userStore.hasPermission('partner:factory:lineQuery')" key="lines" tab="生产线" :disabled="!savedId">
           <FactoryLines
             ref="linesRef"
             :archive-id="savedId"
@@ -1076,7 +1078,7 @@
         <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:profile:query')" key="changes" tab="变更记录">
           <ArchiveChanges :key="original.id" :archive-id="original.id" :archive-type="2"/>
         </a-tab-pane>
-        <a-tab-pane key="logs" tab="操作日志" :disabled="!savedId">
+        <a-tab-pane v-if="userStore.hasPermission('partner:factory:logQuery')" key="logs" tab="操作日志" :disabled="!savedId">
           <ArchiveLog archive-type="factory" :archive-id="savedId" />
         </a-tab-pane>
       </a-tabs>
@@ -1085,12 +1087,12 @@
     <template #footer="{ close: closePanel }">
       <div class="factory-form-footer">
         <a-space>
-          <a-button :disabled="saving" @click="closePanel">取消</a-button>
+          <a-button :disabled="saving || refreshingChild" @click="closePanel">取消</a-button>
           <a-button
             v-if="activeTab === 'basic' && canSubmitBasic"
             type="primary"
             :loading="saving"
-            :disabled="!!blocked || loadFailed || loadingDetail || !extra.ready.value"
+            :disabled="!!blocked || !!childError || loadFailed || loadingDetail || refreshingChild || !extra.ready.value || (!!original && !basicDirty && !extra.dirty.value)"
             data-design-button="保存" @click="handleSave"
           >
             保存
@@ -1142,6 +1144,7 @@
     type PartnerFactoryTypeVO,
   } from '/@/api/business/partner/category/category-model';
   import { useArchiveRoleOptions } from '/@/views/business/partner/archive/role-options';
+  import { archiveDraftChanges, matchesArchive } from '/@/views/business/partner/archive/child-refresh';
   import {
     PARTNER_FACTORY_DICT_CODES,
     PARTNER_FACTORY_HANDOVER_POINT_OPTIONS,
@@ -1380,6 +1383,9 @@
   const open = ref(false);
   const activeTab = ref<'basic' | 'account' | 'lines' | 'logs' | 'relations' | 'scores' | 'reviews' | 'changes'>('basic');
   const loadingDetail = ref(false);
+  const refreshingChild = ref(false);
+  const refreshedBaseline = shallowRef<FactoryFormDraft>();
+  const childError = ref('');
   const loadFailed = ref(false);
   const saving = ref(false);
   const blocked = ref('');
@@ -1421,13 +1427,18 @@
   const canViewApsNodeName = computed(() => userStore.canViewField('apsNode', 'name'));
   const hasRoleManagePermission = () => ROLE_LIST_PERMISSIONS.some((perm) => userStore.hasPermission(perm));
   const canView = (field: keyof PartnerFactoryVO) => userStore.canViewField(RESOURCE_CODE, field);
-  // 保留现有绑定时改码将同步客户。关联状态不可见时不推断，由保存端在锁内复核。
+  // 保留已有客户绑定时，编码与名称需同步修改。关联不可见时使用服务端针对当前字段的判定。
   const customerCodeLocked = computed(() =>
     canView('isGenCustomer') && original.value?.isGenCustomer === 1 && draft.value.isGenCustomer === 1 &&
     (!userStore.hasPermission('customer:archive:update') || !userStore.canEditField('customer', 'code'))
   );
+  const customerNameLocked = computed(() =>
+    canView('isGenCustomer') && original.value?.isGenCustomer === 1 && draft.value.isGenCustomer === 1 &&
+    (!userStore.hasPermission('customer:archive:update') || !userStore.canEditField('customer', 'name'))
+  );
   const canEdit = (field: FactoryEditableField) =>
-    !(field === 'code' && customerCodeLocked.value) &&
+    !(field === 'code' && original.value && (original.value.codeWritable !== true || customerCodeLocked.value)) &&
+    !(field === 'name' && original.value && (original.value.nameWritable !== true || customerNameLocked.value)) &&
     !(original.value && ['bankAccount1', 'bankAccount2', 'alipayAccount'].includes(field)) &&
     userStore.canEditField(field === 'covenantId' && !original.value ? 'partnerFactoryCreate' : RESOURCE_CODE, field === 'countryId' ? 'countryRegion' : field);
   const canViewContact = (field: string) => userStore.canViewField(RESOURCE_CODE, field);
@@ -1485,6 +1496,23 @@
     () => draft.value,
     () => !formReadonly.value && open.value
   );
+  const anyVisible = (...fields: (keyof PartnerFactoryVO)[]) => fields.some(canView);
+  const visibleSections = computed(() => ({
+    basic: anyVisible('code', 'externalCode', 'name', 'shortName', 'typeIds', 'categoryIds', 'handoverPoint', 'isGenCustomer') ||
+      (!!original.value && (canView('status') || canViewCustomerCode.value || canViewCustomerName.value)),
+    contact: anyVisible('email', 'contactName', 'contactPhone', 'contactEmail', 'contactPosition', 'contactRemark',
+      'address', 'otherAddress', 'countryRegion', 'wechat', 'qq', 'fax') || canViewContact('otherContactSlot'),
+    finance: anyVisible('creditCode', 'payee', 'alipayAccount', 'bankName1', 'bankAccount1', 'bankName2', 'bankAccount2',
+      'payTypeId', 'invoiceTypeId', 'taxNumber', 'vatRegNumber', 'taxRate', 'invoiceTax', 'discountRate', 'isInvoice', 'trade', 'payTaxType') ||
+      (canView('covenantId') && covenantSource.value) || (canView('currencyId') && currencySource.value) ||
+      (canView('exchangeRate') && rateSource.value) || (anyVisible('orderCompanyIds', 'payCompanyId') && companySource.value),
+    production: anyVisible('produceEfficiency', 'dailyQty', 'produceUnit', 'cpm', 'workLineQty', 'latheOperatorQty',
+      'otherStaffQty', 'totalStaffQty', 'outsourceType', 'isMaterial', 'certificationRequire', 'qualityRequirement',
+      'scheduleCount', 'apsIdx', 'isAutoAps', 'sendRefuse', 'returnRefuse', 'isGroupSchedule', 'isFactorySchedule', 'pcRoleIds') ||
+      canViewOutsourceProcess.value || canViewApsNode.value,
+    media: anyVisible('imageFileId1', 'imageFileId2', 'imageFileId3', 'extendStr1', 'extendStr2', 'extendStr3', 'remark'),
+  }));
+
   function chooseRegion(value: Id | Id[] | undefined) {
     if (Array.isArray(value)) return;
     draft.value.countryId = value;
@@ -2031,9 +2059,8 @@
     };
   }
 
-  function hydrateFromDetail(vo: PartnerFactoryVO) {
-    original.value = vo;
-    draft.value = {
+  function factoryDraft(vo: PartnerFactoryVO): FactoryFormDraft {
+    return {
       code: vo.code ?? null,
       externalCode: vo.externalCode ?? null,
       name: vo.name ?? null,
@@ -2057,7 +2084,7 @@
       covenantId: vo.covenantId ?? undefined,
       currencyId: vo.currencyId ?? undefined,
       exchangeRate: vo.exchangeRate ?? null,
-      orderCompanyIds: vo.orderCompanyIds ?? [],
+      orderCompanyIds: vo.orderCompanyIds ? [...vo.orderCompanyIds] : [],
       countryId: vo.countryId ?? undefined,
       payCompanyId: vo.payCompanyId ?? undefined,
       payTypeId: vo.payTypeId ?? undefined,
@@ -2106,11 +2133,18 @@
       extendStr3: vo.extendStr3 ?? null,
       remark: vo.remark ?? null,
       isGenCustomer: vo.isGenCustomer ?? undefined,
+      otherContacts: (vo.otherContacts ?? []).map((item) => ({ ...item })),
     };
-    draftContacts.value = (vo.otherContacts ?? []).map((item) => ({ ...item }));
-    imageFileList1.value = toPreviewFiles(vo.imageFile1);
-    imageFileList2.value = toPreviewFiles(vo.imageFile2);
-    imageFileList3.value = toPreviewFiles(vo.imageFile3);
+  }
+
+  function hydrateFromDetail(vo: PartnerFactoryVO, changes: Partial<FactoryFormDraft> = {}) {
+    const { otherContacts, ...basic } = { ...factoryDraft(vo), ...changes };
+    original.value = vo;
+    draft.value = basic;
+    draftContacts.value = otherContacts ?? [];
+    if (!Object.hasOwn(changes, 'imageFileId1')) imageFileList1.value = toPreviewFiles(vo.imageFile1);
+    if (!Object.hasOwn(changes, 'imageFileId2')) imageFileList2.value = toPreviewFiles(vo.imageFile2);
+    if (!Object.hasOwn(changes, 'imageFileId3')) imageFileList3.value = toPreviewFiles(vo.imageFile3);
     disabledProcessItems.value = extractDisabledProcessItems(vo);
   }
 
@@ -2158,6 +2192,7 @@
   /** 打开新建加工厂面板，须自动带入左侧已选加工类型 */
   async function showCreate(seedTypeId?: Id | null) {
     const seq = ++openSeq;
+    clearChildState();
     resetRoles();
     const session = captureSession();
     blocked.value = '';
@@ -2180,6 +2215,7 @@
   /** 打开已有加工厂详情/编辑面板，按 ID 重新读取受控完整详情 */
   async function showDetail(id: Id, detailOnly = false) {
     const seq = ++openSeq;
+    clearChildState();
     resetRoles();
     const session = captureSession();
     blocked.value = '';
@@ -2191,6 +2227,10 @@
     try {
       const detail = factoryApi.queryDetail(id).then(async ({ data }) => {
         if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
+        if (data.id !== id || !userStore.hasPermission('partner:factory:detail')) {
+          loadFailed.value = true;
+          return;
+        }
         hydrateFromDetail(data);
         await Promise.all([extra.load(id, data.version), loadRoles(!!draft.value.pcRoleIds?.length)]);
       });
@@ -2210,9 +2250,10 @@
   }
 
   async function handleSave(): Promise<boolean> {
-    if (saving.value || formReadonly.value || loadFailed.value) return false;
+    if (!open.value || saving.value || loadingDetail.value || refreshingChild.value || childError.value || !canSubmitBasic.value) return false;
     saving.value = true;
     const session = captureSession();
+    const seq = openSeq;
     try {
       if (!extra.validate()) return false;
       if (!original.value && canEdit('code')) {
@@ -2224,6 +2265,7 @@
       }
       const onlyExtra = !!original.value && extra.dirty.value && !basicDirty.value;
       if (!onlyExtra) await formRef.value?.validate();
+      if (!mounted || !open.value || seq !== openSeq || childError.value || !canSubmitBasic.value || !isCurrentSession(session)) return false;
       // 防御性校验交接点不可手工新选历史值 1/3/5
       const legacySet = new Set<number>(PARTNER_FACTORY_LEGACY_HANDOVER_POINTS);
       const nextHandover = draft.value.handoverPoint;
@@ -2285,31 +2327,62 @@
     }
   }
 
+  function clearChildState() {
+    refreshingChild.value = false;
+    refreshedBaseline.value = undefined;
+    childError.value = '';
+  }
+
   async function handleChildReload() {
     emit('reloadList');
-    if (original.value?.id && userStore.hasPermission('partner:factory:detail')) {
-      const seq = ++openSeq;
-      const session = captureSession();
-      try {
-        const res = await factoryApi.queryDetail(original.value.id);
-        if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
-        // 仅同步最新两级版本，避免覆盖用户在基本信息页签中未保存的输入
-        if (original.value) {
-          original.value = {
-            ...original.value,
-            version: res.data.version,
-            extensionVersion: res.data.extensionVersion,
-          };
-        }
-      } catch {
-        // 静默忽略后台版本同步失败
+    const before = original.value;
+    if (!before || !open.value || loadingDetail.value || blocked.value || childError.value) return;
+    const seq = ++openSeq;
+    const session = captureSession();
+    const current = () => mounted && open.value && seq === openSeq && original.value === before && isCurrentSession(session);
+    const canRead = () => userStore.hasPermission('partner:factory:detail');
+    const block = (reason: string) => {
+      if (current()) childError.value = reason + '。已保留本次输入并暂停保存，请核对后重新打开档案。';
+    };
+    refreshingChild.value = true;
+    try {
+      if (!canRead()) return block('加工厂详情权限已变化');
+      const { data: latest } = await factoryApi.queryDetail(before.id);
+      if (!current()) return;
+      if (!canRead() || !matchesArchive(before, latest)) return block('无法核对加工厂的最新版本');
+      const ready = await extra.refreshVersion(before.id, before.version, latest.version, () => current() && canRead());
+      if (!current()) return;
+      if (!ready || !canRead()) return block('动态字段已变化或暂时无法核对');
+      const baseline = factoryDraft(latest);
+      const changes = archiveDraftChanges<FactoryFormDraft>(factoryDraft(before), trackedDraft.value, baseline, [
+        ['currencyId', 'exchangeRate'],
+        ['countryId', 'countryRegion'],
+        ['code', 'isGenCustomer'],
+      ]);
+      if (!changes) return block('其他人或外部系统也修改了正在编辑的资料');
+      if (('code' in changes && latest.codeWritable !== true) || ('name' in changes && latest.nameWritable !== true)) {
+        return block('部分已修改的加工厂资料现在仅供查看');
+      }
+      // 仅以服务器回读值重置离开提示，保留未提交输入及其变更字段名。
+      refreshedBaseline.value = baseline;
+      hydrateFromDetail(latest, changes);
+      await nextTick();
+      if (mounted && seq === openSeq && isCurrentSession(session)) panelRef.value?.resetChanges?.();
+    } catch (error) {
+      if (!current() || isStaleSessionError(error)) return;
+      block('读取最新加工厂资料失败');
+      errorReporter.captureError(error);
+    } finally {
+      if (seq === openSeq) {
+        refreshedBaseline.value = undefined;
+        refreshingChild.value = false;
       }
     }
   }
 
   async function requestClose(): Promise<boolean> {
     if (!open.value) return true;
-    if (saving.value || loadingDetail.value) return false;
+    if (saving.value || loadingDetail.value || refreshingChild.value) return false;
     const accountOk = accountListRef.value ? await accountListRef.value.requestClose() : true;
     if (!accountOk) return false;
     const linesOk = linesRef.value ? await linesRef.value.requestClose() : true;
@@ -2323,6 +2396,7 @@
 
   function close() {
     openSeq += 1;
+    clearChildState();
     open.value = false;
     blocked.value = '';
     loadFailed.value = false;
