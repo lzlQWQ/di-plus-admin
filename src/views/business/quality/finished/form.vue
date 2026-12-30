@@ -29,24 +29,27 @@
           /></a-button>
         </template>
         <div v-show="!collapsed">
-          <a-descriptions v-if="summary.length" size="small" :column="{ xs: 1, sm: 2, lg: 3 }">
-            <a-descriptions-item v-for="key in summary" :key="key" :label="titles[key]">
-              <a
-                v-if="key === 'mpsNo' && draft.mpsId && view('mpsId') && router && original && !dirty && !locked"
-                title="查看生产制单"
-                @click="openMps"
-                >{{ draft.mpsNo }}</a
-              >
-              <a
-                v-else-if="key === 'sampleNo' && draft.sampleId && view('sampleId') && router && original && !dirty && !locked"
-                title="查看样品订单"
-                @click="openSample"
-                >{{ draft.sampleNo }}</a
-              >
-              <span v-else class="readonly">{{ numeric.has(key) ? displayDecimal(draft[key]) : draft[key] }}</span>
-            </a-descriptions-item>
-          </a-descriptions>
-          <a-form class="header-grid" :model="draft" layout="vertical" :disabled="locked">
+          <dl v-if="summary.length" class="summary">
+            <div v-for="key in summary" :key="key" :data-design-field="key" :class="{ wide: key === 'remark' || key === 'requirement' }">
+              <dt>{{ titles[key] }}</dt>
+              <dd class="readonly">
+                <a
+                  v-if="key === 'mpsNo' && draft.mpsId && view('mpsId') && router && original && !dirty && !locked"
+                  title="查看生产制单"
+                  @click="openMps"
+                  >{{ draft.mpsNo }}</a
+                >
+                <a
+                  v-else-if="key === 'sampleNo' && draft.sampleId && view('sampleId') && router && original && !dirty && !locked"
+                  title="查看样品订单"
+                  @click="openSample"
+                  >{{ draft.sampleNo }}</a
+                >
+                <template v-else>{{ headerText(key) }}</template>
+              </dd>
+            </div>
+          </dl>
+          <a-form v-if="editable" class="header-grid" :model="draft" layout="vertical" :disabled="locked">
             <a-form-item
               v-for="key in fields"
               :key="key"
@@ -57,14 +60,8 @@
               :class="{ wide: key === 'remark' }"
             >
               <template v-if="!write(key)">
-                <span class="readonly">{{
-                  key === 'inspectionStage'
-                    ? stages[draft.inspectionStage ?? ''] || '—'
-                    : numeric.has(key)
-                    ? displayDecimal(draft[key])
-                    : draft[key] || '—'
-                }}</span>
-                <span v-if="editable && key !== 'date'" class="blocked">【无修改权限】</span>
+                <span class="readonly">{{ headerText(key) }}</span>
+                <span v-if="key !== 'date'" class="blocked">【无修改权限】</span>
               </template>
               <a-date-picker
                 v-else-if="key === 'date'"
@@ -457,7 +454,15 @@
   const required = (key: string) => requiredFields.some((f) => f === key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
   const shown = (key: string) => view(key) && (required(key) || extra.design.shown(key));
   const fields = computed(() => headerInputs.filter((k) => k !== 'defect' && k !== 'defectImages' && k !== 'prenatalImages' && shown(k)));
-  const summary = computed(() => summaryKeys.filter((k) => shown(k) && draft.value[k] != null && draft.value[k] !== ''));
+  const summary = computed(() => {
+    const sourceFields = summaryKeys.filter((k) => shown(k) && draft.value[k] != null && draft.value[k] !== '');
+    return editable.value ? sourceFields : [...sourceFields, ...fields.value];
+  });
+  function headerText(key: (typeof summary.value)[number]) {
+    if (key === 'inspectionStage') return stages[draft.value.inspectionStage ?? ''] || '—';
+    const value = draft.value[key];
+    return numeric.has(key) ? displayDecimal(value) : value || '—';
+  }
   const brief = computed(() =>
     summary.value
       .filter((k) => ['mpsNo', 'sampleNo', 'itemCode', 'color', 'sizeName'].includes(k))
@@ -1040,6 +1045,26 @@
   }
   .sheet-card :deep(.inline-fields) {
     margin-bottom: 0;
+  }
+  .summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: 8px 16px;
+    margin: 0 0 8px;
+  }
+  .summary > div {
+    display: flex;
+    gap: 8px;
+    min-width: 0;
+  }
+  .summary dt {
+    flex-shrink: 0;
+    color: var(--di-secondary);
+    font-weight: normal;
+  }
+  .summary dd {
+    min-width: 0;
+    margin: 0;
   }
   .header-grid {
     display: grid;
