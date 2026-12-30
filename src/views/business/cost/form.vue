@@ -48,7 +48,7 @@
           </a-alert>
           <template v-if="linesBase.length && current.lines">
             <div>
-              <div class="table-btn-block">
+              <div class="table-btn-block detail-tools">
                 <div class="table-operate-block">
                   <strong>费用明细</strong>
                   <a-checkbox v-if="rights.line('issue') && hasIssue" v-model:checked="onlyIssues">只看缺项</a-checkbox>
@@ -192,13 +192,14 @@
       value: i,
     }))
   );
+  const lineWidths: Record<string, number> = { kind: 88, sourceNo: 178, name: 177, quantity: 100, price: 94, amount: 104, issue: 200 };
   const linesBase = computed<TableColumn[]>(() =>
     Object.entries(lineTitles)
       .filter(([key]) => rights.line(key))
       .map(([dataIndex, title]) => ({
         dataIndex,
         title,
-        width: ['issue', 'sourceNo', 'name'].includes(dataIndex) ? 200 : 120,
+        width: lineWidths[dataIndex],
         align: ['quantity', 'price', 'amount'].includes(dataIndex) ? 'right' : undefined,
       }))
   );
@@ -395,5 +396,8 @@
   }
   .cost-detail :deep(.ant-tabs-nav) {
     margin: 0;
+  }
+  .detail-tools {
+    align-items: center;
   }
 </style>
