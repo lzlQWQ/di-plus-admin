@@ -16,8 +16,18 @@ export interface HookRow {
 }
 export type Source = { path: string; label: string; type: string };
 export type Mapping = { key: string; kind: string; path?: string; value?: string; children?: Mapping[] };
-export type HookOperation = { resource: string; key: string; group: string; title: string; bind: boolean };
+export type HookOperation = {
+  resource: string;
+  key: string;
+  group: string;
+  title: string;
+  bind: boolean;
+  recipients?: { value: string; label: string }[];
+};
 export const isOperation = (resource: string) => resource.startsWith('operation.');
+export const isLocalChange = (op?: HookOperation) => !!op?.key.startsWith('externalRecord.localEdited.');
+export const hasRecipient = (op: HookOperation | undefined, appId?: string) =>
+  !!appId && isLocalChange(op) && !!op?.bind && !!op.recipients?.some((item) => item.value === appId);
 export function operationTitle(op: HookOperation | undefined) {
   if (!op) return '业务动作不可用';
   const prefix = op.group.split('·').at(-1)?.trim() + ' · ';
@@ -40,6 +50,7 @@ export type Hook = {
   headers?: string[];
   mapping?: Mapping[];
   allowOpen?: boolean;
+  sourceAppId?: string;
 };
 export type HookDraft = {
   resource: string;
@@ -49,13 +60,23 @@ export type HookDraft = {
   headers: { key: string; value: string }[];
   mapping: Mapping[];
   allowOpen: boolean;
+  sourceAppId?: string;
 };
-export function hookPayload(draft: HookDraft, before: HookDraft | undefined, version: number, can: (key: string) => boolean) {
+export function hookPayload(
+  draft: HookDraft,
+  before: HookDraft | undefined,
+  version: number,
+  can: (key: string) => boolean,
+  selected?: HookOperation
+) {
   const data: Record<string, unknown> = { resource: draft.resource, version };
   const operation = isOperation(draft.resource);
+  // 来源应用只在新建本地更正订阅时明确提交。原动作、按钮、修改配置均不继承该授权。
+  const local = operation && selected?.resource === draft.resource && isLocalChange(selected);
+  if (local && !before && can('mapping') && hasRecipient(selected, draft.sourceAppId)) data.sourceAppId = draft.sourceAppId;
   for (const key of ['name', 'category', 'address', 'headers', 'mapping', 'allowOpen'] as const) {
     if (!can(key === 'allowOpen' ? 'mapping' : key)) continue;
-    if (key === 'allowOpen' && !operation) continue;
+    if (key === 'allowOpen' && (!operation || local)) continue;
     if (key === 'mapping' && operation) {
       if (!before) data.mapping = [];
       continue;

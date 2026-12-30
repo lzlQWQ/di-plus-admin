@@ -1,5 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
-import { canToggle, childSources, example, hookPayload, operationChoices, sampleId, template, type HookDraft, type Source } from './hooks';
+import {
+  canToggle,
+  childSources,
+  example,
+  hasRecipient,
+  hookPayload,
+  isLocalChange,
+  operationChoices,
+  sampleId,
+  template,
+  type HookDraft,
+  type Source,
+} from './hooks';
 vi.mock('/@/lib/axios', () => ({}));
 const fields: Source[] = [
   { path: 'records', type: 'ARRAY', label: '主记录' },
@@ -25,6 +37,31 @@ describe('Webhook 业务动作订阅', () => {
   const resource = 'operation.' + 'a'.repeat(48);
   const op = { resource, key: 'POST /openapi/srm/example', group: '供应商', title: '新建申请', bind: true };
   const draft: HookDraft = { resource, name: '联动', category: '供应商', address: '', headers: [], mapping: template(fields), allowOpen: false };
+  const local = {
+    ...op,
+    resource: resource + '.local',
+    key: 'externalRecord.localEdited.productItem',
+    recipients: [{ label: '甲应用', value: 'sourceA' }],
+  };
+  it('本地更正仅在新建时提交明确选中的原应用，固定正文且与主动通知开关互斥', () => {
+    const form = { ...draft, resource: local.resource, sourceAppId: 'sourceA', allowOpen: true };
+    const data = hookPayload(form, undefined, 0, () => true, local);
+    expect(data).toMatchObject({ mapping: [], sourceAppId: 'sourceA' });
+    expect(data).not.toHaveProperty('allowOpen');
+    expect(hookPayload({ ...form, sourceAppId: 'sourceB' }, form, 8, () => true, local)).toEqual({ resource: local.resource, version: 8 });
+    expect(hookPayload(form, undefined, 0, (key) => key !== 'mapping', local)).not.toHaveProperty('sourceAppId');
+  });
+  it('应用为空、权限不足、跨动作或未在回查授权中时不自动选择或提交来源', () => {
+    expect(isLocalChange(op)).toBe(false);
+    expect(isLocalChange(local)).toBe(true);
+    expect(hasRecipient(local, undefined)).toBe(false);
+    expect(hasRecipient(local, 'sourceB')).toBe(false);
+    expect(hasRecipient({ ...local, bind: false }, 'sourceA')).toBe(false);
+    expect(hasRecipient({ ...local, recipients: [] }, 'sourceA')).toBe(false);
+    expect(hasRecipient(local, 'sourceA')).toBe(true);
+    expect(hookPayload({ ...draft, sourceAppId: 'sourceA' }, undefined, 0, () => true, local)).not.toHaveProperty('sourceAppId');
+    expect(hookPayload({ ...draft, sourceAppId: 'sourceA' }, undefined, 0, () => true, op)).not.toHaveProperty('sourceAppId');
+  });
   it('动作按组和授权筛选，检索文字包含分组、标题和完整接口键', () => {
     expect(operationChoices([op, { ...op, bind: false }, { ...op, group: '款号' }], '供应商')).toEqual([
       { value: resource, label: '供应商 · 新建申请 · POST /openapi/srm/example' },

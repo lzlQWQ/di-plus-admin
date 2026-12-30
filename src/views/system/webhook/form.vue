@@ -21,7 +21,7 @@
           <a-alert v-if="current && !operation?.bind" type="warning" show-icon message="缺少绑定权限或业务动作权限，此订阅仅可查看。" />
           <div v-if="!current" class="operation-picker">
             <a-form-item label="业务分组">
-              <a-select v-model:value="group" :options="groups" show-search option-filter-prop="label" @change="resource = ''" />
+              <a-select :value="group" :options="groups" show-search option-filter-prop="label" @change="changeOperation('', $event)" />
             </a-form-item>
             <a-form-item name="resource" label="订阅动作" required>
               <a-select
@@ -31,7 +31,7 @@
                 placeholder="搜索分组、动作名称或接口路径"
                 :options="choices"
                 :virtual="true"
-                @change="resource = $event"
+                @change="changeOperation($event)"
               />
             </a-form-item>
           </div>
@@ -39,8 +39,31 @@
             <strong>{{ operationTitle(operation) }}</strong>
             <code>{{ operation.key }}</code>
           </div>
-          <p>启用后，有发送权限的用户在管理端成功执行该动作就会触发通知，无需发布页面。接收方可凭独立授权回查业务详情。</p>
+          <p v-if="localChange">仅通知原来源应用。管理端实际保存更正后，应用须仍能查看该记录和至少一项更正内容。</p>
+          <p v-else>启用后，有发送权限的用户在管理端成功执行该动作就会触发通知，无需发布页面。接收方可凭独立授权回查业务详情。</p>
         </template>
+        <a-form-item
+          v-if="localChange && see('mapping') && (!current || sourceAppId)"
+          label="来源应用"
+          name="sourceAppId"
+          :required="!current"
+        >
+          <a-input v-if="current" :value="sourceAppId" readonly />
+          <a-select
+            v-else
+            :value="sourceAppId || undefined"
+            :disabled="!can('mapping') || !operation?.recipients?.length"
+            :options="operation?.recipients"
+            show-search
+            option-filter-prop="label"
+            placeholder="选择已获本模块详情授权的来源应用"
+            @change="changeRecipient"
+          />
+          <div v-if="!current && !operation?.recipients?.length" class="denied">
+            暂无可选来源应用。请先启用应用、签发密钥，并授权本模块的外部已办详情接口。
+          </div>
+          <div v-else class="binding-note">请使用该应用的专属 HTTPS 接收地址。保存后来源应用固定，切换应用需另建订阅。</div>
+        </a-form-item>
         <div class="metadata" :class="{ subscription }">
           <a-form-item v-if="!subscription" label="业务模块" name="resource"
             ><a-select
@@ -75,7 +98,7 @@
                 :placeholder="current ? (current.origin || '已保存') + ' · 留空保留原地址' : 'https://api.example.com/webhooks/products'"
               />
             </a-form-item>
-            <a-form-item v-if="subscription && see('mapping')" name="allowOpen" label="允许开放应用主动通知" :help="hint('mapping')">
+            <a-form-item v-if="subscription && !localChange && see('mapping')" name="allowOpen" label="允许开放应用主动通知" :help="hint('mapping')">
               <BooleanSelect v-model:value="allowOpen" :allow-clear="false" :disabled="!can('mapping')" true-label="允许" false-label="关闭" />
               <p>
                 默认关闭。允许后，具备发送权限的应用调用者须在写入时传入 <code>X-Webhook-Notify: 1</code>。接收方回写时仅传入
@@ -107,7 +130,8 @@
           </a-tab-pane>
           <a-tab-pane v-if="see('mapping')" key="mapping" tab="JSON 正文">
             <template v-if="subscription">
-              <p>通知仅包含请求 ID、业务动作、UTC 事件时间和可识别的记录 ID。记录 ID 可能为空，通知中不含单据正文。</p>
+              <p v-if="localChange">每次只通知一条本地记录。使用 ids 中的本地主键回查本模块外部已办详情，确认版本和本地更正状态。</p>
+              <p v-else>通知仅包含请求 ID、业务动作、UTC 事件时间和可识别的记录 ID。记录 ID 可能为空，通知中不含单据正文。</p>
               <DocCode
                 v-if="operation"
                 :value="{ requestId: sampleId, operation: operation.key, occurredAt: '2026-12-30T08:30:00Z', ids: ['10001'] }"
@@ -177,6 +201,8 @@
     operationChoices,
     operationTitle,
     isOperation,
+    isLocalChange,
+    hasRecipient,
     sampleId,
     hookPayload,
     type Hook,
@@ -212,6 +238,7 @@
     mapping = ref<Mapping[]>([]);
   const subscription = ref(false);
   const allowOpen = ref(false);
+  const sourceAppId = ref('');
   const catalog = shallowRef<HookOperation[]>([]);
   const group = ref('');
   const groups = computed(() => [
@@ -222,6 +249,7 @@
   const operation = computed(() =>
     current.value ? props.operations?.get(resource.value) : catalog.value.find((op) => op.resource === resource.value)
   );
+  const localChange = computed(() => isLocalChange(operation.value));
   const writable = computed(
     () =>
       user.hasPermission('system:webhook:' + (current.value ? 'update' : 'add')) &&
@@ -252,11 +280,12 @@
     mapping: 'JSON 映射',
     resource: '业务模块或动作',
     allowOpen: '允许开放应用主动通知',
+    sourceAppId: '来源应用',
   };
   // 表单项在 change 当次同步校验，保持同一个 model 才能读到刚写入的值。
-  const draft: HookDraft = reactive({ name, category, address, headers, mapping, resource, allowOpen });
+  const draft: HookDraft = reactive({ name, category, address, headers, mapping, resource, allowOpen, sourceAppId });
   const baseline = shallowRef<HookDraft>();
-  const payload = computed(() => hookPayload(draft, current.value ? baseline.value : undefined, current.value?.version ?? 0, can));
+  const payload = computed(() => hookPayload(draft, current.value ? baseline.value : undefined, current.value?.version ?? 0, can, operation.value));
   const unchanged = computed(() => Object.keys(payload.value).every((key) => key === 'resource' || key === 'version'));
   let seq = 0;
   function clear() {
@@ -264,6 +293,7 @@
     open.value = false;
     address.value = category.value = name.value = group.value = resource.value = '';
     allowOpen.value = false;
+    sourceAppId.value = '';
     subscription.value = false;
     catalog.value = [];
     headers.value = [];
@@ -291,6 +321,40 @@
         if (turn === seq) return show(undefined, undefined, value);
       },
     });
+  }
+  // 新建时切换来源必须明确清空旧目的地址和凭据，取消则完整保留原草稿。
+  function switchDestination(apply: () => void) {
+    if (!address.value.trim() && !headers.value.length) return apply();
+    const turn = seq;
+    Modal.confirm({
+      title: '切换订阅将清空接收地址和请求头，继续吗？',
+      onOk: () => {
+        if (turn !== seq || current.value || busy.value) return;
+        address.value = '';
+        headers.value = [];
+        apply();
+      },
+    });
+  }
+  function changeOperation(value: string, nextGroup = group.value) {
+    if (current.value || busy.value || (value === resource.value && group.value === nextGroup)) return;
+    const next = catalog.value.find((item) => item.resource === value);
+    const apply = () => {
+      group.value = nextGroup;
+      resource.value = value;
+      sourceAppId.value = '';
+      allowOpen.value = false;
+    };
+    if (localChange.value || isLocalChange(next)) return switchDestination(apply);
+    apply();
+  }
+  function changeRecipient(value: string) {
+    if (current.value || busy.value || value === sourceAppId.value || !can('mapping') || !hasRecipient(operation.value, value)) return;
+    const apply = () => {
+      sourceAppId.value = value;
+    };
+    if (sourceAppId.value) return switchDestination(apply);
+    apply();
   }
   function subscribe(first?: HookOperation) {
     if (!user.hasPermission('system:webhook:bind')) return;
@@ -338,6 +402,7 @@
       headers.value = detail?.headers?.map((key) => ({ key, value: '' })) ?? [];
       mapping.value = subscription.value ? [] : detail?.mapping ?? template(opts.sources);
       allowOpen.value = detail?.allowOpen === true;
+      sourceAppId.value = detail?.sourceAppId ?? '';
       baseline.value = JSON.parse(JSON.stringify(draft));
     } catch {
       if (request === seq) clear();
@@ -349,6 +414,9 @@
     if (busy.value || !open.value || !user.hasPermission('system:webhook:query') || !hasWritableField.value || (current.value && unchanged.value))
       return;
     if (subscription.value && !operation.value?.bind) return message.warning('请先选择有绑定权限的业务动作');
+    if (localChange.value && !current.value && !hasRecipient(operation.value, sourceAppId.value)) {
+      return message.warning('请选择已获本模块详情授权的来源应用');
+    }
     if (!current.value && !['name', 'category', 'address', 'mapping'].every(can)) return message.warning('缺少必需字段的查看或新增权限');
     if ((can('name') && !name.value.trim()) || (can('category') && !category.value.trim()) || (!current.value && !address.value.trim())) {
       tab.value = 'request';
@@ -398,6 +466,11 @@
   .operation code {
     display: block;
     color: var(--di-secondary);
+  }
+  .binding-note {
+    margin-top: 4px;
+    color: var(--di-secondary);
+    line-height: 1.5;
   }
   .operation-picker,
   .metadata.subscription {
