@@ -53,6 +53,7 @@
                 ></a-col>
               </a-row>
               <RecordTable
+                ref="sourcesTable"
                 :table-id="TABLE_ID_CONST.BUSINESS.QUALITY_PHYSICAL_SOURCE"
                 row-key="sourceId"
                 :columns="sourceColumns"
@@ -85,27 +86,28 @@
         </div>
       </RecordSection>
       <RecordSection v-if="original && view('tests')" title="检测结果">
-        <template #meta>
-          <a-space wrap>
-            <a-button v-if="canAppend" :disabled="locked || (draft.tests?.length ?? 0) >= 100" @click="append">新增项目</a-button>
-            <RowSettings group="tests" :disabled="locked || dirty" />
-          </a-space>
-        </template>
         <a-alert v-if="original.status === 'WAIT'" type="info" show-icon message="待转记录尚未生成报告，请返回列表执行转物测。" />
         <template v-else>
           <p v-if="canAppend" class="tip">至少填写一个界限。实测等于界限时合格，保存后显示判定。可按项目上传报告图片。</p>
           <RecordTable
+            ref="testsTable"
             :table-id="TABLE_ID_CONST.BUSINESS.QUALITY_PHYSICAL_LINES"
             :row-key="rowId"
             :columns="columns"
             :data-source="draft.tests ?? []"
             :pagination="false"
-            :scroll="{ x: 'max-content' }"
+            :scroll="{ x: 'max-content', y: 'clamp(210px, 40dvh, 420px)' }"
             size="small"
             bordered
           >
-            <template #bodyCell="{ record, column, text }">
-              <RowCell v-if="column.dynamic" group="tests" :item="column.dynamic" :rows="[record]" :editable="canWriteRows && !locked" />
+            <template #action>
+              <a-button v-if="canAppend" :disabled="locked || (draft.tests?.length ?? 0) >= 100" @click="append">新增项目</a-button>
+              <a-button v-if="testsTable?.hasQuery" @click="testsTable.reset()">重置筛选与排序</a-button>
+              <RowSettings group="tests" :disabled="locked || dirty" />
+            </template>
+            <template #bodyCell="{ record, column }">
+              <span v-if="column.dataIndex === 'position'">{{ rowNumber(record) }}</span>
+              <RowCell v-else-if="column.dynamic" group="tests" :item="column.dynamic" :rows="[record]" :editable="canWriteRows && !locked" />
               <a-input
                 v-else-if="column.dataIndex === 'testName' && cell(record, 'testName')"
                 v-model:value="record.testName"
@@ -131,9 +133,6 @@
                 @pending="pending(record, $event)"
                 @change="pictures(record, $event)"
               />
-              <template v-else-if="column.dataIndex === 'passed'">{{
-                dirty || record.passed == null ? '—' : record.passed ? '合格' : '不合格'
-              }}</template>
               <a-button
                 v-else-if="column.dataIndex === 'remove' && (!record.rowKey || canRemove)"
                 size="small"
@@ -143,7 +142,7 @@
                 @click="remove(record)"
                 >删除</a-button
               >
-              <template v-else>{{ text }}</template>
+              <template v-else>{{ display(record, column.dataIndex) }}</template>
             </template>
           </RecordTable>
         </template>
@@ -182,9 +181,10 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
+  import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import type { Id } from '/@/types/id';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
-  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import type { RecordNavigation, RecordTableHandle } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
@@ -198,6 +198,7 @@
   import { useRowColumns, provideRowSheet } from '/@/components/business/design/row-columns';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
+  import { useSourceRowNumber } from '/@/components/business/design/detail-page';
   import { mainViolation } from '/@/components/business/design/value-rule';
   import { physicalApi as api } from '/@/api/business/quality/physical/physical-api';
   import {
@@ -220,6 +221,9 @@
   const view = (key: string) => can('query') && user.canViewField(resource, key);
   const original = shallowRef<Physical>(),
     draft = ref<Partial<Physical> & { sourceVersion?: number }>({});
+  const sourcesTable = ref<{ reset(): void }>();
+  const testsTable = ref<RecordTableHandle>();
+  const rowNumber = useSourceRowNumber(computed(() => draft.value.tests ?? []));
   const isOpen = ref(false),
     busy = ref(false),
     finding = ref(false),
@@ -275,8 +279,8 @@
       .map(([value, desc]) => ({ value, desc }))
   );
   const sourceColumns = [
-    { title: '来源单号 / PO / 款色码', dataIndex: 'sourceNumber', width: 420 },
-    { title: '操作', dataIndex: 'choose', width: 90 },
+    { title: '来源单号 / PO / 款色码', dataIndex: 'sourceNumber', width: 420, configurable: false },
+    { title: '操作', dataIndex: 'choose', width: 90, headerQuery: false },
   ];
   const labels: Record<string, string> = {
     testName: '检测项目',
@@ -287,17 +291,28 @@
     reportImages: '报告图片',
   };
   const numeric = ['lowerLimit', 'upperLimit', 'measured'];
+  function display(row: TestLine, key: string) {
+    if (key === 'passed') return dirty.value || row.passed == null ? '—' : row.passed ? '合格' : '不合格';
+    if (key === 'reportImages') return row.reportImages?.map((file) => file.fileName || file.name || '图片').join('、') || '—';
+    const value = row[key as keyof TestLine];
+    return numeric.includes(key) ? displayDecimal(value) : String(value ?? '—');
+  }
   const columns = computed(() => [
+    { title: '行号', dataIndex: 'position', width: 66, fixed: 'left', headerQuery: false },
     ...Object.keys(labels)
       .filter(view)
       .map((dataIndex) => ({
         title: labels[dataIndex],
         dataIndex,
         key: dataIndex,
+        configurable: !canWriteRows.value || !['testName', 'lowerLimit', 'upperLimit'].includes(dataIndex),
+        customCell: () => ({ 'data-field': dataIndex }),
+        headerValue: (row: TestLine) => display(row, dataIndex),
+        headerCompare: numeric.includes(dataIndex) ? compareNumber : undefined,
         width: dataIndex === 'reportImages' ? 220 : dataIndex === 'testName' ? 175 : 130,
       })),
-    ...dynamic.columns('tests'),
-    ...(canAppend.value || canRemove.value ? [{ title: '操作', dataIndex: 'remove', width: 75 }] : []),
+    ...dynamic.columns('tests').map((column) => ({ ...column, customCell: () => ({ 'data-field': column.dataIndex }) })),
+    ...(canAppend.value || canRemove.value ? [{ title: '操作', dataIndex: 'remove', width: 75, fixed: 'right', headerQuery: false }] : []),
   ]);
   provideRowSheet(
     () => draft.value,
@@ -314,11 +329,21 @@
   function pictures(row: TestLine, files: UploadPreviewFile[]) {
     if (cell(row, 'reportImages') && files.every((f) => f.id) && files.length <= 9) row.reportImages = files;
   }
+  function reveal(at: number, field: string) {
+    const row = draft.value.tests?.[at];
+    if (!row) return;
+    testsTable.value?.reset();
+    void testsTable.value?.focusRow(rowId(row), field);
+  }
   function append() {
-    if (canAppend.value && !locked.value) (draft.value.tests ??= []).push({ localKey: 'draft-' + ++localKey });
+    if (!isOpen.value || !canAppend.value || locked.value || (draft.value.tests?.length ?? 0) >= 100) return;
+    draft.value.tests = [...(draft.value.tests ?? []), { localKey: 'draft-' + ++localKey }];
+    reveal(draft.value.tests.length - 1, 'testName');
   }
   function remove(row: TestLine) {
-    if (!locked.value && (!row.rowKey || canRemove.value)) draft.value.tests = draft.value.tests?.filter((item) => rowId(item) !== rowId(row));
+    if (isOpen.value && !locked.value && canWriteRows.value && (!row.rowKey || canRemove.value)) {
+      draft.value.tests = draft.value.tests?.filter((item) => rowId(item) !== rowId(row));
+    }
   }
   function reset() {
     ++seq;
@@ -335,26 +360,43 @@
     return !isOpen.value || !!(await panel.value?.requestClose());
   }
   function choose(row: Candidate) {
-    if (!locked.value && selectedType.value) Object.assign(draft.value, { ...row, sourceType: selectedType.value });
+    if (
+      isOpen.value &&
+      !original.value &&
+      !locked.value &&
+      selectedType.value &&
+      candidates.value.includes(row) &&
+      writable('sourceId', true) &&
+      writable('sourceType', true)
+    )
+      Object.assign(draft.value, { ...row, sourceType: selectedType.value });
   }
+  let searchSeq = 0;
   function changeType() {
+    if (!isOpen.value || original.value || busy.value) return;
+    ++searchSeq;
+    finding.value = false;
+    sourcesTable.value?.reset();
     draft.value = { remark: draft.value.remark };
     candidates.value = [];
     void find();
   }
   async function find() {
-    if (!selectedType.value || finding.value || !can('add')) return;
+    const type = selectedType.value;
+    if (!type || !sourceOptions.value.some((option) => option.value === type) || locked.value || !can('add')) return;
     const token = seq,
+      request = ++searchSeq,
       session = captureSession();
+    const active = () => token === seq && request === searchSeq && isCurrentSession(session) && type === selectedType.value;
     finding.value = true;
     candidates.value = [];
     try {
-      const { data } = await api.sources(selectedType.value, keyword.value);
-      if (token === seq && isCurrentSession(session)) candidates.value = data;
+      const { data } = await api.sources(type, keyword.value);
+      if (active()) candidates.value = data;
     } catch (error) {
-      errorReporter.captureError(error);
+      if (active()) errorReporter.captureError(error);
     } finally {
-      if (token === seq) finding.value = false;
+      if (token === seq && request === searchSeq) finding.value = false;
     }
   }
   async function showModal(id?: Id, print = false) {
@@ -427,8 +469,19 @@
         : { sourceId: d.sourceId, sourceVersion: d.sourceVersion, sourceType: d.sourceType };
       if (writable('remark', !row) && d.remark !== row?.remark) body.remark = d.remark ?? '';
       if (row && canWriteRows.value) {
+        for (const [at, line] of (d.tests ?? []).entries()) {
+          const missingName = cell(line, 'testName') && !line.testName?.trim();
+          const missingLimit =
+            (!line.rowKey || (cell(line, 'lowerLimit') && cell(line, 'upperLimit'))) && !line.lowerLimit?.trim() && !line.upperLimit?.trim();
+          if (missingName || missingLimit) {
+            reveal(at, missingName ? 'testName' : cell(line, 'lowerLimit') ? 'lowerLimit' : 'upperLimit');
+            message.warning('检测结果第 ' + (at + 1) + ' 行' + (missingName ? '请填写检测项目' : '请至少填写一个检测界限'));
+            return false;
+          }
+        }
         const invalid = dynamic.missing(d, row, (key) => writable(key));
         if (invalid) {
+          if (invalid.group === 'tests') reveal(invalid.index, invalid.code);
           message.warning(invalid.message);
           return false;
         }

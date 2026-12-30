@@ -100,7 +100,16 @@
             >
             <span v-if="!original">保存后锁定送检日期和方案。</span>
           </a-space>
-          <CriterionPicker v-if="canPickResult" kind="ITEM" with-levels :disabled="locked" @pick="pickResult" />
+          <CriterionPicker
+            v-if="canPickResult"
+            kind="ITEM"
+            with-levels
+            :target="draft"
+            :disabled="locked"
+            :remaining="2000 - lines.length"
+            :existing="existingResult"
+            :apply-batch="pickResults"
+          />
           <InlineFields :disabled="!editable || locked" :unsaved="dirty || locked" />
         </div>
       </RecordSection>
@@ -168,8 +177,8 @@
         </a-form>
         <template v-else>
           <a-space v-if="tab === 'RESULT' && write('resultStatus')" wrap>
-            <span>整组判定</span>
-            <a-button v-for="item in resultChoices" :key="item.value" size="small" :disabled="locked" @click="setResultGroup(item.value)">{{
+            <span>{{ matched.length === activeRows.length ? '整组判定' : '筛选内判定' }}（{{ matched.length }} 项）</span>
+            <a-button v-for="item in resultChoices" :key="item.value" :disabled="locked || !matched.length" @click="setResultGroup(item.value)">{{
               item.label
             }}</a-button>
             <span class="hint">待确认项目可存草稿，完成判定后才能审核。</span>
@@ -189,8 +198,8 @@
             bordered
             :scroll="{ x: 'max-content' }"
           >
-            <template #bodyCell="{ column, record, text, index }">
-              <template v-if="column.dataIndex === 'idx'">{{ offset + index + 1 }}</template>
+            <template #bodyCell="{ column, record, text }">
+              <template v-if="column.dataIndex === 'idx'">{{ rowNumber(record) }}</template>
               <a-select
                 v-else-if="column.dataIndex === 'resultStatus' && write('resultStatus')"
                 v-model:value="record.resultStatus"
@@ -349,7 +358,7 @@
   import Decimal from 'decimal.js';
   import { Modal, message } from 'ant-design-vue';
   import { DownOutlined, UpOutlined } from '@ant-design/icons-vue';
-  import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
+  import { detailHeader, useDetailPage, useSourceRowNumber } from '/@/components/business/design/detail-page';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
@@ -523,29 +532,32 @@
   const canPickResult = computed(
     () => write('criterionId') && write('lines') && write('resultStatus') && view('label') && !parent.value && !original.value?.parentId
   );
-  function pickResult(item: QualityCriterionVO) {
-    if (!canPickResult.value || locked.value || !item.id || item.version == null || item.kind !== 'ITEM' || item.disabledFlag !== false || !item.name)
-      return;
-    if (lines.value.some((row) => row.criterionId === item.id)) {
-      message.warning('该项目已选，请勿重复添加');
-      return;
+  const criterionIds = computed(() => new Set(lines.value.map((line) => line.criterionId).filter(Boolean)));
+  const existingResult = (item: QualityCriterionVO) => criterionIds.value.has(item.id) ? '已带入' : undefined;
+  function pickResults(choices: { item: QualityCriterionVO }[]) {
+    if (!choices.length || !visible.value || !canPickResult.value || locked.value) return '当前检验单不可添加项目。';
+    if (lines.value.length + choices.length > 2000) return '检验明细不能超过两千条。';
+    const seen = new Set(criterionIds.value);
+    const additions: InspectionLine[] = [];
+    for (const { item } of choices) {
+      if (!item.id || item.version == null || item.kind !== 'ITEM' || item.disabledFlag !== false || !item.name?.trim()) {
+        return '项目已变化，请重新查询后选择。';
+      }
+      if (seen.has(item.id)) return '该项目已选，请勿重复添加。';
+      seen.add(item.id);
+      additions.push({
+        newResult: true,
+        kind: 'RESULT',
+        sourceKey: 'RESULT-' + item.id,
+        criterionId: item.id,
+        criterionVersion: item.version,
+        label: item.name,
+        resultStatus: 'PENDING',
+      });
     }
-    if (lines.value.length >= 2000) {
-      message.warning('检验项目不能超过两千条');
-      return;
-    }
-    const row: InspectionLine = {
-      newResult: true,
-      kind: 'RESULT',
-      sourceKey: 'RESULT-' + item.id,
-      criterionId: item.id,
-      criterionVersion: item.version,
-      label: item.name,
-      resultStatus: 'PENDING',
-    };
-    draft.value.lines = [...lines.value, row];
-    tab.value = 'RESULT';
-    reveal(lines.value.at(-1));
+    const first = lines.value.length;
+    draft.value.lines = [...lines.value, ...additions];
+    reveal(lines.value[first]);
   }
   function resultFiles(row: InspectionLine, list: UploadPreviewFile[]) {
     if (
@@ -562,7 +574,22 @@
   }
   function setResultGroup(status: ResultStatus) {
     if (locked.value || !write('resultStatus') || tab.value !== 'RESULT') return;
-    for (const row of lines.value) if (row.kind === 'RESULT') row.resultStatus = status;
+    // 按表头过滤后的全集办理，不能把被隐藏的项目一起判定或只改当前页。
+    const selected = matched.value.filter((row) => row.kind === 'RESULT');
+    const changed = selected.filter((row) => row.resultStatus !== status);
+    if (!changed.length) return;
+    const apply = () => {
+      if (locked.value || !write('resultStatus') || tab.value !== 'RESULT') return;
+      const scope = new Set(matched.value);
+      if (selected.length !== scope.size || selected.some((row) => !scope.has(row))) {
+        message.warning('筛选范围已变化，请重新核对。');
+        return;
+      }
+      for (const row of changed) row.resultStatus = status;
+    };
+    const overwritten = changed.filter((row) => row.resultStatus && row.resultStatus !== 'PENDING').length;
+    if (!overwritten) apply();
+    else ask('将本次 ' + changed.length + ' 项改为“' + resultNames[status] + '”，其中 ' + overwritten + ' 项已有判定。确认覆盖？', apply);
   }
   function canRemoveResult(row: InspectionLine) {
     return (
@@ -587,6 +614,8 @@
   type Tab = Kind | 'defect' | 'all';
   const tab = ref<Tab>('defect');
   const lines = computed(() => (view('lines') ? draft.value.lines ?? [] : []));
+  // 行号与整单校验一致。只有翻页定位按所属页签的明细顺序计算。
+  const rowNumber = useSourceRowNumber(lines);
   const tabs = computed(() => {
     const result: { key: Tab; label: string }[] = [];
     if (view('kind')) {
@@ -659,6 +688,7 @@
         ...(key === 'craftImages' || key === 'resultImages'
           ? { headerQuery: false }
           : detailHeader(numeric.has(key) || (key === 'standard' && tab.value === 'SIZE'), (row: InspectionLine) => {
+              if (key === 'resultStatus') return resultNames[row.resultStatus ?? ''] || '';
               if (key !== 'qualified') return Reflect.get(row, key);
               const result = verdict(row);
               return result == null ? (row.kind === 'SIZE' ? '按实测值判定' : '') : result ? '合格' : '不合格';
@@ -677,7 +707,7 @@
     detailTable,
     page,
     size,
-    offset,
+    rowNumber: tabRowNumber,
     matched,
     hasPages,
     localPage,
@@ -690,7 +720,8 @@
   function reveal(row?: InspectionLine) {
     if (!row) return;
     tab.value = (view('kind') && row.kind) || 'all';
-    revealIndex(activeRows.value.indexOf(row));
+    const number = tabRowNumber(row);
+    if (number) revealIndex(number - 1);
   }
   function verdict(row: InspectionLine) {
     if (!view('qualified')) return;
@@ -885,7 +916,7 @@
         .map((row) => row.id);
       if (removed.length) patch.removedResultIds = removed;
       const submitted: Record<string, unknown>[] = [];
-      for (const [i, row] of lines.value.entries()) {
+      for (const row of lines.value) {
         const previous = row.id ? originalRows.get(row.id) : undefined;
         const size = row.kind === 'SIZE';
         if (
@@ -894,23 +925,23 @@
           (row.kind === 'RESULT' && write('resultStatus') && !row.resultStatus)
         ) {
           reveal(row);
-          return warn('第 ' + (i + 1) + ' 个检验项目' + (size ? '请填写非负实测值，最多16位整数、8位小数' : '请选择合格或不合格'));
+          return warn('检验明细第 ' + rowNumber(row) + ' 行，' + (size ? '请填写非负实测值，最多16位整数、8位小数' : '请选择合格或不合格'));
         }
         if (size && write('washActual') && row.washActual != null && !/^\d{1,16}(?:\.\d{1,8})?$/.test(displayDecimal(row.washActual))) {
           reveal(row);
-          return warn('请填写有效的洗后实测值');
+          return warn('检验明细第 ' + rowNumber(row) + ' 行，请填写有效的洗后实测值');
         }
         for (const key of ['minorDefects', 'majorDefects'] as const) {
           if (write(key) && row[key] != null && !/^\d{1,9}$/.test(displayDecimal(row[key]))) {
             reveal(row);
-            return warn(titles[key] + '必须为9位以内非负整数');
+            return warn('检验明细第 ' + rowNumber(row) + ' 行，' + titles[key] + '必须为9位以内非负整数');
           }
         }
         submitted.push(lineChanges(row, previous, write));
       }
       const invalid = rows.missing(draft.value, old, write);
       if (invalid) {
-        reveal(lines.value[Number(/第 (\d+) 行/.exec(invalid.message)?.[1] ?? 1) - 1]);
+        reveal(lines.value[invalid.index]);
         return warn(invalid.message);
       }
       rows.prepare('lines', draft.value, old, submitted);

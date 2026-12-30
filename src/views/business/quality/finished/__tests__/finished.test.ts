@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
-import { defineComponent, h, ssrContextKey } from 'vue';
+import { defineComponent, h, ref, ssrContextKey } from 'vue';
 import * as VueRuntime from 'vue';
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { readFileSync } from 'node:fs';
@@ -66,19 +66,21 @@ vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: containe
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: () => null }));
+const filtered = ref(false);
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
   default: defineComponent({
-    setup:
-      (_, { attrs, slots }) =>
-      () => {
-        const columns = attrs.columns as object[];
-        const rows = (attrs.dataSource ?? attrs['data-source']) as object[];
+    setup(_, { attrs, slots, expose }) {
+      expose({ hasQuery: filtered, reset: () => { filtered.value = false; } });
+      return () => {
+        const columns = attrs.columns as { dataIndex: string }[];
+        const rows = (attrs.dataSource ?? attrs['data-source']) as Record<string, unknown>[];
         return h(
           'table',
           attrs,
-          rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column })))
+          rows.flatMap((record, index) => columns.map((column) => slots.bodyCell?.({ record, column, index, text: record[column.dataIndex] })))
         );
-      },
+      };
+    },
   }),
 }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
@@ -168,6 +170,7 @@ function mount() {
 }
 beforeEach(() => {
   api.denied.clear();
+  filtered.value = false;
 
   vi.clearAllMocks();
 });
@@ -217,17 +220,71 @@ describe('成品检验与复检', () => {
     }
   });
 
+  it('整批核对来源后按勾选顺序新增。批内重复、越限或有停用项时保留已有判定', async () => {
+    api.getRequest.mockResolvedValueOnce({ data: { ...origin, batchQty: 2, lines: [] } });
+    const { editor, root, find, panel } = mount();
+    await editor.showModal(undefined, origin);
+    await settle();
+    const pick = find('criterion-picker')['apply-batch'];
+    const first = { item: { id, version: 0, name: '门襟', kind: 'ITEM', disabledFlag: false }, levels: [] };
+    const second = { item: { ...first.item, id: '9007199254740993991', name: '袖口', version: 4 }, levels: [] };
+    expect(pick([first, first])).toContain('重复');
+    expect(pick([first, { item: { ...second.item, disabledFlag: true }, levels: [] }])).toContain('变化');
+    expect(pick(Array(2001).fill(first))).toContain('两千');
+    expect(panel().draft.lines).toEqual([]);
+    expect(pick([second, first])).toBeUndefined();
+    await settle();
+    const lines = panel().draft.lines as NonNullable<Inspection['lines']>;
+    expect(lines.map((line) => [line.label, line.criterionVersion, line.resultStatus])).toEqual([
+      ['袖口', 4, 'PENDING'], ['门襟', 0, 'PENDING'],
+    ]);
+    expect(find('criterion-picker').remaining).toBe(1998);
+    await click(root, '合格');
+    expect(lines.map((line) => line.resultStatus)).toEqual(['PASS', 'PASS']);
+    await click(root, '不合格');
+    expect(api.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: expect.stringContaining('2 项已有判定') }));
+    expect(lines.map((line) => line.resultStatus)).toEqual(['PASS', 'PASS']);
+    api.confirm.mock.calls[0][0].onOk();
+    expect(lines.map((line) => line.resultStatus)).toEqual(['FAIL', 'FAIL']);
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+  it('仅判定表头筛选命中的行，确认期间切换范围不可再套用原选择', async () => {
+    api.getRequest.mockResolvedValueOnce({ data: { ...origin, batchQty: 2, lines: [] } });
+    const { editor, root, find, panel } = mount();
+    await editor.showModal(undefined, origin);
+    await settle();
+    const pick = find('criterion-picker')['apply-batch'];
+    const values = ['袖口', '衣身', '拉链'].map((name, key) => ({
+      item: { id: '9' + key, name, version: 1, kind: 'ITEM', disabledFlag: false }, levels: [],
+    }));
+    expect(pick(values)).toBeUndefined();
+    await settle();
+    const lines = panel().draft.lines as NonNullable<Inspection['lines']>;
+    filtered.value = true;
+    find('table').onLocalRows([lines[2], lines[0]]);
+    await settle();
+    expect(content(root)).toContain('筛选内判定（2 项）');
+    await click(root, '合格');
+    expect(lines.map((line) => line.resultStatus)).toEqual(['PASS', 'PENDING', 'PASS']);
+    await click(root, '不合格');
+    find('table').onLocalRows([lines[2], lines[1]]);
+    await settle();
+    api.confirm.mock.calls[0][0].onOk();
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('筛选范围已变化'));
+    expect(lines.map((line) => line.resultStatus)).toEqual(['PASS', 'PENDING', 'PASS']);
+  });
   it('检验项目单独选用，防重复，逐项拍图，并保留版本与长主键', async () => {
     api.getRequest.mockResolvedValueOnce({ data: { ...origin, batchQty: 2, lines: [] } });
     const { editor, root, find, field, panel } = mount();
     await editor.showModal(undefined, origin);
     await settle();
     const item = { id, version: 0, name: '洗标', kind: 'ITEM', disabledFlag: false };
-    find('criterion-picker').onPick(item, []);
+    const pick = find('criterion-picker')['apply-batch'];
+    expect(pick([{ item, levels: [] }])).toBeUndefined();
     await settle();
-    find('criterion-picker').onPick(item, []);
+    expect(find('criterion-picker').existing(item)).toBe('已带入');
+    expect(pick([{ item, levels: [] }])).toContain('重复');
     expect(panel().draft.lines).toHaveLength(1);
-    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('重复'));
     field('实检件数')['onUpdate:value']('2');
     field('项目检验结果')['onUpdate:value']('PASS');
     find('upload').onChange([{ id: '9007199254740993130' }]);
@@ -350,10 +407,15 @@ describe('成品检验与复检', () => {
     await settle();
     expect(content(root)).toContain('成品版二');
     expect(panel().draft.lines[0].actual).toBe('40.50000001');
+    filtered.value = true;
     await click(root, '保存草稿');
-    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('请选择合格或不合格'));
+    expect(api.warning).toHaveBeenCalledWith('检验明细第 2 行，请选择合格或不合格');
+    expect(filtered.value).toBe(false);
+    expect(content(all(root).find((item) => item.type === 'table')!)).toContain('2纽扣');
     field('项目判定')['onUpdate:value'](true);
     await click(root, '保存草稿');
+    expect(api.warning).toHaveBeenCalledWith('检验明细第 3 行，请选择合格或不合格');
+    expect(content(all(root).find((item) => item.type === 'table')!)).toContain('3压线');
     field('项目判定')['onUpdate:value'](false);
     await click(root, '保存草稿');
     expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('缺陷描述'));
