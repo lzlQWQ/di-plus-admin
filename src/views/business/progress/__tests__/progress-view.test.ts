@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import type { ProgressRow } from '/@/api/business/progress/progress-model';
+import BatchGrid from '/@/components/business/report-note/batch-grid.vue';
 import List from '../list.vue';
 import Detail from '../form.vue';
 
@@ -74,7 +75,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
         return h(
           'table',
           attrs,
-          rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column, text: record[column.dataIndex] })))
+          [slots.action?.(), ...rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column, text: record[column.dataIndex] })))]
         );
       },
   }),
@@ -96,6 +97,7 @@ function client(component: unknown, path: string) {
 }
 client(List, '../list.vue');
 client(Detail, '../form.vue');
+client(BatchGrid, '../../../../components/business/report-note/batch-grid.vue');
 const first: ProgressRow = {
   id: '9007199254741901',
   orderNo: 'FP-001',
@@ -198,25 +200,75 @@ it('点击单号进入详情，保留小数和追溯，切换页签才加载历�
   expect(api.history).toHaveBeenCalledWith(first.id);
   expect(content(find('panel'))).toContain('张三');
 });
-it('批量备注逐行切换，保留上行输入，提交仅包含变更字段', async () => {
+it('批量跟进整表同时显示，交错填写保留原始行，只发送有改动的字段及双版本', async () => {
   const { root, find, select } = await mount();
   await select([first, second]);
   await click(root, '跟进备注');
   expect(api.detail).not.toHaveBeenCalled();
-  find('a-textarea').props['onUpdate:value']('延期');
+  const editors = () => all(find('panel')).filter((el) => el.type === 'a-textarea').map((el) => el.props);
+  expect(editors()).toHaveLength(10);
+  expect(content(find('panel'))).toContain('FP-001');
+  expect(content(find('panel'))).toContain('FP-002');
+  expect(content(find('panel'))).toContain('欠交 0.00000011');
+  expect(content(find('panel'))).not.toMatch(/上一条|下一条/);
+  expect(editors()[0].maxlength).toBe(500);
+  expect(editors()[0]['aria-label']).toContain('未交原因');
+  editors()[0]['onUpdate:value']('延期');
+  editors()[5]['onUpdate:value']('');
+  editors()[1]['onUpdate:value']('追货\n跟单');
   await settle();
-  await click(root, '下一条');
-  expect(find('a-textarea').props.value).toBe('待确认');
-  find('a-textarea').props['onUpdate:value']('');
+  expect(first.remark1).toBe('待确认');
+  expect(second.remark1).toBe('待确认');
+  expect(editors()[0].value).toBe('延期');
+  expect(content(find('panel'))).toContain('已修改 2 条');
+  const grid = all(find('panel')).find((el) => el.type === 'table')!;
+  grid.props.onLocalRows([second]);
   await settle();
-  await click(root, '上一条');
-  expect(find('a-textarea').props.value).toBe('延期');
+  expect(content(find('panel'))).toContain('含筛选隐藏的 1 条');
   await click(root, '保存备注');
   expect(api.remark).toHaveBeenCalledWith([
-    { id: first.id, version: 3, revision: 0, remark1: '延期' },
+    { id: first.id, version: 3, revision: 0, remark1: '延期', remark2: '追货\n跟单' },
     { id: second.id, version: 3, revision: 0, remark1: '' },
   ]);
   expect(api.page).toHaveBeenCalledTimes(2);
+});
+it('批量跟进的空备注与恢复原值不算修改，保存时跳过未改的采购行', async () => {
+  const { root, find, select } = await mount();
+  await select([first, second]);
+  await click(root, '跟进备注');
+  const editors = all(find('panel')).filter((el) => el.type === 'a-textarea');
+  const save = all(find('panel')).find((el) => el.type === 'a-button' && content(el).trim() === '保存备注')!;
+  expect(save.props.disabled).toBe(true);
+  editors[1].props['onUpdate:value']('');
+  editors[0].props['onUpdate:value']('更新');
+  await settle();
+  expect(save.props.disabled).toBe(false);
+  editors[0].props['onUpdate:value'](first.remark1);
+  await settle();
+  expect(save.props.disabled).toBe(true);
+  await save.props.onClick();
+  expect(api.remark).not.toHaveBeenCalled();
+  editors[9].props['onUpdate:value']('末行补充');
+  await settle();
+  await click(root, '保存备注');
+  expect(api.remark).toHaveBeenCalledWith([{ id: second.id, version: 3, revision: 0, remark5: '末行补充' }]);
+});
+it('批量混选按各自来源隐藏受限信息，只读备注保留原文，无查看权的列不渲染', async () => {
+  const lines = [{ ...first, accessoryFlag: false, spec: '准看规格' }, { ...second, accessoryFlag: true, spec: '隐藏规格' }];
+  api.page.mockResolvedValueOnce({ data: { total: 2, list: lines } });
+  api.denied.add('accessoryPurchaseLine.spec');
+  api.denied.add('write:purchaseProgress.remark1');
+  api.denied.add('purchaseProgress.remark2');
+  const { root, find, select } = await mount();
+  await select(lines);
+  await click(root, '跟进备注');
+  const panel = find('panel');
+  expect(content(panel)).toContain('准看规格');
+  expect(content(panel)).not.toContain('隐藏规格');
+  expect(content(panel)).toContain('待确认');
+  const editors = all(panel).filter((el) => el.type === 'a-textarea');
+  expect(editors).toHaveLength(6);
+  expect(editors[0].props['aria-label']).toContain('承诺交期说明');
 });
 it('勾选复核使用版本和主键，成功后清空选择', async () => {
   const { root, select } = await mount();

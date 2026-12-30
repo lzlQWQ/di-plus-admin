@@ -2,22 +2,56 @@
   <RecordPanel
     ref="panel"
     :open="!!rows.length"
-    :initial-dock-width="970"
+    :initial-dock-width="batch ? 1380 : 970"
     :title="batch ? '跟进备注 · ' + rows.length + ' 条采购明细' : title"
     :navigation="navigation"
     :busy="busy"
     :tracking-ready="ready"
     :draft="{ notes }"
-    :dirty="!!patch.length"
+    :dirty="dirty"
     :change-labels="{ notes: '跟进备注' }"
     :save-changes="editable ? saveNotes : undefined"
-    save-label="保存备注并退出"
+    save-label="保存备注"
     @close="emit('close')"
   >
     <a-spin :spinning="loading">
       <a-alert v-if="failed" type="error" show-icon message="采购明细加载失败">
         <template #action><a-button size="small" @click="load">重新加载</a-button></template>
       </a-alert>
+      <BatchGrid
+        v-else-if="ready && batch"
+        :table-id="TABLE_ID_CONST.BUSINESS.PROGRESS_BATCH_NOTE"
+        title="采购明细"
+        :rows="batchRows"
+        :fields="batchFields"
+        :changed="changed"
+        data-change-field="notes"
+      >
+        <template #context="{ index }">
+          <details v-if="batchRows[index].metrics.length" class="batch-metrics">
+            <summary>{{ batchRows[index].summary }}</summary>
+            <dl>
+              <div v-for="entry in batchRows[index].metrics" :key="entry.label">
+                <dt>{{ entry.label }}</dt>
+                <dd>{{ entry.value }}</dd>
+              </div>
+            </dl>
+          </details>
+        </template>
+        <template #default="{ id, index, field, title, label }">
+          <a-textarea
+            v-if="editable && rights.write(field)"
+            :value="noteValue(id, field)"
+            :aria-label="label"
+            :disabled="busy"
+            :maxlength="500"
+            :rows="2"
+            :placeholder="'填写' + title"
+            @update:value="editNote(id, field, $event)"
+          />
+          <span v-else class="memo batch-readonly">{{ batchRows[index].original[field] || '—' }}</span>
+        </template>
+      </BatchGrid>
       <div v-else-if="ready && current" class="sheet">
         <div class="summary">
           <a-space wrap>
@@ -26,7 +60,7 @@
             <a-tag v-if="view('reviewed') && current.reviewed != null" :color="current.reviewed ? 'success' : 'default'">{{
               current.reviewed ? '已复核' : '未复核'
             }}</a-tag>
-            <a-tag v-if="!batch && current.canOperate === false">只读</a-tag>
+            <a-tag v-if="current.canOperate === false">只读</a-tag>
             <a-button v-if="purchasePath()" type="link" size="small" :disabled="busy" @click="openSource()">查看采购单</a-button>
             <a-button v-if="metrics.length" type="link" size="small" :aria-expanded="expanded" @click="expanded = !expanded">{{
               expanded ? '收起数量' : '展开数量'
@@ -43,17 +77,7 @@
           <a-tab-pane v-for="item in tabs" :key="item.key" :tab="item.name" />
         </a-tabs>
         <template v-if="tab === 'notes'">
-          <div v-if="batch" class="batch-nav">
-            <a-space wrap>
-              <a-button :disabled="busy || index === 0" @click="index--">上一条</a-button>
-              <span>{{ index + 1 }} / {{ rows.length }}</span>
-              <a-button :disabled="busy || index + 1 >= rows.length" @click="index++">下一条</a-button>
-              <span v-if="view('orderNo')">{{ current.orderNo }}</span>
-            </a-space>
-            <span>已修改 {{ patch.length }} 条</span>
-          </div>
-          <p v-if="batch">逐行填写，保存时只提交改动的备注。</p>
-          <p v-else-if="view('reviewed') && current.reviewed">已复核，取消复核后可继续跟进。</p>
+          <p v-if="view('reviewed') && current.reviewed">已复核，取消复核后可继续跟进。</p>
           <a-form :key="current.id" layout="vertical" :model="notes[current.id]" :disabled="busy" class="notes">
             <a-form-item v-for="field in visibleNotes" :key="field" :name="field" data-change-field="notes">
               <template #label
@@ -127,14 +151,14 @@
     <template #footer="{ close }">
       <a-space wrap>
         <a-button :disabled="busy" @click="close">关闭</a-button>
-        <a-button v-if="editable" type="primary" :disabled="busy || !patch.length" :loading="busy && !!patch.length" @click="saveNotes"
+        <a-button v-if="editable" type="primary" :disabled="busy || !dirty" :loading="busy && dirty" @click="saveNotes"
           >保存备注</a-button
         >
         <a-button
           v-if="reviewAction"
           :type="editable ? 'default' : 'primary'"
-          :disabled="busy || !!patch.length"
-          :title="patch.length ? '请先保存跟进备注' : undefined"
+          :disabled="busy || dirty"
+          :title="dirty ? '请先保存跟进备注' : undefined"
           @click="save(reviewAction, targets)"
           >{{ operations[reviewAction] }}</a-button
         >
@@ -148,6 +172,8 @@
   import { modules } from '/@/components/business/design/modules';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import BatchGrid from '/@/components/business/report-note/batch-grid.vue';
+  import { useChangedNoteIds } from '/@/components/business/report-note/notes';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import { permittedColumns } from '/@/components/business/design/company-order';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -191,13 +217,12 @@
   const panel = ref<InstanceType<typeof RecordPanel>>();
   defineExpose({ requestClose: () => panel.value?.requestClose() ?? true });
   const batch = computed(() => props.rows.length > 1);
-  const index = ref(0),
-    targets = ref<ProgressRow[]>([]),
+  const targets = ref<ProgressRow[]>([]),
     notes = ref<Record<string, Notes>>({});
-  const current = computed(() => targets.value[index.value]);
+  const current = computed(() => targets.value[0]);
   const user = useUserStore(),
     router = useRouter();
-  const rights = access(user, () => current.value?.accessoryFlag),
+  const rights = access(user, () => batch.value ? undefined : current.value?.accessoryFlag),
     { view } = rights;
   const loading = ref(false),
     failed = ref(false),
@@ -205,7 +230,29 @@
     expanded = ref(true);
   const visibleNotes = computed(() => remarkKeys.filter(view));
   const patch = computed(() => updates('remark', targets.value, rights, notes.value));
+  const changed = useChangedNoteIds(() => patch.value);
+  const dirty = computed(() => !!patch.value.length);
+  const batchFields = computed(() => visibleNotes.value.map((key) => ({ dataIndex: key, title: remarks[key] })));
+  const batchRows = computed(() => targets.value.map((row, index) => {
+    // 混选面、辅料时，各行按各自来源权限展示，不能沿用首行的物料、数量权限。
+    const { view } = access(user, () => row.accessoryFlag);
+    const text = (...keys: (keyof typeof identities)[]) => keys.filter(view).map((key) => row[key]).filter(Boolean).join(' · ');
+    const metrics = (Object.keys(quantities) as (keyof typeof quantities)[]).filter(view)
+      .map((key) => ({ label: quantities[key], value: displayDecimal(row[key]) }));
+    const pending = view('pendingQty') && row.pendingQty != null ? '欠交 ' + displayDecimal(row.pendingQty) : '';
+    return {
+      id: row.id, index,
+      label: text('orderNo', 'itemName') || '采购明细',
+      detail: text('itemCode', 'spec', 'color', 'supplierName'),
+      metrics, summary: pending ? pending + (text('unitName') || '') : '查看数量',
+      original: Object.fromEntries(remarkKeys.filter(view).map((key) => [key, row[key] || ''])),
+    };
+  }));
   const editable = computed(() => ready.value && !blockedReason('remark', targets.value, rights));
+  const noteValue = (id: string, field: keyof Notes) => notes.value[id][field];
+  function editNote(id: string, field: keyof Notes, value: string) {
+    if (!props.busy && editable.value && rights.write(field)) notes.value[id][field] = value;
+  }
   const reviewAction = computed(() =>
     !batch.value && ready.value ? (['review', 'unreview'] as const).find((op) => !blockedReason(op, targets.value, rights)) : undefined
   );
@@ -371,7 +418,6 @@
     loading.value = false;
     failed.value = false;
     tab.value = '';
-    index.value = 0;
     targets.value = [];
     traces.value = [];
     history.value = [];
@@ -431,8 +477,7 @@
     margin: 0;
   }
   dt,
-  p,
-  .batch-nav > span {
+  p {
     color: var(--di-secondary);
     font-size: 13px;
   }
@@ -469,13 +514,32 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
+  .batch-readonly {
+    display: block;
+    max-height: min(9em, 25dvh);
+    overflow: auto;
+  }
+  @media (max-height: 480px) {
+    .batch-readonly {
+      max-height: 3.5em;
+    }
+  }
   .sheet :deep(.ant-tabs-nav) {
     margin-bottom: 0;
   }
-  .batch-nav {
+  .batch-metrics summary {
+    color: var(--record-primary);
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .batch-metrics dl > div {
     display: flex;
-    gap: 8px;
     flex-wrap: wrap;
+    gap: 8px;
     justify-content: space-between;
+  }
+  .batch-metrics dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
   }
 </style>

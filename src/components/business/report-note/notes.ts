@@ -13,8 +13,17 @@ export interface NoteQuery {
   noteAsc?: boolean;
 }
 export type NoteRow = { note?: NoteValue | null };
-export type NoteTarget = { id: string; label: string; note: NoteValue };
+export type NoteTarget = { id: string; label: string; summary?: string; detail?: string; note: NoteValue };
 export type NoteChange = { id: string } & NoteValue;
+
+// 同一批行连续输入时复用集合，避免每个按键都刷新其他行的编辑器。
+export function useChangedNoteIds(read: () => readonly { id: string }[]) {
+  return computed<Set<string>>((previous) => {
+    const rows = read();
+    if (previous && previous.size === rows.length && rows.every(({ id }) => previous.has(id))) return previous;
+    return new Set(rows.map(({ id }) => id));
+  });
+}
 
 /** 仅为有稳定主键的报表明细接入独立备注。未开放的汇总和历史事件不发送相关条件。 */
 export function useReportNote(module: Module | undefined, enabled: () => boolean = () => true) {
