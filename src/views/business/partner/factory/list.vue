@@ -188,10 +188,11 @@
               <TableOperator
                 v-if="userStore.permissionsReady && canSettings"
                 :key="columnSignature"
-                :model-value="columns"
+                :model-value="referenceSettings"
                 :table-id="tableId"
                 :refresh="queryPage"
                 @update:model-value="handleColumnsChange"
+                @columns-state="referenceSettingsChanged"
               />
               <a-button v-else :disabled="busy" @click="queryPage">
                 <template #icon><ReloadOutlined /></template>
@@ -203,7 +204,7 @@
           <a-alert v-if="failed" type="error" show-icon message="加工厂列表加载失败，请刷新重试" style="margin-bottom: 12px" />
           <RecordTable
             v-else
-            :columns="companyTools?.arranged ?? columns"
+            :columns="displayColumns"
             :data-source="rows"
             :pagination="false"
             :loading="loading"
@@ -290,26 +291,28 @@
     </div>
 
     <!-- 详情与新建多页签面板 -->
-    <FactoryForm ref="formRef" :configuration="configuration" :factory-types="factoryTypes" :navigation="list.navigation" @reload-list="queryPage" />
+    <FactoryForm ref="formRef" :configuration="configuration" :factory-types="factoryTypes" :navigation="list.navigation" @reload-list="refreshSaved" />
 
     <!-- 26 列导入面板 -->
     <ArchiveImport ref="importRef" @success="queryPage" />
 
     <!-- 快捷修改备用字段1弹窗 -->
     <a-modal
-      v-model:open="extensionModalOpen"
+      :open="extensionModalOpen"
       title="快捷修改备用字段1"
       :mask-closable="false"
       :closable="!actionSubmitting"
+      :keyboard="!actionSubmitting"
       @cancel="closeExtensionModal"
     >
       <a-alert
         type="info"
         show-icon
-        :message="`已选择 ${list.selected.length} 条加工厂记录，仅修改备用字段1；留空提交将清空原值。`"
+        :message="`已选择 ${batchTargets.length} 条加工厂记录，仅修改备用字段1。留空提交将清空原值。`"
         style="margin-bottom: 12px"
       />
-      <a-form layout="vertical" :disabled="actionSubmitting">
+      <a-alert v-if="batchBlocked" type="warning" show-icon :message="batchBlocked" />
+      <a-form layout="vertical" :disabled="actionSubmitting || !!batchBlocked">
         <a-form-item label="备用字段1">
           <a-input v-model:value="extensionValue" :maxlength="255" allow-clear placeholder="请输入新的备用字段1（留空表示清空）" />
         </a-form-item>
@@ -317,22 +320,23 @@
       <template #footer>
         <div class="modal-left-footer">
           <a-space>
-            <a-button :disabled="actionSubmitting" @click="closeExtensionModal">取消</a-button>
-            <a-button type="primary" :loading="actionSubmitting" @click="confirmChangeExtension">保存</a-button>
+            <a-button :disabled="actionSubmitting" @click="closeExtensionModal">{{ batchCommitted ? '关闭' : '取消' }}</a-button>
+            <a-button type="primary" :loading="actionSubmitting" :disabled="!canSaveExtension" @click="confirmChangeExtension">保存</a-button>
           </a-space>
         </div>
       </template>
     </a-modal>
 
     <!-- 移动加工类型弹窗 -->
-    <a-modal v-model:open="moveModalOpen" title="移动加工类型" :mask-closable="false" :closable="!actionSubmitting" @cancel="closeMoveModal">
+    <a-modal :open="moveModalOpen" title="移动加工类型" :mask-closable="false" :keyboard="!actionSubmitting" :closable="!actionSubmitting" @cancel="closeMoveModal">
       <a-alert
         type="warning"
         show-icon
-        :message="`将把已选 ${list.selected.length} 条加工厂的原加工类型全部替换为目标加工类型，不会修改加工厂分类关系。`"
+        :message="`将把已选 ${batchTargets.length} 条加工厂的原加工类型全部替换为目标加工类型，不会修改加工厂分类关系。`"
         style="margin-bottom: 12px"
       />
-      <a-form layout="vertical" :disabled="actionSubmitting">
+      <a-alert v-if="batchBlocked" type="warning" show-icon :message="batchBlocked" />
+      <a-form layout="vertical" :disabled="actionSubmitting || !!batchBlocked">
         <a-form-item label="目标加工类型" required>
           <a-select
             v-model:value="moveTargetTypeId"
@@ -347,8 +351,8 @@
       <template #footer>
         <div class="modal-left-footer">
           <a-space>
-            <a-button :disabled="actionSubmitting" @click="closeMoveModal">取消</a-button>
-            <a-button type="primary" :loading="actionSubmitting" :disabled="!moveTargetTypeId" @click="confirmMoveTypes"> 保存 </a-button>
+            <a-button :disabled="actionSubmitting" @click="closeMoveModal">{{ batchCommitted ? '关闭' : '取消' }}</a-button>
+            <a-button type="primary" :loading="actionSubmitting" :disabled="!canSaveMove" @click="confirmMoveTypes"> 保存 </a-button>
           </a-space>
         </div>
       </template>
@@ -374,6 +378,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useArchiveTable } from '/@/components/business/partner/archive-fields';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
   const extensionFilter = filterRef<string>();
@@ -400,6 +405,7 @@
   } from '@ant-design/icons-vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
+  import { useArchiveBatch } from '../archive/batch-save';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -655,6 +661,10 @@
     )
   );
   const columns = ref<FactoryColumnDef[]>([]);
+  const { columns: displayColumns, settings: referenceSettings, changed: referenceSettingsChanged } = useArchiveTable(
+    RESOURCE_CODE, () => rows.value, () => columns.value, () => companyTools.value?.arranged ?? columns.value,
+    () => !loading.value && !failed.value && companyTools.value?.referencesReady === true
+  );
   const columnSignature = computed(() => allowedColumns.value.map((col) => col.dataIndex).join(','));
 
   watch(
@@ -751,6 +761,14 @@
   }
 
   async function queryPage() {
+    await readPage();
+  }
+
+  function refreshSaved(savedId?: Id) {
+    return list.refreshAfterSave(() => readPage(true), savedId);
+  }
+
+  async function readPage(afterSave = false) {
     if (!canQuery.value) return;
     const seq = ++querySeq;
     const session = captureSession();
@@ -761,7 +779,8 @@
       if (!mounted || seq !== querySeq || !isCurrentSession(session)) return;
       rows.value = Array.isArray(res.data?.list) ? res.data.list : [];
       total.value = Number(res.data?.total ?? 0);
-      list.clear();
+      if (!afterSave) list.clear();
+      return true;
     } catch (error) {
       if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
       failed.value = true;
@@ -918,8 +937,28 @@
     });
   }
 
+  const { batchTargets, batchReady, batchValue, batchBlocked, batchCommitted, startBatch, clearBatch, refreshBatch, blockUnknownResult } =
+    useArchiveBatch(() => list.selected, refreshSaved);
+  const canSaveExtension = computed(() => extensionModalOpen.value && batchReady.value && canQuery.value && canExtension.value && canEdit('extendStr1') &&
+    (!batchCommitted.value || extensionValue.value.trim() !== batchValue.value));
+  const canSaveMove = computed(() => moveModalOpen.value && batchReady.value && canQuery.value && canMove.value && canEdit('typeIds') &&
+    !!moveTargetTypeId.value && (!batchCommitted.value || moveTargetTypeId.value !== batchValue.value));
+
+  function resetBatch() {
+    clearBatch();
+    extensionValue.value = '';
+    moveTargetTypeId.value = undefined;
+  }
+
+  watch(() => [userStore.loginStamp, userStore.permissionVersion] as const, () => {
+    extensionModalOpen.value = false;
+    moveModalOpen.value = false;
+    resetBatch();
+  });
+
   function openExtensionModal() {
-    if (!list.selected.length || busy.value) return;
+    if (!list.selected.length || busy.value || !canExtension.value || !canEdit('extendStr1')) return;
+    startBatch();
     extensionValue.value = list.selected.length === 1 ? list.selected[0].extendStr1 ?? '' : '';
     extensionModalOpen.value = true;
   }
@@ -927,28 +966,31 @@
   function closeExtensionModal() {
     if (actionSubmitting.value) return;
     extensionModalOpen.value = false;
+    resetBatch();
   }
 
   async function confirmChangeExtension() {
-    if (actionSubmitting.value || !list.selected.length) return;
+    if (busy.value || !canSaveExtension.value) return;
     actionSubmitting.value = true;
     const session = captureSession();
     try {
       const normalized = extensionValue.value.trim();
+      // 服务端跳过已有同值的行。只允许这些行在整批回读时沿用原版本。
+      const unchanged = new Set(list.selected.filter((row) => canView('extendStr1') && (row.extendStr1 ?? '') === normalized).map((row) => row.id));
       await factoryApi.changeExtension({
-        targets: list.selected.map((row) => ({
-          id: row.id,
-          version: row.version,
-          extensionVersion: row.extensionVersion,
-        })),
+        targets: batchTargets.value,
         extendStr1: normalized ? normalized : null,
       });
       if (!mounted || !isCurrentSession(session)) return;
-      extensionModalOpen.value = false;
       message.success('备用字段1 已更新');
-      await queryPage();
+      if (await refreshBatch(normalized, (row, target) =>
+        (row.version > target.version || unchanged.has(row.id)) && (!canView('extendStr1') || (row.extendStr1 ?? '') === normalized)
+      )) {
+        extensionValue.value = normalized;
+      }
     } catch (error) {
       if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      blockUnknownResult(error);
       errorReporter.captureError(error);
     } finally {
       if (mounted) {
@@ -958,35 +1000,37 @@
   }
 
   function openMoveTypesModal() {
-    if (!list.selected.length || busy.value) return;
-    moveTargetTypeId.value = undefined;
+    if (!list.selected.length || busy.value || !canMove.value || !canEdit('typeIds')) return;
+    startBatch();
     moveModalOpen.value = true;
   }
 
   function closeMoveModal() {
     if (actionSubmitting.value) return;
     moveModalOpen.value = false;
+    resetBatch();
   }
 
   async function confirmMoveTypes() {
-    if (actionSubmitting.value || !list.selected.length || !moveTargetTypeId.value) return;
+    if (busy.value || !canSaveMove.value || !moveTargetTypeId.value) return;
     actionSubmitting.value = true;
     const session = captureSession();
+    const typeId = moveTargetTypeId.value;
     try {
+      const isTargetType = (row: PartnerFactoryVO) => row.typeIds?.length === 1 && row.typeIds[0] === typeId;
+      const unchanged = new Set(list.selected.filter((row) => canView('typeIds') && isTargetType(row)).map((row) => row.id));
       await factoryApi.moveTypes({
-        targets: list.selected.map((row) => ({
-          id: row.id,
-          version: row.version,
-          extensionVersion: row.extensionVersion,
-        })),
-        typeId: moveTargetTypeId.value,
+        targets: batchTargets.value,
+        typeId,
       });
       if (!mounted || !isCurrentSession(session)) return;
-      moveModalOpen.value = false;
       message.success('已移动所选加工厂的加工类型');
-      await queryPage();
+      await refreshBatch(typeId, (row, target) =>
+        (row.extensionVersion > target.extensionVersion || unchanged.has(row.id)) && (!canView('typeIds') || isTargetType(row))
+      );
     } catch (error) {
       if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      blockUnknownResult(error);
       errorReporter.captureError(error);
     } finally {
       if (mounted) {

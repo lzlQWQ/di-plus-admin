@@ -58,10 +58,11 @@
     </div>
 
     <a-modal
-      v-model:open="modalOpen"
-      :title="editingItem ? '编辑加工类型' : '新增加工类型'"
+      :open="modalOpen"
+      :title="savedLocked ? '加工类型已保存' : editingItem ? (hasWritableField ? '编辑加工类型' : '加工类型详情') : '新增加工类型'"
       :mask-closable="false"
       :closable="!saving"
+      :keyboard="!saving"
       @cancel="closeModal"
     >
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon class="partner-factory-type__alert" />
@@ -74,7 +75,7 @@
         >
           <a-input
             v-model:value="draft.name"
-            :disabled="!writable('name')"
+            :disabled="saving || !writable('name')"
             :maxlength="100"
             allow-clear
             :placeholder="!writable('name') ? '—' : '请输入加工类型名称'"
@@ -90,7 +91,7 @@
         >
           <a-input-number
             v-model:value="draft.sortOrder"
-            :disabled="!writable('sortOrder')"
+            :disabled="saving || !writable('sortOrder')"
             :min="0"
             :max="2147483647"
             :precision="0"
@@ -103,7 +104,7 @@
         <a-form-item v-if="view('remark')" label="备注" name="remark">
           <a-textarea
             v-model:value="draft.remark"
-            :disabled="!writable('remark')"
+            :disabled="saving || !writable('remark')"
             :maxlength="500"
             :rows="3"
             show-count
@@ -115,7 +116,7 @@
 
       <template #footer>
         <a-space style="display: flex; justify-content: flex-start">
-          <a-button :disabled="saving" @click="closeModal">取消</a-button>
+          <a-button :disabled="saving" @click="closeModal">{{ editingItem || savedLocked ? '关闭' : '取消' }}</a-button>
           <a-button
             v-if="hasWritableField"
             type="primary"
@@ -178,6 +179,7 @@
   const modalOpen = ref(false);
   const saving = ref(false);
   const blocked = ref('');
+  const savedLocked = ref(false);
   const formRef = ref<FormInstance>();
   const editingItem = shallowRef<PartnerFactoryTypeVO | null>(null);
   const draft = ref<Partial<PartnerFactoryTypeVO>>({});
@@ -199,6 +201,13 @@
 
   const currentSelectedId = computed(() => internalSelectedId.value);
   const can = (action: string) => userStore.hasPermission(`partner:factoryType:${action}`);
+  watch(() => [userStore.loginStamp, userStore.permissionVersion] as const, () => {
+    modalOpen.value = false;
+    editingItem.value = null;
+    draft.value = {};
+    items.value = [];
+    if (can('query')) void refresh();
+  });
   const view = (field: keyof PartnerFactoryTypeVO) => userStore.canViewField(RESOURCE_CODE, field);
   const edit = (field: keyof PartnerFactoryTypeVO) => userStore.canEditField(RESOURCE_CODE, field);
 
@@ -301,6 +310,7 @@
     }
     editingItem.value = null;
     blocked.value = '';
+    savedLocked.value = false;
     draft.value = {
       name: '',
       sortOrder: 0,
@@ -313,6 +323,7 @@
     if (!can('update') || !selectedItem.value || props.disabled || busy.value) return;
     editingItem.value = { ...selectedItem.value };
     blocked.value = '';
+    savedLocked.value = false;
     draft.value = { ...selectedItem.value };
     modalOpen.value = true;
   }
@@ -322,18 +333,19 @@
     modalOpen.value = false;
     editingItem.value = null;
     blocked.value = '';
+    savedLocked.value = false;
     draft.value = {};
   }
 
   async function saveType() {
-    if (saving.value || blocked.value || !hasWritableField.value) return;
+    if (!modalOpen.value || saving.value || blocked.value || !hasWritableField.value || !can('query')) return;
     const snapshot = captureSession();
     const target = editingItem.value;
     // 校验前置锁防止表单异步校验期间重复点击
     saving.value = true;
     try {
       await formRef.value?.validateFields();
-      if (!isCurrentSession(snapshot)) return;
+      if (!mounted || !modalOpen.value || !isCurrentSession(snapshot) || !hasWritableField.value || !can('query')) return;
 
       let savedId: Id | undefined = target?.id;
       if (target) {
@@ -382,14 +394,19 @@
         savedId = res?.data;
       }
 
-      if (!isCurrentSession(snapshot)) return;
+      if (!mounted || !modalOpen.value || !isCurrentSession(snapshot)) return;
       message.success('保存成功');
-      modalOpen.value = false;
-      editingItem.value = null;
       await refresh();
-      if (savedId && items.value.some((item) => item.id === savedId)) {
-        emitSelection(savedId);
+      if (!mounted || !modalOpen.value || !isCurrentSession(snapshot)) return;
+      const latest = items.value.find((item) => item.id === savedId);
+      if (!can('query') || !latest || !savedId || failed.value) {
+        savedLocked.value = true;
+        blocked.value = '加工类型已保存，未能读取最新资料。请关闭窗口并刷新核对。';
+        return;
       }
+      editingItem.value = { ...latest };
+      draft.value = { ...latest };
+      if (currentSelectedId.value !== savedId) emitSelection(savedId);
     } catch (error) {
       if (
         !isCurrentSession(snapshot) ||

@@ -81,7 +81,11 @@
           :selected-keys="currentSelectedId ? [currentSelectedId] : []"
           :disabled="disabled || busy"
           @select="handleTreeSelect"
-        />
+        >
+          <template #title="{ title, value }">
+            <ArchiveOption :label="title" :extra="treeText(value)" />
+          </template>
+        </a-tree>
         <a-empty v-else description="暂无分类" />
       </a-spin>
     </div>
@@ -97,35 +101,45 @@
 
     <a-modal
       v-if="editable"
-      v-model:open="moveModalOpen"
+      :open="moveModalOpen"
+      :keyboard="!moveSubmitting"
       title="移动分类"
       :mask-closable="false"
       :closable="!moveSubmitting"
       @cancel="closeMoveModal"
     >
+      <a-alert v-if="moveBlocked" type="warning" show-icon :message="moveBlocked" />
       <a-form layout="vertical">
         <a-form-item label="当前分类">
-          <a-input :value="selectedNode ? formatNodeLabel(selectedNode) : ''" disabled />
+          <a-input :value="moveTarget ? formatNodeLabel(moveTarget) : ''" disabled />
+          <ReferenceValues v-if="moveTarget?.id" :source="resourceCode" label="当前分类" :id="moveTarget.id" :enabled="showCategory" />
         </a-form-item>
         <a-form-item label="目标上级分类">
           <a-tree-select
             v-model:value="moveParentId"
             :tree-data="moveParentTree"
             v-bind="treeScrollProps(moveParentTree)"
-            :disabled="moveSubmitting"
+            :disabled="moveSubmitting || !!moveBlocked"
             allow-clear
             show-search
             tree-node-filter-prop="title"
             tree-default-expand-all
             placeholder="留空表示移动到一级分类"
             style="width: 100%"
-          />
+            tree-node-label-prop="title"
+            @dropdown-visible-change="categoryOpen = $event"
+          >
+            <template #title="{ value, title }">
+              <ArchiveOption :label="title" :extra="categoryText(value)" />
+            </template>
+          </a-tree-select>
+          <ReferenceValues v-if="moveParentId" :source="resourceCode" label="上级分类" :id="moveParentId" :enabled="showCategory" />
         </a-form-item>
       </a-form>
       <template #footer>
         <a-space style="display: flex; justify-content: flex-start">
           <a-button :disabled="moveSubmitting" @click="closeMoveModal">取消</a-button>
-          <a-button type="primary" :loading="moveSubmitting" @click="confirmMove">确定</a-button>
+          <a-button type="primary" :loading="moveSubmitting" :disabled="!canConfirmMove" @click="confirmMove">确定</a-button>
         </a-space>
       </template>
     </a-modal>
@@ -134,6 +148,9 @@
 </template>
 
 <script setup lang="ts">
+  import ArchiveOption from '/@/components/business/partner/archive-option.vue';
+  import { useCategoryOptions } from '/@/components/business/partner/archive-options';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { treeScrollProps } from '/@/utils/tree-select';
   import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
@@ -141,7 +158,8 @@
   import type { Id } from '/@/types/id';
   import { useUserStore } from '/@/store/modules/system/user';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { useCategoryMove } from '../move';
   import { categoryApi } from '/@/api/business/partner/category/category-api';
   import {
     buildCategoryTree,
@@ -268,6 +286,10 @@
     return keyword.value ? filterNodes(full, keyword.value) : full;
   });
 
+  const { describe: treeText } = useCategoryOptions(
+    () => resourceCode.value, () => treeData.value, () => can('query') && !loading.value && !failed.value, true
+  );
+
   function emitSelection(id: Id | null) {
     internalSelectedId.value = id;
     const node = id ? rows.value.find((item) => item.id === id) ?? null : null;
@@ -299,6 +321,10 @@
   }
 
   async function refresh(): Promise<void> {
+    await readTree();
+  }
+
+  async function readTree(savedTree?: PartnerCategoryVO[]): Promise<void> {
     if (!can('query')) return;
     session = captureSession();
     const seq = ++loadSeq;
@@ -307,7 +333,7 @@
     try {
       const [configRes, treeRes] = await Promise.all([
         props.editable ? categoryApi.queryConfiguration(props.archiveType) : Promise.resolve(null),
-        categoryApi.queryTree(props.archiveType),
+        savedTree ? Promise.resolve({ data: savedTree }) : categoryApi.queryTree(props.archiveType),
       ]);
       if (!mounted || seq !== loadSeq || !isCurrentSession(session)) return;
       if (configRes?.data) {
@@ -344,64 +370,35 @@
     await formRef.value?.showModal(selectedNode.value);
   }
 
-  async function handleFormReload(savedId?: Id) {
-    await refresh();
-    if (savedId && rows.value.some((item) => item.id === savedId)) {
+  async function handleFormReload(savedId?: Id, savedTree?: PartnerCategoryVO[]) {
+    await readTree(savedTree);
+    if (savedId && savedId !== currentSelectedId.value && rows.value.some((item) => item.id === savedId)) {
       emitSelection(savedId);
     }
   }
 
   // ----------------- 移动分类（仅移动分类树节点，不修改档案归属） -------------------
-  const moveModalOpen = ref(false);
-  const moveSubmitting = ref(false);
-  const moveParentId = ref<Id | undefined>();
+  const { moveTarget, moveParentId, moveSubmitting, moveBlocked, moveModalOpen, canConfirmMove, beginMove, closeMoveModal, confirmMove } =
+    useCategoryMove(
+      () => props.archiveType,
+      () => props.editable && !props.disabled && !busy.value && !loading.value && can('query') && can('move') && edit('parentId'),
+      async (id) => {
+        await refresh();
+        return !failed.value ? rows.value.find((row) => row.id === id) : undefined;
+      }
+    );
 
   const moveParentTree = computed(() =>
-    buildCategoryTree(rows.value, formatNodeLabel, view('parentId'), selectedNode.value?.id)
+    buildCategoryTree(rows.value, formatNodeLabel, view('parentId'), moveTarget.value?.id)
+  );
+
+  const { opened: categoryOpen, allowed: showCategory, describe: categoryText } = useCategoryOptions(
+    () => resourceCode.value, () => moveParentTree.value,
+    () => moveModalOpen.value && can('query') && can('move') && view('parentId') && edit('parentId')
   );
 
   function openMove() {
-    if (!props.editable || !can('move') || !edit('parentId') || !selectedNode.value || loading.value || props.disabled || busy.value) {
-      return;
-    }
-    moveParentId.value = selectedNode.value.parentId ?? undefined;
-    moveModalOpen.value = true;
-  }
-
-  function closeMoveModal() {
-    if (moveSubmitting.value) return;
-    moveModalOpen.value = false;
-    moveParentId.value = undefined;
-  }
-
-  async function confirmMove() {
-    const target = selectedNode.value;
-    if (!target || moveSubmitting.value || !props.editable || !can('move') || !edit('parentId') || props.disabled || busy.value || loading.value) return;
-    const snapshot = captureSession();
-    moveSubmitting.value = true;
-    try {
-      await categoryApi.move(props.archiveType, {
-        id: target.id,
-        version: target.version,
-        parentId: moveParentId.value ?? null,
-      });
-      if (!isCurrentSession(snapshot)) return;
-      message.success('移动成功');
-      moveModalOpen.value = false;
-      await refresh();
-      emitSelection(target.id);
-    } catch (error) {
-      if (!isCurrentSession(snapshot) || isStaleSessionError(error)) return;
-      errorReporter.captureError(error);
-      const { code } = readSaveFailure(error);
-      if (!code || code === 30004) {
-        message.error('请求结果未知，请刷新核对后再操作');
-        moveModalOpen.value = false;
-        await refresh();
-      }
-    } finally {
-      moveSubmitting.value = false;
-    }
+    if (selectedNode.value) beginMove(selectedNode.value);
   }
 
   // ----------------- 同级上移 / 下移 -------------------

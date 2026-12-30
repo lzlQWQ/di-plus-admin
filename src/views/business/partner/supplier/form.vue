@@ -16,7 +16,8 @@
     :title="panelTitle"
     :navigation="original ? navigation : undefined"
     :dirty="dirty"
-    :busy="saving || detailLoading || refreshingChild"
+    :save-changes="activeTab === 'basic' && hasWritableBasic && canSubmitBasic && !childrenDirty ? handleSaveBasic : undefined"
+    :busy="saving || detailLoading || refreshingChild || childrenBusy"
     @close="close"
   >
     <a-spin :spinning="detailLoading || refreshingChild">
@@ -34,7 +35,8 @@
         :class="{ 'partner-archive-tabs': !!original?.id, 'partner-basic-tab': activeTab === 'basic' }"
       >
         <a-tab-pane key="basic" tab="基本信息">
-          <a-form class="partner-form" :class="{ 'readonly-archive': formReadonly }" ref="formRef" :model="draft" layout="vertical" :disabled="saving || refreshingChild || formReadonly">
+          <a-form class="partner-form" :class="{ 'readonly-archive': formReadonly }" ref="formRef" :model="draft" layout="vertical"
+            :inert="saving || refreshingChild || undefined" :disabled="saving || refreshingChild || formReadonly">
             <div v-if="visibleSections.basic" class="form-section-card">
               <div class="form-section-title">基础信息</div>
             <a-row :gutter="16">
@@ -153,6 +155,16 @@
                     tree-node-filter-prop="title"
                     :placeholder="isFieldReadonly('categoryIds') ? '—' : '可多选供应商分类节点'"
                     style="width: 100%"
+                    tree-node-label-prop="title"
+                    @dropdown-visible-change="categoryOpen = $event"
+                  >
+                    <template #title="{ value, title }">
+                      <ArchiveOption :label="title" :extra="categoryText(value)" />
+                    </template>
+                  </a-tree-select>
+                  <ArchiveValues
+                    source="partnerSupplierCategory" label="供应商分类" :ids="draft.categoryIds"
+                    :enabled="showCategory"
                   />
                   <p v-if="isFieldReadonly('categoryIds')" class="field-readonly-tip">【无修改权限】</p>
                 </a-form-item>
@@ -563,6 +575,10 @@
                     @update:value="draft.voucherSubjectId = Array.isArray($event) ? undefined : $event"
                   />
                   <a-input v-else :value="original?.voucherSubjectName || '—'" disabled />
+                  <ReferenceValues
+                    v-if="!canEdit('voucherSubjectId') && draft.voucherSubjectId"
+                    source="supplySubject" label="凭证科目" :id="draft.voucherSubjectId" :enabled="basicReferences"
+                  />
                   <p v-if="!formReadonly && !canEdit('voucherSubjectId')" class="field-readonly-tip">【无修改权限】</p>
                 </a-form-item>
               </a-col>
@@ -1020,6 +1036,7 @@
             ref="accountManageRef"
             archive-type="supplier"
             mode="manage"
+            :readonly="saving || refreshingChild || submitBlocked"
             :archive-id="original?.id ?? null"
             :archive-version="original?.version"
             :extension-version="original?.extensionVersion"
@@ -1051,6 +1068,8 @@
         <a-tab-pane v-if="userStore.hasPermission('partner:supplier:attachmentList') && userStore.hasPermission('partner:supplier:attachmentQuery')" key="attachments" tab="附件列表">
           <SupplierAttachments
             ref="attachmentsRef"
+            :capture-scroll="captureChildScroll"
+            :parent-busy="saving || refreshingChild || submitBlocked"
             :archive-id="original?.id ?? null"
             :archive-version="original?.version"
             :extension-version="original?.extensionVersion"
@@ -1065,6 +1084,8 @@
         <a-tab-pane v-if="userStore.hasPermission('partner:supplier:payTypeQuery')" key="payTypes" tab="付款方式">
           <SupplierPayTypes
             ref="payTypesRef"
+            :capture-scroll="captureChildScroll"
+            :parent-busy="saving || refreshingChild || submitBlocked"
             :archive-id="original?.id ?? null"
             :archive-version="original?.version"
             :extension-version="original?.extensionVersion"
@@ -1090,12 +1111,12 @@
     <template #footer>
       <div class="supplier-form-footer">
         <a-space>
-          <a-button :disabled="saving || refreshingChild" @click="requestClose">取消</a-button>
+          <a-button :disabled="saving || refreshingChild" @click="requestClose">{{ dirty ? '取消' : '关闭' }}</a-button>
           <a-button
             v-if="activeTab === 'basic' && hasWritableBasic && !blockedReason"
             type="primary"
             :loading="saving"
-            :disabled="submitBlocked || detailLoading || refreshingChild || !extra.ready.value || (!!original && !basicDirty)"
+            :disabled="submitBlocked || detailLoading || refreshingChild || childrenBusy || !extra.ready.value || (!!original && !basicDirty)"
             data-design-button="保存" @click="handleSaveBasic"
           >
             保存
@@ -1107,6 +1128,10 @@
 </template>
 
 <script setup lang="ts">
+  import ArchiveOption from '/@/components/business/partner/archive-option.vue';
+  import { useCategoryOptions } from '/@/components/business/partner/archive-options';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import ArchiveValues from '/@/components/business/partner/archive-values.vue';
   import { treeScrollProps } from '/@/utils/tree-select';
   import { supplierCodeIssue } from '/@/api/business/srm/profile/profile-model';
   import { useInlineFields } from '/@/components/business/design/inline';
@@ -1115,8 +1140,8 @@
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { decimalInput } from '/@/lib/decimal';
-  import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
-  import { Modal, message } from 'ant-design-vue';
+  import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+  import { message } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import DictSelect from '/@/components/support/dict-select/index.vue';
@@ -1126,7 +1151,8 @@
   import EnumTag from '/@/components/framework/enum-tag/index.vue';
   import AccountList from '/@/views/business/partner/account/list.vue';
   import { useArchiveRoleOptions } from '/@/views/business/partner/archive/role-options';
-  import { archiveDraftChanges, matchesArchive } from '/@/views/business/partner/archive/child-refresh';
+  import { archiveDraftChanges, matchesArchive, savedArchive } from '/@/views/business/partner/archive/child-refresh';
+  import { savedKey, type ArchivePanel } from '../archive/saved-record';
   import { supplierApi } from '/@/api/business/partner/supplier/supplier-api';
   import {
     externalActivationIssue,
@@ -1262,6 +1288,8 @@
   ] as const;
 
   const submitBlocked = ref(false);
+  const savedLocked = ref(false);
+  const panelRef = shallowRef<ArchivePanel>();
   const submitBlockMessage = ref('');
 
   const props = defineProps<{
@@ -1271,7 +1299,7 @@
   }>();
 
   const emit = defineEmits<{
-    reloadList: [];
+    reloadList: [savedId?: Id];
   }>();
 
   const PrimaryRelation = defineAsyncComponent(() => import('/@/views/business/srm/profile/components/primary-relation.vue'));
@@ -1304,8 +1332,10 @@
     canOpenSupplierAccountPicker: (archiveId?: Id | null, archiveEditable?: boolean) => boolean;
   }>();
   const accountManageRef = ref<{ requestClose: () => Promise<boolean> }>();
-  const payTypesRef = ref<{ hasDirtyChanges?: boolean }>();
-  const attachmentsRef = ref<{ hasDirtyChanges?: boolean }>();
+  const payTypesRef = ref<{ hasDirtyChanges?: boolean; busy?: boolean }>();
+  const attachmentsRef = ref<{ hasDirtyChanges?: boolean; busy?: boolean }>();
+  const childrenBusy = computed(() => Boolean(payTypesRef.value?.busy || attachmentsRef.value?.busy));
+  const captureChildScroll = () => panelRef.value?.captureScroll?.();
 
   const imageFileList1 = ref<UploadedItem[]>([]);
   const imageFileList2 = ref<UploadedItem[]>([]);
@@ -1433,6 +1463,7 @@
   const hasRoleQueryPermission = computed(() => ROLE_LIST_PERMISSIONS.some((code) => userStore.hasPermission(code)));
 
   const formReadonly = computed(() => {
+    if (savedLocked.value) return true;
     if (!original.value) return !canCreate.value;
     return !canUpdate.value || original.value.basicWritable !== true || isNormalApproved.value;
   });
@@ -1465,12 +1496,22 @@
     await profileForm.value?.showModal(1, 'CHANGE', [original.value.id]);
   }
 
+  // 变更申请普通保存后仍留在子窗。关闭时只合并一次同一档案的最新资料，避免卸载子窗。
+  let profileRefreshId: Id | undefined;
   async function refreshSupplyType() {
-    emit('reloadList');
-    if (!open.value || !original.value || !canDetail.value || dirty.value || profileForm.value?.open) return;
-    await openDetail(original.value.id);
-    await primaryRelation.value?.refresh();
+    if (!open.value || !original.value || !canDetail.value) return;
+    if (profileForm.value?.open) {
+      profileRefreshId = original.value.id;
+      return;
+    }
+    const id = original.value.id;
+    profileRefreshId = undefined;
+    await handleSubResourceUpdated();
+    if (open.value && original.value?.id === id && canDetail.value) await primaryRelation.value?.refresh();
   }
+  watch(() => profileForm.value?.open, (visible) => {
+    if (!visible && profileRefreshId && profileRefreshId === original.value?.id) void refreshSupplyType();
+  });
 
   const canLoadRoleOptions = computed(() => canView('pcRoleIds') && canEdit('pcRoleIds') && hasRoleQueryPermission.value);
   const { roleOptions, rolesLoading, loadRoles, resetRoles } = useArchiveRoleOptions(open, () => canLoadRoleOptions.value);
@@ -1517,9 +1558,10 @@
 
   // 付款方式和附件使用独立保存，不能仅因子表有改动就启用主档保存。
   const basicDirty = computed(() => JSON.stringify(draft) !== baselineJson.value || extra.dirty.value);
+  const childrenDirty = computed(() => Boolean(payTypesRef.value?.hasDirtyChanges || attachmentsRef.value?.hasDirtyChanges));
   const dirty = computed(() => {
     if (!open.value) return false;
-    return basicDirty.value || Boolean(payTypesRef.value?.hasDirtyChanges) || Boolean(attachmentsRef.value?.hasDirtyChanges);
+    return (!savedLocked.value && basicDirty.value) || childrenDirty.value;
   });
 
   function canView(field: string): boolean {
@@ -1540,6 +1582,10 @@
   watch(() => canEdit('voucherSubjectId'), (allowed) => {
     if (!allowed && open.value) draft.voucherSubjectId = original.value?.voucherSubjectId ?? undefined;
   }, { flush: 'sync' });
+  const basicReferences = computed(() => open.value && activeTab.value === 'basic' && userStore.hasPermission('partner:supplier:query'));
+  const { opened: categoryOpen, allowed: showCategory, describe: categoryText } = useCategoryOptions(
+    () => 'partnerSupplierCategory', () => categoryTreeOptions.value, () => basicReferences.value && canView('categoryIds')
+  );
   const covenantSource = computed(() => userStore.hasPermission('basic:covenant:query') &&
     ['name', 'covenantType'].every((key) => userStore.canViewField('basicCovenant', key)));
   const { companySource, currencySource, regionSource, rateSource, selectMoney, seedCurrency, loadingRate } = usePartnerBasic(
@@ -1587,6 +1633,7 @@
   });
 
   const panelTitle = computed(() => {
+    if (savedLocked.value) return '供应商档案已保存';
     if (detailLoading.value) return '供应商档案详情';
     if (!original.value) return '新建供应商档案';
     const title = hasWritableBasic.value && !submitBlocked.value ? '编辑供应商档案' : '供应商档案详情';
@@ -1722,6 +1769,9 @@
 
   /** 打开新建表单，可选带入当前左侧分类树选中节点 */
   async function openCreate(defaultCategoryId?: Id | null) {
+    if (saving.value) return;
+    profileRefreshId = undefined;
+    savedLocked.value = false;
     detailSeq += 1;
     refreshingChild.value = false;
     resetRoles();
@@ -1747,7 +1797,9 @@
 
   /** 仅复用准入页本次读取的同一供应商原档。其他入口按主键读取最新详情。 */
   async function openDetail(id: Id, initialTab = 'basic', initial?: PartnerSupplierVO) {
-    if (!canDetail.value) return;
+    if (saving.value || !canDetail.value) return;
+    profileRefreshId = undefined;
+    savedLocked.value = false;
     const seq = ++detailSeq;
     refreshingChild.value = false;
     resetRoles();
@@ -1785,9 +1837,10 @@
 
   /** 子页签单独保存后核对主档和动态字段。发生冲突时保留输入，不把新版锁号交给旧草稿。 */
   async function handleSubResourceUpdated() {
-    emit('reloadList');
+    emit('reloadList', original.value?.id);
     const before = original.value;
-    if (!before || !open.value || detailLoading.value || submitBlocked.value) return;
+    if (!before || !open.value || detailLoading.value || submitBlocked.value || saving.value) return;
+    const restore = panelRef.value?.captureScroll?.();
     const seq = ++detailSeq;
     const session = captureSession();
     const current = () => mounted && open.value && seq === detailSeq && original.value === before && isCurrentSession(session);
@@ -1817,6 +1870,11 @@
       }
       original.value = latest;
       applyDetailToDraft(latest, changes);
+      await nextTick();
+      if (mounted && seq === detailSeq && isCurrentSession(session)) {
+        if (!dirty.value) panelRef.value?.resetChanges?.();
+        await restore?.();
+      }
     } catch (error) {
       if (!current() || isStaleSessionError(error)) return;
       block('读取最新供应商资料失败');
@@ -2071,9 +2129,15 @@
 
   /** 保存基本资料（在异步表单校验前置位 saving 防连点，结果未明或冲突时冻结保存按钮） */
   async function handleSaveBasic() {
-    if (!canSubmitBasic.value || saving.value) return;
+    if (!open.value || !canSubmitBasic.value || !hasWritableBasic.value || childrenBusy.value || saving.value || profileForm.value?.open) return false;
     const session = captureSession();
     const seq = detailSeq;
+    const current = () => mounted && open.value && seq === detailSeq && isCurrentSession(session);
+    const before = original.value;
+    const restore = panelRef.value?.captureScroll?.();
+    let targetId = before?.id;
+    let committed = false;
+    let dynamicOnly = false;
     saving.value = true;
     try {
       if (detailLoading.value || !extra.validate()) return;
@@ -2085,37 +2149,50 @@
         }
       }
       if (!original.value || !extra.dirty.value || JSON.stringify(draft) !== baselineJson.value) await formRef.value?.validate();
-      if (!mounted || !open.value || seq !== detailSeq || !isCurrentSession(session) || !canSubmitBasic.value) return;
-      if (!original.value) {
+      if (!current() || !canSubmitBasic.value || !hasWritableBasic.value || before !== original.value) return false;
+      if (!before) {
         const res = await supplierApi.create(extra.attach(buildCreatePayload()));
-        if (!mounted || !isCurrentSession(session)) return;
-        message.success('供应商档案新建成功');
-        emit('reloadList');
-        const createdId = res.data;
-        if (createdId && canDetail.value) {
-          await openDetail(createdId, 'basic');
-        } else {
-          close();
-        }
-        return;
-      }
-      const diffPayload = buildUpdateDiffPayload(original.value);
-      if (Object.keys(diffPayload).length <= 3 && !extra.dirty.value) {
-        message.info('基本信息未发生变化');
-        return;
-      }
-      if (Object.keys(diffPayload).length > 3) await supplierApi.update(extra.attach(diffPayload));
-      else await extra.saveOnly();
-      if (!mounted || !isCurrentSession(session)) return;
-      message.success('供应商档案保存成功');
-      emit('reloadList');
-      if (canDetail.value) {
-        await openDetail(original.value.id, 'basic');
+        targetId = res?.data;
       } else {
-        close();
+        const diffPayload = buildUpdateDiffPayload(before);
+        dynamicOnly = Object.keys(diffPayload).length <= 3;
+        if (dynamicOnly && !extra.dirty.value) {
+          message.info('基本信息未发生变化');
+          return false;
+        }
+        if (dynamicOnly) await extra.saveOnly();
+        else await supplierApi.update(extra.attach(diffPayload));
       }
+      if (!current()) return false;
+      committed = true;
+      message.success(before ? '供应商档案保存成功' : '供应商档案新建成功');
+      emit('reloadList', targetId);
+      if (!savedKey(targetId) || !canDetail.value) throw new Error('无可用的供应商主键或查询权限');
+      const { data } = await supplierApi.queryDetail(targetId);
+      if (!current()) return false;
+      if (!canDetail.value || !savedArchive(before, data, targetId, dynamicOnly) || (data.archiveType != null && data.archiveType !== 1)) {
+        throw new Error('供应商详情版本不可用');
+      }
+      original.value = data;
+      applyDetailToDraft(data);
+      await Promise.all([extra.load(targetId, data.version, false, undefined, undefined, true), loadRoles(draft.pcRoleIds.length > 0)]);
+      if (!current()) return false;
+      if (!extra.ready.value || extra.problem.value) throw new Error('供应商扩展资料不可用');
+      await nextTick();
+      if (!current()) return false;
+      formRef.value?.clearValidate();
+      panelRef.value?.resetChanges?.();
+      await restore?.();
+      return true;
     } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      if (!current() || isStaleSessionError(error)) return false;
+      if (committed) {
+        savedLocked.value = submitBlocked.value = true;
+        submitBlockMessage.value = '供应商档案已保存，未能读取最新资料。请关闭窗口并刷新核对。';
+        await nextTick();
+        if (current()) panelRef.value?.resetChanges?.();
+        return false;
+      }
       if (error && typeof error === 'object' && 'errorFields' in error) return;
       const { code } = readSaveFailure(error);
       if (!code || code === 30004) {
@@ -2133,7 +2210,7 @@
       }
       errorReporter.captureError(error);
     } finally {
-      if (mounted) {
+      if (mounted && seq === detailSeq) {
         saving.value = false;
       }
     }
@@ -2145,33 +2222,36 @@
     if (accountManageRef.value && !(await accountManageRef.value.requestClose())) {
       return false;
     }
-    if (!dirty.value) {
-      close();
-      return true;
-    }
-    return new Promise((resolve) => {
-      Modal.confirm({
-        title: '确认放弃未保存的修改？',
-        content: '关闭窗口后未保存的变更将会丢失。',
-        onOk: () => {
-          close();
-          resolve(true);
-        },
-        onCancel: () => resolve(false),
-      });
-    });
+    if (refreshingChild.value) return false;
+    if (panelRef.value) return panelRef.value.requestClose();
+    if (dirty.value) return false;
+    close();
+    return true;
   }
 
   function close() {
     detailSeq += 1;
+    profileRefreshId = undefined;
+    saving.value = false;
+    savedLocked.value = false;
     refreshingChild.value = false;
     detailLoading.value = false;
     open.value = false;
     original.value = null;
+    Object.assign(draft, createEmptyDraft());
+    imageFileList1.value = [];
+    imageFileList2.value = [];
+    imageFileList3.value = [];
+    attachmentFileList.value = [];
+    baselineJson.value = '';
     contactsDirty.value = false;
     submitBlocked.value = false;
     submitBlockMessage.value = '';
   }
+
+  watch(() => [userStore.loginStamp, userStore.permissionVersion] as const, () => {
+    if (open.value) close();
+  });
 
   onBeforeUnmount(() => {
     mounted = false;

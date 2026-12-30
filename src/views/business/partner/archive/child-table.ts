@@ -4,6 +4,7 @@ import type { useRecordList } from '/@/components/framework/record-list';
 import { errorReporter } from '/@/lib/error-reporter';
 import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
 import type { Id } from '/@/types/id';
+import { savedRecord } from './saved-record';
 
 interface Archive {
   archiveId?: Id | null;
@@ -16,6 +17,21 @@ interface DeleteRequest {
   version: number;
   extensionVersion: number;
   rows: { id: Id; version: number }[];
+}
+
+/** 批量写接口不返回逐行主键，必须以本档重读的整表作为新基线，不能按行序绑定。 */
+export function checkSavedRows(
+  before: readonly { id?: Id; version?: number }[],
+  latest: readonly { id: Id; version: number; supplierId?: Id; factoryId?: Id }[],
+  archiveId: Id
+) {
+  const oldIds = new Set(before.map((row) => row.id).filter(Boolean));
+  const current = new Map(latest.map((row) => [row.id, row]));
+  if (current.size !== latest.length || latest.some((row) => (row.supplierId ?? row.factoryId) !== archiveId || !savedRecord(row, row.id)) ||
+      before.some((row) => row.id && !savedRecord(current.get(row.id), row.id, row.version, true)) ||
+      latest.filter((row) => !oldIds.has(row.id)).length < before.filter((row) => !row.id).length) {
+    throw new Error('明细主键或版本与当前档案不匹配');
+  }
 }
 
 /** 附件、付款方式、生产线均独立保存，删除持久化行后会重新读取整个页签。 */

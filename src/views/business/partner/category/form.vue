@@ -13,7 +13,7 @@
     :change-labels="changeLabels"
     :tracking-ready="open"
     :save-changes="readOnly || blocked ? undefined : save"
-    :title="!original.id ? '新建' + title : readOnly ? title + '详情' : '编辑' + title"
+    :title="savedLocked ? title + '已保存' : !original.id ? '新建' + title : readOnly ? title + '详情' : '编辑' + title"
     :navigation="original.id ? navigation : undefined"
     :dirty="dirty"
     :busy="saving"
@@ -21,7 +21,7 @@
   >
     <a-alert v-if="blocked" type="warning" :message="blocked" show-icon class="partner-category-alert" />
 
-    <a-form v-if="open && !readOnly" ref="formRef" :model="draft" layout="vertical" :disabled="saving">
+    <a-form v-if="open && !readOnly" ref="formRef" :model="draft" layout="vertical" :inert="saving || undefined" :disabled="saving">
       <a-row :gutter="20">
         <a-col v-if="view('parentId')" :xs="24" :md="12">
           <a-form-item
@@ -40,7 +40,14 @@
               tree-default-expand-all
               :placeholder="original.id ? '一级分类' : '不选择则为一级分类'"
               style="width: 100%"
-            />
+              tree-node-label-prop="title"
+              @dropdown-visible-change="categoryOpen = $event"
+            >
+              <template #title="{ value, title }">
+                <ArchiveOption :label="title" :extra="categoryText(value)" />
+              </template>
+            </a-tree-select>
+            <ReferenceValues v-if="draft.parentId" :source="resourceCode" label="上级分类" :id="draft.parentId" :enabled="showCategory" />
             <div v-if="!original.id && !edit('parentId')" class="field-readonly-tip">【无修改权限】</div>
           </a-form-item>
         </a-col>
@@ -164,11 +171,15 @@
 </template>
 
 <script setup lang="ts">
+  import ArchiveOption from '/@/components/business/partner/archive-option.vue';
+  import { useCategoryOptions } from '/@/components/business/partner/archive-options';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { treeScrollProps } from '/@/utils/tree-select';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
-  import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+  import { savedKey, savedRecord, type ArchivePanel } from '../archive/saved-record';
   import { message, type FormInstance } from 'ant-design-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
@@ -204,14 +215,15 @@
     }
   );
 
-  const emit = defineEmits<{ reloadList: [id?: Id] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id, rows?: PartnerCategoryVO[]] }>();
 
   const userStore = useUserStore();
-  const panel = shallowRef<{ requestClose: () => Promise<boolean> }>();
+  const panel = shallowRef<ArchivePanel>();
   const formRef = ref<FormInstance>();
   const open = ref(false);
   const saving = ref(false);
   const blocked = ref('');
+  const savedLocked = ref(false);
   const forceReadOnly = ref(false);
   const original = shallowRef<Partial<PartnerCategoryVO>>({});
   const initial = shallowRef<Partial<PartnerCategoryVO>>({});
@@ -286,6 +298,11 @@
     )
   );
 
+  const { opened: categoryOpen, allowed: showCategory, describe: categoryText } = useCategoryOptions(
+    () => resourceCode.value, () => parentTreeData.value,
+    () => open.value && can('query') && view('parentId')
+  );
+
   function normalizeFieldValue(value: unknown): string | number | boolean | null {
     if (typeof value === 'boolean') return value;
     if (typeof value === 'string') {
@@ -312,7 +329,7 @@
   }
 
   const trackedDraft = computed(() => (open.value && !readOnly.value ? collectChangedFields(draft.value, initial.value) : {}));
-  const dirty = computed(() => extra.dirty.value || Object.keys(trackedDraft.value).length > 0);
+  const dirty = computed(() => !savedLocked.value && (extra.dirty.value || Object.keys(trackedDraft.value).length > 0));
 
   const readonlyMetaSpecs: Array<{ key: CategoryFieldKey; title: string }> = [
     { key: 'sourceTenantId', title: '来源企业标识' },
@@ -358,6 +375,7 @@
     epoch += 1;
     open.value = false;
     blocked.value = '';
+    savedLocked.value = false;
     forceReadOnly.value = false;
     original.value = {};
     initial.value = {};
@@ -365,6 +383,10 @@
   }
 
   onBeforeUnmount(close);
+
+  watch(() => [props.archiveType, userStore.loginStamp, userStore.permissionVersion] as const, () => {
+    if (open.value) close();
+  });
 
   // 权限或登录态变化时即时回收草稿中已失权字段，防止复权后误写回
   watch(
@@ -427,11 +449,16 @@
     await extra.load(row?.id, row?.version);
   }
 
-  async function save(): Promise<void> {
+  async function save() {
     if (readOnly.value || blocked.value || !open.value || saving.value || !isCurrentSession(session)) return;
     const requestEpoch = epoch;
     const targetId = original.value.id;
     const targetVersion = original.value.version;
+    const type = props.archiveType;
+    const current = () => requestEpoch === epoch && type === props.archiveType && isCurrentSession(session) && open.value;
+    const restore = panel.value?.captureScroll?.();
+    let savedId = targetId;
+    let committed = false;
 
     // 校验前即进入提交锁定状态，消除异步校验窗口期的重复点击风险
     saving.value = true;
@@ -444,7 +471,6 @@
       }
 
       const delta = collectChangedFields(draft.value, original.value);
-      let savedId = targetId;
       if (targetId) {
         if (targetVersion === undefined) {
           throw new Error('分类缺少版本号，请刷新后再操作');
@@ -466,10 +492,26 @@
         savedId = res?.data;
       }
 
-      if (requestEpoch !== epoch || !isCurrentSession(session)) return;
+      if (!current()) return false;
+      committed = true;
       message.success('保存成功');
-      close();
-      emit('reloadList', savedId);
+      if (!savedKey(savedId) || !can('query')) throw new Error('无可用的分类主键或查询权限');
+      const { data } = await categoryApi.queryTree(type);
+      if (!current()) return false;
+      const latest = data?.find((item) => item.id === savedId);
+      if (!can('query') || !savedRecord(latest, savedId, targetVersion, !Object.keys(delta).length)) throw new Error('分类详情不可用');
+      original.value = { ...latest };
+      initial.value = { ...latest };
+      draft.value = { ...latest };
+      await extra.load(latest.id, latest.version, false, undefined, undefined, true);
+      if (!current()) return false;
+      if (!extra.ready.value || extra.problem.value) throw new Error('分类扩展资料不可用');
+      emit('reloadList', savedId, data);
+      await nextTick();
+      if (!current()) return false;
+      panel.value?.resetChanges?.();
+      await restore?.();
+      return true;
     } catch (error) {
       if (
         requestEpoch !== epoch ||
@@ -478,6 +520,15 @@
         (error && typeof error === 'object' && 'errorFields' in error)
       ) {
         return;
+      }
+      if (committed) {
+        savedLocked.value = true;
+        blocked.value = '分类已保存，未能读取最新资料。请关闭窗口并刷新核对。';
+        initial.value = { ...draft.value };
+        emit('reloadList', savedId);
+        await nextTick();
+        if (current()) panel.value?.resetChanges?.();
+        return false;
       }
       errorReporter.captureError(error);
       const { code } = readSaveFailure(error);

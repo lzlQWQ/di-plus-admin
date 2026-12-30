@@ -12,7 +12,7 @@
     :change-labels="CHANGE_LABELS"
     :tracking-ready="open"
     :save-changes="canSubmit ? handleSave : undefined"
-    :title="original ? '收款账户详情' : '新建收款账户'"
+    :title="savedLocked ? '收款账户已保存' : original ? '收款账户详情' : '新建收款账户'"
     :navigation="original ? navigation : undefined"
     :dirty="dirty"
     :busy="saving"
@@ -25,11 +25,11 @@
         <a-button type="link" :disabled="saving" @click="original && emit('review', original.id)">变更与历史</a-button>
       </template>
     </a-alert>
-    <a-space v-if="original && mayReveal" wrap>
-      <a-button type="link" :loading="reading" @click="reveal">{{ plaintext ? '隐藏账号' : '查看账号原文' }}</a-button>
+    <a-space v-if="original && mayReveal && !savedLocked" wrap>
+      <a-button type="link" :loading="reading" :disabled="saving" @click="reveal">{{ plaintext ? '隐藏账号' : '查看账号原文' }}</a-button>
       <span>{{ plaintext }}</span>
     </a-space>
-    <a-form v-if="open" ref="formRef" :model="draft" layout="vertical" :disabled="saving || formReadonly">
+    <a-form v-if="open" ref="formRef" :model="draft" layout="vertical" :inert="saving || undefined" :disabled="saving || formReadonly">
       <a-row :gutter="16">
         <a-col v-if="canView('payee')" :xs="24" :md="12">
           <a-form-item
@@ -44,7 +44,7 @@
               allow-clear
               placeholder="请输入收款方名称（户名）"
             />
-            <p v-if="!original && isFieldReadonly('payee')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!props.readonly && !savedLocked && !original && isFieldReadonly('payee')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -62,7 +62,7 @@
               :disabled="isFieldReadonly('accountType') || saving"
               placeholder="请选择账户性质"
             />
-            <p v-if="!original && isFieldReadonly('accountType')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!props.readonly && !savedLocked && !original && isFieldReadonly('accountType')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -91,7 +91,7 @@
                 选择银行
               </a-button>
             </a-input-group>
-            <p v-if="!original && isFieldReadonly('bankName')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!props.readonly && !savedLocked && !original && isFieldReadonly('bankName')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -105,7 +105,7 @@
               placeholder="选填，保留前导零"
               @change="handleManualBankInput"
             />
-            <p v-if="!original && isFieldReadonly('bankCode')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!props.readonly && !savedLocked && !original && isFieldReadonly('bankCode')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -119,7 +119,7 @@
               placeholder="选填，保留前导零"
               @change="handleManualBankInput"
             />
-            <p v-if="!original && isFieldReadonly('bankNumber')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!props.readonly && !savedLocked && !original && isFieldReadonly('bankNumber')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -136,7 +136,7 @@
               allow-clear
               placeholder="请输入银行账号（保存时自动去除空白与连字符）"
             />
-            <p v-if="!original && isFieldReadonly('bankAccount')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!props.readonly && !savedLocked && !original && isFieldReadonly('bankAccount')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -184,7 +184,7 @@
               allow-clear
               placeholder="选填"
             />
-            <p v-if="!original && isFieldReadonly('taxpayerNumber')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!props.readonly && !savedLocked && !original && isFieldReadonly('taxpayerNumber')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -197,7 +197,7 @@
               allow-clear
               placeholder="选填"
             />
-            <p v-if="!original && isFieldReadonly('swiftCode')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!props.readonly && !savedLocked && !original && isFieldReadonly('swiftCode')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -210,7 +210,7 @@
               allow-clear
               placeholder="选填"
             />
-            <p v-if="!original && isFieldReadonly('phone')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!props.readonly && !savedLocked && !original && isFieldReadonly('phone')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -223,7 +223,7 @@
               allow-clear
               placeholder="选填"
             />
-            <p v-if="!original && isFieldReadonly('address')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!props.readonly && !savedLocked && !original && isFieldReadonly('address')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -237,7 +237,7 @@
               show-count
               placeholder="选填"
             />
-            <p v-if="isFieldReadonly('remark')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!props.readonly && !savedLocked && isFieldReadonly('remark')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
       </a-row>
@@ -261,7 +261,8 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+  import { savedKey, savedRecord, type ArchivePanel } from '../archive/saved-record';
   import { message, type FormInstance } from 'ant-design-vue';
   import { BankOutlined } from '@ant-design/icons-vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
@@ -361,17 +362,18 @@
   }>();
 
   const emit = defineEmits<{
-    reloadList: [id?: Id];
+    reloadList: [id?: Id, rows?: PartnerAccountVO[]];
     review: [id: Id];
   }>();
 
   const userStore = useUserStore();
-  const panelRef = shallowRef<{ requestClose: () => Promise<boolean>; resetChanges: () => void }>();
+  const panelRef = shallowRef<ArchivePanel>();
   const bankPickerRef = shallowRef<{ showModal: () => Promise<void>; close: () => void }>();
   const formRef = ref<FormInstance>();
   const open = ref(false);
   const saving = ref(false);
   const blocked = ref('');
+  const savedLocked = ref(false);
   const original = shallowRef<PartnerAccountVO | null>(null);
   let session: SessionSnapshot = captureSession();
   let epoch = 0;
@@ -408,13 +410,14 @@
   const hasActionWritePerm = computed(() => (original.value ? canUpdate.value : canCreate.value));
 
   const canView = (field: AccountField) => userStore.canViewField(RESOURCE_CODE, field.replace(/ByName$/, 'By'));
-  const canEditField = (field: AccountField) => hasActionWritePerm.value && (!original.value || field === 'remark') && userStore.canEditField(RESOURCE_CODE, field);
+  const canEditField = (field: AccountField) => !savedLocked.value && hasActionWritePerm.value &&
+    (!original.value || field === 'remark') && userStore.canEditField(RESOURCE_CODE, field);
   const mayReveal = computed(() => userStore.hasPermission('partner:accountChange:plaintext') &&
     userStore.hasPermission(permPrefix.value + 'accountQuery') && userStore.hasPermission(permPrefix.value + 'query') && canView('bankAccount'));
   const plaintext = ref<string>();
   const reading = ref(false);
   async function reveal() {
-    if (!mayReveal.value || !original.value || !props.archiveId || reading.value) return;
+    if (!mayReveal.value || !original.value || !props.archiveId || reading.value || saving.value || savedLocked.value) return;
     if (plaintext.value) {
       plaintext.value = undefined;
       return;
@@ -605,6 +608,7 @@
     open.value = false;
     saving.value = false;
     blocked.value = '';
+    savedLocked.value = false;
     original.value = null;
     bankPickerRef.value?.close();
     const empty = createEmptyDraft();
@@ -636,6 +640,11 @@
     }
     close();
     session = captureSession();
+    applyRow(row);
+    open.value = true;
+  }
+
+  function applyRow(row?: PartnerAccountVO) {
     original.value = row ?? null;
     const nextDraft = createEmptyDraft();
     if (row) {
@@ -659,7 +668,6 @@
     }
     Object.assign(draft, nextDraft);
     initialDraft.value = { ...nextDraft };
-    open.value = true;
   }
 
   async function requestClose(): Promise<boolean> {
@@ -672,7 +680,7 @@
   }
 
   async function handleSave() {
-    if (saving.value || !open.value || !canSubmit.value || !formRef.value) return;
+    if (saving.value || reading.value || !open.value || !canSubmit.value || !formRef.value) return false;
     if (!props.archiveId || props.archiveVersion == null) {
       message.warning('请先保存基本档案后再维护收款账户');
       return;
@@ -687,10 +695,16 @@
     const archiveId = props.archiveId;
     const archiveVersion = props.archiveVersion;
     const extensionVersion = props.extensionVersion;
+    const archiveType = props.archiveType;
+    const current = () => currentEpoch === epoch && isCurrentSession(activeSession) &&
+      archiveId === props.archiveId && archiveType === props.archiveType && open.value;
+    const restore = panelRef.value?.captureScroll?.();
+    let savedId = currentOriginal?.id;
+    let committed = false;
     saving.value = true;
     try {
       await formRef.value.validateFields();
-      if (currentEpoch !== epoch || !isCurrentSession(activeSession) || !canSubmit.value) {
+      if (!current() || !canSubmit.value || props.archiveVersion !== archiveVersion || props.extensionVersion !== extensionVersion) {
         return;
       }
       const diff = buildPayloadDiff();
@@ -706,20 +720,34 @@
           rows: [{ id: currentOriginal.id, version: currentOriginal.version, ...diff }],
         });
       } else {
-        await accountApi.create(props.archiveType, {
+        const result = await accountApi.create(props.archiveType, {
           archiveId,
           version: archiveVersion,
           extensionVersion,
           rows: [diff],
         });
+        if (Array.isArray(result?.data) && result.data.length === 1 && savedKey(result.data[0])) savedId = result.data[0];
       }
-      if (currentEpoch !== epoch || !isCurrentSession(activeSession)) {
-        return;
-      }
+      if (!current()) return false;
+      committed = true;
       message.success('保存成功');
-      const savedId = currentOriginal?.id;
-      close();
-      emit('reloadList', savedId);
+      // 保存后仅回读脱敏列表，绝不以提交的明文构造详情。
+      plaintext.value = undefined;
+      draft.bankAccount = currentOriginal?.bankAccount ?? '';
+      if (!savedId || !userStore.hasPermission(permPrefix.value + 'accountQuery')) throw new Error('无可用的账户主键或查询权限');
+      const { data } = await accountApi.queryList(archiveType, archiveId);
+      if (!current()) return false;
+      const latest = data?.find((row) => row.id === savedId && row.archiveId === archiveId);
+      if (!userStore.hasPermission(permPrefix.value + 'accountQuery') || !savedRecord(latest, savedId, currentOriginal?.version)) {
+        throw new Error('账户详情不可用');
+      }
+      applyRow(latest);
+      emit('reloadList', savedId, data);
+      await nextTick();
+      if (!current()) return false;
+      panelRef.value?.resetChanges?.();
+      await restore?.();
+      return true;
     } catch (error) {
       if (
         currentEpoch !== epoch ||
@@ -729,6 +757,14 @@
       ) {
         return;
       }
+      if (committed) {
+        savedLocked.value = true;
+        blocked.value = '账户已保存，未能读取最新资料。请关闭窗口并刷新核对。';
+        emit('reloadList', savedId);
+        await nextTick();
+        if (current()) panelRef.value?.resetChanges?.();
+        return false;
+      }
       errorReporter.captureError(error);
       const { code } = readSaveFailure(error);
       if (!code || code === 30004) {
@@ -737,7 +773,7 @@
         blocked.value = '账户或权限已发生变化，请关闭窗口后刷新核对';
       }
     } finally {
-      saving.value = false;
+      if (currentEpoch === epoch) saving.value = false;
     }
   }
 

@@ -126,35 +126,45 @@
     />
 
     <a-modal
-      v-model:open="moveModalOpen"
+      :open="moveModalOpen"
+      :keyboard="!moveSubmitting"
       :title="'移动' + pageTitle"
       :mask-closable="false"
       :closable="!moveSubmitting"
       @cancel="closeMoveModal"
     >
+      <a-alert v-if="moveBlocked" type="warning" show-icon :message="moveBlocked" />
       <a-form layout="vertical">
         <a-form-item label="当前分类">
           <a-input :value="moveTarget ? formatNodeLabel(moveTarget) : ''" disabled />
+          <ReferenceValues v-if="moveTarget?.id" :source="resourceCode" label="当前分类" :id="moveTarget.id" :enabled="showCategory" />
         </a-form-item>
         <a-form-item label="目标上级分类">
           <a-tree-select
             v-model:value="moveParentId"
             :tree-data="moveParentTree"
             v-bind="treeScrollProps(moveParentTree)"
-            :disabled="moveSubmitting"
+            :disabled="moveSubmitting || !!moveBlocked"
             allow-clear
             show-search
             tree-node-filter-prop="title"
             tree-default-expand-all
             placeholder="留空表示移动到一级分类"
             style="width: 100%"
-          />
+            tree-node-label-prop="title"
+            @dropdown-visible-change="categoryOpen = $event"
+          >
+            <template #title="{ value, title }">
+              <ArchiveOption :label="title" :extra="categoryText(value)" />
+            </template>
+          </a-tree-select>
+          <ReferenceValues v-if="moveParentId" :source="resourceCode" label="上级分类" :id="moveParentId" :enabled="showCategory" />
         </a-form-item>
       </a-form>
       <template #footer>
         <a-space style="display: flex; justify-content: flex-start">
           <a-button :disabled="moveSubmitting" @click="closeMoveModal">取消</a-button>
-          <a-button type="primary" :loading="moveSubmitting" @click="confirmMove">确定</a-button>
+          <a-button type="primary" :loading="moveSubmitting" :disabled="!canConfirmMove" @click="confirmMove">确定</a-button>
         </a-space>
       </template>
     </a-modal>
@@ -163,6 +173,9 @@
 </template>
 
 <script setup lang="ts">
+  import ArchiveOption from '/@/components/business/partner/archive-option.vue';
+  import { useCategoryOptions } from '/@/components/business/partner/archive-options';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { treeScrollProps } from '/@/utils/tree-select';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
@@ -184,7 +197,8 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useUserStore } from '/@/store/modules/system/user';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { useCategoryMove } from './move';
   import type { Id } from '/@/types/id';
   import { categoryApi } from '/@/api/business/partner/category/category-api';
   import {
@@ -413,7 +427,7 @@
   // 先子后父删除，避免父节点因存在未删子节点报错。
   const deletableRows = computed(() => [...list.targets].reverse());
 
-  async function loadAll() {
+  async function loadAll(savedTree?: PartnerCategoryVO[]) {
     if (!can('query')) return;
     session = captureSession();
     const seq = ++loadSequence;
@@ -422,7 +436,7 @@
     try {
       const [configRes, treeRes] = await Promise.all([
         categoryApi.queryConfiguration(archiveType.value),
-        categoryApi.queryTree(archiveType.value),
+        savedTree ? Promise.resolve({ data: savedTree }) : categoryApi.queryTree(archiveType.value),
       ]);
       const matching=await filterTree(resourceCode.value,treeRes.data ?? [],extensionFilter.value);
       if (seq !== loadSequence || !isSessionAlive()) return;
@@ -474,12 +488,8 @@
     await loadAll();
   }
 
-  function handleSaved(savedId?: Id) {
-    pendingRefresh = loadAll().then(() => {
-      if (!asking.value && savedId && isSessionAlive() && rows.value.some((item) => item.id === savedId)) {
-        list.locate(savedId);
-      }
-    });
+  function handleSaved(savedId?: Id, savedTree?: PartnerCategoryVO[]) {
+    pendingRefresh = list.refreshAfterSave(() => loadAll(savedTree), asking.value ? undefined : savedId);
     return pendingRefresh;
   }
 
@@ -502,60 +512,28 @@
   }
 
   // ----------------- 移动上级分类弹窗 -------------------
-  const moveModalOpen = ref(false);
-  const moveSubmitting = ref(false);
-  const moveTarget = shallowRef<PartnerCategoryVO>();
-  const moveParentId = ref<Id | undefined>();
+  const { moveTarget, moveParentId, moveSubmitting, moveBlocked, moveModalOpen, canConfirmMove, beginMove, closeMoveModal, confirmMove } =
+    useCategoryMove(
+      () => archiveType.value,
+      () => isSessionAlive() && !busy.value && !loading.value && can('query') && can('move') && edit('parentId'),
+      async (id) => {
+        await list.refreshAfterSave(() => loadAll(), id);
+        return !failed.value ? rows.value.find((row) => row.id === id) : undefined;
+      }
+    );
 
   const moveParentTree = computed(() =>
     buildCategoryTree(rows.value, formatNodeLabel, view('parentId'), moveTarget.value?.id)
   );
 
+  const { opened: categoryOpen, allowed: showCategory, describe: categoryText } = useCategoryOptions(
+    () => resourceCode.value, () => moveParentTree.value,
+    () => moveModalOpen.value && can('query') && can('move') && view('parentId') && edit('parentId')
+  );
+
   async function openMoveModal() {
     if (!can('move') || !edit('parentId') || !list.single || !(await leaveEditor())) return;
-    const target = list.single;
-    if (!target) return;
-    moveTarget.value = target;
-    moveParentId.value = target.parentId ?? undefined;
-    moveModalOpen.value = true;
-  }
-
-  function closeMoveModal() {
-    if (moveSubmitting.value) return;
-    moveModalOpen.value = false;
-    moveTarget.value = undefined;
-    moveParentId.value = undefined;
-  }
-
-  async function confirmMove() {
-    if (moveSubmitting.value || !moveTarget.value || !isSessionAlive() || !can('move') || !edit('parentId')) return;
-    const currentSnapshot = captureSession();
-    const target = moveTarget.value;
-    moveSubmitting.value = true;
-    try {
-      await categoryApi.move(archiveType.value, {
-        id: target.id,
-        version: target.version,
-        parentId: moveParentId.value ?? null,
-      });
-      if (!isCurrentSession(currentSnapshot)) return;
-      message.success('移动成功');
-      moveModalOpen.value = false;
-      moveTarget.value = undefined;
-      await loadAll();
-      list.locate(target.id);
-    } catch (error) {
-      if (!isCurrentSession(currentSnapshot) || isStaleSessionError(error)) return;
-      errorReporter.captureError(error);
-      const { code } = readSaveFailure(error);
-      if (!code || code === 30004) {
-        message.error('请求结果未知，请刷新核对后再操作');
-        moveModalOpen.value = false;
-        await loadAll();
-      }
-    } finally {
-      moveSubmitting.value = false;
-    }
+    if (list.single) beginMove(list.single);
   }
 
   // ----------------- 同级上移 / 下移 -------------------

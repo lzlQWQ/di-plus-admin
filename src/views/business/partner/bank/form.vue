@@ -12,13 +12,14 @@
     :change-labels="CHANGE_LABELS"
     :tracking-ready="open"
     :save-changes="canSubmit ? handleSave : undefined"
-    title="新建银行目录"
+    :title="saved ? '银行目录已保存' : '新建银行目录'"
     :dirty="dirty"
     :busy="saving"
     @close="close"
   >
     <a-alert v-if="blocked" type="warning" show-icon :message="blocked" style="margin-bottom: 12px" />
-    <a-form v-if="open" ref="formRef" :model="draft" layout="vertical" :disabled="saving || Boolean(blocked)">
+    <a-alert v-else-if="saved" type="success" show-icon message="已新增银行目录。关闭后可在列表中选用。" style="margin-bottom: 12px" />
+    <a-form v-if="open" ref="formRef" :model="draft" layout="vertical" :disabled="saved || saving || Boolean(blocked)">
       <a-row :gutter="20">
         <a-col v-if="canView('bankName')" :xs="24" :md="24">
           <a-form-item
@@ -28,7 +29,7 @@
           >
             <a-input
               v-model:value="draft.bankName"
-              :disabled="isReadonly('bankName') || saving"
+              :disabled="isReadonly('bankName') || saving || saved || !!blocked"
               :maxlength="160"
               allow-clear
               placeholder="请输入开户银行名称"
@@ -40,7 +41,7 @@
           <a-form-item label="银行代码" name="bankCode">
             <a-input
               v-model:value="draft.bankCode"
-              :disabled="isReadonly('bankCode') || saving"
+              :disabled="isReadonly('bankCode') || saving || saved || !!blocked"
               :maxlength="50"
               allow-clear
               placeholder="选填，保留前导零"
@@ -52,7 +53,7 @@
           <a-form-item label="开户行行号" name="bankNumber">
             <a-input
               v-model:value="draft.bankNumber"
-              :disabled="isReadonly('bankNumber') || saving"
+              :disabled="isReadonly('bankNumber') || saving || saved || !!blocked"
               :maxlength="50"
               allow-clear
               placeholder="选填，保留前导零"
@@ -65,7 +66,7 @@
 
     <template #footer="{ close: closePanel }">
       <a-space>
-        <a-button :disabled="saving" @click="closePanel()">取消</a-button>
+        <a-button :disabled="saving" @click="closePanel()">{{ saved ? '关闭' : '取消' }}</a-button>
         <a-button v-if="canSubmit" type="primary" :loading="saving" :disabled="saving || Boolean(blocked)" @click="handleSave">保存</a-button>
       </a-space>
     </template>
@@ -73,10 +74,12 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+  import { savedKey, savedRecord, type ArchivePanel } from '../archive/saved-record';
   import { message, type FormInstance } from 'ant-design-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { bankApi } from '/@/api/business/partner/bank/bank-api';
+  import { PAGE_SIZE } from '/@/constants/common-const';
   import type { PartnerBankAddDTO } from '/@/api/business/partner/bank/bank-model';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure, type SessionSnapshot } from '/@/lib/session-response';
@@ -97,11 +100,12 @@
   }>();
 
   const userStore = useUserStore();
-  const panelRef = shallowRef<{ requestClose: () => Promise<boolean>; resetChanges: () => void }>();
+  const panelRef = shallowRef<ArchivePanel>();
   const formRef = ref<FormInstance>();
   const open = ref(false);
   const saving = ref(false);
   const blocked = ref('');
+  const saved = ref(false);
   let session: SessionSnapshot = captureSession();
   let epoch = 0;
 
@@ -115,7 +119,7 @@
   const canView = (field: BankField) => userStore.canViewField(RESOURCE_CODE, field);
   const canEdit = (field: BankField) => canCreate.value && userStore.canEditField(RESOURCE_CODE, field);
   const isReadonly = (field: BankField) => canView(field) && !canEdit(field);
-  const canSubmit = computed(() => canCreate.value && canEdit('bankName') && !blocked.value);
+  const canSubmit = computed(() => !saved.value && canCreate.value && canEdit('bankName') && !blocked.value);
 
   function normalizeText(value: string): string | null {
     const trimmed = value.trim();
@@ -131,19 +135,23 @@
     return result;
   });
 
-  const dirty = computed(() => Object.keys(trackedDraft.value).length > 0);
+  const dirty = computed(() => !saved.value && Object.keys(trackedDraft.value).length > 0);
 
   function close() {
     epoch += 1;
     open.value = false;
     saving.value = false;
     blocked.value = '';
+    saved.value = false;
     draft.bankName = '';
     draft.bankCode = '';
     draft.bankNumber = '';
   }
 
   onBeforeUnmount(close);
+  watch(() => [userStore.loginStamp, userStore.permissionVersion] as const, () => {
+    if (open.value) close();
+  });
 
   watch(
     () => [canCreate.value, userStore.canEditField(RESOURCE_CODE, 'bankName'), userStore.permissionsReady],
@@ -182,6 +190,8 @@
     if (saving.value || !open.value || !canSubmit.value || !formRef.value) return;
     const currentEpoch = epoch;
     const activeSession = session;
+    const restore = panelRef.value?.captureScroll?.();
+    const current = () => currentEpoch === epoch && open.value && isCurrentSession(activeSession);
     saving.value = true;
     try {
       await formRef.value.validateFields();
@@ -206,8 +216,24 @@
       }
       message.success('新增银行目录成功');
       const createdId = res?.data;
-      close();
+      saved.value = true;
       emit('reloadList', createdId);
+      // 银行目录只有分页查询和新增、删除。锁定本次新增，按返回主键核对，绝不按名称猜测。
+      if (!savedKey(createdId) || !userStore.hasPermission('partner:bank:query') || !canView('bankName')) {
+        throw new Error('无可用的银行主键或查询权限');
+      }
+      const { data } = await bankApi.queryPage({ pageNum: 1, pageSize: PAGE_SIZE, bankName: payload.bankName ?? undefined });
+      if (!current()) return false;
+      const latest = data?.list?.find((row) => row.id === createdId);
+      if (!userStore.hasPermission('partner:bank:query') || !savedRecord(latest, createdId)) throw new Error('银行目录明细不可用');
+      draft.bankName = canView('bankName') ? latest.bankName ?? '' : '';
+      draft.bankCode = canView('bankCode') ? latest.bankCode ?? '' : '';
+      draft.bankNumber = canView('bankNumber') ? latest.bankNumber ?? '' : '';
+      await nextTick();
+      if (!current()) return false;
+      panelRef.value?.resetChanges?.();
+      await restore?.();
+      return true;
     } catch (error) {
       if (
         currentEpoch !== epoch ||
@@ -217,6 +243,12 @@
       ) {
         return;
       }
+      if (saved.value) {
+        blocked.value = '银行目录已保存，未能读取最新资料。请关闭窗口并刷新核对。';
+        await nextTick();
+        if (current()) panelRef.value?.resetChanges?.();
+        return false;
+      }
       errorReporter.captureError(error);
       const { code } = readSaveFailure(error);
       if (!code || code === 30004) {
@@ -225,7 +257,7 @@
         blocked.value = '权限或数据状态已发生变化，请关闭窗口后刷新核对';
       }
     } finally {
-      saving.value = false;
+      if (currentEpoch === epoch) saving.value = false;
     }
   }
 

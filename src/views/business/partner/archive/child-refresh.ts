@@ -1,5 +1,6 @@
 import { draftValue } from '/@/components/framework/record-panel/draft-value';
 import type { Id } from '/@/types/id';
+import { savedRecord } from './saved-record';
 
 interface ArchiveVersion {
   id: Id;
@@ -11,6 +12,14 @@ export function matchesArchive(before: ArchiveVersion, latest: ArchiveVersion) {
   return latest.id === before.id &&
     Number.isSafeInteger(latest.version) && latest.version >= before.version &&
     Number.isSafeInteger(latest.extensionVersion) && latest.extensionVersion >= before.extensionVersion;
+}
+
+/** 供方的主档与业务扩展分别校验版本，单独保存动态字段时可保持原版本。 */
+export function savedArchive(before: ArchiveVersion | null, latest: ArchiveVersion, id: Id, dynamicOnly: boolean) {
+  if (!savedRecord(latest, id) || !Number.isSafeInteger(latest.extensionVersion) || latest.extensionVersion < 0) return false;
+  if (!before) return true;
+  return matchesArchive(before, latest) &&
+    (dynamicOnly || latest.version > before.version || latest.extensionVersion > before.extensionVersion);
 }
 
 /** 子表单独保存后，以详情初值为共同基线。只保留本地尚未落库的输入，双方改动同一项时拒绝套用新版本。 */

@@ -151,10 +151,11 @@
               <TableOperator
                 v-if="userStore.permissionsReady && canSettings"
                 :key="columnSignature"
-                :model-value="columns"
+                :model-value="referenceSettings"
                 :table-id="tableId"
                 :refresh="requestRefresh"
                 @update:model-value="handleColumnsChange"
+                @columns-state="referenceSettingsChanged"
               />
             </div>
           </div>
@@ -162,7 +163,7 @@
           <a-alert v-if="failed" type="error" show-icon message="供应商列表加载失败，请刷新重试" />
           <RecordTable
             v-else
-            :columns="companyTools?.arranged ?? columns"
+            :columns="displayColumns"
             :data-source="rows"
             :pagination="false"
             :loading="loading"
@@ -239,7 +240,7 @@
       </div>
     </div>
 
-    <a-modal v-model:open="ratesOpen" title="同步币种汇率" :width="760" :mask-closable="!syncing" :closable="!syncing">
+    <a-modal v-model:open="ratesOpen" title="同步币种汇率" :width="760" :mask-closable="!syncing" :closable="!syncing" :keyboard="!syncing">
       <a-alert type="info" show-icon message="仅更新勾选供应商的汇率。历史名称须唯一匹配，已过期或重名的币种请在详情手动确认。" />
       <div class="supplier-rate-preview">
         <div v-for="item in rates" :key="item.row.id">
@@ -249,6 +250,11 @@
           <span>{{ item.row.currencyName || '未登记币种' }}</span>
           <span>{{ displayDecimal(item.row.exchangeRate) || '—' }} → {{ displayDecimal(item.money?.exchangeRate) || '—' }}</span>
           <a-tag v-if="item.reason" :color="item.reason === '已更新' ? 'success' : 'default'">{{ item.reason }}</a-tag>
+          <div v-if="rateDetails.length" class="rate-details">
+            <span v-for="column in rateDetails" :key="column.key">
+              <span>{{ column.title }}</span> {{ column.companyDisplay(item.row) }}
+            </span>
+          </div>
         </div>
       </div>
       <template #footer>
@@ -257,24 +263,27 @@
       </template>
     </a-modal>
 
-    <SupplierForm ref="formRef" :configuration="configuration" :categories="categories" :navigation="list.navigation" @reload-list="requestRefresh" />
+    <SupplierForm ref="formRef" :configuration="configuration" :categories="categories" :navigation="list.navigation" @reload-list="refreshSaved" />
 
     <ArchiveImport ref="importRef" @success="requestRefresh" />
 
     <a-modal
-      v-model:open="extensionModalOpen"
+      :open="extensionModalOpen"
       title="批量修改备用字段 1"
       :mask-closable="false"
       :closable="!extensionSubmitting"
+      :keyboard="!extensionSubmitting"
       @cancel="closeExtensionModal"
     >
+      <a-alert v-if="batchBlocked" type="warning" show-icon :message="batchBlocked" />
+      <a-alert v-else-if="actionCandidates.length !== batchTargets.length" type="info" show-icon message="仅修改本次选中的未审核供应商。" />
       <a-form layout="vertical">
-        <a-form-item :label="`目标记录数：${extensionTargets.length} 条`">
+        <a-form-item :label="`目标记录数：${batchTargets.length} 条`">
           <a-input
             v-model:value="extensionDraftValue"
             :maxlength="255"
             allow-clear
-            :disabled="extensionSubmitting"
+            :disabled="extensionSubmitting || !!batchBlocked"
             placeholder="请输入备用字段 1 内容（留空表示清空）"
           />
         </a-form-item>
@@ -282,8 +291,8 @@
       <template #footer>
         <div class="supplier-modal-footer">
           <a-space>
-            <a-button :disabled="extensionSubmitting" @click="closeExtensionModal">取消</a-button>
-            <a-button type="primary" :loading="extensionSubmitting" @click="confirmChangeExtension">确定</a-button>
+            <a-button :disabled="extensionSubmitting" @click="closeExtensionModal">{{ batchCommitted ? '关闭' : '取消' }}</a-button>
+            <a-button type="primary" :loading="extensionSubmitting" :disabled="!canSaveExtension" @click="confirmChangeExtension">保存</a-button>
           </a-space>
         </div>
       </template>
@@ -305,6 +314,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useArchiveTable } from '/@/components/business/partner/archive-fields';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
   const extensionFilter = filterRef<string>();
@@ -367,6 +378,7 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { useArchiveBatch } from '../archive/batch-save';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
   import ArchiveImport, { type SupplierImportMode } from './components/archive-import.vue';
@@ -541,6 +553,10 @@
   });
 
   const columns = ref<SupplierColumn[]>([]);
+  const { columns: displayColumns, settings: referenceSettings, changed: referenceSettingsChanged } = useArchiveTable(
+    RESOURCE_CODE, () => rows.value, () => columns.value, () => companyTools.value?.arranged ?? columns.value,
+    () => !loading.value && !failed.value && companyTools.value?.referencesReady === true
+  );
   const columnSignature = computed(() => allowedColumns.value.map((col) => col.dataIndex).join(','));
 
   const list = useRecordList<PartnerSupplierVO>(() => rows.value, {
@@ -586,6 +602,20 @@
   const ratesOpen = ref(false),
     syncing = ref(false);
   const rates = ref<{ row: PartnerSupplierVO; money?: BasicCurrencyVO; selected: boolean; reason: string }[]>([]);
+  const rateRows = () => rates.value.map((item) => item.row);
+  const ratePreview = () => ratesOpen.value && canQuery.value && canSyncRates.value && !!rates.value.length;
+  const rateParty = useReferenceFields<PartnerSupplierVO>({
+    source: 'partnerSupplier', label: '供应商', slot: 'rateSupplier',
+    rows: rateRows, id: (row) => row.id, enabled: () => ratePreview() && userStore.canViewField(RESOURCE_CODE, 'name'),
+  });
+  // 历史名称唯一匹配只供原同步操作确认，在保存之前不能把推测出的币种当作已绑定主键。
+  const rateCurrency = useReferenceFields<PartnerSupplierVO>({
+    source: 'basicCurrency', label: '已登记币种', slot: 'rateCurrency',
+    rows: rateRows, id: (row) => row.currencyId, enabled: () => ratePreview() && rateRows().some((row) => row.currencyId),
+  });
+  const rateDetails = computed(() => ratePreview() ? [rateParty, rateCurrency].flatMap((result) =>
+    result.failed.value || result.loading.value ? [] : result.columns.value
+  ) : []);
   const selectedRates = computed(() => rates.value.filter((item) => item.selected && !item.reason));
   async function previewRates() {
     if (!canSyncRates.value || !actionCandidates.value.length || locked.value) return;
@@ -642,7 +672,7 @@
         }
         item.selected = false;
       }
-      if (mounted && isCurrentSession(session)) await requestRefresh();
+      if (mounted && isCurrentSession(session)) await refreshSaved();
     } finally {
       syncing.value = false;
     }
@@ -734,6 +764,14 @@
   }
 
   async function requestRefresh() {
+    await readPage();
+  }
+
+  function refreshSaved(savedId?: Id) {
+    return list.refreshAfterSave(() => readPage(true), savedId);
+  }
+
+  async function readPage(afterSave = false) {
     if (!canQuery.value) return;
     const seq = ++pageSeq;
     const session = captureSession();
@@ -744,7 +782,8 @@
       if (!mounted || seq !== pageSeq || !isCurrentSession(session)) return;
       rows.value = (res.data?.list ?? []).map((item) => ({ ...item }));
       total.value = Number(res.data?.total ?? 0);
-      list.clear();
+      if (!afterSave) list.clear();
+      return true;
     } catch (error) {
       if (!mounted || seq !== pageSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
       failed.value = true;
@@ -933,8 +972,22 @@
     });
   }
 
+  const { batchTargets, batchReady, batchValue, batchBlocked, batchCommitted, startBatch, clearBatch, refreshBatch, blockUnknownResult } =
+    useArchiveBatch(() => extensionTargets.value, refreshSaved);
+  const canSaveExtension = computed(() => extensionModalOpen.value && canExtension.value && canQuery.value && batchReady.value &&
+    (!batchCommitted.value || extensionDraftValue.value.trim() !== batchValue.value));
+
+  watch(() => [userStore.loginStamp, userStore.permissionVersion] as const, () => {
+    extensionModalOpen.value = false;
+    extensionDraftValue.value = '';
+    ratesOpen.value = false;
+    rates.value = [];
+    clearBatch();
+  });
+
   function openExtensionModal() {
     if (!canExtension.value || !extensionTargets.value.length || locked.value) return;
+    startBatch();
     extensionDraftValue.value = extensionTargets.value.length === 1 ? extensionTargets.value[0].extendStr1 ?? '' : '';
     extensionModalOpen.value = true;
   }
@@ -942,23 +995,30 @@
   function closeExtensionModal() {
     if (extensionSubmitting.value) return;
     extensionModalOpen.value = false;
+    extensionDraftValue.value = '';
+    clearBatch();
   }
 
   async function confirmChangeExtension() {
-    if (!canExtension.value || !extensionTargets.value.length || extensionSubmitting.value) return;
+    if (!canSaveExtension.value || extensionSubmitting.value || locked.value) return;
     const session = captureSession();
+    const value = extensionDraftValue.value.trim();
     extensionSubmitting.value = true;
     try {
       await supplierApi.changeExtension({
-        targets: toTargets(extensionTargets.value),
-        extendStr1: extensionDraftValue.value.trim() || null,
+        targets: batchTargets.value,
+        extendStr1: value || null,
       });
       if (!mounted || !isCurrentSession(session)) return;
       message.success('备用字段 1 修改成功');
-      extensionModalOpen.value = false;
-      await requestRefresh();
+      if (await refreshBatch(value, (row, target) =>
+        row.version > target.version && (!userStore.canViewField(RESOURCE_CODE, 'extendStr1') || (row.extendStr1 ?? '') === value)
+      )) {
+        extensionDraftValue.value = value;
+      }
     } catch (error) {
       if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      blockUnknownResult(error);
       errorReporter.captureError(error);
     } finally {
       if (mounted) {
@@ -1133,6 +1193,14 @@
     border-bottom: 1px solid #8883;
     overflow-wrap: anywhere;
   }
+  .rate-details {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 16px;
+    font-size: 12px;
+  }
+  .rate-details > span > span { color: var(--di-secondary); }
   @media (max-width: 680px) {
     .supplier-rate-preview > div {
       grid-template-columns: 1fr 1fr;

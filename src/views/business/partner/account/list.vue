@@ -481,12 +481,20 @@
     await list.open(list.single);
   }
 
-  async function handleFormReload(savedId?: Id) {
-    await refresh();
-    if (savedId && mounted && rows.value.some((row) => row.id === savedId)) {
-      list.locate(savedId);
-    }
-    emit('updated');
+  async function handleFormReload(savedId?: Id, latest?: PartnerAccountVO[]) {
+    const target = props.archiveId;
+    const session = captureSession();
+    await list.refreshAfterSave(async () => {
+      if (latest && mounted && canQuery.value && latest.every((row) => row.archiveId === target)) {
+        ++sequence;
+        rows.value = latest;
+        failed.value = false;
+        loading.value = false;
+      } else {
+        await refresh();
+      }
+    }, savedId);
+    if (mounted && target === props.archiveId && isCurrentSession(session)) emit('updated');
   }
 
   function confirmBatchAction(title: string, content: string, okText: string, danger = false): Promise<boolean> {

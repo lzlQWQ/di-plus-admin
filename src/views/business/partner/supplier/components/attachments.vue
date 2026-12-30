@@ -66,7 +66,7 @@
             :default-file-list="[]"
             @uploaded="handleBatchFileUploaded"
           />
-          <a-button v-if="canUpdate" type="primary" :loading="saving" :disabled="locked || !hasDirtyChanges" @click="handleSave">
+          <a-button v-if="canUpdate" type="primary" :loading="saving" :disabled="locked || failed || !hasDirtyChanges" @click="handleSave">
             <template #icon><SaveOutlined /></template>
             保存附件
           </a-button>
@@ -88,7 +88,8 @@
         </div>
       </div>
 
-      <a-alert v-if="failed" type="error" show-icon message="供应商附件列表加载失败，请刷新重试" />
+      <a-alert v-if="failed" type="error" show-icon
+        :message="savedReadFailed ? '供应商附件列表已保存，未能读取最新明细。请刷新核对。' : '供应商附件列表加载失败，请刷新重试'" />
       <a-alert v-else-if="!columns.length" type="info" show-icon message="所有列已隐藏，请在列设置中重新勾选" />
       <RecordTable
         v-else
@@ -218,7 +219,7 @@
   import RowCell from '/@/components/business/design/row-cell.vue';
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import { usePartnerRows } from '../../partner-rows';
-  import { useChildTable } from '../../archive/child-table';
+  import { checkSavedRows, useChildTable } from '../../archive/child-table';
   import { permittedColumns } from '/@/components/business/design/company-order';
 
   interface AttachmentColumn {
@@ -262,6 +263,8 @@
   const props = withDefaults(
     defineProps<{
       archiveId?: Id | null;
+      captureScroll?: () => (() => Promise<void>) | undefined;
+      parentBusy?: boolean;
       archiveVersion?: number;
       extensionVersion?: number;
       filesState?: number | null;
@@ -290,6 +293,7 @@
   const saving = ref(false);
   const auditing = ref(false);
   const failed = ref(false);
+  const savedReadFailed = ref(false);
   const rows = ref<EditableAttachmentRow[]>([]);
 
   let requestSeq = 0;
@@ -314,7 +318,7 @@
   );
   const canApproveFiles = computed(() => canQuery.value && canSeeAudit.value && userStore.hasPermission('partner:supplier:attachmentApprove'));
   const canRevokeFiles = computed(() => canQuery.value && canSeeAudit.value && userStore.hasPermission('partner:supplier:attachmentRevoke'));
-  const locked = computed(() => !mounted || loading.value || saving.value || auditing.value);
+  const locked = computed(() => !!props.parentBusy || !mounted || loading.value || saving.value || auditing.value);
 
   const persistedRowCount = computed(() => rows.value.filter((item) => !item.isNew && Boolean(item.id)).length);
 
@@ -461,7 +465,7 @@
   }
 
   /** 查询当前供应商有效附件列表并拦截换档/跨会话迟到响应 */
-  async function refresh() {
+  async function refresh(afterSave = false) {
     const targetArchiveId = props.archiveId;
     if (!targetArchiveId || !canQuery.value) {
       rows.value = [];
@@ -478,6 +482,8 @@
         return;
       }
       const listData = res.data ?? [];
+      if (afterSave) checkSavedRows(rows.value, listData, targetArchiveId);
+      savedReadFailed.value = false;
       extra.reset(listData);
       rows.value = listData.map((item) => ({
         rowExtensions: item.rowExtensions,
@@ -498,10 +504,15 @@
         isNew: false,
         dirtyFields: new Set<string>(),
       }));
-      clearSelection();
+      if (!afterSave) clearSelection();
     } catch (error) {
       if (!mounted || seq !== requestSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
       failed.value = true;
+      if (afterSave) {
+        savedReadFailed.value = true;
+        rows.value = [];
+        clearSelection();
+      }
       errorReporter.captureError(error);
     } finally {
       if (mounted && seq === requestSeq) {
@@ -512,7 +523,10 @@
 
   /** 批量保存新增或修改的供应商附件列表行 */
   async function handleSave() {
-    if (!canUpdate.value || locked.value || !props.archiveId) return;
+    if (!canUpdate.value || failed.value || locked.value || !props.archiveId) return;
+    const targetId = props.archiveId;
+    const ticket = requestSeq;
+    const restore = props.captureScroll?.();
     if (props.archiveVersion === undefined || props.extensionVersion === undefined) {
       message.warning('供应商版本信息缺失，请刷新后重试');
       return;
@@ -589,10 +603,12 @@
       } else {
         await supplierApi.updateAttachments(payload);
       }
-      if (!mounted || !isCurrentSession(session)) return;
+      if (!mounted || ticket !== requestSeq || props.archiveId !== targetId || !isCurrentSession(session)) return;
       message.success('供应商附件列表保存成功');
-      await refresh();
+      await list.refreshAfterSave(() => refresh(true));
+      if (!mounted || props.archiveId !== targetId || !isCurrentSession(session)) return;
       emit('updated');
+      await restore?.();
     } catch (error) {
       if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
       errorReporter.captureError(error);
@@ -650,6 +666,7 @@
     () => [props.archiveId, canQuery.value] as const,
     ([nextArchiveId, queryable]) => {
       requestSeq += 1;
+      savedReadFailed.value = false;
       rows.value = [];
       failed.value = false;
       clearSelection();
@@ -665,7 +682,7 @@
     requestSeq += 1;
   });
 
-  defineExpose({ refresh: requestRefresh, hasDirtyChanges });
+  defineExpose({ refresh: requestRefresh, hasDirtyChanges, busy: computed(() => saving.value || auditing.value) });
 </script>
 
 <style scoped lang="less">

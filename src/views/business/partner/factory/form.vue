@@ -12,11 +12,11 @@
     :draft="refreshedBaseline ?? trackedDraft"
     :change-labels="CHANGE_LABELS"
     :tracking-ready="open && !loadingDetail"
-    :save-changes="activeTab === 'basic' && canSubmitBasic && !childError ? handleSave : undefined"
+    :save-changes="activeTab === 'basic' && canSubmitBasic && !childError && !linesRef?.isDirty() ? handleSave : undefined"
     :title="panelTitle"
     :navigation="original ? navigation : undefined"
     :dirty="isPanelDirty"
-    :busy="saving || loadingDetail || refreshingChild"
+    :busy="saving || loadingDetail || refreshingChild || linesRef?.busy"
     @close="close"
   >
     <a-spin :spinning="loadingDetail || refreshingChild">
@@ -34,7 +34,8 @@
           <a-alert v-if="blocked" type="warning" show-icon :message="blocked" style="margin-bottom: 12px" />
           <a-alert v-if="loadFailed" type="error" show-icon message="加工厂详情加载失败，请关闭重试或刷新列表" style="margin-bottom: 12px" />
 
-          <a-form v-if="open && !loadFailed" ref="formRef" :model="draft" layout="vertical" :disabled="saving || refreshingChild || !!childError || formReadonly" class="factory-form partner-form">
+          <a-form v-if="open && !loadFailed" ref="formRef" :model="draft" layout="vertical" :inert="saving || refreshingChild || undefined"
+            :disabled="saving || refreshingChild || !!childError || formReadonly" class="factory-form partner-form">
             <!-- 板块一：基础身份与分类类型 -->
             <div v-if="visibleSections.basic" class="form-section-card">
               <div class="form-section-title">基本资料</div>
@@ -50,7 +51,7 @@
                     />
                     <p v-if="customerCodeLocked" class="field-readonly-tip">修改关联客户编码需要客户档案编辑权和编码修改权</p>
                     <p v-else-if="original?.codeWritable === false" class="field-readonly-tip">当前档案不能直接修改编码</p>
-                    <p v-else-if="isFieldReadonly('code')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-else-if="!formReadonly && isFieldReadonly('code')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -63,7 +64,7 @@
                       allow-clear
                       :placeholder="isFieldReadonly('externalCode') ? '—' : '选填'"
                     />
-                    <p v-if="isFieldReadonly('externalCode')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('externalCode')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -87,7 +88,7 @@
                       allow-clear
                       :placeholder="isNameFieldReadonly('name') ? '—' : '请输入加工厂名称（不可重名）'"
                     />
-                    <p v-if="isNameFieldReadonly('name')" class="field-readonly-tip">
+                    <p v-if="isNameFieldReadonly('name') && (!formReadonly || customerNameLocked || original?.nameWritable === false)" class="field-readonly-tip">
                       {{ customerNameLocked || original?.nameWritable === false ? '当前档案不能直接修改名称' : !canEdit('name') ? '【无修改权限】' : '【无改名权限】' }}
                     </p>
                   </a-form-item>
@@ -102,7 +103,7 @@
                       allow-clear
                       :placeholder="isNameFieldReadonly('shortName') ? '—' : '请输入加工厂简称'"
                     />
-                    <p v-if="isNameFieldReadonly('shortName')" class="field-readonly-tip">
+                    <p v-if="!formReadonly && isNameFieldReadonly('shortName')" class="field-readonly-tip">
                       {{ !canEdit('shortName') ? '【无修改权限】' : '【无改名权限】' }}
                     </p>
                   </a-form-item>
@@ -120,7 +121,7 @@
                       :disabled="isFieldReadonly('typeIds') || saving"
                       :placeholder="isFieldReadonly('typeIds') ? '—' : '请选择加工类型（按选择顺序保存）'"
                     />
-                    <p v-if="isFieldReadonly('typeIds')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('typeIds')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -138,8 +139,18 @@
                       :disabled="isFieldReadonly('categoryIds') || saving || !categoryTreeOptions.length"
                       :placeholder="isFieldReadonly('categoryIds') ? '—' : '请选择加工厂分类（可多选）'"
                       style="width: 100%"
+                      tree-node-label-prop="title"
+                      @dropdown-visible-change="categoryOpen = $event"
+                    >
+                      <template #title="{ value, title }">
+                        <ArchiveOption :label="title" :extra="categoryText(value)" />
+                      </template>
+                    </a-tree-select>
+                    <ArchiveValues
+                      source="partnerFactoryCategory" label="加工厂分类" :ids="draft.categoryIds"
+                      :enabled="showCategory"
                     />
-                    <p v-if="isFieldReadonly('categoryIds')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('categoryIds')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -152,7 +163,7 @@
                       :disabled="isFieldReadonly('handoverPoint') || saving"
                       :placeholder="isFieldReadonly('handoverPoint') ? '—' : '手工可选：裁片加工 / 外发加工 / 洗水 / 成衣外购'"
                     />
-                    <p v-if="isFieldReadonly('handoverPoint')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('handoverPoint')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -165,7 +176,7 @@
                       :disabled="isGenCustomerReadonly() || saving"
                       @change="handleGenCustomerChange"
                     />
-                    <p v-if="isGenCustomerReadonly()" class="field-readonly-tip">
+                    <p v-if="!formReadonly && isGenCustomerReadonly()" class="field-readonly-tip">
                       {{ !canEdit('isGenCustomer') ? '【无修改权限】' : '【无生成客户权限】' }}
                     </p>
                   </a-form-item>
@@ -180,6 +191,11 @@
                 <a-col v-if="original && canViewCustomerName" :xs="24" :md="8">
                   <a-form-item label="关联客户名称">
                     <a-input :value="original.customerName || '—'" disabled />
+                    <ReferenceValues
+                      v-if="original.customerId && canView('customerId')"
+                      source="customer" label="关联客户" :id="original.customerId"
+                      :enabled="basicReferences"
+                    />
                   </a-form-item>
                 </a-col>
               </a-row>
@@ -198,7 +214,7 @@
                       allow-clear
                       :placeholder="isFieldReadonly('email') ? '—' : '必填，与主联系人邮箱独立'"
                     />
-                    <p v-if="isFieldReadonly('email')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('email')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -211,7 +227,7 @@
                       allow-clear
                       :placeholder="isFieldReadonly('contactName') ? '—' : '请输入主联系人姓名'"
                     />
-                    <p v-if="isFieldReadonly('contactName')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('contactName')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -224,7 +240,7 @@
                       allow-clear
                       :placeholder="isFieldReadonly('contactPhone') ? '—' : '请输入主联系人电话'"
                     />
-                    <p v-if="isFieldReadonly('contactPhone')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('contactPhone')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -237,7 +253,7 @@
                       allow-clear
                       :placeholder="isFieldReadonly('contactEmail') ? '—' : '选填'"
                     />
-                    <p v-if="isFieldReadonly('contactEmail')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('contactEmail')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -250,7 +266,7 @@
                       allow-clear
                       :placeholder="isFieldReadonly('contactPosition') ? '—' : '选填'"
                     />
-                    <p v-if="isFieldReadonly('contactPosition')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('contactPosition')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -263,7 +279,7 @@
                       allow-clear
                       :placeholder="isFieldReadonly('contactRemark') ? '—' : '选填'"
                     />
-                    <p v-if="isFieldReadonly('contactRemark')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('contactRemark')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -276,7 +292,7 @@
                       allow-clear
                       :placeholder="isFieldReadonly('address') ? '—' : '请输入联系地址'"
                     />
-                    <p v-if="isFieldReadonly('address')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('address')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -289,7 +305,7 @@
                       allow-clear
                       :placeholder="isFieldReadonly('otherAddress') ? '—' : '选填'"
                     />
-                    <p v-if="isFieldReadonly('otherAddress')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('otherAddress')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -320,21 +336,21 @@
                 <a-col v-if="canView('wechat')" :xs="24" :md="6">
                   <a-form-item label="微信" name="wechat">
                     <a-input v-model:value="draft.wechat" :disabled="isFieldReadonly('wechat') || saving" :maxlength="100" allow-clear />
-                    <p v-if="isFieldReadonly('wechat')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('wechat')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('qq')" :xs="24" :md="6">
                   <a-form-item label="QQ" name="qq">
                     <a-input v-model:value="draft.qq" :disabled="isFieldReadonly('qq') || saving" :maxlength="50" allow-clear />
-                    <p v-if="isFieldReadonly('qq')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('qq')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('fax')" :xs="24" :md="6">
                   <a-form-item label="传真" name="fax">
                     <a-input v-model:value="draft.fax" :disabled="isFieldReadonly('fax') || saving" :maxlength="64" allow-clear />
-                    <p v-if="isFieldReadonly('fax')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('fax')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
               </a-row>
@@ -407,14 +423,14 @@
                 <a-col v-if="canView('creditCode')" :xs="24" :md="8">
                   <a-form-item label="统一社会信用代码" name="creditCode">
                     <a-input v-model:value="draft.creditCode" :disabled="isFieldReadonly('creditCode') || saving" :maxlength="64" allow-clear />
-                    <p v-if="isFieldReadonly('creditCode')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('creditCode')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('payee')" :xs="24" :md="8">
                   <a-form-item label="档案收款人" name="payee">
                     <a-input v-model:value="draft.payee" :disabled="isFieldReadonly('payee') || saving" :maxlength="160" allow-clear />
-                    <p v-if="isFieldReadonly('payee')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('payee')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -426,35 +442,35 @@
                       :maxlength="100"
                       allow-clear
                     />
-                    <p v-if="isFieldReadonly('alipayAccount')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('alipayAccount')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('bankName1')" :xs="24" :md="6">
                   <a-form-item label="开户银行" name="bankName1">
                     <a-input v-model:value="draft.bankName1" :disabled="isFieldReadonly('bankName1') || saving" :maxlength="160" allow-clear />
-                    <p v-if="isFieldReadonly('bankName1')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('bankName1')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('bankAccount1')" :xs="24" :md="6">
                   <a-form-item label="银行账号" name="bankAccount1">
                     <a-input v-model:value="draft.bankAccount1" :disabled="isFieldReadonly('bankAccount1') || saving" :maxlength="100" allow-clear />
-                    <p v-if="isFieldReadonly('bankAccount1')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('bankAccount1')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('bankName2')" :xs="24" :md="6">
                   <a-form-item label="开户银行2" name="bankName2">
                     <a-input v-model:value="draft.bankName2" :disabled="isFieldReadonly('bankName2') || saving" :maxlength="160" allow-clear />
-                    <p v-if="isFieldReadonly('bankName2')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('bankName2')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('bankAccount2')" :xs="24" :md="6">
                   <a-form-item label="银行账号2" name="bankAccount2">
                     <a-input v-model:value="draft.bankAccount2" :disabled="isFieldReadonly('bankAccount2') || saving" :maxlength="100" allow-clear />
-                    <p v-if="isFieldReadonly('bankAccount2')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('bankAccount2')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -529,7 +545,7 @@
                       :disabled="isFieldReadonly('payTypeId') || saving"
                       :placeholder="isFieldReadonly('payTypeId') ? '—' : '请选择付款方式'"
                     />
-                    <p v-if="isFieldReadonly('payTypeId')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('payTypeId')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -543,21 +559,21 @@
                       :disabled="isFieldReadonly('invoiceTypeId') || saving"
                       :placeholder="isFieldReadonly('invoiceTypeId') ? '—' : '请选择发票类型'"
                     />
-                    <p v-if="isFieldReadonly('invoiceTypeId')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('invoiceTypeId')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('taxNumber')" :xs="24" :md="6">
                   <a-form-item label="税号" name="taxNumber">
                     <a-input v-model:value="draft.taxNumber" :disabled="isFieldReadonly('taxNumber') || saving" :maxlength="100" allow-clear />
-                    <p v-if="isFieldReadonly('taxNumber')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('taxNumber')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('vatRegNumber')" :xs="24" :md="6">
                   <a-form-item label="增值税登记号" name="vatRegNumber">
                     <a-input v-model:value="draft.vatRegNumber" :disabled="isFieldReadonly('vatRegNumber') || saving" :maxlength="50" allow-clear />
-                    <p v-if="isFieldReadonly('vatRegNumber')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('vatRegNumber')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -573,7 +589,7 @@
                       :placeholder="isFieldReadonly('taxRate') ? '—' : '如 13'"
                       style="width: 100%"
                     />
-                    <p v-if="isFieldReadonly('taxRate')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('taxRate')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -589,7 +605,7 @@
                       :placeholder="isFieldReadonly('invoiceTax') ? '—' : '如 13'"
                       style="width: 100%"
                     />
-                    <p v-if="isFieldReadonly('invoiceTax')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('invoiceTax')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -604,7 +620,7 @@
                       :disabled="isFieldReadonly('discountRate') || saving"
                       style="width: 100%"
                     />
-                    <p v-if="isFieldReadonly('discountRate')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('discountRate')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -617,7 +633,7 @@
                       :disabled="isFieldReadonly('isInvoice') || saving"
                       :placeholder="isFieldReadonly('isInvoice') ? '—' : '请选择'"
                     />
-                    <p v-if="isFieldReadonly('isInvoice')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('isInvoice')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -631,7 +647,7 @@
                       :disabled="isFieldReadonly('trade') || saving"
                       :placeholder="isFieldReadonly('trade') ? '—' : '请选择贸易条件'"
                     />
-                    <p v-if="isFieldReadonly('trade')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('trade')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -645,7 +661,7 @@
                       :disabled="isFieldReadonly('payTaxType') || saving"
                       :placeholder="isFieldReadonly('payTaxType') ? '—' : '请选择纳税类型'"
                     />
-                    <p v-if="isFieldReadonly('payTaxType')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('payTaxType')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
               </a-row>
@@ -666,7 +682,7 @@
                       :placeholder="isFieldReadonly('produceEfficiency') ? '—' : '大于 0 且不超过 2'"
                       style="width: 100%"
                     />
-                    <p v-if="isFieldReadonly('produceEfficiency')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('produceEfficiency')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -679,7 +695,7 @@
                       :disabled="isFieldReadonly('dailyQty') || saving"
                       style="width: 100%"
                     />
-                    <p v-if="isFieldReadonly('dailyQty')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('dailyQty')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -693,7 +709,7 @@
                       :disabled="isFieldReadonly('produceUnit') || saving"
                       :placeholder="isFieldReadonly('produceUnit') ? '—' : '按字典显示文字存储'"
                     />
-                    <p v-if="isFieldReadonly('produceUnit')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('produceUnit')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -708,7 +724,7 @@
                       :disabled="isFieldReadonly('cpm') || saving"
                       style="width: 100%"
                     />
-                    <p v-if="isFieldReadonly('cpm')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('cpm')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -721,7 +737,7 @@
                       :disabled="isFieldReadonly('workLineQty') || saving"
                       style="width: 100%"
                     />
-                    <p v-if="isFieldReadonly('workLineQty')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('workLineQty')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -734,7 +750,7 @@
                       :disabled="isFieldReadonly('latheOperatorQty') || saving"
                       style="width: 100%"
                     />
-                    <p v-if="isFieldReadonly('latheOperatorQty')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('latheOperatorQty')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -747,7 +763,7 @@
                       :disabled="isFieldReadonly('otherStaffQty') || saving"
                       style="width: 100%"
                     />
-                    <p v-if="isFieldReadonly('otherStaffQty')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('otherStaffQty')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -760,7 +776,7 @@
                       :disabled="isFieldReadonly('totalStaffQty') || saving"
                       style="width: 100%"
                     />
-                    <p v-if="isFieldReadonly('totalStaffQty')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('totalStaffQty')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -773,7 +789,7 @@
                       :disabled="isFieldReadonly('outsourceType') || saving"
                       :placeholder="isFieldReadonly('outsourceType') ? '—' : 'CMT / FOB'"
                     />
-                    <p v-if="isFieldReadonly('outsourceType')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('outsourceType')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -786,7 +802,7 @@
                       :disabled="isFieldReadonly('isMaterial') || saving"
                       :placeholder="isFieldReadonly('isMaterial') ? '—' : '请选择'"
                     />
-                    <p v-if="isFieldReadonly('isMaterial')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('isMaterial')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -800,7 +816,7 @@
                       :disabled="isFieldReadonly('certificationRequire') || saving"
                       :placeholder="isFieldReadonly('certificationRequire') ? '—' : '可多选认证要求'"
                     />
-                    <p v-if="isFieldReadonly('certificationRequire')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('certificationRequire')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -814,7 +830,7 @@
                       :disabled="isFieldReadonly('qualityRequirement') || saving"
                       :placeholder="isFieldReadonly('qualityRequirement') ? '—' : '可多选品质情况'"
                     />
-                    <p v-if="isFieldReadonly('qualityRequirement')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('qualityRequirement')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -828,7 +844,7 @@
                       :placeholder="isFieldReadonly('scheduleCount') ? '—' : '新档可空'"
                       style="width: 100%"
                     />
-                    <p v-if="isFieldReadonly('scheduleCount')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('scheduleCount')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -842,7 +858,7 @@
                       :placeholder="isFieldReadonly('apsIdx') ? '—' : '新档默认 0'"
                       style="width: 100%"
                     />
-                    <p v-if="isFieldReadonly('apsIdx')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('apsIdx')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -855,7 +871,7 @@
                       :placeholder="isFieldReadonly('isAutoAps') ? '—' : undefined"
                       :disabled="isFieldReadonly('isAutoAps') || saving"
                     />
-                    <p v-if="isFieldReadonly('isAutoAps')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('isAutoAps')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -868,7 +884,7 @@
                       :placeholder="isFieldReadonly('sendRefuse') ? '—' : undefined"
                       :disabled="isFieldReadonly('sendRefuse') || saving"
                     />
-                    <p v-if="isFieldReadonly('sendRefuse')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('sendRefuse')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -881,7 +897,7 @@
                       :placeholder="isFieldReadonly('returnRefuse') ? '—' : undefined"
                       :disabled="isFieldReadonly('returnRefuse') || saving"
                     />
-                    <p v-if="isFieldReadonly('returnRefuse')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('returnRefuse')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -894,7 +910,7 @@
                       :disabled="isFieldReadonly('isGroupSchedule') || saving"
                       placeholder="未设置（存量空值）"
                     />
-                    <p v-if="isFieldReadonly('isGroupSchedule')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('isGroupSchedule')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -907,7 +923,7 @@
                       :disabled="isFieldReadonly('isFactorySchedule') || saving"
                       placeholder="未设置（存量空值）"
                     />
-                    <p v-if="isFieldReadonly('isFactorySchedule')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('isFactorySchedule')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -927,7 +943,7 @@
                       placeholder="仅登记档案关联角色，不直接授权账号"
                     />
                     <a-input v-else :value="pcRoleDisplayText" disabled />
-                    <p v-if="isFieldReadonly('pcRoleIds')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('pcRoleIds')" class="field-readonly-tip">【无修改权限】</p>
                     <p v-else-if="!hasRoleManagePermission()" class="field-readonly-tip">【缺少角色查询权限，仅展示已关联角色】</p>
                   </a-form-item>
                 </a-col>
@@ -945,6 +961,12 @@
                       @update:value="handleProcessIdsChange"
                     />
                     <a-input v-else :value="outsourceProcessDisplayText" disabled />
+                    <ArchiveValues
+                      v-if="!canEditOutsourceProcess || disabledProcessItems.length"
+                      source="processOutsource" label="外发工序"
+                      :ids="canEditOutsourceProcess ? disabledProcessItems.map((item) => item.id) : draft.processIds"
+                      :enabled="basicReferences"
+                    />
                     <div v-if="canEditOutsourceProcess && disabledProcessItems.length" class="disabled-ref-tags">
                       <span class="disabled-ref-label">历史已停用外发工序：</span>
                       <a-tag
@@ -956,7 +978,7 @@
                         {{ item.label }}
                       </a-tag>
                     </div>
-                    <p v-if="isFieldReadonly('processIds')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('processIds')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -973,7 +995,11 @@
                       @update:value="handleNodeIdsChange"
                     />
                     <a-input v-else :value="apsNodeDisplayText" disabled />
-                    <p v-if="isFieldReadonly('nodeIds')" class="field-readonly-tip">【无修改权限】</p>
+                    <ArchiveValues
+                      v-if="!canEditApsNode"
+                      source="apsNode" label="生产节点" :ids="draft.nodeIds" :enabled="basicReferences"
+                    />
+                    <p v-if="!formReadonly && isFieldReadonly('nodeIds')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
               </a-row>
@@ -994,7 +1020,7 @@
                       :disabled="isFieldReadonly('imageFileId1') || saving"
                       @change="handleImageChange(1, $event)"
                     />
-                    <p v-if="isFieldReadonly('imageFileId1')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('imageFileId1')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -1009,7 +1035,7 @@
                       :disabled="isFieldReadonly('imageFileId2') || saving"
                       @change="handleImageChange(2, $event)"
                     />
-                    <p v-if="isFieldReadonly('imageFileId2')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('imageFileId2')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -1024,35 +1050,35 @@
                       :disabled="isFieldReadonly('imageFileId3') || saving"
                       @change="handleImageChange(3, $event)"
                     />
-                    <p v-if="isFieldReadonly('imageFileId3')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('imageFileId3')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('extendStr1')" :xs="24" :md="8">
                   <a-form-item label="备用字段1" name="extendStr1">
                     <a-input v-model:value="draft.extendStr1" :disabled="isFieldReadonly('extendStr1') || saving" :maxlength="255" allow-clear />
-                    <p v-if="isFieldReadonly('extendStr1')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('extendStr1')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('extendStr2')" :xs="24" :md="8">
                   <a-form-item label="备用字段2" name="extendStr2">
                     <a-input v-model:value="draft.extendStr2" :disabled="isFieldReadonly('extendStr2') || saving" :maxlength="255" allow-clear />
-                    <p v-if="isFieldReadonly('extendStr2')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('extendStr2')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('extendStr3')" :xs="24" :md="8">
                   <a-form-item label="备用字段3" name="extendStr3">
                     <a-input v-model:value="draft.extendStr3" :disabled="isFieldReadonly('extendStr3') || saving" :maxlength="255" allow-clear />
-                    <p v-if="isFieldReadonly('extendStr3')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('extendStr3')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('remark')" :xs="24" :md="24">
                   <a-form-item label="备注" name="remark">
                     <a-textarea v-model:value="draft.remark" :disabled="isFieldReadonly('remark') || saving" :maxlength="500" :rows="3" show-count />
-                    <p v-if="isFieldReadonly('remark')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="!formReadonly && isFieldReadonly('remark')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
               </a-row>
@@ -1066,6 +1092,7 @@
             ref="accountListRef"
             archive-type="factory"
             :archive-id="savedId"
+            :readonly="saving || refreshingChild || !!blocked || !!childError"
             :archive-version="original?.version"
             :extension-version="original?.extensionVersion"
             @updated="handleChildReload"
@@ -1075,6 +1102,8 @@
         <a-tab-pane v-if="userStore.hasPermission('partner:factory:lineQuery')" key="lines" tab="生产线" :disabled="!savedId">
           <FactoryLines
             ref="linesRef"
+            :capture-scroll="captureChildScroll"
+            :parent-busy="saving || refreshingChild || !!blocked || !!childError"
             :archive-id="savedId"
             :archive-version="original?.version"
             :extension-version="original?.extensionVersion"
@@ -1120,6 +1149,10 @@
 </template>
 
 <script setup lang="ts">
+  import ArchiveOption from '/@/components/business/partner/archive-option.vue';
+  import { useCategoryOptions } from '/@/components/business/partner/archive-options';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import ArchiveValues from '/@/components/business/partner/archive-values.vue';
   import { treeScrollProps } from '/@/utils/tree-select';
   import { supplierCodeIssue } from '/@/api/business/srm/profile/profile-model';
   import { useInlineFields } from '/@/components/business/design/inline';
@@ -1129,7 +1162,7 @@
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { decimalInput } from '/@/lib/decimal';
-  import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue';
+  import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import type { Rule } from 'ant-design-vue/es/form';
   import { PlusOutlined } from '@ant-design/icons-vue';
@@ -1160,7 +1193,8 @@
     type PartnerFactoryTypeVO,
   } from '/@/api/business/partner/category/category-model';
   import { useArchiveRoleOptions } from '/@/views/business/partner/archive/role-options';
-  import { archiveDraftChanges, matchesArchive } from '/@/views/business/partner/archive/child-refresh';
+  import { archiveDraftChanges, matchesArchive, savedArchive } from '/@/views/business/partner/archive/child-refresh';
+  import { savedKey, type ArchivePanel } from '../archive/saved-record';
   import {
     PARTNER_FACTORY_DICT_CODES,
     PARTNER_FACTORY_HANDOVER_POINT_OPTIONS,
@@ -1383,7 +1417,7 @@
   );
 
   const emit = defineEmits<{
-    reloadList: [];
+    reloadList: [savedId?: Id];
   }>();
 
   const PrimaryRelation = defineAsyncComponent(() => import('/@/views/business/srm/profile/components/primary-relation.vue'));
@@ -1404,13 +1438,15 @@
   const loadFailed = ref(false);
   const saving = ref(false);
   const blocked = ref('');
+  const savedLocked = ref(false);
   const extra = useInlineFields('partnerFactory');
   const detailOnlyMode = ref(false);
 
-  const panelRef = ref<{ requestClose: () => Promise<boolean>; resetChanges?: () => void }>();
+  const panelRef = ref<ArchivePanel>();
   const formRef = ref<FormInstance>();
   const accountListRef = ref<{ requestClose: () => Promise<boolean>; refresh: () => Promise<void> }>();
-  const linesRef = ref<{ requestClose: () => Promise<boolean>; isDirty: () => boolean; refresh: () => Promise<void> }>();
+  const linesRef = ref<{ busy?: boolean; requestClose: () => Promise<boolean>; isDirty: () => boolean; refresh: () => Promise<void> }>();
+  const captureChildScroll = () => panelRef.value?.captureScroll?.();
 
   const original = shallowRef<PartnerFactoryVO | null>(null);
   const draft = ref<FactoryFormDraft>({});
@@ -1504,6 +1540,10 @@
   const disabledProcessIdSet = computed(() => new Set(disabledProcessItems.value.map((item) => item.id)));
   const activeProcessIds = computed<Id[]>(() => (draft.value.processIds ?? []).filter((id) => !disabledProcessIdSet.value.has(id)));
 
+  const basicReferences = computed(() => open.value && activeTab.value === 'basic' && userStore.hasPermission('partner:factory:query'));
+  const { opened: categoryOpen, allowed: showCategory, describe: categoryText } = useCategoryOptions(
+    () => 'partnerFactoryCategory', () => categoryTreeOptions.value, () => basicReferences.value && canView('categoryIds')
+  );
   const covenantSource = computed(() => userStore.hasPermission('basic:covenant:query') &&
     ['name', 'covenantType'].every((key) => userStore.canViewField('basicCovenant', key)));
   const { companySource, currencySource, regionSource, rateSource, selectMoney, seedCurrency, loadingRate } = usePartnerBasic(
@@ -1655,6 +1695,7 @@
   });
 
   const panelTitle = computed(() => {
+    if (savedLocked.value) return '加工厂档案已保存';
     if (loadingDetail.value || loadFailed.value) return '加工厂档案详情';
     if (!original.value) return '新增加工厂';
     const title = canSubmitBasic.value && !childError.value ? '编辑加工厂档案' : '加工厂档案详情';
@@ -2008,7 +2049,7 @@
     return buildUpdatePayload().hasChange;
   });
 
-  const isPanelDirty = computed(() => basicDirty.value || extra.dirty.value || Boolean(linesRef.value?.isDirty()));
+  const isPanelDirty = computed(() => (!savedLocked.value && (basicDirty.value || extra.dirty.value)) || Boolean(linesRef.value?.isDirty()));
 
   function buildCreateDefaults(seedTypeId?: Id | null): FactoryFormDraft {
     return {
@@ -2220,6 +2261,8 @@
 
   /** 打开新建加工厂面板，须自动带入左侧已选加工类型 */
   async function showCreate(seedTypeId?: Id | null) {
+    if (saving.value) return;
+    savedLocked.value = false;
     const seq = ++openSeq;
     clearChildState();
     resetRoles();
@@ -2238,11 +2281,14 @@
     open.value = true;
     await Promise.all([extra.load(undefined, undefined), loadReferenceOptions(seq, session), seedCurrency(() => seq === openSeq && !original.value)]);
     await nextTick();
+    if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
     panelRef.value?.resetChanges?.();
   }
 
   /** 仅复用准入页本次读取的同一加工厂原档。其他入口按主键读取最新详情。 */
   async function showDetail(id: Id, detailOnly = false, initial?: PartnerFactoryVO) {
+    if (saving.value) return;
+    savedLocked.value = false;
     const seq = ++openSeq;
     clearChildState();
     resetRoles();
@@ -2282,10 +2328,16 @@
   }
 
   async function handleSave(): Promise<boolean> {
-    if (!open.value || saving.value || loadingDetail.value || refreshingChild.value || childError.value || !canSubmitBasic.value) return false;
+    if (!open.value || saving.value || linesRef.value?.busy || loadingDetail.value || refreshingChild.value || childError.value || !canSubmitBasic.value) return false;
     saving.value = true;
     const session = captureSession();
     const seq = openSeq;
+    const before = original.value;
+    const current = () => mounted && open.value && seq === openSeq && isCurrentSession(session);
+    const canRead = () => userStore.hasPermission('partner:factory:detail');
+    const restore = panelRef.value?.captureScroll?.();
+    let targetId = before?.id;
+    let committed = false;
     try {
       if (!extra.validate()) return false;
       if (!original.value && canEdit('code')) {
@@ -2308,39 +2360,46 @@
         }
       }
 
-      if (!original.value) {
-        const payload = buildCreatePayload();
-        const res = await factoryApi.create(extra.attach(payload));
-        if (!mounted || !isCurrentSession(session)) return false;
-        const createdId = res.data;
-        message.success('加工厂已创建，现可继续维护收款账户与生产线');
-        emit('reloadList');
-        if (createdId && userStore.hasPermission('partner:factory:detail')) {
-          await showDetail(createdId, false);
-        } else {
-          close();
-        }
-        return true;
-      }
-
-      const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange && !extra.dirty.value) {
-        message.info('当前没有未保存的基本信息修改');
-        return true;
-      }
-      if (hasChange) await factoryApi.update(extra.attach(payload));
-      else await extra.saveOnly();
-      if (!mounted || !isCurrentSession(session)) return false;
-      message.success('加工厂信息已保存');
-      emit('reloadList');
-      if (userStore.hasPermission('partner:factory:detail')) {
-        await showDetail(original.value.id, detailOnlyMode.value);
+      if (!before) {
+        const result = await factoryApi.create(extra.attach(buildCreatePayload()));
+        targetId = result?.data;
       } else {
-        close();
+        const { payload, hasChange } = buildUpdatePayload();
+        if (!hasChange && !extra.dirty.value) {
+          message.info('当前没有未保存的基本信息修改');
+          return true;
+        }
+        if (hasChange) await factoryApi.update(extra.attach(payload));
+        else await extra.saveOnly();
       }
+      if (!current()) return false;
+      committed = true;
+      message.success(before ? '加工厂信息已保存' : '加工厂已创建');
+      emit('reloadList', targetId);
+      if (!savedKey(targetId) || !canRead()) throw new Error('无可用的加工厂主键或查询权限');
+      const { data } = await factoryApi.queryDetail(targetId);
+      if (!current()) return false;
+      if (!canRead() || !savedArchive(before, data, targetId, onlyExtra) || (data.archiveType != null && data.archiveType !== 2)) {
+        throw new Error('加工厂详情版本不可用');
+      }
+      hydrateFromDetail(data);
+      await Promise.all([extra.load(targetId, data.version, false, undefined, undefined, true), loadRoles(!!draft.value.pcRoleIds?.length)]);
+      if (!current()) return false;
+      if (!extra.ready.value || extra.problem.value) throw new Error('加工厂扩展资料不可用');
+      await nextTick();
+      if (!current()) return false;
+      panelRef.value?.resetChanges?.();
+      await restore?.();
       return true;
     } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return false;
+      if (!current() || isStaleSessionError(error)) return false;
+      if (committed) {
+        savedLocked.value = true;
+        blocked.value = '加工厂档案已保存，未能读取最新资料。请关闭窗口并刷新核对。';
+        await nextTick();
+        if (current()) panelRef.value?.resetChanges?.();
+        return false;
+      }
       if (error && typeof error === 'object' && 'errorFields' in error) {
         return false;
       }
@@ -2353,7 +2412,7 @@
       }
       return false;
     } finally {
-      if (mounted) {
+      if (mounted && seq === openSeq) {
         saving.value = false;
       }
     }
@@ -2366,9 +2425,10 @@
   }
 
   async function handleChildReload() {
-    emit('reloadList');
+    emit('reloadList', original.value?.id);
     const before = original.value;
-    if (!before || !open.value || loadingDetail.value || blocked.value || childError.value) return;
+    if (!before || !open.value || loadingDetail.value || blocked.value || childError.value || saving.value) return;
+    const restore = panelRef.value?.captureScroll?.();
     const seq = ++openSeq;
     const session = captureSession();
     const current = () => mounted && open.value && seq === openSeq && original.value === before && isCurrentSession(session);
@@ -2399,7 +2459,10 @@
       refreshedBaseline.value = baseline;
       hydrateFromDetail(latest, changes);
       await nextTick();
-      if (mounted && seq === openSeq && isCurrentSession(session)) panelRef.value?.resetChanges?.();
+      if (mounted && seq === openSeq && isCurrentSession(session)) {
+        panelRef.value?.resetChanges?.();
+        await restore?.();
+      }
     } catch (error) {
       if (!current() || isStaleSessionError(error)) return;
       block('读取最新加工厂资料失败');
@@ -2428,6 +2491,9 @@
 
   function close() {
     openSeq += 1;
+    savedLocked.value = false;
+    saving.value = false;
+    loadingDetail.value = false;
     clearChildState();
     open.value = false;
     blocked.value = '';
@@ -2440,6 +2506,10 @@
     imageFileList2.value = [];
     imageFileList3.value = [];
   }
+
+  watch(() => [userStore.loginStamp, userStore.permissionVersion] as const, () => {
+    if (open.value) close();
+  });
 
   onBeforeUnmount(() => {
     mounted = false;

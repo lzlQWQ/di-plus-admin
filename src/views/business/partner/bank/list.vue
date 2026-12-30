@@ -417,10 +417,7 @@
   }
 
   async function handleSaved(createdId?: Id) {
-    await refresh();
-    if (createdId && isActiveSession() && rows.value.some((row) => row.id === createdId)) {
-      list.locate(createdId);
-    }
+    await list.refreshAfterSave(() => refresh(), createdId);
   }
 
   async function handleDelete() {

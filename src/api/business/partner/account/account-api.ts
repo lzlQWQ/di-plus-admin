@@ -32,12 +32,12 @@ export const accountApi = {
       ? getRequest(`/admin/partner/factory/${archiveId}/accounts/${accountId}/plaintext`)
       : getRequest(`/admin/partner/supplier/${archiveId}/accounts/${accountId}/plaintext`)) as unknown as Promise<ResponseModel<PartnerAccountVO>>,
 
-  /** 按固定身份新增收款账户 */
-  create: (type: PartnerArchiveType, data: PartnerAccountAddDTO): Promise<ResponseModel<void>> => {
+  /** 返回与提交行顺序一致的收款账户主键。 */
+  create: (type: PartnerArchiveType, data: PartnerAccountAddDTO): Promise<ResponseModel<Id[]>> => {
     if (type === 'factory') {
-      return postRequest('/admin/partner/factory/accounts', data) as unknown as Promise<ResponseModel<void>>;
+      return postRequest('/admin/partner/factory/accounts', data) as unknown as Promise<ResponseModel<Id[]>>;
     }
-    return postRequest('/admin/partner/supplier/accounts', data) as unknown as Promise<ResponseModel<void>>;
+    return postRequest('/admin/partner/supplier/accounts', data) as unknown as Promise<ResponseModel<Id[]>>;
   },
 
   /** 按固定身份批量保存（更新或混合新增）收款账户 */

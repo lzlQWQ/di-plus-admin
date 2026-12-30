@@ -19,13 +19,13 @@
             v-if="canCreate || canUpdate"
             type="primary"
             :loading="saving"
-            :disabled="locked || !hasDirtyRows"
+            :disabled="locked || failed || !hasDirtyRows"
             @click="handleSave"
           >
             <template #icon><SaveOutlined /></template>
             保存更改
           </a-button>
-          <a-button :disabled="locked || !hasDirtyRows" @click="handleCancelChanges">取消更改</a-button>
+          <a-button :disabled="locked || failed || !hasDirtyRows" @click="handleCancelChanges">取消更改</a-button>
           <a-button v-if="canDelete || hasSelectedDraft" danger :disabled="locked || failed || !canRemove" @click="handleDelete">
             <template #icon><DeleteOutlined /></template>
             删除
@@ -51,7 +51,8 @@
         message="当前账号缺少厂区或组别字段修改权限，无法新增生产线"
         style="margin-bottom: 12px"
       />
-      <a-alert v-if="failed" type="error" show-icon message="生产线数据加载失败，请刷新重试" />
+      <a-alert v-if="failed" type="error" show-icon
+        :message="savedReadFailed ? '生产线数据已保存，未能读取最新明细。请刷新核对。' : '生产线数据加载失败，请刷新重试'" />
       <a-alert v-else-if="!columns.length" type="info" show-icon message="所有列已隐藏，请在列设置中重新勾选" />
       <RecordTable
         v-else
@@ -222,7 +223,7 @@
   import RowCell from '/@/components/business/design/row-cell.vue';
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import { usePartnerRows } from '../../partner-rows';
-  import { useChildTable } from '../../archive/child-table';
+  import { checkSavedRows, useChildTable } from '../../archive/child-table';
   import { permittedColumns } from '/@/components/business/design/company-order';
 
   type EditableLineField =
@@ -298,6 +299,8 @@
   const props = withDefaults(
     defineProps<{
       archiveId?: Id | null;
+      captureScroll?: () => (() => Promise<void>) | undefined;
+      parentBusy?: boolean;
       archiveVersion?: number;
       extensionVersion?: number;
     }>(),
@@ -319,6 +322,7 @@
   const saving = ref(false);
   const deleting = ref(false);
   const failed = ref(false);
+  const savedReadFailed = ref(false);
 
   let mounted = true;
   let loadSeq = 0;
@@ -333,7 +337,7 @@
   const canView = (field: string) => userStore.canViewField(RESOURCE_CODE, field.replace(/ByName$/, 'By'));
   const canEdit = (field: EditableLineField) => userStore.canEditField(RESOURCE_CODE, field);
   const canCreateLineFields = computed(() => canEdit('factoryPremises') && canEdit('groupName'));
-  const locked = computed(() => loading.value || saving.value || deleting.value);
+  const locked = computed(() => !!props.parentBusy || loading.value || saving.value || deleting.value);
 
   const extra = usePartnerRows('lines', props, rows, () => canUpdate.value && !locked.value && !failed.value);
   const allowedColumns = computed<LineColumnDef[]>(() => [...ALL_COLUMNS.filter((col) => canView(col.dataIndex)), ...extra.columns.value]);
@@ -515,7 +519,7 @@
     };
   }
 
-  async function refresh(targetArchiveId: Id | null = props.archiveId ?? null) {
+  async function refresh(targetArchiveId: Id | null = props.archiveId ?? null, afterSave = false) {
     if (!targetArchiveId || !canQuery.value) {
       rows.value = [];
       baselineById.value = new Map();
@@ -531,15 +535,23 @@
       const res = await factoryApi.queryLines(targetArchiveId);
       if (!mounted || seq !== loadSeq || props.archiveId !== targetArchiveId || !isCurrentSession(session)) return;
       const listData = Array.isArray(res.data) ? res.data : [];
+      if (afterSave) checkSavedRows(rows.value, listData, targetArchiveId);
+      savedReadFailed.value = false;
       const nextBaseline = new Map<Id, PartnerFactoryLineVO>();
       listData.forEach((item) => nextBaseline.set(item.id, item));
       baselineById.value = nextBaseline;
       extra.reset(listData);
       rows.value = listData.map(toEditableRow);
-      clearSelection();
+      if (!afterSave) clearSelection();
     } catch (error) {
       if (!mounted || seq !== loadSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
       failed.value = true;
+      if (afterSave) {
+        savedReadFailed.value = true;
+        rows.value = [];
+        clearSelection();
+        baselineById.value = new Map();
+      }
       errorReporter.captureError(error);
     } finally {
       if (mounted && seq === loadSeq) {
@@ -601,7 +613,10 @@
   }
 
   async function handleSave() {
-    if (saving.value || locked.value || !props.archiveId) return;
+    if (saving.value || failed.value || locked.value || !props.archiveId) return;
+    const targetId = props.archiveId;
+    const ticket = loadSeq;
+    const restore = props.captureScroll?.();
     if (props.archiveVersion === undefined || props.extensionVersion === undefined) {
       message.warning('缺少加工厂版本号，请刷新后重试');
       return;
@@ -659,10 +674,12 @@
           rows: updateRows,
         });
       }
-      if (!mounted || !isCurrentSession(session)) return;
+      if (!mounted || ticket !== loadSeq || props.archiveId !== targetId || !isCurrentSession(session)) return;
       message.success('生产线已保存');
-      await refresh(props.archiveId);
+      await list.refreshAfterSave(() => refresh(targetId, true));
+      if (!mounted || props.archiveId !== targetId || !isCurrentSession(session)) return;
       emit('changed');
+      await restore?.();
     } catch (error) {
       if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
       errorReporter.captureError(error);
@@ -683,6 +700,7 @@
     () => [props.archiveId, canQuery.value] as const,
     ([nextArchiveId, queryable]) => {
       loadSeq += 1;
+      savedReadFailed.value = false;
       rows.value = [];
       baselineById.value = new Map();
       failed.value = false;
@@ -700,6 +718,7 @@
   });
 
   defineExpose({
+    busy: computed(() => saving.value || deleting.value),
     refresh: requestRefresh,
     requestClose,
     isDirty: () => hasDirtyRows.value,
