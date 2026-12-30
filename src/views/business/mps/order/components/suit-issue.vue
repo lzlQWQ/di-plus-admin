@@ -5,12 +5,13 @@
     :open="true"
     :title="'按子款下达 · ' + source?.orderNo"
     width="min(880px, 96vw)"
+    centered
     :mask-closable="false"
     :closable="!saving"
     :keyboard="!saving"
     @cancel="close"
   >
-    <a-space direction="vertical" size="middle" style="width: 100%">
+    <div class="issue-body">
       <a-space wrap>
         <span>制单号后缀</span>
         <a-radio-group v-model:value="suffix" aria-label="制单号后缀" :disabled="saving">
@@ -28,26 +29,32 @@
         row-key="partId"
         :columns="columns"
         :data-source="options"
-        :loading="loading"
-        :row-selection="{ selectedRowKeys: selected, onChange: select, getCheckboxProps }"
-        @rows-change="keepVisible"
-        :scroll="{ x: 'max-content', y: '42dvh' }"
+        :loading="loading || saving"
+        :row-selection="rowSelection"
+        @local-rows="keepVisible"
+        :scroll="{ x: 'max-content', y: 'min(40dvh, 420px)' }"
         size="small"
         bordered
         :pagination="false"
       >
+        <template #action>
+          <a-button :disabled="disabled || !eligible.size || loading || saving" @click="toggleAll">
+            {{ all ? '清空选择' : '全选可下达（' + eligible.size + '）' }}
+          </a-button>
+          <span>当前 {{ visible.length }} / {{ options.length }} 项，已下达 {{ visible.filter((row) => row.occupied).length }} 项</span>
+        </template>
         <template #bodyCell="{ column, text }">
           <template v-if="column.dataIndex === 'quantity'">{{ displayDecimal(text) }}</template>
           <a-tag v-else-if="column.dataIndex === 'occupied'" :color="text ? 'default' : 'processing'">{{ text ? '已下达' : '可下达' }}</a-tag>
           <template v-else>{{ text }}</template>
         </template>
-        <template #emptyText>{{ options.length ? '没有符合筛选条件的子款' : '没有可拆分的套装组成，请核对生产订单、套装及规格对照。' }}</template>
+        <template #emptyText>{{ loading ? '正在核对套装组成' : options.length ? '没有符合筛选条件的子款' : '没有可拆分的套装组成，请核对生产订单、套装及规格对照。' }}</template>
       </RecordTable>
-    </a-space>
+    </div>
     <template #footer>
       <a-space wrap>
-        <span>已选 {{ selected.length }} 项</span>
-        <a-tag v-if="selected.length > 500" color="warning">一次最多下达 500 项，请分批勾选</a-tag>
+        <span aria-live="polite">已选 {{ chosen.length }} 项，下达 {{ quantity }} 件，生成 {{ chosen.length }} 张制单</span>
+        <a-tag v-if="chosen.length > 500" color="warning">一次最多下达 500 项，请分批勾选</a-tag>
         <a-button :disabled="saving" @click="close">取消</a-button>
         <a-button type="primary" :disabled="!ready" :loading="saving" @click="submit">
           {{ approve ? '生成并审核' : '生成草稿' }}
@@ -67,8 +74,8 @@
   import { detailHeader } from '/@/components/business/design/detail-page';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
-  import type { Id } from '/@/types/id';
   import { useMpsAccess } from '../access';
+  import { useIssueSelection } from './issue-selection';
 
   const props = defineProps<{ source?: Order; blocked: boolean }>();
   const emit = defineEmits<{ reload: [] }>();
@@ -87,31 +94,23 @@
   const suffix = ref<SuitCommand['billGenType']>(1);
   const approve = ref(false);
   const options = ref<SuitOption[]>([]);
-  const selected = ref<Id[]>([]);
   const disabled = computed(() => props.blocked || !props.source?.id || props.source.version == null || !splitSuit());
+  const { rowSelection, keepVisible, chosen, quantity, visible, eligible, toggleAll, all } = useIssueSelection(
+    (row: SuitOption) => row.partId,
+    () => saving.value || loading.value || disabled.value
+  );
   const ready = computed(
-    () => open.value && !loading.value && !failed.value && !saving.value && !disabled.value && selected.value.length > 0 && selected.value.length <= 500
+    () => open.value && !loading.value && !failed.value && !saving.value && !disabled.value && chosen.value.length > 0 && chosen.value.length <= 500
   );
   let generation = 0,
     session = captureSession();
   const valid = (seq: number) => generation === seq && open.value && isCurrentSession(session) && splitSuit();
-  const getCheckboxProps = (row: SuitOption) => ({ disabled: row.occupied || saving.value });
-  function select(keys: Id[]) {
-    if (saving.value || loading.value) return;
-    const allowed = new Set(options.value.filter((row) => !row.occupied).map((row) => row.partId));
-    selected.value = [...new Set(keys.filter((key) => allowed.has(key)))];
-  }
-  function keepVisible(rows: readonly SuitOption[]) {
-    if (saving.value || loading.value || !selected.value.length) return;
-    const visible = new Set(rows.map((row) => row.partId));
-    selected.value = selected.value.filter((key) => visible.has(key));
-  }
   function reset() {
     generation++;
     open.value = false;
     loading.value = saving.value = false;
     options.value = [];
-    selected.value = [];
+    keepVisible([]);
   }
   function close() {
     if (!saving.value) reset();
@@ -131,7 +130,6 @@
       const { data } = await mpsApi.suitCandidates(props.source.id);
       if (!valid(seq)) return;
       options.value = data;
-      selected.value = data.filter((row) => !row.occupied).map((row) => row.partId);
     } catch {
       if (valid(seq)) failed.value = true;
     } finally {
@@ -147,7 +145,7 @@
       const { data } = await mpsApi.splitSuit({
         productionId: id,
         productionVersion: version,
-        partIds: [...selected.value],
+        partIds: chosen.value.map((row) => row.partId),
         billGenType: suffix.value,
         autoApprove: approve.value,
       });
@@ -168,3 +166,10 @@
     }
   }
 </script>
+<style scoped>
+  .issue-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+</style>

@@ -8,6 +8,7 @@ import { all, node, renderer, settle, click, content, container } from '/@/test-
 import Form from '../form.vue';
 import PickRows from '../components/pick.vue';
 import SuitIssue from '../components/suit-issue.vue';
+import BatchIssue from '../components/batch-issue.vue';
 import MpsSourcePicker from '/@/components/business/mps/source-picker.vue';
 import { routerKey, type Router } from 'vue-router';
 import { total, numberIssue, useMpsAccess, checkSelection, changes, colorChoices, measurementPage } from '../access';
@@ -82,7 +83,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
         return h(
           'table',
           attrs,
-          rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column })))
+          [slots.action?.(), ...rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column })))]
         );
       },
   }),
@@ -132,6 +133,7 @@ function renderVue(sfc: unknown, path: string) {
 }
 renderVue(PickRows, '../components/pick.vue');
 renderVue(SuitIssue, '../components/suit-issue.vue');
+renderVue(BatchIssue, '../components/batch-issue.vue');
 renderVue(MpsSourcePicker, '../../../../../components/business/mps/source-picker.vue');
 renderVue(Form, '../form.vue');
 
@@ -327,18 +329,28 @@ describe('生产订单按子款下达', () => {
     });
     await click(root, '按子款下达');
     const item = (type: string) => all(root).find((n) => n.type === type)?.props;
+    item('table')!.onLocalRows(item('table')!['data-source']);
+    await settle();
     return { root, item, reload };
   }
   it('按组成主键选择并去除已占用和越权行，长整型不丢精度，自动审核需手动确认', async () => {
     const { root, item, reload } = await open();
     expect(api.getRequest).toHaveBeenCalledWith(base + '/suit/candidates', { productionId: id });
     const selection = item('table')!['row-selection'];
-    expect(selection.selectedRowKeys).toEqual([partId, second]);
+    expect(selection.selectedRowKeys).toEqual([]);
+    const generate = all(root).find((n) => content(n) === '生成草稿' && n.props.onClick)!.props;
+    expect(generate.disabled).toBe(true);
+    await generate.onClick();
+    expect(api.postRequest).not.toHaveBeenCalled();
     expect(selection.getCheckboxProps({ occupied: true }).disabled).toBe(true);
-    item('table')!.onRowsChange([{ ...part, partId: second }]);
+    await click(root, '全选可下达（2）');
+    expect(item('table')!['row-selection'].selectedRowKeys).toEqual([partId, second]);
+    expect(content(root)).toContain('下达 20 件，生成 2 张制单');
+    item('table')!.onLocalRows([{ ...part, partId: second }]);
     await settle();
     expect(item('table')!['row-selection'].selectedRowKeys).toEqual([second]);
-    selection.onChange([second, second, taken, '404']);
+    expect(content(root)).toContain('下达 10 件，生成 1 张制单');
+    selection.onChange([partId, second, second, taken, '404']);
     item('a-radio-group')!['onUpdate:value'](3);
     item('a-checkbox')!['onUpdate:checked'](true);
     await settle();
@@ -356,6 +368,7 @@ describe('生产订单按子款下达', () => {
     const { root, item, reload } = await open();
     expect(item('a-checkbox')).toBeUndefined();
     api.postRequest.mockRejectedValueOnce(new Error('timeout'));
+    await click(root, '全选可下达（2）');
     await click(root, '生成草稿');
     expect(api.postRequest).toHaveBeenCalledWith(base + '/suit', {
       productionId: id, productionVersion: 0, partIds: [partId, second], billGenType: 1, autoApprove: false,
@@ -368,6 +381,7 @@ describe('生产订单按子款下达', () => {
   it('提交时重新核验转单、来源、套装组成、配码和新增权限', async () => {
     const rights = useMpsAccess();
     const { root } = await open();
+    await click(root, '全选可下达（2）');
     for (const key of ['mps:order:suit', 'order:productionorder:transfer', 'productionOrderLine.quantity', 'productItem.parts', 'productItem.mappings',
       'productSku.disabledFlag', 'mpsOrder.itemName', 'mpsOrder.color', 'productionOrder.brandId', 'productionOrder.deliveryDate',
       'productionOrderLine.colorCode', 'write:mpsOrderCreate.quantity']) {
@@ -401,6 +415,116 @@ describe('生产订单按子款下达', () => {
     expect(api.putRequest).toHaveBeenCalledWith(base, {
       id, version: 0, productionVersion: 7, lines: [{ id: line.id, lineRemark: '套装', rowExtensions: { mps_note: ['补发'] } }],
     }, undefined);
+  });
+});
+
+describe('生产订单按色下达', () => {
+  const source = { id, orderNo: 'MO1', status: 'APPROVED', version: 3 };
+  const first = { ...line, color: '藏青', colorCode: 'NV', orderQuantity: '3' };
+  const lines = [
+    first,
+    { ...first, productionLineId: '9007199254740993130', orderQuantity: '5.00' },
+    { ...first, productionLineId: '9007199254740993131', colorCode: 'NV2' },
+    { ...first, productionLineId: '9007199254740993132', colorCode: 'NV3', used: '1' },
+  ];
+  async function open(data = { ...source, lines }) {
+    const app = renderer.createApp(BatchIssue, { sources: [source], blocked: false });
+    app.provide(ssrContextKey, { modules: new Set() });
+    for (const tag of ['a-modal', 'a-button', 'a-space', 'a-radio-group', 'a-radio', 'a-checkbox', 'a-alert', 'a-tag']) app.component(tag, container(tag));
+    const root = node('root');
+    app.mount(root);
+    cleanups.push(() => app.unmount());
+    await click(root, '批量 / 按色下达');
+    api.getRequest.mockResolvedValueOnce({ data });
+    const checkbox = (text: string) => all(root).find((n) => n.type === 'a-checkbox' && content(n) === text)!.props;
+    const table = () => all(root).find((n) => n.type === 'table')?.props;
+    const submit = () => all(root).find((n) => n.type === 'a-button' && content(n).startsWith('生成'))!.props;
+    const mode = (byColor: boolean) => all(root).find((n) => n.type === 'a-radio-group')!.props['onUpdate:value'](byColor);
+    expect(submit().disabled).toBe(true);
+    await submit().onClick();
+    expect(api.postRequest).not.toHaveBeenCalled();
+    mode(true);
+    await settle();
+    if (table()) table()!.onLocalRows(table()!['data-source']);
+    await settle();
+    return { root, table, checkbox, submit, mode };
+  }
+  it('同名异码单独选，保留整组跨尺码主键，只提交可见未占用项', async () => {
+    const { root, table, checkbox, submit } = await open();
+    expect(api.getRequest).toHaveBeenCalledWith(base + '/sources/' + id, { excludeId: undefined });
+    const rows = table()!['data-source'];
+    expect(rows).toHaveLength(3);
+    expect(table()!['row-selection'].selectedRowKeys).toEqual([]);
+    expect(table()!['row-selection'].getCheckboxProps(rows[2]).disabled).toBe(true);
+    expect(submit().disabled).toBe(true);
+    await submit().onClick();
+    expect(api.postRequest).not.toHaveBeenCalled();
+    await click(root, '全选可下达（2）');
+    expect(content(root)).toContain('3 行配码，下达数量 11，生成 2 张制单');
+    await click(root, '清空选择');
+    expect(submit().disabled).toBe(true);
+    table()!.onLocalRows([rows[0], rows[2]]);
+    table()!['row-selection'].onChange([rows[0].key, rows[1].key, rows[2].key, rows[0].key]);
+    checkbox('生成后立即审核')['onUpdate:checked'](true);
+    await settle();
+    expect(content(root)).toContain('2 行配码，下达数量 8，生成 1 张制单');
+    api.postRequest.mockResolvedValueOnce({ data: ['123'] });
+    await Promise.all([submit().onClick(), submit().onClick()]);
+    expect(api.postRequest).toHaveBeenCalledTimes(1);
+    expect(api.postRequest).toHaveBeenCalledWith(base + '/batches', {
+      orders: [{ id, version: 3 }], byColor: true, autoApprove: true, lineIds: [first.productionLineId, lines[1].productionLineId],
+    });
+  });
+  it('切换分单方式不沿用勾选和审核决定，超上限不得下达', async () => {
+    const { root, table, checkbox, submit, mode } = await open({
+      ...source, lines: Array.from({ length: 501 }, (_, index) => ({ ...first, productionLineId: 'long-id-' + index })),
+    });
+    await click(root, '全选可下达（1）');
+    expect(submit().disabled).toBe(true);
+    expect(content(root)).toContain('500 行配码');
+    checkbox('生成后立即审核')['onUpdate:checked'](true);
+    mode(false);
+    await settle();
+    expect(checkbox('生成后立即审核').checked).toBe(false);
+    expect(submit().disabled).toBe(false);
+    mode(true);
+    await settle();
+    table()!.onLocalRows(table()!['data-source']);
+    await settle();
+    expect(table()!['row-selection'].selectedRowKeys).toEqual([]);
+    expect(submit().disabled).toBe(true);
+  });
+  it('来源版本变化不得生成', async () => {
+    const { table, submit } = await open({ ...source, version: 4, lines });
+    expect(table()).toBeUndefined();
+    expect(submit().disabled).toBe(true);
+    await submit().onClick();
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+  it('勾选后撤销按色、色号或审核权均不得提交', async () => {
+    const { root, checkbox, submit } = await open();
+    await click(root, '全选可下达（2）');
+    checkbox('生成后立即审核')['onUpdate:checked'](true);
+    await settle();
+    expect(submit().disabled).toBe(false);
+    for (const key of ['mps:order:color', 'productionOrderLine.colorCode', 'mps:order:approve']) {
+      api.denied.add(key);
+      await submit().onClick();
+      api.denied.clear();
+    }
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+  it('主动选择整款时只传选中的订单和版本，不带回颜色行或之前的审核决定', async () => {
+    const { root, checkbox, submit, mode } = await open();
+    await click(root, '全选可下达（2）');
+    checkbox('生成后立即审核')['onUpdate:checked'](true);
+    mode(false);
+    await settle();
+    api.postRequest.mockResolvedValueOnce({ data: ['123'] });
+    await submit().onClick();
+    expect(api.postRequest).toHaveBeenCalledWith(base + '/batches', {
+      orders: [{ id, version: 3 }], byColor: false, autoApprove: false, lineIds: undefined,
+    });
   });
 });
 

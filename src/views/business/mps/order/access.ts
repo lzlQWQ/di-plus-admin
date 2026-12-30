@@ -264,13 +264,19 @@ export function useMpsAccess() {
   return { can, view, write, order, transfer, splitSuit, batchIssue, colorIssue, importDocument, reverseOrder, missing, authorized, allowed, hasSource, snapshotView, canPickExecution };
 }
 const Units = Decimal.clone({ precision: 48 });
-// 把同款同名色的全部配码一并交给服务器。色号不同的行由服务器用来源原值进一步分开。
+// 与下达服务共用款、色号、色名三个分组维度。旧来源接口未返回色号时仍整组提交同名色。
 export function colorChoices(lines: Line[]) {
-  const options = new Map<string, { key: string; label: string; ids: string[]; occupied: boolean }>();
+  const options = new Map<string, {
+    key: string; itemCode: string; color: string; colorCode?: string; ids: string[]; quantity?: string; occupied: boolean;
+  }>();
   for (const line of lines) {
     if (!line.itemId || !line.itemCode || !line.color || !line.productionLineId || line.used == null) continue;
-    const key = JSON.stringify([line.itemId, line.color]);
-    const group = options.get(key) ?? { key, label: line.itemCode + ' · ' + line.color, ids: [] as string[], occupied: false };
+    const key = JSON.stringify([line.itemId, line.colorCode ?? '', line.color]);
+    const group = options.get(key) ?? {
+      key, itemCode: line.itemCode, color: line.color, colorCode: line.colorCode, ids: [] as string[], quantity: '0', occupied: false,
+    };
+    const quantity = line.orderQuantity ?? line.available;
+    group.quantity = group.quantity != null && !numberIssue(quantity) ? new Units(group.quantity).plus(quantity!).toFixed() : undefined;
     group.ids.push(line.productionLineId);
     group.occupied ||= !new Units(line.used).isZero();
     options.set(key, group);

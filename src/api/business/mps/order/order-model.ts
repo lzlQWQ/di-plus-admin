@@ -11,6 +11,8 @@ export interface Line {
   itemName?: string;
   po?: string;
   color?: string;
+  /** 仅按色下达来源预览，沿用生产订单配码的色号查看权。 */
+  colorCode?: string;
   sizeName?: string;
   orderQuantity?: string;
   quantity?: string | null;

@@ -138,8 +138,8 @@
           bordered
           :data-change-field="tab"
         >
-          <template #bodyCell="{ column, text, record, index }">
-            <template v-if="column.dataIndex === 'idx'">{{ offset + index + 1 }}</template>
+          <template #bodyCell="{ column, text, record }">
+            <template v-if="column.dataIndex === 'idx'">{{ rowNumber(record) }}</template>
             <RowCell v-else-if="column.dynamic" :group="tab" :item="column.dynamic" :rows="[record]" :editable="write(tab) && !locked" />
             <template v-else-if="canInput(column.dataIndex)">
               <DecimalNumber
@@ -430,13 +430,11 @@
     (key) => write(key) && !locked.value,
     () => original.value
   );
-  const { detailTable, page, size, offset, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
+  const { detailTable, page, size, offset, rowNumber, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
     useDetailPage<object>(dataRows, checked, rowKey);
   const measurementIndices = computed(() => {
     if (tab.value !== 'measurements' || !view('measurements')) return [];
-    const indices = new Map<object, number>();
-    dataRows.value.forEach((row, index) => indices.set(row, index));
-    return matched.value.slice(offset.value, offset.value + size.value).map((row) => indices.get(row) ?? -1);
+    return matched.value.slice(offset.value, offset.value + size.value).map((row) => (rowNumber(row) ?? 0) - 1);
   });
   async function printMeasurements(data: PrintPreviewVO) {
     const token = epoch;
@@ -662,7 +660,7 @@
     const invalid = rows.missing(draft.value, old, write);
     if (invalid) {
       changeTab(invalid.group === 'steps' ? 'steps' : 'lines');
-      reveal(Number(/第 (\d+) 行/.exec(invalid.message)?.[1] ?? 1) - 1);
+      reveal(invalid.index);
       message.warning(invalid.message);
       return;
     }
