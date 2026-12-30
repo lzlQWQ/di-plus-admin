@@ -4,6 +4,7 @@ import { all, click, container, content, node, renderer, settle } from '/@/test-
 import Brand from '../brand/list.vue';
 import Category from '../category/list.vue';
 import Color from '../color/list.vue';
+import ItemRoute from '../item-route/list.vue';
 import SizeGroup from '../size-group/list.vue';
 import Size from '../size-group/components/size/list.vue';
 import Style from '../style/list.vue';
@@ -45,6 +46,12 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({ default: () =
 vi.mock('/@/components/framework/boolean-select/index.vue', () => ({ default: () => null }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: () => null }));
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/framework/enum-tag/index.vue', () => ({ default: () => null }));
+const route = vi.hoisted(() => ({ page: vi.fn(), close: vi.fn(), dirty: false }));
+vi.mock('/@/api/business/product/item-route/item-route-api', () => ({ itemRouteApi: { queryItemPage: route.page } }));
+vi.mock('../item-route/components/item-route-panel.vue', () => ({
+  default: { render: () => null, methods: { hasUnsavedChanges: () => route.dirty, requestClose: route.close } },
+}));
 vi.mock('../brand/form.vue', () => state.form);
 vi.mock('../category/form.vue', () => state.form);
 vi.mock('../color/form.vue', () => state.form);
@@ -55,7 +62,7 @@ vi.mock('../size-group/components/size/form.vue', () => state.form);
 async function mount(component: Component, props = {}) {
   const root = node('root');
   const app = renderer.createApp(component, props);
-  for (const tag of ['form', 'row', 'form-item', 'input', 'space', 'button', 'card', 'pagination', 'alert', 'tag', 'result']) {
+  for (const tag of ['form', 'row', 'form-item', 'input', 'space', 'button', 'card', 'pagination', 'alert', 'tag', 'result', 'checkbox', 'empty']) {
     app.component('a-' + tag, container(tag));
   }
   for (const icon of ['SearchOutlined', 'ReloadOutlined', 'PlusOutlined', 'ApartmentOutlined', 'OrderedListOutlined']) app.component(icon, () => null);
@@ -77,6 +84,46 @@ beforeEach(() => {
 });
 
 describe('产品档案列表详情入口和公司联动', () => {
+  it('款工艺路线按勾选数显示，取消离开保留原页与条数，确认翻页后清空', async () => {
+    route.page.mockResolvedValueOnce({ data: { list: state.data, total: 52 } })
+      .mockResolvedValueOnce({ data: { list: [state.data[1]], total: 52 } });
+    const { root, app, table } = await mount(ItemRoute);
+    try {
+      const pager = () => all(root).find((n) => n.type === 'pagination')!.props;
+      const badge = () => content(all(root).find((n) => n.props.class === 'record-count')!);
+      const changePage = async () => {
+        pager()['onUpdate:current']?.(2);
+        pager()['onUpdate:pageSize']?.(20);
+        await pager().onChange(2, 20);
+        await settle();
+      };
+      const size = pager()['page-size'];
+      expect(size).toBeGreaterThan(0);
+      expect(badge()).toBe('已选 0 款');
+      table()['row-selection'].onChange([state.data[0].id, state.data[2].id, '不在本页']);
+      await settle();
+      expect(badge()).toBe('已选 2 款');
+      route.dirty = true;
+      route.close.mockResolvedValueOnce(false);
+      await changePage();
+      expect(route.close).toHaveBeenCalledTimes(1);
+      expect(pager()).toMatchObject({ current: 1, 'page-size': size, total: 52 });
+      expect(badge()).toBe('已选 2 款');
+      expect(route.page).toHaveBeenCalledTimes(1);
+      route.close.mockImplementationOnce(async () => {
+        route.dirty = false;
+        return true;
+      });
+      await changePage();
+      expect(pager()).toMatchObject({ current: 2, 'page-size': 20, total: 52 });
+      expect(badge()).toBe('已选 0 款');
+      expect(route.page).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 2, pageSize: 20 }));
+    } finally {
+      route.dirty = false;
+      app.unmount();
+    }
+  });
+
   it('勾选另一行时取消离开或失去查询权，都不打开新记录', async () => {
     state.opened.open = true;
     const { root, app, check } = await mount(Brand);

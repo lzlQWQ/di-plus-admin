@@ -82,14 +82,14 @@
         </RecordTable>
 
         <div class="query-table-page">
-          <span class="record-count">共 {{ itemTotal }} 款</span>
+          <span class="record-count">已选 {{ hookKeys.length }} 款</span>
           <a-pagination
             show-size-changer
             show-quick-jumper
             show-less-items
             :page-size-options="PAGE_SIZE_OPTIONS"
-            v-model:current="query.pageNum"
-            v-model:page-size="query.pageSize"
+            :current="query.pageNum"
+            :page-size="query.pageSize"
             :total="itemTotal"
             :show-total="showTableTotal"
             @change="handlePageChange"
