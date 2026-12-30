@@ -5,10 +5,11 @@
     :value="value"
     :options="choices"
     :aria-label="label"
-    :placeholder="missingContext || (field === 'skuId' && row.id && !row.skuId ? '历史未分规格' : '请选择' + label)"
+    :placeholder="missingContext || (field === 'skuId' && row.id && !row.skuId ? '历史未分规格' : skuHint || '请选择' + label)"
     :disabled="!!missingContext"
     :loading="loading"
-    :filter-option="false"
+    :filter-option="field === 'skuId' ? matchingSku : false"
+    :dropdown-style="field === 'skuId' ? { maxWidth: 'min(560px, calc(100vw - 24px))' } : undefined"
     :dropdown-match-select-width="false"
     allow-clear
     show-search
@@ -16,7 +17,10 @@
     @search="search"
     @change="pick"
   >
-    <template v-if="field === 'stockId'" #option="batch">
+    <template v-if="field === 'skuId'" #option="item">
+      <span class="sku-option">{{ item.label }}</span>
+    </template>
+    <template v-else-if="field === 'stockId'" #option="batch">
       <span>{{ batch.label }}</span>
       <span v-if="canView(kind, 'available') && batch.available != null" class="batch-note">可用 {{ displayDecimal(batch.available) }}</span>
     </template>
@@ -46,6 +50,8 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
+  import { skuAccess } from '/@/components/business/product/sku/access';
+  import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import {
@@ -74,6 +80,15 @@
     return '';
   });
   const items = ref<Option[]>([]);
+  const skuHint = computed(() => {
+    if (props.field !== 'skuId') return '';
+    const access = skuAccess('productBarcode', useUserStore());
+    return [access.view('barcode') && '条码', access.view('externalBarcode') && '外部码', '颜色尺码'].filter(Boolean).join(' / ');
+  });
+  // 已选值只用于回显。新关键词下不能把未匹配的历史选项带回候选。
+  function matchingSku(keyword: string, option?: { value?: unknown }) {
+    return !keyword || option?.value !== value.value || items.value.some((item) => item.value === value.value);
+  }
   const choices = computed(() =>
     value.value && props.field.endsWith('Id') && !items.value.some((o) => o.value === value.value)
       ? [{ value: value.value, label: display.value }, ...items.value]
@@ -115,6 +130,10 @@
   function search(keyword: string) {
     clearTimeout(timer);
     ++epoch;
+    if (props.field === 'skuId') {
+      items.value = [];
+      loading.value = true;
+    }
     timer = setTimeout(() => load(keyword), 240);
   }
   async function load(keyword = '') {
@@ -148,8 +167,13 @@
   }
   watch(() => [props.row, props.kind, props.field, props.warehouse, props.row.materialId, props.row.styleId, props.row.productionId, props.readonly], reset);
   onBeforeUnmount(reset);
+  watch(skuHint, reset);
 </script>
 <style scoped>
+  .sku-option {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .batch-note {
     color: var(--di-secondary);
     margin-left: 12px;
