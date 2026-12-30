@@ -39,6 +39,7 @@ vi.mock('/@/views/business/partner/factory/form.vue', () => ({
 }));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({ default: 'company-tools' }));
 vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: 'quick-filter' }));
+vi.mock('/@/components/business/partner/reference-select.vue', () => ({ default: 'archive-select' }));
 vi.mock('/@/components/framework/boolean-select/index.vue', () => ({ default: 'boolean-select' }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: 'table-operator' }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: 'record-table' }));
@@ -51,6 +52,7 @@ vi.mock('/@/components/framework/record-list', () => ({
       return rows().slice(0, 1);
     },
     clear: vi.fn(),
+    refreshAfterSave: (reload: () => unknown) => reload(),
     open: callbacks.open,
     get single() {
       return rows()[0];
@@ -78,7 +80,7 @@ vi.mock('/@/views/business/srm/directory/components/category-select.vue', () => 
 vi.mock('/@/views/business/srm/profile/components/profile-fields.vue', () => ({
   default: {
     setup(_: unknown, { expose }: { expose: (v: unknown) => void }) {
-      expose({ validate: () => true, patch: () => undefined });
+      expose({ validate: () => true, patch: () => undefined, settled: () => Promise.resolve(true) });
       return () => null;
     },
   },
@@ -146,6 +148,67 @@ beforeEach(() => {
 });
 
 describe('供方准入与资料变更', () => {
+  it('已有档案筛选只传真实主键，叠加待办与动态条件，换类型和重置后保留未关联准入', async () => {
+    mocks.get.mockResolvedValue({ data: { list: [], total: 0 } });
+    const { app, root } = mount(undefined, {});
+    await settle();
+    const find = (tag: string) => all(root).find((item) => item.type === tag);
+    const picker = () => find('archive-select');
+    const input = () => mocks.get.mock.lastCall?.[1];
+    expect(picker()).toBeUndefined();
+    await find('a-tabs')!.props.onChange('srmProfileChange');
+    await settle();
+    expect(picker()?.props.kind).toBe('supplier');
+    expect(picker()?.props).toHaveProperty('archive-filter');
+    expect(picker()?.props).toHaveProperty('include-disabled');
+    expect(input().archiveId).toBeUndefined();
+    const id = '9223372036854775806';
+    picker()!.props.onPick({ id, name: '同名档案', code: 'A', extensions: { private: '不传' } });
+    Object.assign(find('a-form')!.props.model, { mine: true, pageNum: 4, pageSize: 50, extensionFilter: '审批标签' });
+    await find('a-form')!.props.onFinish();
+    await settle();
+    expect(picker()?.props.value).toBe(id);
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/srm/profile/changes/page', {
+      archiveType: 1, archiveId: id, mine: true, pageSize: 50, pageNum: 1, extensionFilter: '审批标签',
+    });
+    await find('a-pagination')!.props.onChange(2, 50);
+    expect(input()).toMatchObject({ archiveId: id, pageNum: 2, extensionFilter: '审批标签' });
+    await find('a-radio-group')!.props.onChange({ target: { value: 2 } });
+    await settle();
+    expect(picker()?.props.kind).toBe('factory');
+    expect(picker()?.props.value).toBeUndefined();
+    expect(input()).toEqual({ archiveType: 2, pageNum: 1, pageSize: 50 });
+    picker()!.props.onPick({ id: '20' });
+    await click(root, '重置');
+    expect(picker()?.props.value).toBeUndefined();
+    expect(input()).toEqual({ archiveType: 2, pageNum: 1, pageSize: 50 });
+    app.unmount();
+  });
+  it.each(['partnerSupplier.name', 'partnerFactory.code'])('缺 %s 查看权时不挂载申请档案选择器，不随查询重用旧键', async (permission) => {
+    mocks.denied.add(permission);
+    mocks.get.mockResolvedValue({ data: { list: [], total: 0 } });
+    const archiveType = permission === 'partnerFactory.code' ? 2 : 1;
+    const { app, root } = mount(undefined, { archiveType });
+    await settle();
+    await all(root).find((item) => item.type === 'a-tabs')!.props.onChange('srmProfileChange');
+    await settle();
+    expect(all(root).some((item) => item.type === 'archive-select')).toBe(false);
+    const form = all(root).find((item) => item.type === 'a-form')!;
+    form.props.model.archiveId = '203';
+    await form.props.onFinish();
+    expect(mocks.get.mock.lastCall?.[1].archiveId).toBeUndefined();
+    app.unmount();
+  });
+  it.each([{ archiveId: '88' }, { pending: true }])('内嵌申请查询 %j 不提供换档，重置后保留父级范围', async (props) => {
+    mocks.get.mockResolvedValue({ data: { list: [], total: 0 } });
+    const { app, root } = mount(undefined, props);
+    await settle();
+    expect(all(root).some((item) => item.type === 'archive-select')).toBe(false);
+    await click(root, '重置');
+    expect(mocks.get.mock.lastCall?.[1].archiveId).toBe('archiveId' in props ? props.archiveId : undefined);
+    expect(mocks.get.mock.lastCall?.[1].mine).toBe('pending' in props ? true : undefined);
+    app.unmount();
+  });
   it('档案和申请分开查询，切换供方类型清空旧条件，重置保留类型及条数', async () => {
     mocks.get.mockResolvedValue({ data: { list: [], total: 0 } });
     const { app, root } = mount(undefined, {});
@@ -567,7 +630,7 @@ describe('供方准入与资料变更', () => {
   });
   it('审批只能按授权节点提交，财务不能走总监接口', async () => {
     const { app, vm, root } = mount();
-    mocks.get.mockResolvedValue({ data: { id: '33', archiveType: 1, stage: 'FINANCE', status: 'PENDING', version: 4, canDecide: true } });
+    mocks.get.mockResolvedValue({ data: { id: '33', archiveType: 1, action: 'ADMIT', stage: 'FINANCE', status: 'PENDING', version: 4, canDecide: true } });
     mocks.denied.add('srm:profile:approve');
     await vm.showModal(1, 'APPLICATION', ['33']);
     await settle();
@@ -869,6 +932,62 @@ describe('供方准入与资料变更', () => {
     expect(body).not.toHaveProperty('categoryIds');
     app.unmount();
   });
+  it('准入后按申请归档主键回读，供货类型与分类可继续变更，二次提交使用最新双版本', async () => {
+    const { vm, root, app } = mount();
+    const id = '90071992547409994';
+    const archive = { ...sample, id, archiveType: 1, supplyType: 'FABRIC', categoryIds: ['100'], categoryPaths: [sample.categoryPaths[0]] };
+    mocks.post.mockResolvedValueOnce({ data: '96' }).mockResolvedValueOnce({ data: '97' });
+    mocks.get.mockResolvedValueOnce({ data: { list: [] } })
+      .mockResolvedValueOnce({ data: { id: '96', version: 0, archiveId: id, archiveType: 1, action: 'ADMIT' } })
+      .mockResolvedValueOnce({ data: archive })
+      .mockResolvedValueOnce({ data: { id: '97', version: 0, archiveId: id, archiveType: 1, action: 'CHANGE' } })
+      .mockResolvedValueOnce({ data: { ...archive, version: 3, archiveVersion: 8, supplyType: 'BOTH' } });
+    await vm.showModal(1, 'ADMIT', []);
+    await settle();
+    const form = () => all(root).find((n) => n.type === 'a-form')!.props.model;
+    Object.assign(form().draft, { name: '新档测试', supplyType: 'FABRIC', invoiceAbility: 'YES' });
+    form().reason = '开始合作';
+    all(root).find((n) => n.type === 'a-tabs')!.props['onUpdate:activeKey']('categories');
+    await settle();
+    all(root).find((n) => n.type === 'category-select')!.props.onChange(['100'], [{ id: '100', mainName: '面料', name: '网纱' }]);
+    form().primaryCategoryId = '100';
+    await click(root, '提交准入并生效');
+    expect(vm.open).toBe(true);
+    expect(mocks.get).toHaveBeenCalledWith('/admin/srm/profile/changes/96');
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/srm/profile/' + id, { archiveType: 1 });
+    expect(all(root).find((n) => n.type === 'a-tabs')!.props['active-key']).toBe('categories');
+    expect(form().reason).toBe('');
+    expect(form().categoryIds).toEqual(['100']);
+    form().draft.supplyType = 'BOTH';
+    form().reason = '增加供货范围';
+    await click(root, '提交变更并生效');
+    expect(mocks.post).toHaveBeenCalledTimes(2);
+    expect(mocks.post.mock.calls[1][1]).toMatchObject({ archiveId: id, version: 2, archiveVersion: 5, supplyType: 'BOTH' });
+    expect(form().draft.supplyType).toBe('BOTH');
+    expect(form().reason).toBe('');
+    expect(vm.open).toBe(true);
+    app.unmount();
+  });
+  it('变更写入后若仍读回原版本，留窗提示并锁住原先的提交动作', async () => {
+    const { vm, root, app } = mount();
+    mocks.post.mockResolvedValueOnce({ data: '96' });
+    mocks.get.mockResolvedValueOnce({ data: sample })
+      .mockResolvedValueOnce({ data: { id: '96', version: 1, archiveId: sample.id, archiveType: 1, action: 'CHANGE' } })
+      .mockResolvedValueOnce({ data: sample });
+    await vm.showModal(1, 'CHANGE', [sample.id]);
+    await settle();
+    const model = all(root).find((n) => n.type === 'a-form')!.props.model;
+    model.draft.invoiceAbility = 'NO';
+    model.reason = '发票资料复核';
+    const submit = all(root).find((n) => n.type === 'a-button' && content(n) === '提交变更并生效')!.props.onClick;
+    await submit();
+    await settle();
+    expect(vm.open).toBe(true);
+    expect(all(root).find((n) => n.type === 'a-alert')?.props.message).toContain('资料变更已生效');
+    await submit();
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    app.unmount();
+  });
   it('缩小范围时不隐式解除分类，冲突时转到分类页，解除不兼容项后同单生效', async () => {
     mocks.get.mockResolvedValue({ data: sample });
     const { vm, root, app } = mount();
@@ -1091,6 +1210,30 @@ describe('供方准入与资料变更', () => {
     expect(content(root)).toContain('未执行');
     app.unmount();
   });
+  it.each([
+    [1, 'EXIT', 'DIRECTOR1', 'partnerSupplier.status'],
+    [2, 'DISABLE', 'DIRECTOR2', 'partnerFactory.status'],
+    [1, 'ENABLE', 'DIRECTOR1', 'partnerSupplier.name'],
+    [2, 'ADMIT', 'DIRECTOR2', 'srm:directory:query'],
+    [1, 'ADMIT', 'DIRECTOR1', 'srmDirectory.firstName'],
+    [1, 'ADMIT', 'DIRECTOR2', 'srmProfile.primaryCategoryId'],
+    [1, 'ADMIT', 'FINANCE', 'srmProfile.actualRate'],
+    [1, 'CHANGE', 'FINANCE', 'srmProfile.invoiceRate'],
+  ] as const)('申请 %s/%s/%s 缺少 %s 时保留退回、驳回，隐藏批准', async (archiveType, action, stage, field) => {
+    mocks.denied.add(field);
+    mocks.get.mockResolvedValueOnce({ data: { id: '24', archiveType, action, stage, status: 'PENDING', version: 3, canDecide: true } });
+    const { app, vm, root } = mount();
+    await vm.showModal(archiveType, 'APPLICATION', ['24']);
+    await settle();
+    expect(content(root)).not.toContain('批准');
+    expect(content(root)).toContain('退回');
+    all(root).find((n) => n.type === 'a-textarea')!.props['onUpdate:value']('请补充资料');
+    await click(root, '驳回');
+    expect(mocks.put).toHaveBeenCalledExactlyOnceWith('/admin/srm/profile/' + (stage === 'FINANCE' ? 'finance' : 'decision'), {
+      id: '24', version: 3, decision: 'REJECTED', opinion: '请补充资料',
+    });
+    app.unmount();
+  });
   it('收到可办理标志但原因查看权已撤销时不展示审批操作', async () => {
     mocks.denied.add('srmProfileChange.reason');
     mocks.get.mockResolvedValue({
@@ -1146,7 +1289,7 @@ describe('供方准入与资料变更', () => {
     mocks.get
       .mockResolvedValueOnce({ data: { list: [{ id: '96' }], total: 1 } })
       .mockResolvedValueOnce({
-        data: { id: '96', archiveId: '700', archiveType: 1, stage: 'DIRECTOR1', status: 'PENDING', version: 1, canDecide: true },
+        data: { id: '96', archiveId: '700', archiveType: 1, action: 'DISABLE', stage: 'DIRECTOR1', status: 'PENDING', version: 1, canDecide: true },
       })
       .mockResolvedValue({ data: { list: [], total: 0 } });
     const { app, root } = mount(undefined, { pending: true });

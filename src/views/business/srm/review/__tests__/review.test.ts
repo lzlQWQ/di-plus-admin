@@ -43,6 +43,11 @@ describe('供应商评估待办', () => {
     expect(access(['srmReview.reason']).keep(false)).toBe(false);
     expect(access(['srmReview.relationId']).score()).toBe(false);
     expect(access(['srmReview.applicationId']).source()).toBe(false);
+    expect(access([], ['srm:score:query']).source()).toBe(false);
+    const hiddenSource = access(['srmScore.applicationId']);
+    expect(hiddenSource.source()).toBe(false);
+    expect(hiddenSource.keep(false)).toBe(true);
+    expect(hiddenSource.score()).toBe(true);
     expect(access([], ['srm:review:query']).view('status')).toBe(false);
     expect(access(['systemUser.realName']).view('receiverName')).toBe(false);
     expect(access(['systemUser.realName']).view('ownerName')).toBe(false);

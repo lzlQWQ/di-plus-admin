@@ -1,5 +1,17 @@
 import { expect, it } from 'vitest';
-import { archiveDraftChanges, matchesArchive } from '/@/views/business/partner/archive/child-refresh';
+import { archiveDraftChanges, matchesArchive, savedArchive } from '/@/views/business/partner/archive/child-refresh';
+import { savedKey } from '/@/views/business/partner/archive/saved-record';
+
+it('新建只收真实主键，普通保存后校验双版本，动态字段单独保存允许主档版本保持不变', () => {
+  const row = { id: '9007199254740993', version: 2, extensionVersion: 4 };
+  expect(savedArchive(null, row, row.id, false)).toBe(true);
+  expect(savedArchive(null, row, '1', false)).toBe(false);
+  expect(savedArchive(row, row, row.id, false)).toBe(false);
+  expect(savedArchive(row, row, row.id, true)).toBe(true);
+  expect(savedArchive(row, { ...row, extensionVersion: 6 }, row.id, false)).toBe(true);
+  expect(savedArchive(row, { ...row, version: 3, extensionVersion: 2 }, row.id, false)).toBe(false);
+  for (const id of [null, undefined, [], 2, '', '0', ' ']) expect(savedKey(id)).toBe(false);
+});
 
 it('主档和扩展版本各自允许不变或前进，不把其他记录或异常版本作为草稿基线', () => {
   const row = { id: '9007199254740993', version: 2, extensionVersion: 4 };

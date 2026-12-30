@@ -25,6 +25,7 @@ vi.mock('/@/store/modules/system/user', () => ({
     canEditField: (module: string, key: string) => !api.denied.has(module + '.' + key),
   }),
 }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: ref({}) }) }, Modal: {}, message: {} }));

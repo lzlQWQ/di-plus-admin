@@ -466,6 +466,40 @@ describe('往来单位收款账户与银行目录前端组件', () => {
     expect(bankCreateMock).not.toHaveBeenCalled();
   });
 
+  it('银行新增留在已保存窗口，按主键回读同名分行，只允许关闭后再选用', async () => {
+    grantedPermissions.add('partner:bank:query');
+    grantedPermissions.add('partner:bank:create');
+    grantAllBankFields();
+    const rows = [{ id: '1001', version: 3, bankName: '测试分行', bankCode: '001' }];
+    bankQueryPageMock.mockImplementation(async () => okResponse({ list: [...rows], total: rows.length, pageNum: 1, pageSize: 20 }));
+    const app = renderer.createApp(BankList, { mode: 'select' });
+    registerStubs(app);
+    const root = node('root');
+    const picker = app.mount(root) as unknown as { showModal: () => Promise<void> };
+    unmount = () => app.unmount();
+    await picker.showModal();
+    await settle();
+    const button = (label: string) => all(root).find((el) => el.type === 'a-button' && content(el).includes(label));
+    await button('新建')!.props.onClick();
+    await settle();
+    const input = all(root).find((el) => el.type === 'a-input' && el.props.placeholder === '请输入开户银行名称')!;
+    input.props['onUpdate:value']('测试分行');
+    rows.push({ id: '1002', version: 1, bankName: '测试分行', bankCode: '002' });
+    bankCreateMock.mockResolvedValueOnce(okResponse('1002'));
+    await settle();
+    const save = button('保存')!.props.onClick;
+    await save();
+    await settle();
+    expect(all(root).find((el) => el.type === 'record-panel')?.props.dirty).toBe(false);
+    expect(all(root).find((el) => el.type === 'a-input' && el.props.value === '002')?.props.disabled).toBe(true);
+    expect(button('保存')).toBeUndefined();
+    await save();
+    expect(bankCreateMock).toHaveBeenCalledTimes(1);
+    await button('关闭')!.props.onClick();
+    await settle();
+    expect(all(root).filter((el) => el.type === 'tr')).toHaveLength(2);
+  });
+
   it('按固定身份隔离权限，仅授工厂账户查询权打开供应商页签拒绝请求', async () => {
     grantedPermissions.add('partner:factory:accountQuery');
     grantAllAccountFields(true);
@@ -827,6 +861,10 @@ describe('往来单位收款账户与银行目录前端组件', () => {
     expect(calledPayload.rows[0]).not.toHaveProperty('bankNumber');
     expect(calledPayload.rows[0]).not.toHaveProperty('remark');
     expect(reloaded).toHaveBeenCalledWith(undefined);
+    expect(formRef.value.open).toBe(true);
+    expect(all(root).some((el) => String(el.props.message ?? '').includes('账户已保存'))).toBe(true);
+    expect(all(root).some((el) => String(el.props.value ?? '').includes('000223'))).toBe(false);
+    expect(all(root).some((el) => el.type === 'a-button' && content(el) === '保存')).toBe(false);
   });
 
   it('无查看权列无法恢复，外部同步和本地账户都按删除权及停用状态办理，启停须复核', async () => {
@@ -1015,6 +1053,8 @@ describe('往来单位收款账户与银行目录前端组件', () => {
   it('新建收款账户默认停用（无启用权仍可提交）且自动去除账号中的空白与连字符', async () => {
     const supplierId: Id = '1933058779095904257';
     grantedPermissions.add('partner:supplier:accountCreate');
+    grantedPermissions.add('partner:supplier:accountQuery');
+    grantedPermissions.add('partner:supplier:accountUpdate');
     // 不授 accountEnable 权，验证新户默认停用不要求启用权
     grantAllAccountFields(true);
     editFields.delete('partnerAccount.status');
@@ -1065,7 +1105,9 @@ describe('往来单位收款账户与银行目录前端组件', () => {
     selects[0].props.onChange?.(PARTNER_ACCOUNT_TYPE_ENUM.PRIVATE.value);
     await settle();
 
-    accountCreateMock.mockResolvedValue(okResponse(undefined));
+    const saved = { id: '9007199254740993', archiveId: supplierId, version: 11, status: 0, bankAccount: '****9988', payee: '新供应商户名' };
+    accountCreateMock.mockResolvedValue(okResponse([saved.id]));
+    accountQueryListMock.mockResolvedValueOnce(okResponse([{ ...saved, id: '111', payee: '其他账户' }, saved]));
     const saveBtn = all(root).find((el) => el.type === 'a-button' && el.props.type === 'primary');
     saveBtn!.props.onClick?.();
     await settle();
@@ -1083,7 +1125,24 @@ describe('往来单位收款账户与银行目录前端组件', () => {
         },
       ],
     });
-    expect(reloaded).toHaveBeenCalled();
+    expect(reloaded).toHaveBeenCalledWith(saved.id, expect.any(Array));
+    expect(formRef.value.open).toBe(true);
+    expect(formRef.value.dirty).toBe(false);
+    expect(all(root).find((el) => el.type === 'a-input' && el.props.value === '****9988')?.props.disabled).toBe(true);
+    expect(all(root).some((el) => String(el.props.value ?? '').includes('622202'))).toBe(false);
+    const remark = all(root).find((el) => el.type === 'a-textarea')!;
+    remark.props['onUpdate:value']('二次保存');
+    await settle();
+    accountUpdateMock.mockResolvedValueOnce(okResponse(undefined));
+    accountQueryListMock.mockResolvedValueOnce(okResponse([{ ...saved, version: 16, remark: '二次保存' }]));
+    await all(root).find((el) => el.type === 'a-button' && content(el) === '保存')!.props.onClick();
+    await settle();
+    expect(accountCreateMock).toHaveBeenCalledTimes(1);
+    expect(accountUpdateMock).toHaveBeenCalledWith('supplier', {
+      archiveId: supplierId, version: 4, extensionVersion: 6, rows: [{ id: saved.id, version: 11, remark: '二次保存' }],
+    });
+    expect(formRef.value.open).toBe(true);
+    expect(formRef.value.dirty).toBe(false);
   });
 
   it('extensionVersion 缺失时阻止增、改、删、启停提交并提示刷新核对', async () => {

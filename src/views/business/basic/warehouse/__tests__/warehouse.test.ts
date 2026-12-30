@@ -16,10 +16,12 @@ const state = vi.hoisted(() => ({
   saveFields: vi.fn(),
   denied: new Set<string>(),
   current: true,
+  revision: undefined as { value: number } | undefined,
   validate: vi.fn(),
   warn: vi.fn(),
+  restore: vi.fn(async () => {}),
   warehouse: { queryTree: vi.fn(), queryDetail: vi.fn(), create: vi.fn(), update: vi.fn(), order: vi.fn(), delete: vi.fn(), move: vi.fn() },
-  location: { queryPage: vi.fn(), queryDetail: vi.fn(), create: vi.fn(), update: vi.fn(), updateStatus: vi.fn(), updateEmptyBox: vi.fn() },
+  location: { queryPage: vi.fn(), queryDetail: vi.fn(), create: vi.fn(), update: vi.fn(), updateStatus: vi.fn(), updateEmptyBox: vi.fn(), move: vi.fn() },
   accessory: vi.fn(),
   manual: { queryListByRelation: vi.fn(), queryUserDetail: vi.fn() },
 }));
@@ -39,6 +41,9 @@ vi.mock('/@/store/modules/system/dict', () => ({ useDictStore: () => ({ getDictD
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
+    get permissionVersion() {
+      return state.revision?.value;
+    },
     administratorFlag: false,
     hasPermission: (key: string) => !state.denied.has(key),
     canViewField: (domain: string, key: string) => !state.denied.has(domain + '.' + key),
@@ -119,7 +124,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: {
     inheritAttrs: false,
     setup(_: unknown, { attrs, slots, expose }: import('vue').SetupContext) {
-      expose({ resetChanges: vi.fn(), requestClose: () => true });
+      expose({ resetChanges: vi.fn(), requestClose: () => true, captureScroll: () => state.restore });
       return () => (attrs.open ? h('panel', attrs, [slots.sections?.(), slots.default?.(), slots.footer?.({ close: vi.fn() })]) : null);
     },
   },
@@ -134,12 +139,13 @@ const page = (id: string) => ({ data: { list: [{ id, version: 6, name: '库位' 
 const cleanups: (() => void)[] = [];
 beforeEach(() => {
   state.current = true;
+  state.revision = ref(0);
   state.pageFields.mockResolvedValue({ data: { fields: [], appearance: { formHidden: [] } } });
   state.denied.clear();
   warehouse.queryTree.mockResolvedValue({ data: stores });
-  warehouse.queryDetail.mockResolvedValue({ data: stores[1] });
+  warehouse.queryDetail.mockImplementation(async (id: string) => ({ data: stores.find((record) => record.id === id) }));
   location.queryPage.mockResolvedValue(page('20'));
-  location.queryDetail.mockResolvedValue({ data: page('20').data.list[0] });
+  location.queryDetail.mockImplementation(async (id: string) => ({ data: page(id).data.list[0] }));
   state.accessory.mockResolvedValue({ data: { list: [], total: 0 } });
   manual.queryListByRelation.mockResolvedValue({ data: [{ id: '12' }] });
   manual.queryUserDetail.mockResolvedValue({ data: { title: '操作手册', contentHtml: '查看库位' } });
@@ -183,6 +189,25 @@ function pending<T>() {
   return { promise, resolve };
 }
 describe('仓库与直属库位', () => {
+  it('父层静默刷新仓库后保留详情，再次保存使用最新版本', async () => {
+    const { root, table, panel } = await mount(WarehouseList);
+    table()['custom-row'](table()['data-source'][0].children[0]).onDblclick({});
+    await settle();
+    const first = { ...stores[1], name: '一仓调整', version: 8 };
+    warehouse.queryDetail.mockResolvedValueOnce({ data: first });
+    warehouse.queryTree.mockImplementation(async (query) => ({ data: query?.purpose ? stores : [stores[0], first, stores[2]] }));
+    panel().draft.name = first.name;
+    await click(root, '保存');
+    expect(warehouse.update).toHaveBeenCalledWith({ id: '2', version: 1, name: first.name });
+    expect(table()['data-source'][0].children[0].name).toBe(first.name);
+    expect(panel().draft.name).toBe(first.name);
+    expect(panel().open).toBe(true);
+    panel().draft.name = '一仓复核';
+    warehouse.queryDetail.mockResolvedValueOnce({ data: { ...first, version: 10, name: '一仓复核' } });
+    await click(root, '保存');
+    expect(warehouse.update).toHaveBeenLastCalledWith({ id: '2', version: 8, name: '一仓复核' });
+    expect(state.restore).toHaveBeenCalledTimes(2);
+  });
   it('仓库开关说明仅随有权查看的字段显示', async () => {
     state.denied.add('basicWarehouse.isNegative');
     const { instance, root } = await mount(WarehouseForm, { parents: stores });
@@ -280,8 +305,17 @@ describe('仓库与直属库位', () => {
     expect(select.props.options).toEqual([{ value: '2', label: '一仓' }]);
     select.props['onUpdate:value']('2');
     await settle();
+    warehouse.queryTree.mockResolvedValue({ data: [stores[0], stores[1], { ...stores[2], parentId: '2', version: 12 }] });
     await click(dialog, '确定');
     expect(warehouse.move).toHaveBeenCalledExactlyOnceWith({ id: '3', version: 4, targetParentId: '2' });
+    expect(dialog.props.open).toBe(true);
+    expect(elements(dialog, 'select')[0].props.disabled).toBe(false);
+    elements(dialog, 'select')[0].props['onUpdate:value']('1');
+    await settle();
+    warehouse.queryTree.mockResolvedValue({ data: [stores[0], stores[1], { ...stores[2], version: 17 }] });
+    await click(dialog, '确定');
+    expect(warehouse.move).toHaveBeenLastCalledWith({ id: '3', version: 12, targetParentId: '1' });
+    expect(dialog.props.open).toBe(true);
   });
   it('收起无关分支保留二仓勾选，移动时排除乱序返回的子孙仓库', async () => {
     const data = [
@@ -359,6 +393,40 @@ describe('仓库与直属库位', () => {
     await settle();
     await click(modal(), '确定');
     expect(location.updateEmptyBox).toHaveBeenCalledWith(expect.objectContaining({ emptyBox: false }));
+  });
+  it('跨仓移动库位后留在结果窗，禁用原仓库的版本和重复请求', async () => {
+    const { root, table } = await mount(LocationList, { warehouseId: '2' });
+    table().rowSelection.onChange(['20']);
+    await settle();
+    await click(root, '移动');
+    const modal = () => elements(root, 'modal').find((item) => item.props.open)!;
+    elements(modal(), 'select')[0].props['onUpdate:value']('3');
+    await settle();
+    location.queryPage.mockResolvedValueOnce({ data: { list: [], total: 0 } });
+    await click(modal(), '确定');
+    expect(location.move).toHaveBeenCalledExactlyOnceWith({ warehouseId: '2', rows: [{ id: '20', version: 6 }], targetWarehouseId: '3' });
+    expect(elements(modal(), 'select')[0].props.disabled).toBe(true);
+    expect(elements(modal(), 'alert')[0].props.message).toContain('目标仓库');
+    expect(content(modal())).toContain('关闭');
+  });
+  it('空箱设置保留勾选与对话框，可用回读版本再次修改', async () => {
+    const { root, table } = await mount(LocationList, { warehouseId: '2' });
+    table().rowSelection.onChange(['20']);
+    await settle();
+    await click(root, '批量是否空箱');
+    const modal = () => elements(root, 'modal').find((item) => item.props.open)!;
+    for (const value of [true, false]) {
+      elements(modal(), 'radio-group')[0].props['onUpdate:value'](value);
+      await settle();
+      const row = { ...page('20').data.list[0], version: value ? 11 : 17, isEmptyBox: value };
+      location.queryPage.mockResolvedValueOnce({ data: { list: [row], total: 1 } });
+      await click(modal(), '确定');
+      expect(location.updateEmptyBox).toHaveBeenLastCalledWith({
+        warehouseId: '2', rows: [{ id: '20', version: value ? 6 : 11 }], emptyBox: value,
+      });
+      expect(modal().props.open).toBe(true);
+      expect(elements(modal(), 'button').find((el) => content(el) === '确定')?.props.disabled).toBe(true);
+    }
   });
   it('库位详情取勾选的第二行，保留当前所属仓库', async () => {
     const list = [page('20').data.list[0], page('21').data.list[0]];
@@ -450,6 +518,80 @@ describe('库位详情动态字段', () => {
   });
 });
 describe('表单写入', () => {
+  it('普通新增库位后显示自动码，第二次保存更新原库位，不再新增', async () => {
+    const onReloadList = vi.fn();
+    const { root, instance, panel } = await mount(LocationForm, { onReloadList });
+    const stored = { id: '21', version: 7, warehouseId: '2', name: '东侧', code: 'KW021' };
+    location.create.mockResolvedValueOnce({ data: stored.id });
+    location.queryDetail.mockResolvedValueOnce({ data: stored }).mockResolvedValueOnce({ data: { ...stored, name: '北侧', version: 15 } });
+    await instance.value.showModal(undefined, '2');
+    await settle();
+    panel().draft.name = '东侧';
+    await click(root, '保存');
+    expect(instance.value.open).toBe(true);
+    expect(panel().draft).toMatchObject({ name: '东侧', code: 'KW021' });
+    expect(content(root)).not.toContain('保存并继续');
+    expect(onReloadList).toHaveBeenCalledWith('21');
+    panel().draft.name = '北侧';
+    await click(root, '保存');
+    expect(location.create).toHaveBeenCalledOnce();
+    expect(location.update).toHaveBeenCalledWith({ id: '21', version: 7, name: '北侧' });
+    expect(location.queryDetail).toHaveBeenCalledTimes(2);
+    expect(instance.value.open).toBe(true);
+    await click(root, '保存');
+    expect(location.update).toHaveBeenCalledOnce();
+  });
+  it.each(['没有编号', '回读失败', '跨仓库'])('新建库位成功但%s时显示结果，不能重复写入', async (cause) => {
+    const { instance, root, panel } = await mount(LocationForm);
+    location.create.mockResolvedValueOnce({ data: cause === '没有编号' ? null : '21' });
+    if (cause === '回读失败') location.queryDetail.mockRejectedValueOnce(new Error('读取失败'));
+    if (cause === '跨仓库') location.queryDetail.mockResolvedValueOnce({ data: { id: '21', warehouseId: '3', version: 1 } });
+    await instance.value.showModal(undefined, '2');
+    await settle();
+    panel().draft.name = '新库位';
+    await click(root, '保存');
+    expect(instance.value.open).toBe(true);
+    expect(panel().draft).toEqual({});
+    expect(content(root)).not.toContain('保存');
+    expect(elements(root, 'alert')[0].props.message).toContain('保存成功');
+    expect(location.create).toHaveBeenCalledOnce();
+    if (cause === '没有编号') expect(location.queryDetail).not.toHaveBeenCalled();
+  });
+  it('库位已经写入，回读途中撤权即清空旧草稿并丢弃迟到详情', async () => {
+    const { root, instance, panel } = await mount(LocationForm);
+    await instance.value.showModal(undefined, '2');
+    await settle();
+    panel().draft.name = '临时库位';
+    location.create.mockResolvedValueOnce({ data: '24' });
+    const detail = pending<{ data: { id: string; version: number; name: string } }>();
+    location.queryDetail.mockReturnValueOnce(detail.promise);
+    const saving = click(root, '保存');
+    await settle();
+    expect(location.queryDetail).toHaveBeenCalledWith('24');
+    state.denied.add('basic:location:query');
+    state.revision!.value++;
+    await settle();
+    expect(panel().draft).toEqual({});
+    detail.resolve({ data: { id: '24', version: 1, name: '撤权前的值' } });
+    await saving;
+    expect(instance.value.open).toBe(true);
+    expect(panel().draft).toEqual({});
+    expect(elements(root, 'alert')[0].props.message).toContain('保存成功');
+    expect(location.create).toHaveBeenCalledOnce();
+  });
+  it('只有仓库新增权时保留新记录的可见字段，保存转为只读', async () => {
+    state.denied.add('basic:warehouse:update');
+    const { instance, root, panel } = await mount(WarehouseForm, { parents: stores });
+    warehouse.create.mockResolvedValueOnce({ data: '3' });
+    await instance.value.showModal(undefined, '1');
+    await settle();
+    panel().draft.name = '二仓';
+    await click(root, '保存');
+    expect(instance.value.open).toBe(true);
+    expect(panel().draft.name).toBe('二仓');
+    expect(content(root)).not.toContain('保存');
+    expect(warehouse.update).not.toHaveBeenCalled();
+  });
   it('缺少必填修改权时一次列完，不加载任何候选', async () => {
     state.denied.add('basicLocation.name.edit').add('basicLocation.warehouseId.edit');
     const { instance } = await mount(LocationForm);

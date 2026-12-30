@@ -14,6 +14,7 @@ const denied = reactive(new Set<string>());
 vi.mock('/@/api/business/srm/bid/bid-api', () => ({ bidApi: api }));
 vi.mock('/@/api/business/srm/selection/selection-api', () => ({ selectionApi: api }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: api.report } }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
@@ -131,8 +132,8 @@ describe('采购价草稿', () => {
   it.each([true, false])('含税口径 %s 沿用中标报价，不要求再次选择', async (included) => {
     const root = node('root');
     const app = renderer.createApp(PriceEntry, { disabled: false, included });
-    for (const name of ['alert', 'form-item', 'radio-group', 'radio', 'input', 'date-picker']) app.component('a-' + name, container(name));
-    const entry = app.mount(root) as unknown as { payload: () => unknown };
+    for (const name of ['alert', 'form-item', 'radio-group', 'radio', 'input', 'date-picker', 'button', 'spin']) app.component('a-' + name, container(name));
+    const entry = app.mount(root) as unknown as { payload: () => unknown; dirty: boolean };
     dispose = () => app.unmount();
     const find = (tag: string) => all(root).filter((v) => v.type === tag);
     expect(content(root)).toContain(included ? '含税（沿用中标报价）' : '未税（沿用中标报价）');
@@ -140,7 +141,16 @@ describe('采购价草稿', () => {
     expect(required.map((field) => field.props.name)).toEqual(['materialId', 'spec', 'minQty', 'validFrom', 'validTo']);
     for (const field of required) expect(field.props['validate-trigger']).toEqual([]);
     expect(entry.payload()).toBeUndefined();
+    expect(entry.dirty).toBe(false);
+    find('radio-group')[0].props.onChange({ target: { value: true } });
+    await settle();
+    expect(entry.dirty).toBe(false);
+    find('decimal')[0].props['onUpdate:value']('0');
+    expect(entry.dirty).toBe(true);
+    find('decimal')[0].props['onUpdate:value'](null);
+    expect(entry.dirty).toBe(false);
     find('material-select')[0].props.onPick('123', 'MAT01', '参考物料');
+    expect(entry.dirty).toBe(true);
     find('input')[0].props['onUpdate:value']('小号');
     find('decimal')[0].props['onUpdate:value']('1');
     find('date-picker')[0].props['onUpdate:value']('2027-01-01');

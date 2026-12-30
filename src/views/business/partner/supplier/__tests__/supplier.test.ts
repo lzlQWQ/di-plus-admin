@@ -30,14 +30,19 @@ import ArchiveImport from '../components/archive-import.vue';
 
 const showProfile = vi.hoisted(() => vi.fn());
 vi.mock('/@/views/business/srm/profile/form.vue', async () => {
-  const { defineComponent: component, h: render } = await import('vue');
+  const { defineComponent: component, h: render, ref } = await import('vue');
   return {
     __esModule: true,
     default: component({
       emits: ['reloadList'],
       setup(_, { expose, emit }) {
-        expose({ open: false, showModal: showProfile });
-        return () => render('profile-editor', { onSaved: () => emit('reloadList') });
+        const open = ref(false);
+        expose({ open, showModal: (...args: unknown[]) => { open.value = true; showProfile(...args); } });
+        return () => render('profile-editor', {
+          open: open.value,
+          onSaved: () => emit('reloadList'),
+          onClose: () => { open.value = false; },
+        });
       },
     }),
   };
@@ -470,6 +475,7 @@ vi.mock('/@/views/business/partner/account/list.vue', async () => {
             archiveType: props.archiveType,
             mode: props.mode,
             archiveId: props.archiveId,
+            archiveVersion: props.archiveVersion,
             readonly: props.readonly,
             extensionVersion: props.extensionVersion,
             onMockPickBank: (bankName: string) => emit('selectBankName', bankName),
@@ -842,6 +848,18 @@ describe('供应商档案管理端组件与契约测试', () => {
     expect(updateMock).toHaveBeenCalledExactlyOnceWith({ id: detail.id, version: 2, extensionVersion: 1, supplierType: 3 });
     expect(supplyTypeSelect(root)?.props.value).toBe(3);
     expect(all(root).some((n) => n.type === 'a-alert' && String(n.props.message).includes(hint))).toBe(true);
+    expect(vm.open).toBe(true);
+    expect(save!.props.disabled).toBe(true);
+    (supplyTypeSelect(root)!.props['onUpdate:value'] as (value: number) => void)(2);
+    await settle();
+    queryDetailMock.mockResolvedValueOnce(okResponse({ ...detail, version: 9, extensionVersion: 7, supplierType: 2, basicWritable: false }));
+    updateMock.mockResolvedValueOnce(okResponse(null));
+    await (save!.props.onClick as () => Promise<void>)();
+    await settle();
+    expect(updateMock).toHaveBeenLastCalledWith({ id: detail.id, version: 3, extensionVersion: 2, supplierType: 2 });
+    expect(vm.open).toBe(true);
+    expect(supplyTypeSelect(root)?.props.disabled).toBe(true);
+    expect(all(root).find((n) => n.type === 'a-button' && content(n).trim() === '保存')).toBeUndefined();
     unmount();
   });
   it('准入页转入未准入原档时复用当次完整详情，按最新审核锁控制修改', async () => {
@@ -875,6 +893,7 @@ describe('供应商档案管理端组件与契约测试', () => {
     expect(type()?.props.placeholder).toBe('—');
     const save = all(root).find((n) => n.type === 'a-button' && content(n).trim() === '保存')!.props.onClick as () => Promise<void>;
     updateMock.mockResolvedValueOnce(okResponse(null));
+    queryDetailMock.mockResolvedValueOnce(okResponse({ ...detail, name: 'DEMO 供应商', version: 4 }));
     await save();
     await settle();
     expect(updateMock).toHaveBeenCalledExactlyOnceWith({ id: detail.id, version: 2, extensionVersion: 1, name: 'DEMO 供应商' });
@@ -1114,9 +1133,19 @@ describe('供应商档案管理端组件与契约测试', () => {
     await trigger();
     expect(showProfile).toHaveBeenCalledWith(1, 'CHANGE', [detail.id]);
     expect(updateMock).not.toHaveBeenCalled();
-    queryDetailMock.mockResolvedValue(okResponse({ ...detail, supplierType: 2 }));
-    (all(root).find((item) => item.type === 'profile-editor')!.props.onSaved as () => void)();
     await settle();
+    queryDetailMock.mockResolvedValue(okResponse({ ...detail, supplierType: 2 }));
+    const editor = all(root).find((item) => item.type === 'profile-editor')!;
+    const reads = queryDetailMock.mock.calls.length;
+    (editor.props.onSaved as () => void)();
+    (editor.props.onSaved as () => void)();
+    await settle();
+    expect(editor.props.open).toBe(true);
+    expect(queryDetailMock.mock.calls).toHaveLength(reads);
+    (editor.props.onClose as () => void)();
+    await settle();
+    expect(queryDetailMock.mock.calls).toHaveLength(reads + 1);
+    expect(vm.open).toBe(true);
     expect(type()?.props.value).toBe(2);
     // 服务端因清退、在审或申请范围关闭入口时，仍允许维护无关主档字段。
     queryDetailMock.mockResolvedValue(okResponse({ ...detail, supplierTypeChangeAllowed: false }));
@@ -1213,6 +1242,47 @@ describe('供应商档案管理端组件与契约测试', () => {
       targets: [{ id: detail.id, version: detail.version, extensionVersion: detail.extensionVersion }],
       status: 1,
     });
+    unmount();
+  });
+
+  it.each([
+    { reason: '审核锁生效', result: { version: 9, checkState: 1 as const } },
+    { reason: '主版本未推进', result: { version: 8 } },
+  ])('供应商备用字段保留原批次，回填新版本后可再次保存，$reason 后旧按钮不能提交', async ({ result }) => {
+    const detail = makeSupplier({ externalManaged: true, externalMode: 'MATERIAL', admitted: true });
+    const page = (row: PartnerSupplierVO) => okResponse({ pageNum: 1, pageSize: 10, total: 1, pages: 1, list: [row] });
+    queryPageMock.mockResolvedValueOnce(page(detail));
+    const { root, unmount } = mountComponent(SupplierList);
+    await settle();
+    (all(root).find((n) => n.type === 'record-row')!.props.onSelect as () => void)();
+    await settle();
+    const button = (label: string) => all(root).find((n) => n.type === 'a-button' && content(n).trim() === label)!;
+    (button('修改备用字段1').props.onClick as () => void)();
+    await settle();
+    const modal = () => all(root).find((n) => n.type === 'a-modal' && n.props.title === '批量修改备用字段 1')!;
+    const value = () => all(modal()).find((n) => n.type === 'a-input')!;
+    const save = button('保存').props.onClick as () => Promise<void>;
+    const latest = { ...detail, version: 8, extensionVersion: 6, extendStr1: '第一次' };
+    queryPageMock.mockResolvedValueOnce(page(latest));
+    (value().props['onUpdate:value'] as (input: string) => void)(' 第一次 ');
+    await settle();
+    await save();
+    await settle();
+    expect(value().props.value).toBe('第一次');
+    expect(button('保存').props.disabled).toBe(true);
+    await save();
+    expect(changeExtensionMock).toHaveBeenCalledTimes(1);
+    (value().props['onUpdate:value'] as (input: string) => void)('第二次');
+    queryPageMock.mockResolvedValueOnce(page({ ...latest, ...result, extendStr1: '第二次' }));
+    await settle();
+    await save();
+    await settle();
+    expect(changeExtensionMock).toHaveBeenLastCalledWith({
+      targets: [{ id: detail.id, version: 8, extensionVersion: 6 }], extendStr1: '第二次',
+    });
+    expect(all(modal()).some((n) => String(n.props.message ?? '').includes('已保存'))).toBe(true);
+    await save();
+    expect(changeExtensionMock).toHaveBeenCalledTimes(2);
     unmount();
   });
 
@@ -1867,7 +1937,7 @@ describe('供应商档案管理端组件与契约测试', () => {
     ).toBe(true);
     formWrap.unmount();
 
-    // 5. 无 partner:supplier:detail 权限时新建保存成功后直接关闭且不发 queryDetail
+    // 5. 无详情权时保留已保存提示，不发查询，也不能通过旧按钮再次新建。
     permState.grantedPermissions.delete('partner:supplier:detail');
     permState.bump();
     queryDetailMock.mockClear();
@@ -1885,6 +1955,11 @@ describe('供应商档案管理端组件与契约测试', () => {
     await settle();
     expect(createMock).toHaveBeenCalledTimes(1);
     expect(queryDetailMock).not.toHaveBeenCalled();
+    expect(noDetailWrap.vm.open).toBe(true);
+    expect(all(noDetailWrap.root).some((item) => String(item.props.message ?? '').includes('档案已保存'))).toBe(true);
+    (createSaveBtn?.props.onClick as (() => void) | undefined)?.();
+    await settle();
+    expect(createMock).toHaveBeenCalledTimes(1);
     noDetailWrap.unmount();
   });
 
@@ -2045,8 +2120,11 @@ describe('供应商档案管理端组件与契约测试', () => {
     expect(child.props.extensionVersion).toBe(4);
     const save = all(root).find((n) => n.type === 'a-button' && content(n).trim() === '保存')!.props.onClick as () => Promise<void>;
     updateMock.mockResolvedValueOnce(okResponse(null));
+    queryDetailMock.mockResolvedValueOnce(okResponse({ ...latest, version: 9, supplierType: 3 }));
     await save();
     expect(updateMock).toHaveBeenCalledExactlyOnceWith({ id: detail.id, version: 5, extensionVersion: 4, supplierType: 3 });
+    expect(vm.open).toBe(true);
+    expect(child.props.archiveVersion).toBe(9);
     unmount();
   });
 });

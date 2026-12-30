@@ -15,11 +15,14 @@ vi.mock('/@/store/modules/system/user', () => ({
   }),
 }));
 vi.mock('ant-design-vue', () => ({ message: { success: vi.fn(), warning: vi.fn() }, theme: { useToken: () => ({ token: { value: {} } }) } }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true, readSaveFailure: () => ({ code: 30004 }) }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/components/business/design/inline', () => ({
   useInlineFields: () => ({
     load: vi.fn(),
+    ready: { value: true },
+    problem: { value: '' },
     dirty: { value: false },
     validate: () => true,
     attach: (body: object) => ({ ...body, extensions: { memo: ['核对'] } }),
@@ -112,6 +115,24 @@ describe('批次详情授权和状态流转', () => {
     });
     expect(by('tab-pane').map((item) => item.props.tab)).toContain('待同步');
     expect(api.importBatch).not.toHaveBeenCalled();
+  });
+  it('面板提交路径同样保留刚登记的批次，回填版本异常时停留并阻止重发', async () => {
+    const { by } = await mount();
+    api.precheck.mockClear().mockResolvedValueOnce({ data: { ...saved, objectType: 'RECONCILE', version: undefined } });
+    by('input')[0].props['onUpdate:value']('M-1');
+    by('enum')[0].props['onUpdate:value']('YIZHI');
+    by('enum')[1].props['onUpdate:value']('RECONCILE');
+    by('date-picker')[0].props['onUpdate:value']('2026-12-29 12:00:00');
+    await settle();
+    by('textarea')[0].props['onUpdate:value']('源业务键\t源更新时间\t仅整档状态\t原分类别名\n0001\t2026-12-29 10:00:00\t是\t网纱');
+    await settle();
+    const submit = by('panel')[0].props['save-changes'];
+    expect(await submit()).toBe(false);
+    await settle();
+    expect(by('panel')[0].props.open).toBe(true);
+    expect(by('alert')[0].props.message).toContain('批次已登记');
+    await submit();
+    expect(api.precheck).toHaveBeenCalledTimes(1);
   });
   it('旧衣智对账只在对应来源下可选，粘贴数据后不能误切来源或对象', async () => {
     const { by } = await mount();

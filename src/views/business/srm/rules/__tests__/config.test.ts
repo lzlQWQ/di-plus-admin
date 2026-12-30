@@ -7,6 +7,7 @@ import SettingsPage from '/@/views/support/srm-settings/list.vue';
 import { suggestedRule, switchLabels } from '/@/api/business/srm/rules/rules-model';
 
 const api = vi.hoisted(() => ({
+  create: vi.fn(),
   detail: vi.fn(),
   trial: vi.fn(),
   publish: vi.fn(),
@@ -15,6 +16,7 @@ const api = vi.hoisted(() => ({
   updateSettings: vi.fn(),
   updateSwitches: vi.fn(),
   warn: vi.fn(),
+  resetSettings: vi.fn(),
   active: true,
 }));
 const denied = reactive(new Set<string>());
@@ -24,6 +26,7 @@ vi.mock('ant-design-vue', () => ({
   Modal: { confirm: ({ onOk }: { onOk: () => void }) => onOk() },
 }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({
   captureSession: () => ({}),
   isCurrentSession: () => api.active,
@@ -38,7 +41,10 @@ vi.mock('/@/store/modules/system/user', () => ({
   }),
 }));
 vi.mock('/@/components/business/design/inline', () => ({
-  useInlineFields: () => ({ load: vi.fn(), patch: { value: {} }, ready: { value: true }, problem: { value: '' } }),
+  useInlineFields: () => ({
+    load: vi.fn(), patch: { value: {} }, ready: { value: true }, problem: { value: '' },
+    validate: () => true, attach: (body: object) => body,
+  }),
 }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: 'inline-fields' }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: 'rule-table' }));
@@ -47,7 +53,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', async () => {
   return {
     default: defineComponent({
       setup(_, { attrs, slots, expose }) {
-        expose({ resetChanges: vi.fn(), requestClose: vi.fn() });
+        expose({ resetChanges: api.resetSettings, requestClose: vi.fn() });
         return () => (attrs.open ? h('panel', [...(slots.sections?.() ?? []), ...(slots.default?.() ?? []), ...(slots.footer?.() ?? [])]) : null);
       },
     }),
@@ -142,13 +148,16 @@ describe('系统支撑中的供应商配置', () => {
     update(root, 'people-select', '3', 1);
     update(root, 'a-textarea', ' 新配置 ');
     const approvers = { firstDirectorId: id, secondDirectorId: '3' };
-    api.settings.mockResolvedValueOnce({ data: { ...approvers, version: 1 } });
+    api.settings.mockResolvedValueOnce({ data: { id: '91', ...approvers, version: 1 } });
     await settle();
     await click(root, '保存');
     expect(api.updateSettings).toHaveBeenCalledOnce();
     expect(api.updateSettings.mock.calls[0][0]).toEqual({ ...approvers, version: 0, reason: '新配置' });
     expect(content(root)).not.toContain('设置启停与清退审批人');
     expect(content(root)).not.toContain(id);
+    expect(all(root).find((item) => item.type === 'tabs')?.props.modelValue).toBe('审批与交接');
+    expect(all(root).filter((item) => item.type === 'people-select')[1].props.value).toBe('3');
+    expect(all(root).find((item) => item.type === 'a-textarea')?.props.value).toBeUndefined();
   });
   it('仅修改周期时不要求总监和财务，隐藏的人员不校验、不提示、不提交', async () => {
     denied.add('systemUser.realName');
@@ -301,12 +310,58 @@ describe('系统支撑中的供应商配置', () => {
     update(root, 'boolean-select', false);
     update(root, 'a-textarea', '暂停选商');
     await settle();
-    api.settings.mockResolvedValueOnce({ data: { material: false, version: 3 } });
+    api.settings.mockResolvedValueOnce({ data: { id: '92', material: false, version: 3 } });
     await click(root, '保存');
     expect(api.updateSwitches.mock.calls[0][0]).toEqual({ id, version: 2, material: false, reason: '暂停选商' });
     expect(api.settings).toHaveBeenCalledTimes(3);
     expect(content(root)).toContain('已关闭');
     expect(content(root)).not.toContain('已启用');
+    expect(all(root).some((item) => item.type === 'panel')).toBe(true);
+    expect(api.resetSettings).toHaveBeenCalledOnce();
+    update(root, 'boolean-select', true);
+    update(root, 'a-textarea', '重新启用');
+    await settle();
+    api.settings.mockResolvedValueOnce({ data: { id: '93', material: true, version: 4 } });
+    await click(root, '保存');
+    expect(api.updateSwitches.mock.calls[1][0]).toEqual({ id: '92', version: 3, material: true, reason: '重新启用' });
+    expect(api.resetSettings).toHaveBeenCalledTimes(2);
+    expect(content(root)).toContain('已启用');
+  });
+  it('配置写入成功但读回旧版时保留窗口且不允许重复提交', async () => {
+    const { root, form } = mount(true);
+    await form.showModal(true);
+    await settle();
+    update(root, 'boolean-select', false);
+    update(root, 'a-textarea', '测试旧版');
+    await settle();
+    const button = all(root).find((item) => item.type === 'a-button' && content(item).trim() === '保存')!;
+    await click(root, '保存');
+    expect(all(root).find((item) => item.type === 'a-alert')?.props.message).toContain('已保存，未能读取最新版本');
+    expect(all(root).some((item) => item.type === 'panel')).toBe(true);
+    expect(all(root).some((item) => item.type === 'a-button' && content(item).trim() === '保存')).toBe(false);
+    await button.props.onClick();
+    expect(api.updateSwitches).toHaveBeenCalledOnce();
+    expect(api.resetSettings).not.toHaveBeenCalled();
+  });
+  it('配置写入后回读期间撤权，不回填晚到的人员信息', async () => {
+    const { root, form } = mount(true);
+    await form.showModal(true);
+    await settle();
+    update(root, 'boolean-select', false);
+    update(root, 'a-textarea', '回读前撤权');
+    let finish!: (result: unknown) => void;
+    api.settings.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    await settle();
+    const button = all(root).find((item) => item.type === 'a-button' && content(item).trim() === '保存')!;
+    const request = button.props.onClick();
+    await settle();
+    denied.add('srm:rules:query');
+    await settle();
+    finish({ data: { id: '94', version: 3, material: false, reason: '不应显示' } });
+    await request;
+    await settle();
+    expect(content(root)).toBe('');
+    expect(api.resetSettings).not.toHaveBeenCalled();
   });
   it('规则查看权是读取配置的前提，撤权后关闭编辑器并清除摘要', async () => {
     denied.add('srm:rules:query');
@@ -371,8 +426,38 @@ describe('评分规则面板', () => {
     });
     expect(content(root)).toContain('8.15');
     expect(content(root)).not.toContain('重算有效组合');
+    api.detail.mockResolvedValueOnce({ data: { ...row, version: 2, status: 'ACTIVE' } });
     await click(root, '发布版本');
     expect(api.publish.mock.calls[0][0]).toEqual({ id, version: 0, reason: '核对依据' });
+    expect(content(root)).toContain('重算有效组合');
+    expect(content(root)).not.toContain('发布版本');
+    expect(all(root).find((item) => item.type === 'tabs')?.props.modelValue).toBe('试算与发布');
+    update(root, 'a-textarea', '再次核对');
+    await click(root, '试算');
+    expect(api.trial.mock.calls[1][0]).toMatchObject({ id, version: 2 });
+  });
+  it('复制版本后按新主键回读，只保留试算发布入口，重复点击不会再次创建', async () => {
+    const { root, form } = mount();
+    const created = '90071992547409998';
+    const original = { ...row, scope: 'COMPANY' };
+    api.detail.mockResolvedValueOnce({ data: original }).mockResolvedValueOnce({ data: { ...original, id: created, version: 4 } });
+    api.create.mockResolvedValueOnce({ data: created });
+    await form.showModal(id, 'create');
+    await settle();
+    update(root, 'a-date-picker', '2026-12-30');
+    all(root).find((item) => item.type === 'tabs')!.props['onUpdate:modelValue']('等级门槛');
+    await settle();
+    const save = all(root).find((el) => el.type === 'a-button' && content(el) === '保存')!.props.onClick;
+    await save();
+    await settle();
+    expect(api.detail).toHaveBeenLastCalledWith(created);
+    expect(all(root).find((item) => item.type === 'tabs')?.props.modelValue).toBe('等级门槛');
+    await save();
+    expect(api.create).toHaveBeenCalledTimes(1);
+    await click(root, '试算与发布');
+    update(root, 'a-textarea', '核对新版本');
+    await click(root, '试算');
+    expect(api.trial.mock.calls[0][0]).toMatchObject({ id: created, version: 4 });
   });
   it.each(['srmRuleGrade.dev', 'edit.srmRuleGradeCreate.dev'])('缺少 %s 时禁止复制，且不请求原版本', async (permission) => {
     denied.add(permission);
@@ -405,6 +490,19 @@ describe('评分规则面板', () => {
         .filter((el) => el.type === 'a-button')
         .map(content)
     ).toEqual(['关闭']);
+  });
+  it('发布成功却读回原草稿版本时禁止重复发布，并保留已发布提示', async () => {
+    const { root, form } = mount();
+    await form.showModal(id, 'trial');
+    await settle();
+    update(root, 'a-textarea', '已复核');
+    const publish = all(root).find((el) => el.type === 'a-button' && content(el) === '发布版本')!.props.onClick;
+    await publish();
+    await settle();
+    expect(all(root).find((el) => el.type === 'a-alert')?.props.message).toContain('版本已发布');
+    expect(content(root)).not.toContain('发布版本');
+    await publish();
+    expect(api.publish).toHaveBeenCalledTimes(1);
   });
   it('权限或会话变化后不能继续试算', async () => {
     const { root, form } = mount();

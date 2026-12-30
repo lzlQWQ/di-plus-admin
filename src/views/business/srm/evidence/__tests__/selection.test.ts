@@ -27,6 +27,7 @@ vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: { value: {
 const denied = reactive(new Set<string>());
 const user = reactive({
   permissionsReady: true,
+  dynamicResources: new Set<string>(),
   permissionVersion: '1',
   hasPermission: (code: string) => !denied.has(code),
   canViewField: (resource: string, key: string) => !denied.has(resource + '.' + key),
@@ -64,10 +65,37 @@ function mount(render: () => ReturnType<typeof h>) {
 }
 beforeEach(() => {
   denied.clear();
+  user.dynamicResources.clear();
   user.permissionsReady = true;
   get.mockReset();
 });
 describe('评分证据选择与原单授权', () => {
+  it('原单与实际命中的采购行分开查档，绝不拿同单其他行或证据行 ID 替代', async () => {
+    user.dynamicResources.add('fabricPurchase');
+    user.dynamicResources.add('materialItem');
+    get.mockImplementation(async (path: string, params?: { ids: string }) => {
+      if (path === '/admin/order/fabric-purchase/' + row.sourceId) {
+        return { data: { id: row.sourceId, orderNo: 'FP1', lines: [
+          { id: '5', itemId: '111', itemName: '其他物料' }, { id: row.id, itemId: '222', itemName: '指定面料' },
+        ] } };
+      }
+      return { data: {
+        columns: [{ code: 'ext_batch', label: '批号' }],
+        rows: [{ id: params?.ids, values: { ext_batch: '批次' + params?.ids } }],
+      } };
+    });
+    const { root, app } = mount(() => h(SourceDetail, { row }));
+    await settle();
+    await settle();
+    expect(get).toHaveBeenCalledWith('/admin/pageFields/fabricPurchase/references', { view: 'detail', ids: row.sourceId });
+    expect(get).toHaveBeenCalledWith('/admin/pageFields/materialItem/references', { view: 'detail', ids: '222' });
+    expect(content(root)).toContain('批次222');
+    expect(content(root)).not.toContain('批次111');
+    denied.add('srmEvidence.sourceNo');
+    await settle();
+    expect(content(root)).not.toContain('批次');
+    app.unmount();
+  });
   it('未加载授权、缺动作或缺证据字段时不发请求', async () => {
     user.permissionsReady = false;
     const { root, app } = mount(() => h(ScoreEvidence, { relationId, itemCode: 'jq' }));

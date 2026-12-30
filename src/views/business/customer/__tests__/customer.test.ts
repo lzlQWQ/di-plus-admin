@@ -4,12 +4,8 @@
  * @author lzl
  * @since 2026-12-23
  */
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import * as VueRuntime from 'vue';
-import { defineComponent, h, ssrContextKey } from 'vue';
+import { defineComponent, h } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
 import { advanceSession, unbindTabSession } from '/@/lib/session-response';
@@ -26,7 +22,6 @@ import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import CustomerList from '../list.vue';
 import CustomerForm from '../form.vue';
-import CustomerAddresses from '../customer-addresses.vue';
 import type { CustomerShippingRow } from '/@/api/business/customer/customer-model';
 
 const {
@@ -133,7 +128,29 @@ vi.mock('../../../../store/modules/system/app-config', () => ({
   useAppConfigStore: () => ({ startFullScreen: vi.fn(), exitFullScreen: vi.fn() }),
 }));
 
-vi.mock('/@/lib/axios', async () => (await import('/@/test-utils/empty-page-fields')).emptyPageFields());
+const { readFields, writeFields } = vi.hoisted(() => ({ readFields: vi.fn(), writeFields: vi.fn() }));
+vi.mock('/@/lib/axios', async () => ({
+  ...(await (await import('/@/test-utils/empty-page-fields')).emptyPageFields()),
+  getRequest: readFields,
+  putRequest: writeFields,
+}));
+vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: 'quick-filter' }));
+vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: 'row-settings' }));
+vi.mock('/@/components/business/design/inline-fields.vue', async () => {
+  const { useInlineRecord } = await import('/@/components/business/design/inline');
+  const { h: render } = await import('vue');
+  return {
+    default: {
+      setup() {
+        const extra = useInlineRecord();
+        return () => render('inline-fields', {
+          value: extra.design.values.value.tag?.[0],
+          onEdit: (value: string) => { extra.design.values.value.tag = [value]; },
+        });
+      },
+    },
+  };
+});
 vi.mock('ant-design-vue', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('ant-design-vue');
   return {
@@ -459,32 +476,8 @@ vi.mock('../../../../components/support/excel-import/ExcelImport.vue', async () 
   };
 });
 
-const testDir = dirname(fileURLToPath(import.meta.url));
-
-function ensureClientRender(component: Record<string, unknown>, relativeVuePath: string) {
-  if (!component.render && component.ssrRender) {
-    const filename = resolve(testDir, relativeVuePath);
-    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
-    const { bindings } = compileScript(descriptor, { id: relativeVuePath });
-    const compiled = compileTemplate({
-      source: descriptor.template!.content,
-      filename,
-      id: relativeVuePath,
-      ssr: false,
-      compilerOptions: { mode: 'function', bindingMetadata: bindings },
-    });
-    component.render = new Function('Vue', compiled.code)(VueRuntime);
-  }
-  return component;
-}
-
-ensureClientRender(CustomerList as unknown as Record<string, unknown>, '../list.vue');
-ensureClientRender(CustomerForm as unknown as Record<string, unknown>, '../form.vue');
-ensureClientRender(CustomerAddresses as unknown as Record<string, unknown>, '../customer-addresses.vue');
-
 function createTestApp(rootComponent: Parameters<typeof renderer.createApp>[0]) {
   const app = renderer.createApp(rootComponent);
-  app.provide(ssrContextKey, { modules: new Set() });
   const stubTags = [
     'a-card',
     'a-tabs',
@@ -492,6 +485,7 @@ function createTestApp(rootComponent: Parameters<typeof renderer.createApp>[0]) 
     'a-row',
     'a-col',
     'a-form-item',
+    'a-form-item-rest',
     'a-input',
     'a-input-number',
     'a-textarea',
@@ -682,6 +676,8 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
     vi.clearAllMocks();
     advanceSession();
     grantAllCustomerPermissions();
+    readFields.mockResolvedValue({ data: { fields: [], revision: 1 } });
+    writeFields.mockResolvedValue(ok(undefined));
     formValidateState.impl = async () => true;
     queryConfigurationMock.mockResolvedValue(ok<CustomerConfigurationVO>({ useIntl: true }));
     queryPageMock.mockResolvedValue(
@@ -929,9 +925,84 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
     form.draft.name = '新客户';
     form.draft.mainCategories = ['禁止提交'];
     form.draft.addresses = [{ shippingAddress: ' 甲仓 ', preferred: true }];
+    const created = {
+      ...SAMPLE_CUSTOMER_1, id: '1933058779095908999', version: 8, name: '新客户', code: 'C-0007',
+      addresses: [{ id: '88001', shippingAddress: '甲仓', preferred: false }],
+    };
+    queryDetailMock.mockResolvedValueOnce(ok(created));
     expect(await form.handleSave()).toBe(true);
     expect(createMock.mock.calls[0][0].addresses).toEqual([{ shippingAddress: '甲仓' }]);
     expect(createMock.mock.calls[0][0]).not.toHaveProperty('mainCategories');
+    expect(form.open).toBe(true);
+    expect(form.draft.code).toBe('C-0007');
+    expect(form.original?.id).toBe(created.id);
+    const rows = form.draft.addresses as CustomerShippingRow[];
+    expect(rows[0].id).toBe('88001');
+    rows[0].shippingAddress = '乙仓';
+    queryDetailMock.mockResolvedValueOnce(ok({ ...created, version: 13, addresses: [{ ...created.addresses[0], shippingAddress: '乙仓' }] }));
+    expect(await form.handleSave()).toBe(true);
+    expect(updateMock).toHaveBeenCalledWith(expect.objectContaining({
+      id: created.id, version: 8, addresses: [{ id: '88001', shippingAddress: '乙仓' }],
+    }));
+    expect(createMock).toHaveBeenCalledTimes(1);
+    expect(form.original?.version).toBe(13);
+    app.unmount();
+  });
+
+  it('单独保存动态字段后同一窗口回读版本，二次修改不重提主表', async () => {
+    const row = { ...SAMPLE_CUSTOMER_1, version: 4 };
+    let value = '旧标记';
+    readFields.mockImplementation(async (path: string) => path.endsWith('/extensions')
+      ? { data: { revision: 8, fields: [
+        { field: { code: 'tag', name: '标签', anchor: 'record', active: true, kind: 'TEXT', searchable: false }, create: true, edit: true, options: [] },
+      ] } }
+      : { data: { rows: [{ id: row.id, version: row.version, editable: true, extensions: { tag: [value] } }] } });
+    queryDetailMock.mockImplementation(async () => ok({ ...row }));
+    writeFields.mockImplementation(async (_url: string, input: { values: { tag: string[] } }) => {
+      row.version += 3;
+      value = input.values.tag[0].trim();
+      return ok(undefined);
+    });
+    const root = node('root');
+    const app = createTestApp(CustomerForm);
+    const form = app.mount(root) as unknown as CustomerFormExposed;
+    await form.showDetail(row.id);
+    await settle();
+    const field = () => findNode(root, (item) => item.type === 'inline-fields')!;
+    expect(field().props.value).toBe('旧标记');
+    for (const next of ['首轮', '再次更新']) {
+      const version = row.version;
+      (field().props.onEdit as (input: string) => void)(next);
+      await settle();
+      expect(await form.handleSave()).toBe(true);
+      expect(form.open).toBe(true);
+      expect(writeFields).toHaveBeenLastCalledWith('/admin/pageFields/customer/values', {
+        id: row.id, version, revision: 8, values: { tag: [next] },
+      });
+      expect(field().props.value).toBe(next);
+      expect(form.original?.version).toBe(row.version);
+    }
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(createMock).not.toHaveBeenCalled();
+    app.unmount();
+  });
+
+  it('客户新增已成功但返回其他档案时，禁止串单与二次新增', async () => {
+    const root = node('root');
+    const app = createTestApp(CustomerForm);
+    const form = app.mount(root) as unknown as CustomerFormExposed;
+    await form.showCreate();
+    form.draft.name = '新客户';
+    createMock.mockResolvedValueOnce(ok('90001'));
+    queryDetailMock.mockResolvedValueOnce(ok(SAMPLE_CUSTOMER_1));
+    expect(await form.handleSave()).toBe(false);
+    expect(form.open).toBe(true);
+    expect(form.original).toBeNull();
+    expect(form.draft.name).toBe('新客户');
+    expect(await form.handleSave()).toBe(false);
+    expect(createMock).toHaveBeenCalledTimes(1);
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(findNode(root, (n) => String(n.props.message ?? '').includes('客户档案已保存'))).toBeDefined();
     app.unmount();
   });
 
@@ -962,6 +1033,8 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
     expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('重复'));
     expect(updateMock).not.toHaveBeenCalled();
     rows[1].shippingAddress = '丙仓';
+    queryDetailMock.mockResolvedValueOnce(ok({ ...saved, version: saved.version + 3,
+      addresses: [saved.addresses[0], { ...saved.addresses[1], shippingAddress: '丙仓' }], mainCategories: ['A', 'B'] }));
     expect(await form.handleSave()).toBe(true);
     expect(saved.addresses[1].shippingAddress).toBe('乙仓');
     expect(updateMock).toHaveBeenCalledWith({

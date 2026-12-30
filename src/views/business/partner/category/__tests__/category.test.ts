@@ -117,13 +117,15 @@ vi.mock('/@/components/framework/record-panel/index.vue', async () => {
     default: defineComponent({
       name: 'RecordPanelStub',
       props: { open: Boolean, title: String },
-      setup(props, { slots, expose }) {
-        expose({ requestClose: async () => true });
+      emits: ['close'],
+      setup(props, { slots, expose, emit }) {
+        const close = () => emit('close');
+        expose({ requestClose: async () => { close(); return true; } });
         return () =>
           props.open
             ? h('record-panel', { title: props.title }, [
                 slots.default?.(),
-                slots.footer?.({ close: () => {} }),
+                slots.footer?.({ close }),
               ])
             : null;
       },
@@ -428,12 +430,20 @@ describe('往来单位分类与加工类型', () => {
     expect(input('外部分类')?.props.disabled).toBe(false);
     input('外部分类')!.props['onUpdate:value'](' 新分类 ');
     await settle();
+    getRequestMock.mockResolvedValueOnce({ code: 0, ok: true, data: [{ ...row, name: '新分类', version: 7 }] });
     await save()!.props.onClick();
     await settle();
     expect(putRequestMock).toHaveBeenCalledWith('/admin/partner/factory/category', { id: '102', version: 3, name: '新分类' });
+    expect(panelTitle()).toBe('编辑加工厂分类');
+    expect(input('新分类')?.props.disabled).toBe(false);
+    expect(input('EXT-01')?.props.disabled).toBe(true);
+    await all(root).find((item) => item.type === 'a-button' && content(item).trim() === '取消')!.props.onClick();
+    await settle();
+    expect(panelTitle()).toBeUndefined();
     userState.perms.delete('partner:factoryCategory:update');
     await openExternal();
-    expect(content(root)).toContain('外部分类');
+    expect(content(root)).toContain('新分类');
+    expect(content(root)).toContain('EXT-01');
     expect(panelTitle()).toBe('加工厂分类详情');
     expect(save()).toBeUndefined();
     expect(putRequestMock).toHaveBeenCalledTimes(1);
@@ -579,6 +589,78 @@ describe('往来单位分类与加工类型', () => {
     expect(all(editableRoot).find((el) => el.type === 'a-input' && el.props.value === '面料')?.props.disabled).toBe(false);
   });
 
+  it('侧栏移动分类后留窗，返回根级时沿用同一分类的新版本', async () => {
+    const source = { id: '4001', version: 3, parentId: null as string | null, name: '面料' };
+    const target = { id: '4002', version: 1, parentId: null, name: '分类组' };
+    getRequestMock.mockImplementation(async (url: string) => ({
+      data: url.endsWith('/tree') ? [{ ...source }, target] : { fields: [], useIntl: false },
+    }));
+    putRequestMock.mockImplementation(async (_url: string, body: { parentId: string | null }) => {
+      source.parentId = body.parentId;
+      source.version += 4;
+      return { code: 0, ok: true };
+    });
+    const app = renderer.createApp(CategoryTree, { archiveType: 'supplier', editable: true, selectedId: source.id });
+    registerAntStubs(app);
+    const root = node('root');
+    app.mount(root);
+    unmount = () => app.unmount();
+    await settle();
+    const button = (label: string) => all(root).find((el) => el.type === 'a-button' && content(el).trim() === label)!;
+    await button('移动').props.onClick();
+    await settle();
+    const modal = () => all(root).find((el) => el.type === 'a-modal' && el.props.title === '移动分类')!;
+    for (const next of [target.id, undefined]) {
+      const version = source.version;
+      all(modal()).find((el) => el.type === 'a-tree-select')!.props['onUpdate:value'](next);
+      await settle();
+      await all(modal()).find((el) => el.type === 'a-button' && content(el).trim() === '确定')!.props.onClick();
+      await settle();
+      expect(putRequestMock).toHaveBeenLastCalledWith('/admin/partner/supplier/category/parent', {
+        id: source.id, version, parentId: next ?? null,
+      });
+      expect(modal().props.open).toBe(true);
+      expect(all(modal()).find((el) => el.type === 'a-button' && content(el).trim() === '确定')?.props.disabled).toBe(true);
+    }
+    expect(putRequestMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('加工类型新增后读取原值，继续修改只能发送更新', async () => {
+    const rows: PartnerFactoryTypeVO[] = [];
+    getRequestMock.mockImplementation(async () => ({ data: rows.map((row) => ({ ...row })) }));
+    postRequestMock.mockImplementation(async () => {
+      rows.push({ id: '55', name: '打样', sortOrder: 6, remark: null });
+      return { data: '55' };
+    });
+    putRequestMock.mockImplementation(async () => {
+      rows[0].name = '打样加工';
+      return { code: 0, ok: true };
+    });
+    const app = renderer.createApp(FactoryType);
+    registerAntStubs(app);
+    const root = node('root');
+    app.mount(root);
+    unmount = () => app.unmount();
+    await settle();
+    const button = (label: string) => all(root).find((el) => el.type === 'a-button' && content(el).trim() === label)!;
+    await button('新建').props.onClick();
+    await settle();
+    for (const name of ['打样', '打样加工']) {
+      const modal = all(root).find((el) => el.type === 'a-modal')!;
+      all(modal).find((el) => el.type === 'a-input')!.props['onUpdate:value'](name);
+      await settle();
+      await button('保存').props.onClick();
+      await settle();
+      expect(modal.props.open).toBe(true);
+      expect(modal.props.title).toBe('编辑加工类型');
+      expect(all(modal).find((el) => el.type === 'a-input-number')?.props.value).toBe(6);
+    }
+    expect(postRequestMock).toHaveBeenCalledTimes(1);
+    expect(putRequestMock).toHaveBeenCalledWith('/admin/partner/factory/type', expect.objectContaining({
+      id: '55', originalName: '打样', originalSortOrder: 6, name: '打样加工',
+    }));
+  });
+
   it('factory-type.vue 维护专管加工类型，删除仅传可见原值，缺必填修改权阻止新增', async () => {
     const types: PartnerFactoryTypeVO[] = [
       { id: '5001', name: '外发车缝', sortOrder: 1, remark: '隐藏备注' },
@@ -672,8 +754,19 @@ describe('往来单位分类与加工类型', () => {
     expect(existing?.props.disabled).toBe(false);
     existing!.props['onUpdate:value'](' 00-xY ');
     await settle();
+    const latest = { ...rows[0], version: 8, code: '00-xY' };
+    getRequestMock.mockResolvedValueOnce({ code: 0, ok: true, data: [latest] });
     await all(root).find((el) => el.type === 'a-button' && content(el).trim() === '保存')!.props.onClick();
     await settle();
     expect(putRequestMock).toHaveBeenCalledWith('/admin/partner/factory/category', { id: '6001', version: 3, code: '00-xY' });
+    expect(vm.open).toBe(true);
+    expect(vm.dirty).toBe(false);
+    const next = all(root).find((el) => el.type === 'a-input' && el.props.value === '00-xY');
+    next!.props['onUpdate:value']('00-xZ');
+    await settle();
+    getRequestMock.mockResolvedValueOnce({ code: 0, ok: true, data: [{ ...latest, version: 10, code: '00-xZ' }] });
+    await all(root).find((el) => el.type === 'a-button' && content(el).trim() === '保存')!.props.onClick();
+    await settle();
+    expect(putRequestMock).toHaveBeenLastCalledWith('/admin/partner/factory/category', { id: '6001', version: 8, code: '00-xZ' });
   });
 });

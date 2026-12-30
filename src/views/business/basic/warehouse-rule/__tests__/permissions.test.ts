@@ -81,6 +81,27 @@ beforeEach(() => {
 afterEach(() => cleanup.splice(0).forEach((dispose) => dispose()));
 
 describe('默认仓库规则权限与请求', () => {
+  it('复制规则保存后原位回读新编号、仓库和版本，下一次编辑只更新复制出的规则', async () => {
+    api.permissionsReady = true;
+    api.getRequest.mockResolvedValue({ data: { revision: 1, fields: [], appearance: {} } });
+    const saved = { ...row, id: '90071992547409996', name: '复制收货', version: 6 };
+    api.create.mockResolvedValueOnce({ data: saved.id });
+    api.queryDetail.mockImplementation(async (id: string) => ({ data: id === saved.id ? saved : row }));
+    const form = editor();
+    await form.showModal(undefined, row, false, false, true);
+    form.draft.value.name = saved.name;
+    expect(await form.save()).toBe(saved.id);
+    expect(form.open.value).toBe(true);
+    expect(form.draft.value).toMatchObject({ id: saved.id, warehouseId: row.warehouseId, version: 6 });
+    expect(form.dirty.value).toBe(false);
+    form.draft.value.priority = 5;
+    api.queryDetail.mockResolvedValueOnce({ data: { ...saved, priority: 5, version: 9 } });
+    expect(await form.save()).toBe(saved.id);
+    expect(form.original.value.version).toBe(9);
+    expect(form.dirty.value).toBe(false);
+    expect(api.create).toHaveBeenCalledOnce();
+    expect(api.update.mock.calls[0][0]).toEqual({ id: saved.id, version: 6, priority: 5 });
+  });
   it.each(['basic:warehouse:query', 'view.basicWarehouse.code', 'view.basicWarehouse.name', 'edit.basicWarehouseRuleCreate.warehouseId'])(
     '缺少 %s 时阻止新建，不读取关联候选',
     async (permission) => {

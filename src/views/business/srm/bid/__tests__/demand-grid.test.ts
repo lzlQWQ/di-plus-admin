@@ -109,6 +109,7 @@ async function mount(record?: BidVO, referenceOnly = false) {
   const root = node('root');
   const form = shallowRef<InstanceType<typeof BidForm>>();
   const app = renderer.createApp({ render: () => h(BidForm, { ref: form, referenceOnly }) });
+  app.config.errorHandler = (error) => api.captureError(error);
   app.component('a-table', table);
   for (const tag of [
     'button',
@@ -258,9 +259,14 @@ describe('内部询价多行明细', () => {
     expect(content(find(rows()[0], 'cell'))).toBe('2');
     await click(root, '删除当前行');
     expect(panel().draft.lines).toHaveLength(2);
+    expect(rows()).toHaveLength(0);
+    expect(find(root, 'category-picker')).toBeUndefined();
+    expect(api.captureError).not.toHaveBeenCalled();
     expect(panel().draft.lines[0].artworkId).toBe('12');
     expect(panel().draft.lines[1].kind).toBe('TRIM');
     await click(root, '重置筛选和排序');
+    expect(rows()).toHaveLength(2);
+    expect(find(root, 'category-picker').props.value).toBe('11');
     await setKind(0, 'TRIM');
     expect(panel().draft.lines[0]).not.toHaveProperty('artworkId');
     expect(panel().draft.lines[0]).not.toHaveProperty('categoryId');
@@ -285,12 +291,43 @@ describe('内部询价多行明细', () => {
     panel().draft.lines[1].width = '1.2';
     heading('kind').props.onFilter('压条');
     await settle();
+    api.get.mockResolvedValueOnce({ data: {
+      ...doc, bidNo: 'XJ-12', events: [],
+      lines: [
+        { ...trim, quantity: '0.000000010', categoryId: '32', lineStatus: 'OPEN' },
+        { ...metal, categoryId: '31' },
+      ],
+    } });
+    const save = all(root).find((el) => el.type === 'button' && content(el) === '保存')!.props.onClick;
     await click(root, '保存');
+    expect(api.get).toHaveBeenLastCalledWith('/admin/srm/bid/' + id);
+    expect(panel().open).toBe(true);
+    expect(panel().title).toContain('XJ-12');
+    expect(panel().dirty).toBe(false);
+    expect(rows()).toHaveLength(1);
+    expect(find(root, 'workflow').props.line.id).toBe(trim.id);
+    await save();
     expect(api.post).toHaveBeenCalledOnce();
     expect(api.post.mock.calls[0][1].lines).toEqual([
       { kind: 'METAL', quantity: '10', unitName: '套', categoryId: '31', spec: '12mm', material: '铜', mold: '双模' },
       { kind: 'TRIM', quantity: '0.00000001', unitName: '米', categoryId: '32', width: '1.2', technique: '包边' },
     ]);
+  });
+  it('询价已写入但回读错单时留窗提示，原保存按钮不能重复发单', async () => {
+    const { root, panel } = await mount();
+    Object.assign(panel().draft.lines[0], { ...metal, categoryId: '31' });
+    const header = all(root).find((item) => item.type === 'form')!.props.model;
+    Object.assign(header, { sampleId: id, designerId: '7', teamName: '打样', processNo: '01', needSample: false, deadline: '2099-12-31 12:00:00' });
+    api.get.mockResolvedValueOnce({ data: { ...doc, id: '9', bidNo: '他单' } });
+    const save = all(root).find((el) => el.type === 'button' && content(el) === '保存')!.props.onClick;
+    await save();
+    await settle();
+    expect(panel().open).toBe(true);
+    expect(find(root, 'alert').props.message).toContain('已保存');
+    expect(panel().title).not.toContain('他单');
+    expect(find(root, 'workflow')).toBeUndefined();
+    await save();
+    expect(api.post).toHaveBeenCalledTimes(1);
   });
   it('已排序或筛选的列录入时保持当前行，离开输入行再重新匹配', async () => {
     const { root, rows, heading, panel } = await mount();

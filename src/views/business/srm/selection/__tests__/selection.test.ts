@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { h, defineComponent, ssrContextKey } from 'vue';
+import { TableOperator } from '/@/test-utils/reference-layout';
+import { h, defineComponent, effectScope, ref, ssrContextKey } from 'vue';
 import { all, node, renderer, container, click, content, settle, type TestNode } from '/@/test-utils/renderer';
 import SupplierPicker from '/@/components/business/srm/supplier-picker.vue';
+import { useCategoryGroup, useEvaluationReferences, usePartyReferences } from '/@/components/business/srm/references';
+import type { ReferenceColumn } from '/@/components/business/design/reference-fields';
 import SelectionList from '/@/views/business/srm/selection/list.vue';
 import ReportTable from '/@/views/business/srm/selection/components/report-table.vue';
 import {
@@ -15,10 +18,12 @@ import {
 } from '/@/api/business/srm/selection/selection-model';
 
 const state = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), download: vi.fn(), picked: vi.fn(), blocked: new Set<string>(), session: true }));
+const dynamic = vi.hoisted(() => new Set<string>());
 vi.mock('/@/lib/axios', () => ({ postRequest: state.post, getRequest: state.get, getDownload: state.download }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
+    dynamicResources: dynamic,
     hasPermission: (key: string) => !state.blocked.has(key),
     canViewField: (resource: string, key: string) => !state.blocked.has(resource + '.' + key),
     permissionsReady: true,
@@ -42,7 +47,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
 vi.mock('/@/components/framework/enum-select/index.vue', () => ({ default: container('enum') }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
 vi.mock('/@/components/framework/record-list/record-preview.vue', () => ({ default: container('preview') }));
-vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('tools') }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: TableOperator }));
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('department') }));
 vi.mock('/@/components/business/partner/reference-select.vue', () => ({ default: container('archive') }));
 vi.mock('/@/views/business/srm/directory/components/category-select.vue', () => ({ default: container('category') }));
@@ -116,6 +121,7 @@ async function pick(options: Partial<PickerOptions> = {}) {
   return { root, picker, choose };
 }
 beforeEach(() => {
+  dynamic.clear();
   state.session = true;
   state.blocked.clear();
   state.get.mockReset();
@@ -126,6 +132,35 @@ afterEach(() => {
   cleanup = undefined;
 });
 describe('选商组件', () => {
+  it('批读供方和逐行分类，低等级确认保留供方原文、真实主键及复核戳', async () => {
+    referenceBackend('partnerSupplier', 'partnerFactory', 'srmDirectory', 'srmProfile');
+    state.blocked.add('partnerSupplier.ext_hidden');
+    const { root, choose } = await pick();
+    await settle();
+    const columns = element(root, 'table')!.columns as ReferenceColumn<Candidate>[];
+    const supplier = columns.find((column) => column.title === '供应商·标识');
+    expect(supplier?.companyDisplay(low)).toBe('partnerSupplier-83');
+    expect(columns.some((column) => column.title === '供应商·受限')).toBe(false);
+    expect(state.get).toHaveBeenCalledWith('/admin/pageFields/srmDirectory/references', { ids: '100', view: 'list' });
+    expect(state.get).not.toHaveBeenCalledWith('/admin/pageFields/partnerFactory/references', expect.anything());
+    expect(rows(root).find((candidate) => candidate.archiveId === low.archiveId)).toEqual(low);
+    await choose(low.archiveId);
+    await settle();
+    expect(content(root)).toContain('供应商·标识 partnerSupplier-83');
+    expect(content(root)).toContain('供货分类·标识 srmDirectory-100');
+    await click(root, '确认选用');
+    expect(state.picked).toHaveBeenCalledWith({ ...low, confirmed: true, reason: undefined });
+  });
+  it('目标引用字段和来源查询权分别拒绝时均不读取该引用', async () => {
+    referenceBackend('partnerSupplier', 'srmProfile', 'srmDirectory');
+    state.blocked.add('srmSelection.archiveId');
+    state.blocked.add('srm:directory:query');
+    const { root } = await pick();
+    await settle();
+    expect(rows(root)).toHaveLength(3);
+    expect(state.get).not.toHaveBeenCalled();
+    expect(element(root, 'table')!.columns.some((column: { reference?: boolean }) => column.reference)).toBe(false);
+  });
   it('切换分类后忽略旧请求迟到响应，清除旧选商结果', async () => {
     let resolve!: (value: unknown) => void;
     state.get
@@ -213,6 +248,70 @@ describe('选商组件', () => {
       expect(supplierWebsite(url)).toBeUndefined();
   });
 });
+function referenceBackend(...resources: string[]) {
+  resources.forEach((key) => dynamic.add(key));
+  state.get.mockImplementation(async (path: string, params: { ids?: string }) => {
+    const resource = path.split('/')[3];
+    return {
+      data: {
+        columns: [{ code: 'ext_mark', label: '标识' }, { code: 'ext_hidden', label: '受限' }],
+        rows: (params.ids?.split(',') ?? []).map((id) => ({
+          id, values: { ext_mark: resource + '-' + id, ext_hidden: '受限内容' },
+        })),
+      },
+    };
+  });
+}
+
+describe('关联档案只读投影', () => {
+  it('评分申请、规则、组合与规范目录使用各自主键，不能复用评估行号，撤权立即失效', async () => {
+    referenceBackend('srmScore', 'srmRules', 'srmRelation', 'srmDirectory');
+    const visible = ref(true);
+    const row = Object.freeze({ id: '1', relationId: '2', applicationId: '3', categoryId: '4', ruleId: '5' });
+    const scope = effectScope();
+    cleanup = () => scope.stop();
+    const columns = scope.run(() => useEvaluationReferences({
+      mode: 'score', view: 'detail', rows: () => [row], enabled: () => visible.value, field: () => true,
+    }))!;
+    await settle();
+    await settle();
+    for (const [name, key] of [['srmRelation', '2'], ['srmScore', '3'], ['srmDirectory', '4'], ['srmRules', '5']]) {
+      expect(state.get).toHaveBeenCalledWith('/admin/pageFields/' + name + '/references', { view: 'detail', ids: key });
+    }
+    const old = columns.value.find((column) => column.title === '来源评分申请·标识');
+    expect(old?.companyDisplay(row)).toBe('srmScore-3');
+    visible.value = false;
+    expect(columns.value).toHaveLength(0);
+    expect(old?.companyDisplay(row)).toBe('—');
+  });
+  it('供货多选按关联次序展示，不用行号或分类路径回填缺失的条目', async () => {
+    referenceBackend('srmDirectory');
+    const row = { categoryIds: ['8', '手填', '2', '8'], categoryPath: '面料、原名、辅料、面料' };
+    const scope = effectScope();
+    cleanup = () => scope.stop();
+    const columns = scope.run(() => useCategoryGroup({ rows: () => [row], ids: (item) => item.categoryIds, enabled: () => true }))!;
+    await settle();
+    await settle();
+    expect(state.get).toHaveBeenCalledExactlyOnceWith('/admin/pageFields/srmDirectory/references', { view: 'list', ids: '2,8' });
+    expect(columns.value[0]?.companyDisplay(row)).toBe('srmDirectory-8、—、srmDirectory-2、srmDirectory-8');
+    expect(row.categoryPath).toBe('面料、原名、辅料、面料');
+    expect(row.categoryIds).toEqual(['8', '手填', '2', '8']);
+  });
+  it('供方类型被隐藏时不可转为跨类型查询，已知工厂仅送加工厂档案', async () => {
+    referenceBackend('partnerSupplier', 'partnerFactory');
+    const scope = effectScope();
+    cleanup = () => scope.stop();
+    const rows = [{ archiveId: '11', type: 2 as const }, { archiveId: '22', type: undefined }];
+    const columns = scope.run(() => usePartyReferences({
+      rows: () => rows, id: (row) => row.archiveId, type: (row) => row.type, enabled: () => true,
+    }))!;
+    await settle();
+    await settle();
+    expect(state.get).toHaveBeenCalledExactlyOnceWith('/admin/pageFields/partnerFactory/references', { view: 'list', ids: '11' });
+    expect(columns.value[0]?.companyDisplay(rows[1])).toBe('—');
+  });
+});
+
 describe('管理报表', () => {
   it('以完整查询条件封存，保持字符串版本号，封存回看不带入实时筛选', async () => {
     const page = { data: { list: [{ id: '20', grade: 'B' }], total: 1 } };
@@ -231,6 +330,22 @@ describe('管理报表', () => {
     expect(all(root).filter((item) => item.type === 'popconfirm')).toHaveLength(1);
     await click(all(root).find((item) => item.type === 'panel')!, '导出');
     expect(state.download).toHaveBeenCalledWith('/admin/srm/selection/exports', expect.objectContaining({ editionId: id }));
+  });
+  it.each([undefined, '93'])('封存响应 %s 找不到本次版本，不允许默认显示最近其他报表', async (created) => {
+    const scope = { report: 'DETAIL', scene: 'PURCHASE' } as const;
+    const page = { data: { list: [{ id: '20', grade: 'B' }], total: 1 } };
+    state.get.mockResolvedValueOnce(page).mockResolvedValueOnce({ data: [{ ...scope, id, createTime: '2026-12-21 10:00:00' }] });
+    state.post.mockResolvedValueOnce({ data: created });
+    const { root } = mount({ ...scope, pageNum: 1, pageSize: 10 });
+    await settle();
+    await element(root, 'popconfirm')!.onConfirm();
+    await settle();
+    const panel = all(root).find((item) => item.type === 'panel')!;
+    expect(element(panel, 'alert')?.message).toContain('报表已封存');
+    expect(state.get).toHaveBeenCalledTimes(2);
+    expect(all(panel).filter((item) => item.type === 'button').map(content)).not.toContain('导出');
+    await element(root, 'popconfirm')!.onConfirm();
+    expect(state.post).toHaveBeenCalledTimes(1);
   });
   it('封存版本不混入实时历史，分类下钻保留封存号，分类标识缺失拒绝放宽范围', () => {
     const version = { report: 'RATIO', editionId: id, groupBy: 'CATEGORY', pageNum: 1, pageSize: 10 } as const;

@@ -4,14 +4,10 @@
  * @author lzl
  * @since 2026-12-24
  */
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import * as VueRuntime from 'vue';
-import { defineComponent, h, ssrContextKey } from 'vue';
+import { defineComponent, h } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { all, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
+import { all, click, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
 import { queryLocal, type HeaderQuery } from '/@/components/framework/record-list/header-query';
 import { advanceSession, unbindTabSession } from '/@/lib/session-response';
 import type { Id } from '/@/types/id';
@@ -144,6 +140,7 @@ const {
     modalConfirmMock: vi.fn(),
     companyDetail: vi.fn((_id: string, open: () => unknown) => open()),
     permState: {
+      revision: undefined as { value: number } | undefined,
       permissions: new Set<string>(),
       hiddenFields: new Set<string>(),
       readonlyFields: new Set<string>(),
@@ -162,6 +159,7 @@ vi.mock('vue-router', () => ({
 }));
 
 const categoryFields = vi.hoisted(() => vi.fn());
+const restoreScroll = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('/@/lib/axios', async () => {
   const api = await (await import('/@/test-utils/empty-page-fields')).emptyPageFields();
   return {
@@ -204,6 +202,9 @@ vi.mock('ant-design-vue', async () => {
 
 vi.mock('../../../../store/modules/system/user', () => ({
   useUserStore: () => ({
+    get permissionVersion() {
+      return permState.revision?.value;
+    },
     get permissionsReady() {
       return permState.permissionsReady;
     },
@@ -272,10 +273,11 @@ vi.mock('../../../../components/framework/record-panel/index.vue', () => ({
       expose({
         requestClose: async () => true,
         resetChanges: () => {},
+        captureScroll: () => restoreScroll,
       });
       return () =>
         props.open
-          ? h('record-panel', { title: props.title, hasSave: Boolean(props.saveChanges) }, [
+          ? h('record-panel', { title: props.title, hasSave: Boolean(props.saveChanges), dirty: props.dirty }, [
               slots.extra?.(),
               slots.default?.(),
               slots.footer?.({ close: () => {} }),
@@ -404,39 +406,8 @@ vi.mock('../../../../components/business/archive-summary.vue', () => ({
   }),
 }));
 
-const testDir = dirname(fileURLToPath(import.meta.url));
-
-function ensureClientRender(component: Record<string, unknown>, relativeVuePath: string) {
-  if (!component.render && component.ssrRender) {
-    const filename = resolve(testDir, relativeVuePath);
-    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
-    const { bindings } = compileScript(descriptor, { id: relativeVuePath });
-    const compiled = compileTemplate({
-      source: descriptor.template!.content,
-      filename,
-      id: relativeVuePath,
-      ssr: false,
-      compilerOptions: { mode: 'function', bindingMetadata: bindings },
-    });
-    component.render = new Function('Vue', compiled.code)(VueRuntime);
-  }
-  return component;
-}
-
-ensureClientRender(ProcessGroupList as unknown as Record<string, unknown>, '../group/list.vue');
-ensureClientRender(ProcessGroupForm as unknown as Record<string, unknown>, '../group/form.vue');
-ensureClientRender(ProcessOperationList as unknown as Record<string, unknown>, '../operation/list.vue');
-ensureClientRender(ProcessOperationForm as unknown as Record<string, unknown>, '../operation/form.vue');
-ensureClientRender(ProcessCategoryTree as unknown as Record<string, unknown>, '../operation/components/category-tree.vue');
-ensureClientRender(ProcessCategoryForm as unknown as Record<string, unknown>, '../operation/components/category-form.vue');
-ensureClientRender(ProcessPartList as unknown as Record<string, unknown>, '../part/list.vue');
-ensureClientRender(ProcessPartForm as unknown as Record<string, unknown>, '../part/form.vue');
-ensureClientRender(ProcessOutsourceList as unknown as Record<string, unknown>, '../outsource/list.vue');
-ensureClientRender(ProcessOutsourceForm as unknown as Record<string, unknown>, '../outsource/form.vue');
-
 function createTestApp(rootComponent: Parameters<typeof renderer.createApp>[0]) {
   const app = renderer.createApp(rootComponent);
-  app.provide(ssrContextKey, { modules: new Set() });
   const stubTags = [
     'a-card',
     'a-row',
@@ -646,6 +617,7 @@ describe('T4 工序档案管理端 4 页面单元测试', () => {
     vi.clearAllMocks();
     advanceSession();
     grantAllProcessPermissions();
+    permState.revision = VueRuntime.ref(0);
     formValidateState.impl = async () => true;
 
     groupApiMock.queryPage.mockResolvedValue(
@@ -679,6 +651,90 @@ describe('T4 工序档案管理端 4 页面单元测试', () => {
 
   afterEach(() => {
     unbindTabSession();
+  });
+
+  async function openNewGroup() {
+    const root = node('root');
+    const form = VueRuntime.ref<InstanceType<typeof ProcessGroupForm>>();
+    const reload = vi.fn();
+    const app = createTestApp({ render: () => h(ProcessGroupForm, { ref: form, onReloadList: reload }) });
+    app.mount(root);
+    await settle();
+    await form.value!.showCreate();
+    form.value!.draft.name = '新组';
+    return { form: form.value!, panel: () => findNode(root, (item) => item.type === 'record-panel')?.props, reload, app };
+  }
+
+  it('工序组新建后保留弹窗和服务器编码，连续编辑使用回读版本，未修改不再写入', async () => {
+    const id = '1933058779095909099';
+    const saved = { ...SAMPLE_GROUP_1, id, version: 7, name: '新组', code: 'PG0099' };
+    groupApiMock.queryDetail.mockResolvedValueOnce(ok(saved)).mockResolvedValueOnce(ok({ ...saved, name: '整烫组', version: 12 }));
+    const { form, panel, reload, app } = await openNewGroup();
+    expect(await form.handleSave()).toBe(true);
+    expect(form.open).toBe(true);
+    expect(form.draft.code).toBe('PG0099');
+    expect(panel()).toMatchObject({ hasSave: true, dirty: false });
+    expect(groupApiMock.queryDetail).toHaveBeenCalledWith(id);
+    expect(reload).toHaveBeenCalledWith(id);
+    form.draft.name = '整烫组';
+    expect(await form.handleSave()).toBe(true);
+    expect(groupApiMock.update).toHaveBeenCalledWith({ id, version: 7, name: '整烫组' });
+    expect(form.original?.version).toBe(12);
+    expect(panel()?.dirty).toBe(false);
+    expect(await form.handleSave()).toBe(true);
+    expect(groupApiMock.create).toHaveBeenCalledOnce();
+    expect(groupApiMock.update).toHaveBeenCalledOnce();
+    expect(restoreScroll).toHaveBeenCalledTimes(2);
+    expect(reload).toHaveBeenCalledTimes(2);
+    expect(form.open).toBe(true);
+    app.unmount();
+  });
+
+  it.each(['缺少新编号', '详情异常', '返回其他记录', '无查看权'])('工序组新增已写入但%s时禁止再次提交', async (cause) => {
+    if (cause === '缺少新编号') groupApiMock.create.mockResolvedValueOnce(ok(null));
+    if (cause === '详情异常') groupApiMock.queryDetail.mockRejectedValueOnce(new Error('读取失败'));
+    if (cause === '无查看权') permState.permissions.delete('process:group:query');
+    const { form, panel, app } = await openNewGroup();
+    expect(await form.handleSave()).toBe(false);
+    expect(form.open).toBe(true);
+    expect(form.draft).toEqual({});
+    expect(panel()).toMatchObject({ hasSave: false, dirty: false });
+    expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('已保存'));
+    expect(await form.handleSave()).toBe(false);
+    expect(groupApiMock.create).toHaveBeenCalledOnce();
+    if (cause === '缺少新编号' || cause === '无查看权') expect(groupApiMock.queryDetail).not.toHaveBeenCalled();
+    app.unmount();
+  });
+
+  it('只有新增权时回读已保存的工序组并切换为只读详情', async () => {
+    permState.permissions.delete('process:group:update');
+    const id = '1933058779095909099';
+    groupApiMock.queryDetail.mockResolvedValueOnce(ok({ ...SAMPLE_GROUP_1, id }));
+    const { form, panel, app } = await openNewGroup();
+    expect(await form.handleSave()).toBe(true);
+    expect(form.open).toBe(true);
+    expect(form.original?.id).toBe(id);
+    expect(panel()?.hasSave).toBe(false);
+    expect(await form.handleSave()).toBe(false);
+    expect(groupApiMock.create).toHaveBeenCalledOnce();
+    expect(groupApiMock.update).not.toHaveBeenCalled();
+    app.unmount();
+  });
+
+  it('写请求发出后撤权，不回显原草稿，核对已成功且不再请求详情', async () => {
+    const { form, panel, app } = await openNewGroup();
+    groupApiMock.create.mockImplementationOnce(async () => {
+      permState.permissions.delete('process:group:query');
+      permState.revision!.value++;
+      return ok('1933058779095909099');
+    });
+    expect(await form.handleSave()).toBe(false);
+    expect(form.open).toBe(true);
+    expect(form.draft).toEqual({});
+    expect(panel()?.hasSave).toBe(false);
+    expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('已保存'));
+    expect(groupApiMock.queryDetail).not.toHaveBeenCalled();
+    app.unmount();
   });
 
   it.each([true, false])('双击已选分类按编辑权限 %s 打开，读取对应节点且未授权时禁用编码', async (writable) => {
@@ -910,8 +966,83 @@ describe('T4 工序档案管理端 4 页面单元测试', () => {
     const selected = () => button('生成所选前置工序');
     const category = () => button('整类生成前置工序');
     const confirm = () => modalConfirmMock.mock.calls[modalConfirmMock.mock.calls.length - 1][0];
-    return { app, table, button, query, rows, select, selected, category, confirm };
+    return { root, app, table, button, query, rows, select, selected, category, confirm };
   }
+
+  function moveDialog(root: TestNode) {
+    const modal = () => findNode(root, (n) => n.type === 'a-modal' && n.props.open)!;
+    const tree = () => findNode(modal(), (n) => n.type === 'a-tree-select')!.props;
+    async function submit(id: string) {
+      tree()['onUpdate:value'](id);
+      await settle();
+      await click(modal(), '确定');
+      expect(modal().props.open).toBe(true);
+    }
+    return { modal, tree, submit };
+  }
+
+  it('批量改工序分类后保留原勾选和新版本，原记录离开列表则留窗锁定', async () => {
+    const target = { ...SAMPLE_CATEGORY_TREE[0], id: '1933058779095909112', name: '下装工序' };
+    categoryApiMock.queryTree.mockResolvedValue(ok([...SAMPLE_CATEGORY_TREE, target]));
+    const { app, root, rows, select } = await mountPrerequisites();
+    await select(...rows.map((row) => row.id));
+    await click(root, '移动分类');
+    const dialog = moveDialog(root);
+    const changed = rows.map((row, index) => ({ ...row, categoryId: target.id, version: 19 + index }));
+    operationApiMock.queryPage.mockResolvedValueOnce(ok({ total: 2, list: changed }));
+    await dialog.submit(target.id);
+    expect(operationApiMock.moveCategory).toHaveBeenLastCalledWith({
+      items: rows.map(({ id, version }) => ({ id, version })), targetCategoryId: target.id,
+    });
+    expect(dialog.tree().disabled).toBe(false);
+    operationApiMock.queryPage.mockResolvedValueOnce(ok({ total: 0, list: [] }));
+    await dialog.submit(SAMPLE_CATEGORY_TREE[0].id);
+    expect(operationApiMock.moveCategory).toHaveBeenLastCalledWith({
+      items: changed.map(({ id, version }) => ({ id, version })), targetCategoryId: SAMPLE_CATEGORY_TREE[0].id,
+    });
+    expect(dialog.tree().disabled).toBe(true);
+    expect(content(dialog.modal())).toContain('关闭');
+    app.unmount();
+  });
+
+  it('分类改上级回读后可原位再移到顶级，始终提交同一条分类', async () => {
+    const first = SAMPLE_CATEGORY_TREE[0];
+    const parent = { ...first, id: '1933058779095909112', name: '大类' };
+    categoryApiMock.queryTree.mockResolvedValue(ok([first, parent]));
+    const root = node('root');
+    const app = createTestApp({ render: () => h(ProcessCategoryTree, { selectedId: first.id }) });
+    app.mount(root);
+    await settle();
+    await click(root, '移动');
+    const dialog = moveDialog(root);
+    categoryApiMock.queryTree.mockResolvedValueOnce(ok([{ ...parent, children: [{ ...first, version: 6, parentId: parent.id }] }]));
+    await dialog.submit(parent.id);
+    expect(categoryApiMock.move).toHaveBeenLastCalledWith({ id: first.id, version: first.version, targetParentId: parent.id });
+    expect(dialog.tree().disabled).toBe(false);
+    categoryApiMock.queryTree.mockResolvedValueOnce(ok([{ ...first, version: 9 }, parent]));
+    await dialog.submit('0');
+    expect(categoryApiMock.move).toHaveBeenLastCalledWith({ id: first.id, version: 6, targetParentId: '0' });
+    app.unmount();
+  });
+
+  it('部位改上级回读不完整时保留结果，禁止改动列表中的另一条记录', async () => {
+    const parent = { ...SAMPLE_PART_1, id: '1933058779095909398', name: '衣身' };
+    partApiMock.queryTree.mockResolvedValue(ok([SAMPLE_PART_1, parent]));
+    const root = node('root');
+    const app = createTestApp(ProcessPartList);
+    app.mount(root);
+    await settle();
+    const table = findNode(root, (n) => n.type === 'record-table')!.props;
+    table.rowSelection.onChange([SAMPLE_PART_1.id]);
+    await settle();
+    await click(root, '移动');
+    const dialog = moveDialog(root);
+    partApiMock.queryTree.mockResolvedValueOnce(ok([parent]));
+    await dialog.submit(parent.id);
+    expect(partApiMock.move).toHaveBeenCalledExactlyOnceWith({ id: SAMPLE_PART_1.id, version: SAMPLE_PART_1.version, targetParentId: parent.id });
+    expect(dialog.tree().disabled).toBe(true);
+    app.unmount();
+  });
 
   it('工序调序绑定勾选目标和相邻行，撤销字段修改权后不可移动或更改状态', async () => {
     const { app, table, button, rows, query, select, confirm } = await mountPrerequisites();
@@ -1157,6 +1288,21 @@ describe('T4 工序档案管理端 4 页面单元测试', () => {
     expect(formExposed!.draft.remark).toBeUndefined();
     expect(formExposed!.draft.partIds).toEqual(['1933058779095909301']);
     permState.readonlyFields.clear();
+
+    const copyId = '1933058779095909299';
+    const copy = { ...SAMPLE_OPERATION_1, id: copyId, code: 'PO099', version: 7 };
+    operationApiMock.queryDetail.mockResolvedValueOnce(ok(copy)).mockResolvedValueOnce(
+      ok({ ...copy, version: 9, name: '合肩调整', checkState: PROCESS_CHECK_STATE_ENUM.CHECKED.value })
+    );
+    expect(await formExposed!.handleSave()).toBe(true);
+    expect(operationApiMock.queryDetail).toHaveBeenLastCalledWith(copyId);
+    expect(formExposed!.draft.code).toBe('PO099');
+    formExposed!.draft.name = '合肩调整';
+    expect(await formExposed!.handleSave()).toBe(true);
+    expect(operationApiMock.create).toHaveBeenCalledOnce();
+    expect(operationApiMock.update).toHaveBeenLastCalledWith({ id: copyId, version: 7, name: '合肩调整' });
+    expect(formExposed!.isAuditedLocked).toBe(true);
+    expect(await formExposed!.handleSave()).toBe(false);
 
     // 4. 已审核记录全表锁定
     operationApiMock.queryDetail.mockResolvedValueOnce(
@@ -1486,7 +1632,7 @@ describe('T4 工序档案管理端 4 页面单元测试', () => {
       draft: Record<string, unknown>;
       showCreate: () => Promise<void>;
       showDetail: (id: Id) => Promise<void>;
-      handleSave?: () => Promise<boolean>;
+      handleSave: () => Promise<boolean>;
     } | null = null;
     const catRoot = node('root');
     createTestApp(
@@ -1515,5 +1661,12 @@ describe('T4 工序档案管理端 4 页面单元测试', () => {
     expect(catFormExposed!.open).toBe(true);
     expect(catFormExposed!.draft.name).toBe('上装工序');
     expect(findNode(catRoot, (item) => item.props.value === 'PC01')?.props.disabled).toBe(true);
+    catFormExposed!.draft.name = '上装细分';
+    const id = '1933058779095909101';
+    categoryApiMock.queryDetail.mockResolvedValueOnce(ok({ id, version: 6, parentId: '0', name: '上装细分', departmentIds: ['101'] }));
+    expect(await catFormExposed!.handleSave()).toBe(true);
+    expect(categoryApiMock.update).toHaveBeenCalledWith({ id, version: 2, name: '上装细分' });
+    expect(catFormExposed!.open).toBe(true);
+    expect(catFormExposed!.draft.departmentIds).toEqual(['101']);
   });
 });

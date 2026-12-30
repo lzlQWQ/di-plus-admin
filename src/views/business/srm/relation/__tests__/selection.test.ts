@@ -11,12 +11,15 @@ const api = vi.hoisted(() => ({
   changes: vi.fn(),
   change: vi.fn(),
   queryDetail: vi.fn(),
+  update: vi.fn(),
+  apply: vi.fn(),
   impact: vi.fn(),
   accept: vi.fn(),
   decide: vi.fn(),
   withdraw: vi.fn(),
 }));
 const denied = reactive(new Set<string>());
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({
   captureSession: () => ({}),
   isCurrentSession: () => true,
@@ -39,6 +42,7 @@ vi.mock('/@/api/business/srm/relation/relation-api', () => ({ relationApi: api }
 vi.mock('/@/api/business/srm/incident/incident-api', () => ({ incidentApi: api }));
 vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn() }, theme: { useToken: () => ({ token: { value: {} } }) } }));
 vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/partner/reference-select.vue', () => ({ default: container('archive-select') }));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({
   default: defineComponent({
     setup(_, { expose }) {
@@ -63,7 +67,10 @@ vi.mock('/@/components/support/file-preview/index.vue', () => ({ default: () => 
 vi.mock('/@/views/business/srm/directory/components/category-select.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/inline', () => ({
-  useInlineFields: () => ({ load: vi.fn(), patch: { value: {} }, writable: { value: false } }),
+  useInlineFields: () => ({
+    load: vi.fn(), patch: { value: {} }, writable: { value: true }, dirty: { value: true }, ready: { value: true }, problem: { value: '' },
+    validate: () => true, attach: (row: object) => ({ ...row, extensions: { note: ['核对'] } }),
+  }),
 }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
@@ -128,6 +135,90 @@ afterEach(() => {
   denied.clear();
 });
 describe('嵌入供货组合', () => {
+  it('组合变更按唯一档案搜索，供应商与加工厂互换，不带候选值或档案类型到接口', async () => {
+    const root = await mount({});
+    const find = (tag: string) => all(root).find((node) => node.type === tag)!;
+    const picker = (kind: string) => all(root).find((node) => node.type === 'archive-select' && node.props.kind === kind);
+    const submit = async () => { find('form').props.onFinish(); await settle(); };
+    expect(picker('supplier')).toBeUndefined();
+    await find('tabs').props.onChange('srmRelationChange');
+    await settle();
+    expect(api.changes.mock.lastCall?.[0].archiveId).toBeUndefined();
+    const id = '9223372036854775806';
+    for (const kind of ['supplier', 'factory']) {
+      expect(picker(kind)?.props).toHaveProperty('archive-filter');
+      expect(picker(kind)?.props).toHaveProperty('include-disabled');
+    }
+    picker('supplier')!.props.onPick({ id, code: 'A', name: '同名', extensions: { private: '不传' } });
+    find('checkbox').props['onUpdate:checked'](true);
+    Object.assign(find('form').props.model, { pageNum: 3, pageSize: 50, extensionFilter: '动态条件' });
+    await submit();
+    expect(picker('supplier')?.props.value).toBe(id);
+    expect(api.changes.mock.lastCall?.[0]).toEqual({
+      archiveId: id, mine: true, status: 'PENDING', pageNum: 1, pageSize: 50, extensionFilter: '动态条件',
+    });
+    picker('factory')!.props.onPick({ id: '802', name: '同名' });
+    await submit();
+    expect(picker('supplier')?.props.value).toBeUndefined();
+    expect(picker('factory')?.props.value).toBe('802');
+    find('pagination').props.onChange(2, 50);
+    await settle();
+    expect(api.changes.mock.lastCall?.[0]).toMatchObject({ archiveId: '802', pageNum: 2, mine: true, extensionFilter: '动态条件' });
+    picker('factory')!.props.onPick(undefined);
+    await submit();
+    expect(api.changes.mock.lastCall?.[0].archiveId).toBeUndefined();
+    picker('supplier')!.props.onPick({ id });
+    await click(root, '重置');
+    expect(api.changes.mock.lastCall?.[0]).toEqual({ pageNum: 1, pageSize: 50 });
+    picker('supplier')!.props.onPick({ id });
+    await find('tabs').props.onChange('srmRelation');
+    await settle();
+    expect(api.queryPage.mock.lastCall?.[0].archiveId).toBeUndefined();
+    await find('tabs').props.onChange('srmRelationChange');
+    await settle();
+    expect(picker('supplier')?.props.value).toBeUndefined();
+    expect(api.changes.mock.lastCall?.[0].archiveId).toBeUndefined();
+  });
+  it.each(['srmRelationChange.archiveId', 'partner:supplier:query', 'partnerSupplier.name'])('撤回 %s 丢弃筛选和迟到结果，不恢复旧键', async (key) => {
+    const root = await mount({});
+    const find = (tag: string) => all(root).find((node) => node.type === tag)!;
+    const pickers = () => all(root).filter((node) => node.type === 'archive-select');
+    await find('tabs').props.onChange('srmRelationChange');
+    await settle();
+    expect(pickers().length).toBe(2);
+    pickers().find((item) => item.props.kind === 'supplier')!.props.onPick({ id: '891' });
+    let finish!: (result: unknown) => void;
+    api.changes.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    find('form').props.onFinish();
+    await settle();
+    expect(api.changes.mock.lastCall?.[0].archiveId).toBe('891');
+    denied.add(key);
+    await settle();
+    expect(pickers().map((item) => item.props.kind)).toEqual(key === 'srmRelationChange.archiveId' ? [] : ['factory']);
+    expect(api.changes.mock.lastCall?.[0].archiveId).toBeUndefined();
+    finish({ data: { list: [], total: 83 } });
+    await settle();
+    expect(find('pagination').props.total).toBe(1);
+    denied.delete(key);
+    await settle();
+    expect(pickers().every((item) => item.props.value === undefined)).toBe(true);
+    find('form').props.onFinish();
+    await settle();
+    expect(api.changes.mock.lastCall?.[0].archiveId).toBeUndefined();
+  });
+  it('仅当前组合下不混入供方筛选，清除后可筛，未授权的加工厂不挂载', async () => {
+    denied.add('partnerFactory.code');
+    const root = await mount({});
+    const pickers = () => all(root).filter((item) => item.type === 'archive-select');
+    all(root).find((item) => item.type === 'table')!.props.rowSelection.onChange([active.id]);
+    await settle();
+    await click(root, '变更记录');
+    expect(api.changes.mock.lastCall?.[0]).toMatchObject({ relationId: active.id });
+    expect(pickers()).toHaveLength(0);
+    await click(root, '重置');
+    expect(pickers().map((item) => item.props.kind)).toEqual(['supplier']);
+    expect(api.changes.mock.lastCall?.[0].relationId).toBeUndefined();
+  });
   it('更多筛选保留布尔否值，折叠后标记数量，重置清除隐藏条件', async () => {
     const root = await mount({});
     await click(root, '更多筛选');
@@ -178,6 +269,7 @@ describe('嵌入供货组合', () => {
     const root = await mount({ archiveId: active.archiveId, archiveType: 'SUPPLIER', externalManaged: true, supplyBlocked: true });
     await all(root).find((item) => item.type === 'tabs')!.props.onChange('srmRelationChange');
     await settle();
+    expect(all(root).some((item) => item.type === 'archive-select')).toBe(false);
     expect(api.changes).toHaveBeenLastCalledWith(expect.objectContaining({ archiveId: active.archiveId }));
     all(root).find((item) => item.type === 'table')!.props.rowSelection.onChange([task.id]);
     await settle();
@@ -233,6 +325,26 @@ describe('嵌入供货组合', () => {
     await settle();
     expect(api.impact).toHaveBeenCalledWith(active.id);
     expect(content(all(root).find((item) => item.type === 'panel')!)).toContain('提交申请');
+  });
+  it('组合保存后原窗回读最新版本，再次保存不复用原版本；回读出错锁定旧按钮', async () => {
+    api.queryDetail.mockResolvedValueOnce({ data: active })
+      .mockResolvedValueOnce({ data: { ...active, version: 7, categoryPath: '新组合' } })
+      .mockResolvedValueOnce({ data: { ...active, id: '99' } });
+    const root = await mount({});
+    all(root).find((item) => item.type === 'table')!.props.rowSelection.onChange([active.id]);
+    await settle();
+    await click(root, '详情');
+    const panel = all(root).find((el) => el.type === 'panel')!;
+    const save = all(panel).find((el) => el.type === 'button' && content(el) === '保存')!.props.onClick;
+    await save();
+    await settle();
+    expect(content(panel)).toContain('新组合');
+    await save();
+    await settle();
+    expect(all(panel).find((el) => el.type === 'alert')?.props.message).toContain('已保存');
+    expect(content(panel)).not.toContain('新组合');
+    await save();
+    expect(api.update.mock.calls.map(([data]) => [data.id, data.version])).toEqual([['51', 0], ['51', 7]]);
   });
   it('勾选待我处理时清理冲突状态和表头筛选，保留申请原因筛选', async () => {
     const root = await mount({});
@@ -291,6 +403,7 @@ describe('嵌入供货组合', () => {
   });
   it('待接手保持任务过滤，核对审批类型，撤权后不能沿用旧提交按钮', async () => {
     const root = await mount({ mine: true, transfers: true });
+    expect(all(root).some((item) => item.type === 'archive-select')).toBe(false);
     await click(root, '重置');
     expect(api.queryPage).not.toHaveBeenCalled();
     expect(api.changes).toHaveBeenLastCalledWith(expect.objectContaining({ mine: true, action: 'TRANSFER' }));

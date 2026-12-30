@@ -4,7 +4,18 @@ import { all, container, node, renderer, settle } from '/@/test-utils/renderer';
 import { useRecordList } from '/@/components/framework/record-list';
 import RecordTable from '/@/components/framework/record-list/record-table.vue';
 import { advanceSession } from '/@/lib/session-response';
-import { useChildTable } from '../child-table';
+import { checkSavedRows, useChildTable } from '../child-table';
+
+it('独立保存后按档案和真实主键核对整表，拒收跨档、缺行、重复主键和旧版本', () => {
+  const before = [{ id: '21', version: 4 }, {}];
+  const row = { id: '21', version: 6, supplierId: '900' };
+  const created = { id: '22', version: 0, supplierId: '900' };
+  expect(() => checkSavedRows(before, [created, row], '900')).not.toThrow();
+  expect(() => checkSavedRows(before, [row], '900')).toThrow();
+  expect(() => checkSavedRows(before, [row, row], '900')).toThrow();
+  expect(() => checkSavedRows(before, [created, row], '901')).toThrow();
+  expect(() => checkSavedRows(before, [created, { ...row, version: 3 }], '900')).toThrow();
+});
 
 const mocks = vi.hoisted(() => ({ confirm: vi.fn(), destroy: vi.fn(), warning: vi.fn(), success: vi.fn() }));
 vi.mock('ant-design-vue', () => ({

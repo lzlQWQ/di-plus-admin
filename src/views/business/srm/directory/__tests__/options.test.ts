@@ -10,6 +10,8 @@ const api = vi.hoisted(() => ({ queryDetail: vi.fn(), update: vi.fn(), create: v
 const denied = reactive(new Set<string>());
 const extended = ref(false);
 const warn = vi.fn();
+const restored = vi.fn();
+const resetChanges = vi.fn();
 vi.mock('/@/api/business/srm/directory/directory-api', () => ({ directoryApi: api }));
 vi.mock('/@/api/business/material/category/category-api', () => ({ materialCategoryApi: {} }));
 vi.mock('/@/store/modules/system/user', () => ({
@@ -19,6 +21,7 @@ vi.mock('/@/store/modules/system/user', () => ({
     canEditField: (resource: string, key: string) => !denied.has(resource + '.' + key + '.edit'),
   }),
 }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true, readSaveFailure: () => ({ code: 30004 }) }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('ant-design-vue', () => ({ message: { success: vi.fn(), info: vi.fn(), warning: (text: string) => warn(text) } }));
@@ -28,7 +31,7 @@ vi.mock('/@/components/business/design/inline', () => ({
     dirty: extended,
     writable: ref(true),
     problem: ref(''),
-    load: vi.fn(),
+    load: vi.fn(() => { extended.value = false; }),
     validate: () => true,
     design: { reset: vi.fn(), values: ref({}), schema: ref(), shown: () => true, actionConfig: vi.fn() },
     attach: (body: object) => (extended.value ? { ...body, extensions: { memo: ['说明'] } } : body),
@@ -41,8 +44,9 @@ vi.mock('/@/components/business/archive-summary.vue', () => ({ default: containe
 vi.mock('/@/views/business/srm/directory/components/craft-picker.vue', () => ({ default: container('crafts') }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
-    setup(_props, { slots, attrs }) {
-      return () => h('panel', attrs, [...(slots.default?.() ?? []), ...(slots.footer?.({ close: vi.fn() }) ?? [])]);
+    setup(_props, { slots, attrs, expose }) {
+      expose({ captureScroll: () => restored, resetChanges });
+      return () => h('panel', attrs, [...(slots.sections?.() ?? []), ...(slots.default?.() ?? []), ...(slots.footer?.({ close: vi.fn() }) ?? [])]);
     },
   }),
 }));
@@ -73,7 +77,7 @@ async function mount(create = false, row = source) {
   api.update.mockResolvedValue({ data: null });
   const reload = vi.fn();
   const app = renderer.createApp(DirectoryForm, { onReloadList: reload });
-  for (const tag of ['form', 'form-item', 'input', 'textarea', 'tag', 'select', 'space', 'button']) app.component('a-' + tag, container(tag));
+  for (const tag of ['form', 'form-item', 'input', 'textarea', 'tag', 'select', 'space', 'button', 'alert']) app.component('a-' + tag, container(tag));
   const root = node('root');
   const vm = app.mount(root) as InstanceType<typeof DirectoryForm>;
   cleanup = () => app.unmount();
@@ -150,7 +154,53 @@ describe('供货分类详情', () => {
     await click(root, '保存');
     expect(api.update).toHaveBeenCalledWith({ id: source.id, version: 3, extensions: { memo: ['说明'] } }, undefined);
   });
-  it('保存连点只发一次，未明结果关闭并刷新列表', async () => {
+  it('新建后回填生成编码，保留关联页签，二次修改使用最新版本且不再新增', async () => {
+    const { root, vm, by, reload } = await mount(true);
+    by('input')[2].props['onUpdate:value']('网纱');
+    by('select')[1].props['onUpdate:value'](2);
+    by('tabs')[0].props['onUpdate:modelValue']('别名与关联');
+    await click(root, '保存');
+    expect(vm.open).toBe(true);
+    expect(by('tabs')[0].props.modelValue).toBe('别名与关联');
+    expect(by('input')[0].props.value).toBe(source.code);
+    expect(by('input')[0].props.disabled).toBe(true);
+    expect(by('panel')[0].props.dirty).toBe(false);
+    expect(api.queryDetail).toHaveBeenCalledWith(source.id);
+    for (const [name, version] of [['网布', 7], ['新网纱', 10]] as const) {
+      api.queryDetail.mockResolvedValueOnce({ data: { ...source, version, name } });
+      by('input')[2].props['onUpdate:value'](name);
+      await settle();
+      await click(root, '保存');
+      expect(by('panel')[0].props.dirty).toBe(false);
+    }
+    expect(api.create).toHaveBeenCalledTimes(1);
+    expect(api.update.mock.calls.map(([item]) => item)).toEqual([
+      { id: source.id, version: 3, name: '网布' },
+      { id: source.id, version: 7, name: '新网纱' },
+    ]);
+    expect(reload).toHaveBeenCalledTimes(3);
+    expect(restored).toHaveBeenCalledTimes(3);
+    expect(resetChanges).toHaveBeenCalledTimes(3);
+  });
+  it.each(['缺少主键', '拒绝回读', '返回他档', '缺少版本'])('新增成功但%s时原窗阻止再次创建', async (problem) => {
+    const { root, by, vm } = await mount(true);
+    by('input')[2].props['onUpdate:value']('网纱');
+    by('select')[1].props['onUpdate:value'](2);
+    if (problem === '缺少主键') api.create.mockResolvedValueOnce({});
+    if (problem === '拒绝回读') api.queryDetail.mockRejectedValueOnce(new Error('denied'));
+    if (problem === '返回他档') api.queryDetail.mockResolvedValueOnce({ data: { ...source, id: '9' } });
+    if (problem === '缺少版本') api.queryDetail.mockResolvedValueOnce({ data: { ...source, version: undefined } });
+    const submit = all(root).find((item) => item.type === 'button' && content(item) === '保存')!.props.onClick;
+    expect(await submit()).toBe(false);
+    await settle();
+    expect(vm.open).toBe(true);
+    expect(by('alert')[0].props.message).toContain('已保存');
+    expect(by('form')).toHaveLength(0);
+    await submit();
+    expect(api.create).toHaveBeenCalledTimes(1);
+    if (problem === '缺少主键') expect(api.queryDetail).not.toHaveBeenCalled();
+  });
+  it('保存连点只发一次，未明结果留窗提示并刷新列表', async () => {
     const { root, by, reload, vm } = await mount();
     by('input')[2].props['onUpdate:value']('网布');
     await settle();
@@ -158,7 +208,32 @@ describe('供货分类详情', () => {
     const submit = all(root).find((item) => item.type === 'button' && content(item) === '保存')!.props.onClick;
     await Promise.all([submit(), submit()]);
     expect(api.update).toHaveBeenCalledTimes(1);
-    expect(vm.open).toBe(false);
+    expect(vm.open).toBe(true);
+    expect(by('alert')[0].props.message).toContain('未能确认保存结果');
+    await submit();
+    expect(api.update).toHaveBeenCalledTimes(1);
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+  it('保存回读期间撤销查询权，不回填迟到的明细和关联数据', async () => {
+    const { root, by, vm } = await mount();
+    by('input')[2].props['onUpdate:value']('改名');
+    await settle();
+    let finish!: () => void;
+    api.queryDetail.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ data: { ...source, name: '受限分类', version: 5 } });
+    }));
+    const submit = all(root).find((item) => item.type === 'button' && content(item) === '保存')!.props.onClick;
+    const pending = submit();
+    await settle();
+    denied.add('srm:directory:query');
+    finish();
+    expect(await pending).toBe(false);
+    await settle();
+    expect(vm.open).toBe(true);
+    expect(by('alert')[0].props.message).toContain('已保存');
+    expect(content(root)).not.toContain('受限分类');
+    expect(content(root)).not.toContain('细网');
+    await submit();
+    expect(api.update).toHaveBeenCalledTimes(1);
   });
 });

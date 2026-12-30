@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import ReviewList from '/@/views/business/srm/review/list.vue';
+import { useDefaultColumnVisibility } from '/@/test-utils/reference-layout';
 import ReviewForm from '/@/views/business/srm/review/form.vue';
 import Retry from '/@/views/business/srm/incident/components/retry.vue';
 import type { ReviewTask } from '/@/api/business/srm/review/review-model';
@@ -39,7 +40,7 @@ vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
     hasPermission: (key: string) => !mocks.denied.has(key),
-    canViewField: (_: string, key: string) => !mocks.denied.has(key),
+    canViewField: (resource: string, key: string) => !mocks.denied.has(key) && !mocks.denied.has(resource + '.' + key),
     canEditField: () => true,
   }),
 }));
@@ -59,6 +60,8 @@ vi.mock('/@/components/business/design/inline', () => ({
     dirty: ref(false),
     patch: ref({}),
     load: vi.fn(),
+    ready: { value: true },
+    problem: { value: '' },
     validate: () => true,
     attach: (item: object) => ({ ...item, extensions: { note: ['依据'] } }),
   }),
@@ -78,6 +81,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
   default: defineComponent({
     setup(_, ctx) {
+      useDefaultColumnVisibility(ctx.attrs);
       return () =>
         h(
           'table',
@@ -214,6 +218,20 @@ describe('评估任务交互', () => {
     expect(content(root)).not.toMatch(/发起评估|保持原评分/);
     expect(mocks.page).toHaveBeenCalledWith(expect.objectContaining({ archiveId: '90071992547409919' }));
   });
+  it('来源评分申请号失权时，含旧主键的任务列表和详情都不开放申请入口', async () => {
+    const row = { ...task, applicationId: '91' };
+    mocks.denied.add('srmScore.applicationId');
+    mocks.page.mockResolvedValueOnce({ data: { list: [row], total: 1 } });
+    mocks.detail.mockResolvedValueOnce({ data: row });
+    const { root, select } = await mount({ archiveId: '90071992547409919' });
+    select([row.id]);
+    await settle();
+    expect(content(root)).not.toContain('查看评分申请');
+    await click(root, '详情');
+    expect(mocks.detail).toHaveBeenCalledOnce();
+    expect(content(root)).not.toContain('查看评分申请');
+    expect(mocks.application).not.toHaveBeenCalled();
+  });
   it('供货受限时可按权查阅来源申请，任务详情不能发起新评估或保持原分', async () => {
     const row = { ...task, applicationId: '91' };
     mocks.page.mockResolvedValueOnce({ data: { list: [row], total: 1 } });
@@ -336,7 +354,24 @@ describe('评估任务交互', () => {
     expect(all(panel).filter((el) => el.type === 'button').map(content)).toEqual(['关闭']);
     expect(all(panel).find((el) => el.type === 'alert')?.props.message).toContain('评分审批中');
   });
-  it('单条保持携带动态说明，写结果未知关闭并刷新，不自动重试', async () => {
+  it('保持成功后原位显示最新任务，禁止再次提交', async () => {
+    const { root, find, select } = await mount();
+    select([task.id]);
+    await settle();
+    await click(root, '详情');
+    find('textarea')['onUpdate:value']('复核');
+    await settle();
+    mocks.keep.mockResolvedValueOnce({ data: [{ id: task.id, success: true }] });
+    mocks.detail.mockResolvedValueOnce({ data: { ...task, version: 10, canKeep: false, archiveName: '回读档案' } });
+    const panel = all(root).find((el) => el.type === 'panel')!;
+    await click(panel, '保持原评分');
+    expect(mocks.detail).toHaveBeenCalledTimes(2);
+    expect(mocks.detail).toHaveBeenLastCalledWith(task.id);
+    expect(content(panel)).toContain('回读档案');
+    expect(panel.props.dirty).toBe(false);
+    expect(all(panel).filter((el) => el.type === 'button').map(content)).toEqual(['关闭']);
+  });
+  it('单条保持携带动态说明，写结果未知时留窗核对，不自动重试', async () => {
     const { root, find, select } = await mount();
     select([task.id]);
     await settle();
@@ -346,9 +381,10 @@ describe('评估任务交互', () => {
     mocks.keep.mockRejectedValue({ code: 30004 });
     await click(all(root).find((el) => el.type === 'panel')!, '保持原评分');
     expect(mocks.keep).toHaveBeenCalledExactlyOnceWith({ id: task.id, version: 7, reason: '复核', extensions: { note: ['依据'] } });
-    expect(mocks.warning).toHaveBeenLastCalledWith('请求结果未知，请刷新核对后再操作');
+    expect(find('alert').message).toBe('请求结果未知，请刷新核对后再操作');
     expect(mocks.page).toHaveBeenCalledTimes(2);
-    expect(all(root).some((el) => el.type === 'panel')).toBe(false);
+    const panel = all(root).find((el) => el.type === 'panel')!;
+    expect(all(panel).filter((el) => el.type === 'button').map(content)).toEqual(['关闭']);
   });
   it('权限收窄的账号不能通过常用条件恢复隐藏列筛选', async () => {
     mocks.denied.add('center');

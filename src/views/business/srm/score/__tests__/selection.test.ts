@@ -22,6 +22,7 @@ vi.mock('/@/store/modules/system/user', () => ({
     canEditField: (resource: string, key: string) => !denied.has(resource + '.' + key),
   }),
 }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true, readSaveFailure: () => ({ code: 30004 }) }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn() } }));
@@ -34,6 +35,8 @@ vi.mock('/@/components/business/design/inline', () => ({
     design: {},
     patch: { value: {} },
     load: vi.fn(),
+    ready: { value: true },
+    problem: { value: '' },
     validate: () => true,
     attach: (value: unknown) => value,
   }),
@@ -221,7 +224,14 @@ describe('评分面板', () => {
     expect(button('提交评估')?.props.disabled).toBe(true);
     await click(root, '试算');
     const submit = button('提交评估')!.props.onClick;
+    api.submit.mockResolvedValueOnce({ data: '8' });
     await Promise.all([submit(), submit()]);
+    await settle();
+    expect(form.isOpen).toBe(true);
+    expect(api.application).toHaveBeenCalledExactlyOnceWith('8');
+    expect(button('提交评估')).toBeUndefined();
+    expect(button('批准')).toBeDefined();
+    await submit();
     expect(api.submit).toHaveBeenCalledExactlyOnceWith({
       relationId: '7',
       ruleId: '88',

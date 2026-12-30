@@ -34,8 +34,13 @@ vi.mock('/@/api/business/sample/sample-api', () => ({ sampleApi: vi.fn() }));
 vi.mock('/@/views/business/srm/bid/components/price-entry.vue', () => ({
   default: defineComponent({
     setup(_, ctx) {
-      ctx.expose({ payload: () => ({ materialId: '99', minQty: '1' }) });
-      return () => null;
+      const edit = reactive({ spec: '' });
+      ctx.expose({
+        payload: () => ({ materialId: '99', minQty: '1' }),
+        get dirty() { return !!edit.spec; },
+        get tracked() { return edit; },
+      });
+      return () => h('price-editor', { edit });
     },
   }),
 }));
@@ -63,7 +68,7 @@ const user = {
   permissionsReady: true,
   hasPermission: (p: string) => !denied.has(p),
   canViewField: (r: string, k: string) => !denied.has(r + '.' + k),
-  canEditField: (r: string, k: string) => !denied.has(r + '.' + k),
+  canEditField: (r: string, k: string) => !denied.has(r + '.' + k) && !denied.has('write:' + r + '.' + k),
 };
 const q: Quote = {
   id: '32',
@@ -90,9 +95,9 @@ const awarded: BidLine = { ...line, kind: 'EMBROIDERY', lineStatus: 'AWARDED', a
 const awardedDoc = { ...doc, quotes: [{ ...q, archiveId: '91' }] };
 const processOrder = { id: '975310012345678912', number: '外协样例', factoryId: '91', processId: '92', status: 'APPROVED' };
 let unmount: (() => void) | undefined;
-function mount(current: BidLine, record = doc, referenceOnly = false) {
+function mount(current: BidLine, record = doc, referenceOnly = false, refreshDocument?: () => Promise<boolean>) {
   const root = node('root');
-  const app = renderer.createApp({ render: () => h(BidWorkflow, { doc: record, line: current, disabled: false, referenceOnly }) });
+  const app = renderer.createApp({ render: () => h(BidWorkflow, { doc: record, line: current, disabled: false, referenceOnly, refreshDocument }) });
   // 使用真实 RecordTable。主列表保留选行入口，审批对照表通过实际表头和单元格插槽渲染。
   app.component(
     'a-table',
@@ -129,6 +134,9 @@ function mount(current: BidLine, record = doc, referenceOnly = false) {
     'form',
     'form-item',
     'form-item-rest',
+    'descriptions',
+    'descriptions-item',
+    'spin',
     'alert',
     'textarea',
     'input',
@@ -153,6 +161,24 @@ function mount(current: BidLine, record = doc, referenceOnly = false) {
     await settle();
   };
   return { root, find, tab, select };
+}
+async function approval() {
+  const context = mount({ ...line, lineStatus: 'PENDING', awardId: '33', pendingId: '70' }, { ...doc, autoDraft: true });
+  const { root, find } = context;
+  await click(root, '审批');
+  const model = find('form').props.model;
+  const choice = () => all(find('form')).find((item) => item.type === 'select')!;
+  const pick = async (value?: number) => {
+    choice().props['onUpdate:value'](value);
+    choice().props.onChange(value);
+    await settle();
+  };
+  const generate = async (value: boolean) => {
+    const checkbox = all(root).find((item) => item.type === 'checkbox' && content(item).includes('一并生成'))!;
+    checkbox.props['onUpdate:checked'](value);
+    await settle();
+  };
+  return { ...context, model, choice, pick, generate };
 }
 beforeEach(() => {
   denied.clear();
@@ -282,6 +308,34 @@ describe('询价办理窗口', () => {
     expect(content(root)).not.toContain(processOrder.number);
     expect(post).not.toHaveBeenCalled();
   });
+  it('代录后按返回报价主键和当前需求行显示实际成交口径，禁止旧按钮重复报价', async () => {
+    const pending: BidLine = { ...line, kind: 'METAL', lineStatus: 'WAITING', deadline: '2099-12-31 12:00:00', unitName: '套', quantity: '12' };
+    const assignment = { id: '18', lineId: line.id, roundNo: 1, archiveId: '90', archiveName: '乙', withdrawn: false };
+    const record = reactive<BidVO>({ ...doc, assignments: [assignment], quotes: [] });
+    const refresh = vi.fn(async () => {
+      record.version = 5;
+      record.quotes = [
+        { ...q, id: '11', assignmentId: '20', total: '9999' },
+        { ...q, id: '9', assignmentId: assignment.id, total: '1526.32' },
+      ];
+      return true;
+    });
+    const { root, find, select } = mount(pending, record, false, refresh);
+    await select();
+    await click(root, '代录报价');
+    Object.assign(find('form').props.model, { price: '120', currencyId: '1', taxIncluded: true, deliveryDate: '2099-12-31', proofId: '23' });
+    await settle();
+    const send = all(root).find((n) => n.type === 'button' && content(n).trim() === '确认代录报价')!.props.onClick;
+    await send();
+    await settle();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(find('panel').props.title).toBe('报价详情');
+    expect(content(find('panel'))).toContain('1526.32');
+    expect(content(find('panel'))).not.toContain('9999');
+    expect(content(find('panel'))).not.toContain('确认代录报价');
+    await send();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
   it('按需求行状态定位审批、比价或分配，已报价时默认展示比价', async () => {
     const { find, root } = mount(line);
     expect(find('tabs').props['active-key']).toBe('quotes');
@@ -383,6 +437,90 @@ describe('询价办理窗口', () => {
     finish();
     await first;
   });
+  it.each(['current', 'assignments', 'delta', 'difference', 'lowestQuoteId'])('缺少 %s 权时不允许通过或联动转价，保留合法驳回', async (field) => {
+    denied.add('srmBid.' + field);
+    const { root, model, choice, pick } = await approval();
+    expect(all(choice()).find((item) => item.type === 'select-option' && item.props.value === 1)?.props.disabled).toBe(true);
+    await pick(1);
+    expect(model.approved).toBeUndefined();
+    model.approved = true;
+    await settle();
+    expect(content(root)).not.toContain('一并生成采购价草稿');
+    await click(root, '确认审批');
+    expect(post).not.toHaveBeenCalled();
+    await pick(0);
+    model.reason = '请核对报价';
+    await click(root, '确认审批');
+    expect(post).toHaveBeenCalledWith('/admin/srm/bid/approve', { id: doc.id, version: 0, requestId: '70', approved: false, reason: '请核对报价' });
+  });
+  it('只有审批意见查看权时保留合法通过，不能选择驳回', async () => {
+    denied.add('write:srmBid.reason');
+    const { root, model, choice, pick } = await approval();
+    expect(all(choice()).find((item) => item.type === 'select-option' && item.props.value === 0)?.props.disabled).toBe(true);
+    await pick(0);
+    expect(model.approved).toBeUndefined();
+    await pick(1);
+    await click(root, '确认审批');
+    expect(post).toHaveBeenCalledWith('/admin/srm/bid/approve', { id: doc.id, version: 0, requestId: '70', approved: true });
+  });
+  it('缺少原申请原因查看权时不能办理换标审批', async () => {
+    denied.add('srmBid.reason');
+    const { root } = mount({ ...line, lineStatus: 'PENDING', pendingId: '70' });
+    expect(all(root).some((item) => item.type === 'button' && content(item) === '审批')).toBe(false);
+    expect(post).not.toHaveBeenCalled();
+  });
+  it.each(['uncheck', 'reject', 'clear'])('切换 %s 时须先处理未保存的采购价资料，保留意见且不会误提交', async (operation) => {
+    const { root, find, model, choice, pick, generate } = await approval();
+    await pick(1);
+    await generate(true);
+    const edit = find('price-editor').props.edit;
+    edit.spec = '小号';
+    model.reason = '请核实';
+    model.confirmed = true;
+    const change = () => operation === 'uncheck' ? generate(false) : pick(operation === 'reject' ? 0 : undefined);
+    await change();
+    expect(find('modal').props.title).toContain('放弃已填写的采购价草稿');
+    expect(find('panel').props.busy).toBe(true);
+    await find('panel').props['save-changes']();
+    expect(post).not.toHaveBeenCalled();
+    await click(root, '继续编辑');
+    expect(choice().props.value).toBe(1);
+    expect(find('price-editor').props.edit).toBe(edit);
+    expect(find('panel').props.draft.spec).toBe('小号');
+    expect(model.confirmed).toBe(true);
+    await change();
+    await click(root, '放弃并切换');
+    expect(find('modal')).toBeUndefined();
+    expect(find('price-editor')).toBeUndefined();
+    expect(model.approved).toBe(operation === 'clear' ? undefined : operation === 'uncheck');
+    expect(model.confirmed).toBeUndefined();
+    expect(model.reason).toBe('请核实');
+    expect(post).not.toHaveBeenCalled();
+    if (operation === 'clear') await pick(1);
+    await click(root, '确认审批');
+    expect(post).toHaveBeenCalledWith('/admin/srm/bid/approve', {
+      id: doc.id, version: 0, requestId: '70', approved: operation !== 'reject', reason: '请核实',
+    });
+  });
+  it('空白草稿直接切换，失去转价权时关闭确认并重选审批结论', async () => {
+    const { root, find, model, pick, generate } = await approval();
+    await pick(1);
+    await generate(true);
+    await generate(false);
+    expect(find('modal')).toBeUndefined();
+    expect(find('price-editor')).toBeUndefined();
+    await generate(true);
+    find('price-editor').props.edit.spec = '小号';
+    await pick(0);
+    expect(find('modal')).toBeDefined();
+    denied.add('srm:bid:transfer');
+    await settle();
+    expect(find('modal')).toBeUndefined();
+    expect(find('price-editor')).toBeUndefined();
+    expect(model.approved).toBeUndefined();
+    await click(root, '确认审批');
+    expect(post).not.toHaveBeenCalled();
+  });
   it('单据已执行时不开放换标、转价或作废，保留有效报价', async () => {
     const executed = { ...line, lineStatus: 'TRANSFERRED' as const, awardId: '33', pricingId: '77' };
     const { root, tab, find } = mount(executed, { ...doc, lines: [executed] });
@@ -396,7 +534,12 @@ describe('询价办理窗口', () => {
     expect(content(root)).not.toMatch(/申请换标|作废|确认转采购价草稿/);
   });
   it('切换报价页、选择非最低价后先拦截空理由，再只提交版本和选中的报价', async () => {
-    const { root, find, tab, select } = mount(line);
+    const record = reactive<BidVO>({ ...doc });
+    const { root, find, tab, select } = mount(line, record, false, async () => {
+      record.version = 3;
+      record.events = [{ id: '9', lineId: line.id, action: 'AWARD', reason: '回读申请原因' }];
+      return true;
+    });
     await tab('quotes');
     expect(find('grid').props['data-source']).toHaveLength(2);
     await select();
@@ -409,6 +552,10 @@ describe('询价办理窗口', () => {
     model.reason = '交样较快';
     await click(root, '确认申请定标');
     expect(post).toHaveBeenCalledWith('/admin/srm/bid/award', { id: doc.id, version: 0, quoteId: '32', confirmed: true, reason: '交样较快' });
+    expect(find('panel').props.title).toBe('申请记录');
+    expect(content(find('panel'))).toContain('回读申请原因');
+    expect(content(find('panel'))).not.toContain('确认申请定标');
+    expect(find('tabs').props['active-key']).toBe('quotes');
   });
   it('无比价权保留服务端返回的本人代录报价，不能比较或定标', async () => {
     denied.add('srm:bid:compare');

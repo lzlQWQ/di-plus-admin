@@ -4,12 +4,7 @@
  * @author lzl
  * @since 2026-12-23
  */
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
-import * as VueRuntime from 'vue';
-import { defineComponent, h, ssrContextKey } from 'vue';
+import { defineComponent, h } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
 import { advanceSession, unbindTabSession } from '/@/lib/session-response';
@@ -232,6 +227,9 @@ vi.mock('/@/api/support/help-doc-api', () => ({
   },
 }));
 
+vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: 'quick-filter' }));
+vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: 'inline-fields' }));
+vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: 'row-settings' }));
 vi.mock('/@/components/support/table-operator/index.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
@@ -507,38 +505,14 @@ vi.mock('../../archive/components/archive-log.vue', async () => {
   };
 });
 
-const testDir = dirname(fileURLToPath(import.meta.url));
-
-function ensureClientRender(component: Record<string, unknown>, relativeVuePath: string) {
-  if (!component.render && component.ssrRender) {
-    const filename = resolve(testDir, relativeVuePath);
-    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
-    const { bindings } = compileScript(descriptor, { id: relativeVuePath });
-    const compiled = compileTemplate({
-      source: descriptor.template!.content,
-      filename,
-      id: relativeVuePath,
-      ssr: false,
-      compilerOptions: { mode: 'function', bindingMetadata: bindings },
-    });
-    component.render = new Function('Vue', compiled.code)(VueRuntime);
-  }
-  return component;
-}
-
-ensureClientRender(FactoryList as unknown as Record<string, unknown>, '../list.vue');
-ensureClientRender(FactoryForm as unknown as Record<string, unknown>, '../form.vue');
-ensureClientRender(FactoryLines as unknown as Record<string, unknown>, '../components/lines.vue');
-ensureClientRender(ArchiveImport as unknown as Record<string, unknown>, '../components/archive-import.vue');
-
 function createTestApp(rootComponent: Parameters<typeof renderer.createApp>[0]) {
   const app = renderer.createApp(rootComponent);
-  app.provide(ssrContextKey, { modules: new Set() });
   const stubTags = [
     'a-card',
     'a-row',
     'a-col',
     'a-form-item',
+    'a-form-item-rest',
     'a-input',
     'a-input-number',
     'a-textarea',
@@ -724,7 +698,14 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     queryLinesMock.mockResolvedValue(ok<PartnerFactoryLineVO[]>([]));
     createLinesMock.mockResolvedValue(ok(undefined));
     deleteLinesMock.mockResolvedValue(ok(undefined));
-    updateMock.mockResolvedValue(ok(undefined));
+    // 普通保存留在原档，回读接口返回同一主键和服务端新版本。独立打开仍使用各用例自己的详情。
+    updateMock.mockImplementation(async (payload: Partial<PartnerFactoryVO>) => {
+      const detail = (await queryDetailMock.mock.results.at(-1)?.value)?.data ?? SAMPLE_FACTORY;
+      queryDetailMock.mockResolvedValueOnce(ok({
+        ...detail, ...payload, version: detail.version + 2, extensionVersion: detail.extensionVersion + 3,
+      }));
+      return ok(undefined);
+    });
     genCustomerMock.mockResolvedValue(ok(undefined));
     exportCurrentPageMock.mockResolvedValue(undefined);
   });
@@ -772,6 +753,95 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
       '合同条款',
     ]);
     expect(cols.some((col) => col.title.includes('分类'))).toBe(false);
+    app.unmount();
+  });
+
+  it('混选原类型与新类型工厂，移动后沿用未变化行的版本，移出筛选时锁定旧按钮', async () => {
+    const unchanged = { ...SAMPLE_FACTORY, id: '1933058779095905002', version: 4, extensionVersion: 8, typeIds: ['82'] };
+    queryPageMock.mockResolvedValueOnce(ok({ list: [SAMPLE_FACTORY, unchanged], total: 2 }));
+    const root = node('root');
+    const app = createTestApp(FactoryList);
+    app.mount(root);
+    await settle();
+    const selection = findNode(root, (n) => n.type === 'record-table')!.props.rowSelection as { onChange: (keys: Id[]) => void };
+    selection.onChange([SAMPLE_FACTORY.id, unchanged.id]);
+    await settle();
+    const launch = findNode(root, (n) => n.type === 'a-button' && content(n).trim() === '移动加工类型')!;
+    (launch.props.onClick as () => void)();
+    await settle();
+    const modal = () => findNode(root, (n) => n.type === 'a-modal' && n.props.title === '移动加工类型')!;
+    const setType = (key: string) => (findNode(modal(), (n) => n.type === 'a-select')!.props['onUpdate:value'] as (key: string) => void)(key);
+    const save = () => findNode(modal(), (n) => n.type === 'a-button' && content(n).trim() === '保存')!;
+    const latest = { ...SAMPLE_FACTORY, version: 7, extensionVersion: 11, typeIds: ['82'] };
+    queryPageMock.mockResolvedValueOnce(ok({ list: [latest, unchanged], total: 2 }));
+    setType('82');
+    await settle();
+    await (save().props.onClick as () => Promise<void>)();
+    await settle();
+    expect(modal().props.open).toBe(true);
+    expect(save().props.disabled).toBe(true);
+    setType('83');
+    await settle();
+    expect(save().props.disabled).toBe(false);
+    queryPageMock.mockResolvedValueOnce(ok({ list: [], total: 0 }));
+    await (save().props.onClick as () => Promise<void>)();
+    await settle();
+    expect(moveTypesMock).toHaveBeenLastCalledWith({
+      targets: [
+        { id: SAMPLE_FACTORY.id, version: 7, extensionVersion: 11 },
+        { id: unchanged.id, version: 4, extensionVersion: 8 },
+      ],
+      typeId: '83',
+    });
+    expect(modal().props.open).toBe(true);
+    expect(findNode(modal(), (n) => String(n.props.message ?? '').includes('已保存'))).toBeDefined();
+    setType('84');
+    await (save().props.onClick as () => Promise<void>)();
+    expect(moveTypesMock).toHaveBeenCalledTimes(2);
+    app.unmount();
+  });
+
+  it('加工厂批改备用字段时只允许同值行保留版本，变更行未推进时阻止重复提交', async () => {
+    const same = { ...SAMPLE_FACTORY, id: '1933058779095905002', extendStr1: '现货' };
+    queryPageMock.mockResolvedValueOnce(ok({ list: [SAMPLE_FACTORY, same], total: 2 }));
+    const root = node('root');
+    const app = createTestApp(FactoryList);
+    app.mount(root);
+    await settle();
+    const selection = findNode(root, (n) => n.type === 'record-table')!.props.rowSelection as { onChange: (keys: Id[]) => void };
+    selection.onChange([SAMPLE_FACTORY.id, same.id]);
+    await settle();
+    const launch = findNode(root, (n) => n.type === 'a-button' && content(n).trim() === '修改备用字段1')!;
+    (launch.props.onClick as () => void)();
+    await settle();
+    const modal = () => findNode(root, (n) => n.type === 'a-modal' && n.props.title === '快捷修改备用字段1')!;
+    const input = () => findNode(modal(), (n) => n.type === 'a-input')!.props['onUpdate:value'] as (key: string) => void;
+    const save = () => findNode(modal(), (n) => n.type === 'a-button' && content(n).trim() === '保存')!;
+    const latest = { ...SAMPLE_FACTORY, version: 7, extendStr1: '现货' };
+    queryPageMock.mockResolvedValueOnce(ok({ list: [latest, same], total: 2 }));
+    input()(' 现货 ');
+    await settle();
+    await (save().props.onClick as () => Promise<void>)();
+    await settle();
+    expect(modal().props.open).toBe(true);
+    expect(save().props.disabled).toBe(true);
+    input()('次日发');
+    await settle();
+    expect(save().props.disabled).toBe(false);
+    queryPageMock.mockResolvedValueOnce(ok({ list: [{ ...latest, extendStr1: '次日发' }, { ...same, version: 4, extendStr1: '次日发' }], total: 2 }));
+    await (save().props.onClick as () => Promise<void>)();
+    await settle();
+    expect(changeExtensionMock).toHaveBeenLastCalledWith({
+      targets: [
+        { id: SAMPLE_FACTORY.id, version: 7, extensionVersion: SAMPLE_FACTORY.extensionVersion },
+        { id: same.id, version: same.version, extensionVersion: same.extensionVersion },
+      ],
+      extendStr1: '次日发',
+    });
+    expect(findNode(modal(), (n) => String(n.props.message ?? '').includes('已保存'))).toBeDefined();
+    input()('预定');
+    await (save().props.onClick as () => Promise<void>)();
+    expect(changeExtensionMock).toHaveBeenCalledTimes(2);
     app.unmount();
   });
 
@@ -1910,6 +1980,9 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     (createNodeSelect?.props.onUpdateValue as (val: unknown) => void)(['5001', '5002']);
     await settle();
     createMock.mockClear();
+    queryDetailMock.mockResolvedValueOnce(ok({
+      ...factoryWithNodes, id: '1933058779095905998', version: 6, extensionVersion: 8, code: 'PF-002', name: '新建节点工厂',
+    }));
     expect(await createForm.handleSave()).toBe(true);
     expect(createMock).toHaveBeenCalledTimes(1);
     expect(createMock.mock.calls[0][0]).toEqual(
@@ -1918,6 +1991,14 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
         nodeIds: ['5001', '5002'],
       })
     );
+    expect(createForm.open).toBe(true);
+    expect(createForm.draft.code).toBe('PF-002');
+    createForm.draft.remark = '新建后再次编辑';
+    expect(await createForm.handleSave()).toBe(true);
+    expect(createMock).toHaveBeenCalledTimes(1);
+    expect(updateMock).toHaveBeenCalledWith(expect.objectContaining({
+      id: '1933058779095905998', version: 6, extensionVersion: 8, remark: '新建后再次编辑',
+    }));
     createApp.unmount();
 
     // 2. 编辑加工厂：仅改其他字段或仅调换顺序不提交节点差异；增删变化仅提交 addedNodeIds / removedNodeIds（绝不传全量 nodeIds）
