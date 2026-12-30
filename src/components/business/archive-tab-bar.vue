@@ -1,6 +1,6 @@
 <template>
   <div v-if="tabs.length > 1" class="archive-nav" ref="frame">
-    <nav ref="bar" class="archive-tabs" role="tablist" aria-label="档案分区">
+    <nav ref="bar" class="archive-tabs" role="tablist" :aria-label="label ?? '档案分区'">
       <div ref="track" class="archive-track">
         <button
           v-for="(label, index) in tabs"
@@ -29,7 +29,7 @@
 <script setup lang="ts">
   import { ref, watch } from 'vue';
   import { UnorderedListOutlined } from '@ant-design/icons-vue';
-  const props = defineProps<{ tabs: string[]; counts?: Record<string, number | undefined> }>();
+  const props = defineProps<{ tabs: string[]; counts?: Record<string, number | undefined>; label?: string }>();
   const active = defineModel<string>({ required: true });
   const bar = ref<HTMLElement>();
   const frame = ref<HTMLElement>();

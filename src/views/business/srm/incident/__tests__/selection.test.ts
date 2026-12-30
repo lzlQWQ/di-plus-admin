@@ -23,6 +23,7 @@ vi.mock('@ant-design/icons-vue', () => ({ PlusOutlined: () => null }));
 vi.mock('/@/components/framework/enum-select/index.vue', () => ({ default: () => null }));
 vi.mock('/@/components/framework/enum-tag/index.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/archive-tab-bar.vue', () => ({ default: container('sections') }));
 vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: () => null }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: () => null }));
@@ -54,7 +55,7 @@ describe('自动化异常中心', () => {
     denied.add('srm:relation:query');
     denied.add('srm:selection:query');
     const root = await mount();
-    const tabs = () => all(root).filter((entry) => entry.type === 'tab-pane').map((entry) => entry.props.tab);
+    const tabs = () => all(root).find((entry) => entry.type === 'sections')?.props.tabs ?? [];
     expect(tabs()).toEqual(['评估提醒失败', '迁移与对账异常']);
     expect(canRetry('noticeFailed')).toBe(false);
     denied.add('srm:incident:query');

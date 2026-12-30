@@ -1,9 +1,12 @@
 <template>
   <section v-if="active" class="incidents">
-    <a-tabs :active-key="active" @change="switchTab">
-      <a-tab-pane v-for="item in available" :key="item.key" :tab="item.label" />
-    </a-tabs>
-    <p class="hint">{{ available.find((item) => item.key === active)?.hint }}</p>
+    <ArchiveTabBar
+      label="供应商异常类型"
+      :tabs="available.map((item) => item.label)"
+      :model-value="current?.label ?? ''"
+      @update:model-value="switchTab"
+    />
+    <p class="hint">{{ current?.hint }}</p>
     <ReviewList v-if="active === 'unclaimed' || active === 'noticeFailed'" :key="active" ref="source" :incident="active" />
     <RelationList v-else-if="active === 'scan'" ref="source" scan-failed />
     <MigrationList v-else-if="active === 'migration'" ref="source" failed-only />
@@ -13,6 +16,7 @@
 </template>
 <script setup lang="ts">
   import { computed, defineAsyncComponent, shallowRef, watch } from 'vue';
+  import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
   import { canReadIncident } from '/@/api/business/srm/incident/incident-model';
   import { canReadReport } from '/@/api/business/srm/selection/selection-model';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -41,18 +45,19 @@
     });
   });
   const active = shallowRef<Tab>();
+  const current = computed(() => available.value.find((item) => item.key === active.value));
   const source = shallowRef<{ requestClose: () => boolean | Promise<boolean> }>();
   watch(available, (items) => {
     if (!items.some((item) => item.key === active.value)) active.value = items[0]?.key;
   }, { immediate: true });
   let switching = false;
-  async function switchTab(key: string | number) {
-    if (key === active.value || switching) return;
+  async function switchTab(label: string) {
+    if (label === current.value?.label || switching) return;
     switching = true;
     const session = captureSession();
     try {
       if (source.value && !(await source.value.requestClose())) return;
-      const next = available.value.find((item) => item.key === key);
+      const next = available.value.find((item) => item.label === label);
       if (next && isCurrentSession(session)) active.value = next.key;
     } finally {
       switching = false;
@@ -61,6 +66,8 @@
 </script>
 <style scoped>
   .incidents {
+    --record-border: var(--di-border);
+    --record-primary: var(--di-link);
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -69,6 +76,6 @@
   }
   .hint {
     color: var(--di-secondary);
-    margin: 0 0 12px;
+    margin: 8px 0 12px;
   }
 </style>
