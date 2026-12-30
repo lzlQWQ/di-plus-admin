@@ -32,11 +32,15 @@
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
+          <a-button :disabled="loading || !columns.length || !list.single" @click="list.single && list.open(list.single)">详情</a-button>
           <a-button v-if="canExport" v-privilege="'stock:movement:export'" :loading="exporting" :disabled="!total || loading" @click="download">
             <DownloadOutlined />导出
           </a-button>
           <a-button v-if="rights.allowed()" @click="router.push(trackPath)">订单齐料</a-button>
           <span class="note">{{ explanation }}</span>
+          <a-popover trigger="click" placement="bottom" :overlay-style="{ maxWidth: 'min(300px, 90vw)' }" :content="explanation">
+            <a-button type="link" class="note-button">统计说明</a-button>
+          </a-popover>
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -54,6 +58,7 @@
       <RecordTable
         v-else
         :key="columnKey"
+        v-bind="list.table"
         :columns="columns"
         :data-source="rows"
         :loading="loading"
@@ -67,10 +72,11 @@
       >
         <template #bodyCell="{ text, column }">
           <a-tag v-if="column.dataIndex === 'status'" :color="text === '已过账' ? 'success' : 'default'">{{ text }}</a-tag>
-          <template v-else>{{ column.align === 'right' && text != null ? displayDecimal(text) : text || '—' }}</template>
+          <template v-else>{{ displayMovement(text, column) }}</template>
         </template>
       </RecordTable>
       <div class="query-table-page">
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
           :current="query.pageNum"
           :page-size="query.pageSize"
@@ -84,6 +90,11 @@
           @change="page"
         />
       </div>
+      <RecordPreview :title="configs[kind].title + ' · ' + modeTitle[mode]" :list="list" :columns="columns">
+        <template #value="{ value, column }">
+          <span class="movement-value">{{ displayMovement(value, column) }}</span>
+        </template>
+      </RecordPreview>
     </a-card>
   </section>
   <a-empty v-else description="请申请收发分析和来源单据的查询、仓库、状态、明细、单位及数量查看权限" />
@@ -98,6 +109,8 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -134,6 +147,12 @@
     return keys.every((key) => view(key) && canView(value, key.replace(/Name$/, 'Id')));
   }).map((value) => ({ value, label: configs[value].title })));
   const allowed = computed(() => options.value.some(({ value }) => value === kind.value));
+  const list = useRecordList(() => rows.value, { disabled: () => loading.value || !allowed.value || !columns.value.length });
+  const modeTitle = { detail: '单据明细', document: '按单据汇总', item: '按商品汇总' };
+  function displayMovement(value: unknown, column: object) {
+    if (value == null || value === '') return '—';
+    return 'align' in column && column.align === 'right' ? displayDecimal(value) : value;
+  }
   const canExport = computed(() => allowed.value && kind.value && can(kind.value, 'export') && user.hasPermission('stock:movement:export'));
   const visible = (key: string) => kind.value && view(key) && canView(kind.value, key.replace(/Name$/, 'Id'));
   const statuses = computed(() => Object.entries(states).filter(([value]) => movementStatus(kind.value, value))
@@ -162,6 +181,10 @@
 
   let generation = 0;
   async function load(params: MovementQuery) {
+    // 汇总行键仅在本次查询中有效，翻页、重查和切换来源后不能沿用旧行。
+    list.closePreview();
+    list.locate(undefined);
+    list.clear();
     const token = ++generation;
     const session = captureSession();
     loading.value = true;
@@ -247,7 +270,31 @@
 </script>
 
 <style scoped>
+  .movement {
+    container: movement / inline-size;
+  }
   .note {
     color: var(--ant-color-text-secondary, inherit);
+  }
+  .note-button {
+    display: none;
+  }
+  @container movement (max-width: 480px) {
+    .note {
+      display: none;
+    }
+    .note-button {
+      display: inline-flex;
+      align-items: center;
+      padding-inline: 0;
+    }
+    .query-form {
+      max-height: clamp(160px, 28dvh, 260px);
+      overflow: auto;
+    }
+  }
+  .movement-value {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 </style>
