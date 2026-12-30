@@ -54,6 +54,7 @@ export interface PartnerSupplierVO extends ExternalSupplierState {
   basicWritable?: boolean;
   codeWritable?: boolean;
   supplierTypeWritable?: boolean;
+  supplierTypeChangeAllowed?: boolean;
   payTypeWritable?: boolean;
   attachmentWritable?: boolean;
   version: number;

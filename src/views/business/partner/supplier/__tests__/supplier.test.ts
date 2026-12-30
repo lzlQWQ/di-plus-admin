@@ -354,6 +354,7 @@ vi.mock('/@/components/support/dict-select/index.vue', async () => {
             dictCode: props.dictCode,
             value: props.value,
             disabled: props.disabled,
+            placeholder: props.placeholder,
             onChange: (val: unknown) => {
               emit('update:value', val);
               emit('change', val);
@@ -734,6 +735,11 @@ function grantFullSupplierAccess() {
   permState.bump();
 }
 
+function supplyTypeSelect(root: ReturnType<typeof node>) {
+  const field = all(root).find((n) => n.type === 'a-form-item' && n.props.name === 'supplierType');
+  return field && all(field).find((n) => n.type === 'a-select');
+}
+
 function mountComponent(component: unknown, props: Record<string, unknown> = {}) {
   const root = node('root');
   const app = renderer.createApp(component as never, props);
@@ -813,7 +819,7 @@ describe('供应商档案管理端组件与契约测试', () => {
     await vi.dynamicImportSettled();
     await settle();
     expect(all(root).some((n) => n.type === 'a-alert' && String(n.props.message).includes(hint))).toBe(true);
-    const supplierType = all(root).find((n) => n.type === 'a-select' && n.props.placeholder === '请选择供货类型');
+    const supplierType = supplyTypeSelect(root);
     expect(supplierType?.props.disabled).toBe(false);
     expect(all(root).find((n) => n.type === 'account-list' && n.props.mode === 'manage')?.props.readonly).toBeFalsy();
     expect(content(root)).toContain('新增附件行');
@@ -829,7 +835,7 @@ describe('供应商档案管理端组件与契约测试', () => {
     await (save!.props.onClick as () => Promise<void>)();
     await settle();
     expect(updateMock).toHaveBeenCalledExactlyOnceWith({ id: detail.id, version: 2, extensionVersion: 1, supplierType: 3 });
-    expect(all(root).find((n) => n.type === 'a-select' && n.props.placeholder === '请选择供货类型')?.props.value).toBe(3);
+    expect(supplyTypeSelect(root)?.props.value).toBe(3);
     expect(all(root).some((n) => n.type === 'a-alert' && String(n.props.message).includes(hint))).toBe(true);
     unmount();
   });
@@ -840,15 +846,17 @@ describe('供应商档案管理端组件与契约测试', () => {
     await (vm.openDetail as (id: Id) => Promise<void>)(detail.id);
     await settle();
     const name = all(root).find((n) => n.type === 'a-input' && n.props.value === detail.name);
-    const type = () => all(root).find((n) => n.type === 'a-select' && n.props.placeholder === '请选择供货类型');
+    const type = () => supplyTypeSelect(root);
     expect(name?.props.disabled).toBe(false);
     expect(type()?.props.disabled).toBe(false);
+    expect(type()?.props.placeholder).toBe('请选择供货类型');
     (name!.props['onUpdate:value'] as (value: string) => void)('DEMO 供应商');
     (type()!.props['onUpdate:value'] as (value: number) => void)(3);
     permState.editFields.delete('partnerSupplier.supplierType');
     permState.bump();
     await settle();
     expect(type()?.props.disabled).toBe(true);
+    expect(type()?.props.placeholder).toBe('—');
     const save = all(root).find((n) => n.type === 'a-button' && content(n).trim() === '保存')!.props.onClick as () => Promise<void>;
     updateMock.mockResolvedValueOnce(okResponse(null));
     await save();
@@ -879,13 +887,13 @@ describe('供应商档案管理端组件与契约测试', () => {
     await vi.dynamicImportSettled();
     await settle();
     expect(all(root).find((n) => n.type === 'a-input' && n.props.value === detail.code)?.props.disabled).toBe(!direct);
-    expect(all(root).find((n) => n.type === 'a-select' && n.props.placeholder === '请选择供货类型')?.props.disabled).toBe(!direct);
+    expect(supplyTypeSelect(root)?.props.disabled).toBe(!direct);
     expect(all(root).find((n) => n.type === 'a-input' && n.props.value === detail.name)?.props.disabled).toBe(!basic);
     expect(content(root).includes('新增附件行')).toBe(files);
     const basicSave = () => all(root).find((n) => n.type === 'a-button' && content(n).trim() === '保存');
     if (basic) expect(basicSave()?.props.disabled).toBe(true);
     if (direct) {
-      const field = all(root).find((n) => n.type === 'a-select' && n.props.placeholder === '请选择供货类型')!;
+      const field = supplyTypeSelect(root)!;
       const change = field.props['onUpdate:value'] as (value: number) => void;
       change(2);
       await settle();
@@ -944,6 +952,19 @@ describe('供应商档案管理端组件与契约测试', () => {
     expect(all(root).some((n) => n.type === 'archive-log' || (n.type === 'account-list' && n.props.mode === 'manage'))).toBe(false);
     expect(queryAttachmentsMock).not.toHaveBeenCalled();
     expect(queryPayTypesMock).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('只读空简称不再邀请录入，历史付款方式原名仍可核对', async () => {
+    const detail = makeSupplier({ shortName: null, payTypeId: null, payTypeName: '旧档月结' });
+    permState.grantedPermissions.delete('partner:supplier:update');
+    queryDetailMock.mockResolvedValueOnce(okResponse(detail));
+    const { root, vm, unmount } = mountComponent(SupplierForm, { configuration: defaultConfiguration(), categories: [] });
+    await (vm.openDetail as (id: Id) => Promise<void>)(detail.id);
+    await settle();
+    const item = all(root).find((n) => n.type === 'a-form-item' && n.props.name === 'shortName');
+    expect(all(item!).find((n) => n.type === 'a-input')?.props).toMatchObject({ disabled: true, placeholder: '—' });
+    expect(all(root).some((n) => n.type === 'dict-select' && n.props.placeholder === '历史原名：旧档月结')).toBe(true);
     unmount();
   });
 
@@ -1009,7 +1030,7 @@ describe('供应商档案管理端组件与契约测试', () => {
     await vi.dynamicImportSettled();
     await settle();
     expect(all(root).some((n) => n.type === 'a-alert' && String(n.props.message).includes('保留来源关联'))).toBe(true);
-    expect(all(root).find((n) => n.type === 'a-select' && n.props.placeholder === '请选择供货类型')?.props.disabled).toBe(false);
+    expect(supplyTypeSelect(root)?.props.disabled).toBe(false);
     expect(all(root).some((n) => n.type === 'enum-tag' || String(n.props.message).includes('采购'))).toBe(false);
     const materials = all(root).find((n) => n.type === 'supplier-materials');
     expect(materials?.props['block-create']).toBe(true);
@@ -1021,7 +1042,11 @@ describe('供应商档案管理端组件与契约测试', () => {
     permState.grantedPermissions.add('srm:profile:change');
     ['archiveType', 'admitted', 'supplyType'].forEach((field) => permState.viewFields.add('srmProfile.' + field));
     permState.editFields.add('srmProfile.supplyType');
-    const detail = makeSupplier({ admitted: true, externalManaged, externalMode: externalManaged ? 'MATERIAL' : null });
+    for (const field of ['action', 'reason']) {
+      permState.viewFields.add('srmProfileChange.' + field);
+      permState.editFields.add('srmProfileChangeCreate.' + field);
+    }
+    const detail = makeSupplier({ admitted: true, supplierTypeChangeAllowed: true, externalManaged, externalMode: externalManaged ? 'MATERIAL' : null });
     queryDetailMock.mockResolvedValue(okResponse(detail));
     const { root, vm, unmount } = mountComponent(SupplierForm, { configuration: defaultConfiguration(), categories: [] });
     const load = vm.openDetail as (id: Id) => Promise<void>;
@@ -1029,10 +1054,21 @@ describe('供应商档案管理端组件与契约测试', () => {
     await vi.dynamicImportSettled();
     await settle();
     const change = () => all(root).find((item) => item.type === 'a-button' && content(item).trim() === '变更供货类型');
-    const type = () => all(root).find((item) => item.type === 'a-select' && item.props.placeholder === '请选择供货类型');
+    const type = () => supplyTypeSelect(root);
     expect(type()?.props.disabled).toBe(true);
     expect(change()?.props.disabled).toBe(false);
     const trigger = change()!.props.onClick as () => Promise<void>;
+    // 申请原因权被收回时，已挂载的按钮和旧回调都不应继续办理。
+    permState.editFields.delete('srmProfileChangeCreate.reason');
+    permState.bump();
+    await settle();
+    expect(change()).toBeUndefined();
+    await trigger();
+    expect(showProfile).not.toHaveBeenCalled();
+    permState.editFields.add('srmProfileChangeCreate.reason');
+    permState.bump();
+    await vi.dynamicImportSettled();
+    await settle();
     await trigger();
     expect(showProfile).toHaveBeenCalledWith(1, 'CHANGE', [detail.id]);
     expect(updateMock).not.toHaveBeenCalled();
@@ -1040,6 +1076,23 @@ describe('供应商档案管理端组件与契约测试', () => {
     (all(root).find((item) => item.type === 'profile-editor')!.props.onSaved as () => void)();
     await settle();
     expect(type()?.props.value).toBe(2);
+    // 服务端因清退、在审或申请范围关闭入口时，仍允许维护无关主档字段。
+    queryDetailMock.mockResolvedValue(okResponse({ ...detail, supplierTypeChangeAllowed: false }));
+    await load(detail.id);
+    await settle();
+    expect(change()).toBeUndefined();
+    expect(type()?.props.disabled).toBe(true);
+    expect(content(root)).toContain('当前档案暂不能办理供货类型变更');
+    expect(content(root)).not.toContain('已清退');
+    expect(content(root)).not.toContain('在审申请');
+    expect(all(root).find((n) => n.type === 'a-input' && n.props.value === detail.name)?.props.disabled).toBe(false);
+    await trigger();
+    expect(showProfile).toHaveBeenCalledTimes(1);
+    queryDetailMock.mockResolvedValue(okResponse(detail));
+    await load(detail.id);
+    await vi.dynamicImportSettled();
+    await settle();
+    expect(change()?.props.disabled).toBe(false);
     permState.editFields.delete('srmProfile.supplyType');
     permState.bump();
     await settle();
@@ -1830,7 +1883,7 @@ describe('供应商档案管理端组件与契约测试', () => {
     const { root, vm, unmount } = mountComponent(SupplierForm, { configuration: defaultConfiguration(), categories: [] });
     await (vm.openDetail as (id: Id) => Promise<void>)(detail.id);
     await settle();
-    const type = all(root).find((n) => n.type === 'a-select' && n.props.placeholder === '请选择供货类型')!;
+    const type = supplyTypeSelect(root)!;
     (type.props['onUpdate:value'] as (value: number) => void)(3);
     const child = all(root).find((n) => n.type === 'account-list' && n.props.mode === 'manage')!;
     (child.props.onMockUpdated as () => void)();
