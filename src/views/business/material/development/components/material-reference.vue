@@ -1,5 +1,5 @@
 <template>
-  <MaterialForm ref="form" />
+  <MaterialForm ref="form" reference-dialog />
 </template>
 <script setup lang="ts">
   import { onMounted, provide, shallowRef } from 'vue';
