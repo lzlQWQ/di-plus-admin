@@ -27,7 +27,7 @@
           <a-form-item v-if="sourceView('status')" label="启停状态" class="query-form-item">
             <EnumSelect v-model:value="query.status" enum-name="PARTNER_SUPPLIER_STATUS_ENUM" width="110px" placeholder="全部" />
           </a-form-item>
-          <a-form-item v-if="view('admitted')" label="准入状态" class="query-form-item">
+          <a-form-item v-if="view('admitted')" label="本地准入" class="query-form-item">
             <BooleanSelect v-model:value="query.admitted" true-label="已准入" false-label="未准入" :width="110" placeholder="全部" />
           </a-form-item>
         </template>
@@ -118,10 +118,7 @@
               {{ supplySignProgress(record) }}
             </div>
           </template>
-          <template v-else-if="column.dataIndex === 'admitted'">
-            <span v-if="type === 1 && record.externalManaged" title="准入由外部系统管理，核准范围见启停状态">外部管理</span>
-            <template v-else>{{ record.admitted == null ? '—' : record.admitted ? '已准入' : '未准入' }}</template>
-          </template>
+          <template v-else-if="column.dataIndex === 'admitted'">{{ record.admitted == null ? '—' : record.admitted ? '已准入' : '未准入' }}</template>
           <template v-else-if="column.dataIndex === 'exited'">{{ record.exited == null ? '—' : record.exited ? '已清退' : '未清退' }}</template>
           <template v-else-if="column.dataIndex === 'archiveName'">{{ record.proposed?.name || record.previous?.name || '—' }}</template>
         </template>
@@ -207,7 +204,7 @@
       : {
           code: '档案编码',
           name: '全称',
-          admitted: '准入状态',
+          admitted: '本地准入',
           status: '启停状态',
           supplyType: '供货类型',
           shortName: '简称',

@@ -1,7 +1,7 @@
 <template>
   <RecordPanel
     ref="panel"
-    :open="open"
+    :open="open && !archiveForm?.open"
     :title="title"
     :dialog-width="1040"
     :navigation="navigation"
@@ -23,7 +23,7 @@
       </template>
       <div v-else-if="open" class="profile-body">
         <a-alert v-if="approvalWarning" type="warning" show-icon :message="approvalWarning" />
-        <a-alert v-if="archiveReadonly && !sourceNotice" type="info" show-icon message="当前档案仅供查阅。请到「供方准入与变更」或「供应商待办」办理申请。" />
+        <a-alert v-if="archiveReadonly" type="info" show-icon message="当前档案仅供查阅。请到「供方准入与变更」或「供应商待办」办理申请。" />
         <template v-if="application">
           <div v-if="workflowHint" class="workflow" role="status">{{ workflowHint }}</div>
           <a-descriptions size="small" bordered :column="{ xs: 1, sm: 2, lg: 3 }">
@@ -71,7 +71,13 @@
           <ProfileFields resource="srmProfileChange" :record="application" :editable="false" />
         </template>
         <template v-else-if="mode === 'DETAIL'">
-          <a-alert v-if="readOnlyReason" type="info" show-icon :message="readOnlyReason" />
+          <a-alert
+            v-if="readOnlyReason || sourceNotice"
+            type="info"
+            show-icon
+            :message="readOnlyReason || sourceNotice"
+            :description="readOnlyReason && sourceNotice"
+          />
           <ProfileSnapshot :archive-type="kind" :proposed="current" />
           <ProfileFields
             v-if="current?.version"
@@ -111,6 +117,11 @@
             <div v-for="(row, i) in targets" :key="row.id" class="impact">
               <strong>{{ i + 1 }}. {{ identity(row) }}</strong>
               <EnumTag v-if="sourceView('status')" enum-name="PARTNER_SUPPLIER_STATUS_ENUM" :value="row.status" />
+              <EnumTag
+                v-if="kind === 1 && sourceView('status') && row.externalMode"
+                enum-name="PARTNER_SUPPLIER_EXTERNAL_MODE_ENUM"
+                :value="row.externalMode"
+              />
               <span v-if="view('transitCount') && kind === 1">未结采购单 {{ row.transitCount ?? '待核对' }}</span>
               <span v-if="view('openPayableCount')">近五年未结应付单 {{ row.openPayableCount ?? '待核对' }}</span>
               <span v-if="view('pendingChangeCount')">未结组合申请 {{ row.pendingChangeCount ?? '待核对' }}</span>
@@ -143,7 +154,7 @@
               :message="
                 identity(current) + (view('relationCount') && current.relationCount != null ? ' · 影响 ' + current.relationCount + ' 个组合' : '')
               "
-              :description="mode === 'ADMIT' ? '沿用已有档案，请核对开票资料和主要分类。' : '基本资料和联系人请到原档案维护。'"
+              :description="sourceNotice + (mode === 'ADMIT' ? '沿用已有档案，请核对开票资料和主要分类。' : '基本资料和联系人请到原档案维护。')"
             />
             <a-alert v-else type="info" show-icon message="填写全称后可查重。已有档案请在列表选中后点击「关联准入」。" />
             <a-tabs v-if="groups.length || showCategories" v-model:active-key="tab">
@@ -174,7 +185,7 @@
                         type="user"
                         :value="draft[field] ?? undefined"
                         :disabled="saving"
-                        placeholder="留空采用系统默认"
+                        :placeholder="field === 'introducerId' && needsIntroducer ? '请选择实际引入人' : '留空采用系统默认'"
                         @update:value="draft[field] = Array.isArray($event) ? undefined : $event"
                       />
                       <span v-else-if="field === 'ownerId' || field === 'introducerId'">{{
@@ -304,9 +315,14 @@
               </a-tab-pane>
               <a-tab-pane v-if="mode === 'CHANGE' && current" key="original" tab="原档与影响">
                 <ProfileSnapshot :archive-type="kind" :proposed="current" />
-                <a-descriptions v-if="view('createTime') || view('updateTime')" size="small" bordered :column="{ xs: 1, sm: 2 }">
-                  <a-descriptions-item v-if="view('createTime')" label="创建时间">{{ current.createTime || '—' }}</a-descriptions-item>
-                  <a-descriptions-item v-if="view('updateTime')" label="更新时间">{{ current.updateTime || '—' }}</a-descriptions-item>
+                <a-descriptions
+                  v-if="(view('createTime') && current.createTime) || (view('updateTime') && current.updateTime)"
+                  size="small"
+                  bordered
+                  :column="{ xs: 1, sm: 2 }"
+                >
+                  <a-descriptions-item v-if="view('createTime') && current.createTime" label="创建时间">{{ current.createTime }}</a-descriptions-item>
+                  <a-descriptions-item v-if="view('updateTime') && current.updateTime" label="更新时间">{{ current.updateTime }}</a-descriptions-item>
                 </a-descriptions>
               </a-tab-pane>
             </a-tabs>
@@ -354,6 +370,7 @@
       </a-space>
     </template>
   </RecordPanel>
+  <component :is="editor.component" v-if="editor" ref="archiveForm" v-bind="editor.props" :navigation="navigation" @reload-list="emit('reloadList')" />
 </template>
 <script setup lang="ts">
   import { computed, reactive, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
@@ -391,11 +408,12 @@
   import CategorySelect from '/@/views/business/srm/directory/components/category-select.vue';
   import ProfileFields from '/@/views/business/srm/profile/components/profile-fields.vue';
   import ArchivedFinance from '/@/views/business/srm/profile/components/archived-finance.vue';
+  import { useArchiveEditor } from '/@/views/business/srm/profile/components/archive-editor';
   import ProfileSnapshot from '/@/views/business/srm/profile/components/profile-snapshot.vue';
   import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
   import { SRM_PROFILE_ACTION_ENUM, SRM_PROFILE_ABILITY_ENUM, SRM_PROFILE_KIND_ENUM, SRM_PROFILE_SUPPLY_ENUM } from '/@/constants/business/srm/profile/profile-const';
   import { PARTNER_SUPPLIER_STATUS_ENUM } from '/@/constants/business/partner/supplier/supplier-const';
-  import { externalSupplierNotice, isExternalSupplier } from '/@/api/business/partner/supplier/supplier-model';
+  import { externalActivationIssue, externalSupplierNotice } from '/@/api/business/partner/supplier/supplier-model';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -406,6 +424,7 @@
   // 从父档案查看时只投影当前记录，避免审批、整档状态或扩展写入使父表草稿失效。
   const archiveReadonly = computed(() => props.archiveId !== undefined);
   const emit = defineEmits(['reloadList']);
+  const { editor, form: archiveForm, show: openArchive, clear: clearArchive } = useArchiveEditor();
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const profileExtra = ref<InstanceType<typeof ProfileFields>>();
   const changeExtra = ref<InstanceType<typeof ProfileFields>>();
@@ -496,17 +515,21 @@
   const createEdit = (field: string) => view(field) && user.canEditField('srmProfileCreate', field);
   const canAttach = computed(() => requestEdit('attachmentId') && has('proof') && user.hasPermission('support:file:upload'));
   const sourceNotice = computed(() => kind.value === 1 && current.value ? externalSupplierNotice(current.value, sourceView('status')) : '');
+  // 外部同步账号不能代作引入人。只在关联准入时补选，不影响旧资料按差异修改。
+  const needsIntroducer = computed(() => {
+    const row = current.value;
+    return mode.value === 'ADMIT' && kind.value === 1 && row?.version === 0 && row.externalManaged && !row.introducerId;
+  });
   const readOnlyReason = computed(() => {
     const row = current.value;
-    if (sourceNotice.value) return sourceNotice.value;
     if (!row || archiveReadonly.value) return '';
     if (row.changeRestriction) return row.changeRestriction;
     if (view('exited') && row.exited) return '已清退，请先办理启用';
     if (!row.version || (view('admitted') && row.admitted === false)) return '尚未准入，请选择「关联准入」。基本资料在原档案中维护。';
     return permissionIssue('CHANGE', false);
   });
-  const canUpdate = computed(() => !archiveReadonly.value && !sourceNotice.value && mode.value === 'DETAIL' && !!current.value?.version && !current.value.changeRestriction &&
-    !(view('exited') && current.value.exited) && has('change'));
+  const canUpdate = computed(() => !archiveReadonly.value && mode.value === 'DETAIL' && !!current.value?.version && !current.value.changeRestriction &&
+    !(view('exited') && current.value.exited) && !(view('admitted') && current.value.admitted === false) && has('change'));
   const canWithdraw = computed(
     () =>
       !archiveReadonly.value &&
@@ -608,6 +631,7 @@
   }
   const required = computed(() => {
     const keys: Field[] = ['invoiceAbility'];
+    if (needsIntroducer.value) keys.push('introducerId');
     if (mode.value === 'CHANGE' && kind.value === 1) keys.push('supplyType');
     if (isNew.value) {
       keys.push('name');
@@ -687,6 +711,8 @@
   const categoryIssue = computed(() => {
     const row = current.value;
     if (!showCategories.value || mode.value !== 'CHANGE') return '';
+    if (sourceView('status') && row?.status === PARTNER_SUPPLIER_STATUS_ENUM.DISABLED.value)
+      return '供方已停用，请先启用再调整供货分类。其他资料仍可按权限修改。';
     if (!['categoryIds', 'primaryCategoryId'].every((key) => user.canEditField('srmProfile', key)))
       return '供货分类仅可查看，缺少分类或主要分类修改权限。';
     if (!draft.value.supplyType || !user.canViewField('srmDirectory', 'enabled')) return '请核对供货类型和分类启停状态查看权限。';
@@ -871,14 +897,19 @@
     matches.value = [];
   }
   onBeforeUnmount(close);
-  watch(() => props.archiveId, close, { flush: 'sync' });
+  watch(() => props.archiveId, () => {
+    clearArchive();
+    close();
+  }, { flush: 'sync' });
   watch(
     () => [user.permissionsReady, user.permissionVersion, user.fieldPermissionMap],
     () => {
+      clearArchive();
       if (open.value) close();
     }
   );
   async function requestClose() {
+    if (archiveForm.value?.open) return !busy.value && archiveForm.value.requestClose();
     return !open.value || (!busy.value && !!(await panel.value?.requestClose()));
   }
   async function showModal(type: ArchiveType, action: Mode, ids: Id[]) {
@@ -890,6 +921,7 @@
       (!ids.length && action !== 'ADMIT')
     )
       return;
+    clearArchive();
     session = captureSession();
     const token = ++seq;
     kind.value = type;
@@ -941,13 +973,25 @@
         }
         targets.value = records;
         const row = records[0];
-        // 列表双击、详情与上下条复用同一次读取，嵌入的历史资料始终按只读处理。
+        // 未建立本地供货资料时仅编辑原档，不因来源不同另建准入记录。原档按自己的权限、审核状态和版本控制保存。
         if (row && !archiveReadonly.value && (action === 'DETAIL' || action === 'CHANGE')) {
+          if (row.id !== ids[0] || (row.archiveType && row.archiveType !== type)) {
+            blocked.value = '档案身份不符，请刷新后核对';
+            return;
+          }
+          if (row.version === 0 && row.admitted !== true && !row.changeRestriction && !row.exited) {
+            await openArchive(type, row.id, 'basic', () => valid(token) && !archiveReadonly.value && has('query'));
+            if (valid(token)) close();
+            return;
+          }
           mode.value = readOnlyReason.value ? 'DETAIL' : 'CHANGE';
         }
-        if (kind.value === 1 && records.some(isExternalSupplier)) {
-          if (mode.value !== 'DETAIL') blocked.value = '所选供应商由外部系统维护，请在来源系统办理准入、资料变更或启停。';
-          return;
+        if (kind.value === 1 && (action === 'ADMIT' || action === 'ENABLE') && sourceView('status')) {
+          const denied = records.find((record) => externalActivationIssue(record));
+          if (denied) {
+            blocked.value = identity(denied) + ' ' + externalActivationIssue(denied) + '，暂不可' + (action === 'ADMIT' ? '关联准入' : '启用');
+            return;
+          }
         }
         if (row && action === 'ADMIT' && sourceView('status') && row.status === PARTNER_SUPPLIER_STATUS_ENUM.DISABLED.value) {
           blocked.value = '档案已停用，请先在原档案启用后再申请准入';
@@ -959,6 +1003,10 @@
         }
         if (row && action === 'ADMIT' && row.admitted === true) {
           blocked.value = '已准入，请选择资料变更';
+          return;
+        }
+        if (needsIntroducer.value && !editable('introducerId')) {
+          blocked.value = '关联准入需指定实际引入人，请核对员工查询和引入人填写权限';
           return;
         }
         if ((action === 'CHANGE' || statusMode.value) && view('admitted') && records.some((record) => record.admitted === false)) {
@@ -993,7 +1041,7 @@
       if (valid(token)) loading.value = false;
     }
   }
-  defineExpose({ showModal, open, requestClose });
+  defineExpose({ showModal, open: computed(() => open.value || !!archiveForm.value?.open), requestClose });
   watch(
     () => [draft.value.name, draft.value.code, draft.value.creditCode],
     () => {
