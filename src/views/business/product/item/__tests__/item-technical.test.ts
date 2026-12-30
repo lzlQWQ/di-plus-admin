@@ -281,6 +281,25 @@ describe('款号尺寸与工艺整表', () => {
     expect(content(root)).not.toContain('新增');
     expect(model.measurements[0].sizeCode).toBe('01');
   });
+  it.each([true, false])('非空技术附件同名不合并，撤回查看权后清除入口并忽略旧回调，初始只读 %s', async (readonly) => {
+    const fileName = 'DEMO-' + '工序核对'.repeat(30) + '.pdf';
+    const files = [{ id: '9223372036854775781', fileName }, { id: '9223372036854775782', fileName }];
+    const ids = files.map((file) => file.id);
+    const { root, model, pending } = mount(['attachments'], readonly, { ...draftOf(), attachments: [...ids], attachmentFiles: files });
+    const upload = first(root, 'upload').props;
+    expect(upload['default-file-list']).toEqual(files);
+    expect(upload['show-upload-btn']).toBe(!readonly);
+    expect(upload.disabled).toBe(readonly);
+    if (readonly) upload.onChange([]);
+    expect(model.attachments).toEqual(ids);
+    access.hidden.add('attachments');
+    await settle();
+    expect(nodes(root, 'upload')).toHaveLength(0);
+    upload.onChange([{ id: '9223372036854775799' }]);
+    expect(model.attachments).toEqual(ids);
+    expect(model.attachmentFiles).toEqual(files);
+    expect(pending).not.toHaveBeenCalled();
+  });
   it('技术附件仍按原上传授权回传文件 ID，权限撤销不覆盖先前关联', async () => {
     const { root, model, pending } = mount(['attachments']);
     const upload = first(root, 'upload').props;

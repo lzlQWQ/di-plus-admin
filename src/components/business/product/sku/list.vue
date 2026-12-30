@@ -72,7 +72,9 @@
           <template v-else-if="column.dataIndex === 'priceApprovedFlag' || column.dataIndex === 'barcodeApprovedFlag'">
             <a-tag v-if="typeof text === 'boolean'" :color="text ? 'success' : 'warning'">{{ text ? '已审核' : '未审核' }}</a-tag><span v-else>—</span>
           </template>
-          <template v-else-if="amounts.includes(column.dataIndex)">{{ displayDecimal(text) }}</template>
+          <span v-else-if="amounts.includes(column.dataIndex)" style="white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums">
+            {{ displayDecimal(text) }}
+          </span>
         </template>
       </RecordTable>
       <div v-if="!failed" class="query-table-page">
@@ -147,7 +149,7 @@
     return keys.filter(view).map((key) => ({
       title: labels[key], dataIndex: key, width: columnWidth(key),
       headerQuery: key !== 'barcodeApproverName' && key !== 'barcodeApproveTime',
-      ellipsis: !(price && key === 'itemCode'), align: key.endsWith('Price') ? 'right' : 'left',
+      ellipsis: !(price && (key === 'itemCode' || key.endsWith('Price'))), align: key.endsWith('Price') ? 'right' : 'left',
     }));
   });
   const signature = computed(() => base.value.map((c) => c.dataIndex).join(','));

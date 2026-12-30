@@ -11,6 +11,7 @@ import ItemSkus from '/@/views/business/product/item/detail.vue';
 import PricePage from '/@/views/business/product/price/list.vue';
 import SkuList from '/@/components/business/product/sku/list.vue';
 
+const renderFields = vi.hoisted(() => new Set<string>());
 const api = vi.hoisted(() => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn(), getDownload: vi.fn() }));
 const loadItem = vi.hoisted(() => vi.fn());
 const saveMap = vi.hoisted(() => vi.fn());
@@ -58,6 +59,14 @@ vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
   return { default: defineComponent({
     inheritAttrs: false,
     setup: (_props, { attrs, slots }) => () => {
+      // 边界用例用每列的实际文本调用业务插槽。原有单列点击测试仍以零值为输入。
+      if (renderFields.size) {
+        const columns = ((attrs.columns as TableColumn[]) || []).filter((c) => renderFields.has(c.dataIndex));
+        const rows = (attrs['data-source'] as Record<string, unknown>[]) || [];
+        return h('record-table', attrs, rows.flatMap((record) => columns.map((column) =>
+          h('sku-cell', { field: column.dataIndex }, slots.bodyCell?.({ column, record, text: record[column.dataIndex] }))
+        )));
+      }
       const price = (attrs.columns as TableColumn[] | undefined)?.find((c) => c.dataIndex === 'tagPrice');
       const rows = attrs['data-change-field'] === 'skus' && price ? attrs['data-source'] as object[] : [];
       return h('record-table', attrs, rows.map((record) => slots.bodyCell?.({ column: price, record, text: '0' })));
@@ -95,6 +104,7 @@ beforeEach(() => {
   user.permissionsReady = true;
   blocked.clear();
   hidden.clear();
+  renderFields.clear();
   api.getRequest.mockImplementation(async (url) => ({ data: url.endsWith('/extensions') ? { fields: [] } : row }));
   api.postRequest.mockResolvedValue({ data: row.id });
   api.putRequest.mockResolvedValue({ data: null });
@@ -243,7 +253,29 @@ async function mountList(module: SkuModule, pricePage = false, records: SkuRecor
   return { root, control: (name: string) => all(root).find((el) => el.type === name)!.props };
 }
 
+const extendedPrices = {
+  tagPrice: '98765432101234.5678', outPrice: '87654321012345.6789', costPrice: '76543210123456.7891',
+};
+const extendedCode = 'DEMO-L44-' + 'QWERTY2026-'.repeat(5);
+const extendedBrand = 'DEMO-L44-' + '长名称排版校验'.repeat(21) + '甲乙丙丁';
+function renderedCell(root: ReturnType<typeof node>, key: string) {
+  const matches = all(root).filter((el) => el.type === 'sku-cell' && el.props.field === key);
+  expect(matches, key).toHaveLength(1);
+  return matches[0];
+}
+
 describe('条码与价格列表', () => {
+  it('价格列表保留 64 位款号和三项互不相同的 14+4 位金额，窄列不省略尾数', async () => {
+    for (const key of ['itemCode', ...Object.keys(extendedPrices)]) renderFields.add(key);
+    const { root, control } = await mountList('productPrice', false, [{ ...row, itemCode: extendedCode, ...extendedPrices }]);
+    const columns: TableColumn[] = control('record-table').columns;
+    expect(extendedCode).toHaveLength(64);
+    expect(content(renderedCell(root, 'itemCode'))).toBe(extendedCode);
+    for (const [key, value] of Object.entries(extendedPrices)) {
+      expect(columns.find((c) => c.dataIndex === key)).toMatchObject({ ellipsis: false, width: 132, align: 'right' });
+      expect(content(renderedCell(root, key))).toBe(value);
+    }
+  });
   it('规格价格首屏连续展示款号、色码和三价，横向滚动按空间保留标识', async () => {
     const { control } = await mountList('productPrice');
     const table = control('record-table');
@@ -442,11 +474,15 @@ describe('条码与价格列表', () => {
 
 describe('款号内嵌货品规格', () => {
   async function mountVariants(extra = {}, hasEdits = false, hiddenButtons?: string[]) {
-    const skus = [row, { ...row, id: '11', version: 3, subItemCode: '001' }];
-    const item = { id: row.itemId, version: 8, code: row.itemCode, disabledFlag: false, skuScopeSupported: true, skus, ...extra };
+    const item = {
+      id: row.itemId, version: 8, code: row.itemCode, disabledFlag: false, skuScopeSupported: true,
+      skus: [row, { ...row, id: '11', version: 3, subItemCode: '001' }], ...extra,
+    };
+    const { skus } = item;
+    const colors = 'colors' in item ? item.colors : [];
     const root = node('root');
     const refresh = vi.fn();
-    const app = renderer.createApp(ItemSkus, { item, colors: [], blocked: hasEdits, onRefresh: refresh });
+    const app = renderer.createApp(ItemSkus, { item, colors, blocked: hasEdits, onRefresh: refresh });
     if (hiddenButtons) {
       app.provide(designKey, {
         rowFields: runtime.computed<Visible[]>(() => []),
@@ -470,6 +506,28 @@ describe('款号内嵌货品规格', () => {
     colors: [{ id: '21', code: 'R', name: '红', disabledFlag: false }],
     sizes: [{ id: '32', code: 'L', name: '大', disabledFlag: false }],
   };
+  it('分品牌和已用款色图同时存在时按关联键显示长品牌并保留三项金额原值', async () => {
+    for (const key of ['itemBrandId', 'garmentFile', ...Object.keys(extendedPrices)]) renderFields.add(key);
+    const photo = { id: '9223372036854775782', fileName: 'DEMO-款色.png' };
+    const colors = [{ ...variants.colors[0], imageFile: photo }];
+    const brand = { id: '9223372036854775783', brandId: '9223372036854775784', brandName: extendedBrand };
+    const sku = { ...row, itemCode: extendedCode, itemBrandId: brand.id, ...extendedPrices };
+    const { root, table } = await mountVariants({
+      ...variants, code: extendedCode, splitBrandFlag: true, colors, skus: [sku],
+      brands: [{ id: brand.brandId, brandName: 'DEMO-其他关联' }, brand],
+    });
+    const columns: TableColumn[] = table().columns;
+    expect(columns.slice(0, 8).map((c) => c.width)).toEqual([176, 152, 96, 182, 98, 102, 102, 102]);
+    expect(extendedBrand).toHaveLength(160);
+    expect(content(renderedCell(root, 'itemBrandId'))).toBe(extendedBrand);
+    const image = all(renderedCell(root, 'garmentFile')).find((el) => el.type === 'product-photo');
+    expect(image?.props.file).toEqual(photo);
+    for (const [key, value] of Object.entries(extendedPrices)) {
+      const cell = renderedCell(root, key);
+      expect(content(cell)).toBe(value);
+      expect(all(cell).find((el) => el.type === 'button')?.props['aria-label']).toContain(value);
+    }
+  });
   it('款色图和分品牌同时存在时，首屏仍完整展示色码、条码及三价', async () => {
     const { table } = await mountVariants({ ...variants, splitBrandFlag: true, colors: [{ ...variants.colors[0], imageFile: 'photo' }] });
     const columns = table().columns as TableColumn[];
