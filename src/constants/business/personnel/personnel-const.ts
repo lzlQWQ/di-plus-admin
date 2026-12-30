@@ -1,12 +1,20 @@
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import type { PersonnelRow, Payload } from '/@/api/business/personnel/personnel-model';
 import type { Visible, Values } from '/@/components/business/design/page-design';
+import { displayDecimal } from '/@/lib/decimal';
 import dayjs from 'dayjs';
+import Decimal from 'decimal.js';
 
 export const GRADE_DIRECTORY = 'personnel_grade';
 export const SKILL_DIRECTORY = 'personnel_skill';
 export const MAX_CAPACITY_DAYS = 31;
 export const WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'].map((label, index) => ({ label, value: index + 1 }));
+const capacityInputs = ['people', 'hours', 'extraPeople', 'extraHours'] as const;
+export const capacityMetrics = [
+  { key: 'regularPersonHours', label: '正班人时' },
+  { key: 'overtimePersonHours', label: '加班人时' },
+  { key: 'personHours', label: '合计人时' },
+] as const;
 
 export type Kind = 'employee' | 'team' | 'capacity';
 export interface Field {
@@ -74,12 +82,12 @@ export const pages: Record<Kind, Page> = {
     fields: [
       { key: 'teamId', label: '班组', kind: 'Long', required: true, fixed: true },
       { key: 'workDate', label: '工作日期', kind: 'LocalDate', required: true, fixed: true },
+      { key: 'personHours', label: '合计人时', kind: 'BigDecimal', calculated: true },
       { key: 'people', label: '基础人数', kind: 'Integer', max: 100000, placeholder: '留空取班组标准' },
       { key: 'hours', label: '每人工时', kind: 'BigDecimal', placeholder: '留空取班组标准' },
       { key: 'extraPeople', label: '增员人数', kind: 'Integer', max: 100000 },
       { key: 'extraHours', label: '每人加时', kind: 'BigDecimal' },
       { key: 'targetQty', label: '目标产量', kind: 'Integer', max: 99999999 },
-      { key: 'personHours', label: '合计人时', kind: 'BigDecimal', calculated: true },
       { key: 'remark', label: '备注', kind: 'String', max: 256 },
     ],
   },
@@ -107,8 +115,33 @@ export function payload(kind: Kind, draft: Payload, old: Payload, writable: (fie
 export function visible(field: Field, view: (key: string) => boolean) {
   if (!view(field.key)) return false;
   if (field.key === 'totalScore') return ['skillScore', 'qualityScore', 'speedScore'].every(view);
-  if (field.key === 'personHours') return ['hours', 'people', 'extraHours', 'extraPeople'].every(view);
+  if (field.key === 'personHours') return capacityInputs.every(view);
   return true;
+}
+
+/** 沿用合计与四项输入的查看权。已保存记录使用当日快照，改动人数或工时后才试算新合计。 */
+export function capacityHours(row: PersonnelRow | Payload, view: (key: string) => boolean, original?: Payload) {
+  if (!view('personHours') || !capacityInputs.every(view)) return;
+  const preview = !!original && (!original.id || capacityInputs.some((key) => row[key] !== original[key]));
+  // 后端没有返回的原值不可猜测。只有新建或主动清空调整项时才按保存规则取零。
+  const saved = original ?? row;
+  if (saved.id && (saved.personHours == null || capacityInputs.some((key) => saved[key] == null))) return;
+  const { people, hours } = row;
+  const extraPeople = row.extraPeople ?? 0;
+  const extraHours = row.extraHours === '' ? '0' : row.extraHours ?? '0';
+  if (typeof people !== 'number' || typeof extraPeople !== 'number') return;
+  if (typeof hours !== 'string' || !hours || typeof extraHours !== 'string') return;
+  const workers = people + extraPeople;
+  const shift = new Decimal(hours);
+  const regular = shift.times(workers);
+  const overtime = new Decimal(extraHours).times(workers);
+  return {
+    regularPersonHours: displayDecimal(regular.toString()),
+    overtimePersonHours: displayDecimal(overtime.toString()),
+    personHours: displayDecimal(preview ? regular.plus(overtime).toString() : row.personHours),
+    preview,
+    exceedsDay: shift.plus(extraHours).gt(24),
+  };
 }
 
 /** 仅展开连续新建的自然日。旧日期固定，省略截止日期仍登记一天。 */

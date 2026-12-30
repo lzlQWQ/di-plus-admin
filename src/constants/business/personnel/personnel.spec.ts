@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   appendSkill,
   capacityDays,
+  capacityHours,
   matchingDays,
   pages,
   payload,
@@ -12,6 +13,41 @@ import {
 import type { Visible } from '/@/components/business/design/page-design';
 
 describe('人员档案', () => {
+  const saved = { id: '10', version: 2, people: 8, hours: '8.00', extraPeople: 2, extraHours: '0.75', personHours: '87.50' };
+  it('按当日实际排班人数拆分正加班，保留精确小数和零加班，单独修改备注不触发试算', () => {
+    expect(capacityHours({ ...saved, remark: '早班' }, () => true, saved)).toEqual({
+      regularPersonHours: '80',
+      overtimePersonHours: '7.5',
+      personHours: '87.5',
+      preview: false,
+      exceedsDay: false,
+    });
+    expect(capacityHours({ people: 3, hours: '0.10', extraHours: '0.20' }, () => true, {})).toMatchObject({
+      regularPersonHours: '0.3',
+      overtimePersonHours: '0.6',
+      personHours: '0.9',
+      preview: true,
+    });
+    const cleared = { ...saved, extraPeople: null, extraHours: null };
+    expect(capacityHours(cleared, () => true, saved)).toMatchObject({ regularPersonHours: '64', overtimePersonHours: '0', personHours: '64' });
+    expect(payload('capacity', cleared, saved, () => true)).toEqual({ id: saved.id, version: 2, extraPeople: null, extraHours: null });
+    expect(capacityHours({ ...saved, people: 0, extraPeople: 0 }, () => true, saved)?.personHours).toBe('0');
+  });
+  it('总时长独立于人数，24 小时合法，超限提示，清空基础数据不显示旧合计', () => {
+    const day = { ...saved, people: 0, extraPeople: 0, hours: '23.25' };
+    expect(capacityHours(day, () => true, saved)?.exceedsDay).toBe(false);
+    expect(capacityHours({ ...day, hours: '23.26' }, () => true, saved)?.exceedsDay).toBe(true);
+    expect(capacityHours({ ...saved, people: null }, () => true, saved)).toBeUndefined();
+    expect(capacityHours({ ...saved, hours: '' }, () => true, saved)).toBeUndefined();
+  });
+  it.each(['people', 'hours', 'extraPeople', 'extraHours', 'personHours'])('撤销 %s 的查看权或缺少返回值时，不还原人时', (denied) => {
+    const view = (key: string) => key !== denied;
+    const total = pages.capacity.fields.find((field) => field.key === 'personHours')!;
+    expect(visible(total, view)).toBe(false);
+    expect(capacityHours(saved, view)).toBeUndefined();
+    expect(capacityHours({ ...saved, hours: '9' }, view, saved)).toBeUndefined();
+    expect(capacityHours({ ...saved, [denied]: undefined }, () => true)).toBeUndefined();
+  });
   it('计算列不提交，撤销任一分项查看后同步隐藏合计', () => {
     const total = pages.employee.fields.find((item) => item.key === 'totalScore')!;
     expect(visible(total, (key) => key !== 'qualityScore')).toBe(false);

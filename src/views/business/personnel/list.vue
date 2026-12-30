@@ -60,6 +60,7 @@
       >
         <template #bodyCell="{ column, text, index }">
           <template v-if="column.dataIndex === 'position'">{{ (query.pageNum - 1) * query.pageSize + index + 1 }}</template>
+          <template v-else-if="column.dataIndex === 'hours' || column.dataIndex === 'extraHours'">{{ displayDecimal(text) }}</template>
           <template v-else-if="typeof text === 'boolean'">{{ text ? '是' : '否' }}</template>
         </template>
       </RecordTable>
@@ -89,7 +90,8 @@
   import { teamApi } from '/@/api/business/personnel/team/team-api';
   import { capacityApi } from '/@/api/business/personnel/capacity/capacity-api';
   import type { PersonnelQuery, PersonnelRow } from '/@/api/business/personnel/personnel-model';
-  import { pages, visible, type Kind } from '/@/constants/business/personnel/personnel-const';
+  import { capacityHours, capacityMetrics, pages, visible, type Kind } from '/@/constants/business/personnel/personnel-const';
+  import { displayDecimal } from '/@/lib/decimal';
   import { useRouter, useRoute } from 'vue-router';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import { useRecordList } from '/@/components/framework/record-list';
@@ -126,6 +128,7 @@
     (key !== 'teamId' || (user.hasPermission('personnel:team:query') && user.canViewField('personnelTeam', 'name')));
   const allowed = computed(() => page.fields.filter((f) => visible(f, view)));
   const rankable = computed(() => allowed.value.some((f) => f.key === 'totalScore'));
+  const hoursById = computed(() => new Map(rows.value.map((row) => [row.id, capacityHours(row, view)])));
   const columns = ref<TableColumn[]>([]);
   const signature = computed(() =>
     JSON.stringify([allowed.value.map((f) => f.key), query.ranking, view('createBy'), view('updateBy'), view('createTime'), view('updateTime')])
@@ -133,13 +136,26 @@
   watch(
     signature,
     () => {
-      const initial = allowed.value.map((f) => ({
-        dataIndex: f.key === 'teamId' ? 'teamName' : f.key,
-        title: f.label,
-        width: f.key === 'remark' || f.key === 'skills' ? 220 : 140,
-        ellipsis: true,
-        headerQuery: f.key === 'teamId' || f.calculated ? 'resize' : true,
-      }));
+      const initial = allowed.value.flatMap<TableColumn>((f) => {
+        // 拆分列与合计同时授权。列设置可以分别隐藏，不把试算字段传给服务端排序或筛选。
+        if (f.key === 'personHours') {
+          return capacityMetrics.map(({ key, label }) => ({
+            dataIndex: key,
+            title: label,
+            width: 116,
+            align: 'right',
+            headerQuery: 'resize',
+            customRender: ({ record }: { record: PersonnelRow }) => hoursById.value.get(record.id)?.[key] ?? '—',
+          }));
+        }
+        return {
+          dataIndex: f.key === 'teamId' ? 'teamName' : f.key,
+          title: f.label,
+          width: f.key === 'remark' || f.key === 'skills' ? 220 : 140,
+          ellipsis: true,
+          headerQuery: f.key === 'teamId' || f.calculated ? 'resize' : true,
+        };
+      });
       const audit = [
         ['createBy', '创建人'],
         ['createTime', '创建时间'],

@@ -114,13 +114,12 @@
                   <a-checkbox v-else-if="f.kind === 'Boolean'" :checked="draft[f.key] === true" @update:checked="assign(f.key, $event)"
                     >是</a-checkbox
                   >
-                  <a-input-number
+                  <DecimalNumber
                     v-else-if="f.kind === 'BigDecimal'"
                     :value="textValue(f.key)"
                     :min="0"
                     :max="24"
                     :precision="2"
-                    :string-mode="true"
                     :placeholder="f.placeholder"
                     style="width: 100%"
                     @update:value="assign(f.key, $event)"
@@ -168,9 +167,23 @@
                 </figcaption>
               </figure>
             </template>
-            <a-typography-text v-if="kind === 'capacity'" type="secondary"
-              >基础人数与每人工时留空时取班组标准。合计人时按调整后人数乘以每人当日总工时计算。</a-typography-text
-            >
+            <template v-if="kind === 'capacity' && showHours">
+              <a-alert v-if="totals?.exceedsDay" type="warning" show-icon message="每人工时与每人加时合计不能超过 24 小时" />
+              <template v-else-if="totals">
+                <dl class="daily-hours" aria-live="polite">
+                  <div v-for="metric in capacityMetrics" :key="metric.key">
+                    <dt>{{ metric.label }}</dt>
+                    <dd>{{ totals[metric.key] }}</dd>
+                  </div>
+                </dl>
+                <a-typography-text type="secondary">
+                  {{ totals.preview ? '按单日试算。' : '' }}正班和加班均按基础人数与增员人数之和计算。
+                </a-typography-text>
+              </template>
+              <a-typography-text v-else-if="!old.id || (old.personHours != null && !readOnly)" type="secondary">
+                基础人数或每人工时留空时，保存后按班组标准计算人时。
+              </a-typography-text>
+            </template>
             <template v-if="kind === 'capacity' && !old.id && draft.endDate && canSetDates">
               <a-form-item label="登记星期" name="weekdays" data-change-field="weekdays">
                 <a-checkbox-group :value="weekdays" :options="WEEKDAYS" @change="setWeekdays" />
@@ -199,7 +212,13 @@
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
         <a-button :disabled="busy" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
-        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="loading || !!periodError || (!!old.id && !dirty)" @click="save">
+        <a-button
+          v-if="!readOnly"
+          type="primary"
+          :loading="saving"
+          :disabled="loading || !!periodError || totals?.exceedsDay || (!!old.id && !dirty)"
+          @click="save"
+        >
           {{ !periodError && days > 1 ? '保存 ' + days + ' 天' : '保存' }}
         </a-button>
       </a-space>
@@ -218,6 +237,8 @@
   import {
     appendSkill,
     capacityDays,
+    capacityHours,
+    capacityMetrics,
     GRADE_DIRECTORY,
     matchingDays,
     MAX_CAPACITY_DAYS,
@@ -232,6 +253,7 @@
     type Kind,
   } from '/@/constants/business/personnel/personnel-const';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import DictSelect from '/@/components/support/dict-select/index.vue';
@@ -241,6 +263,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
+  import { displayDecimal } from '/@/lib/decimal';
 
   const props = defineProps<{ kind: Kind; navigation?: RecordNavigation }>();
   const emit = defineEmits<{ reloadList: [] }>();
@@ -266,7 +289,9 @@
   const view = (key: string) =>
     user.canViewField(page.resource, key) &&
     (key !== 'teamId' || (user.hasPermission('personnel:team:query') && user.canViewField('personnelTeam', 'name')));
-  const displayed = computed(() => page.fields.filter((f) => (!f.calculated || !!old.value.id) && visible(f, view)));
+  const displayed = computed(() => page.fields.filter((f) => f.key !== 'personHours' && (!f.calculated || !!old.value.id) && visible(f, view)));
+  const showHours = computed(() => page.fields.some((f) => f.key === 'personHours' && visible(f, view)));
+  const totals = computed(() => (showHours.value ? capacityHours(draft.value, view, old.value) : undefined));
   const readOnly = computed(() => !!blocked.value || !user.hasPermission(page.permission + (old.value.id ? ':update' : ':add')));
   const canWrite = (f: Field) =>
     !readOnly.value &&
@@ -343,6 +368,7 @@
   }
   function show(field: Field) {
     if (field.key === 'teamId') return teamName.value || '—';
+    if (field.kind === 'BigDecimal') return displayDecimal(draft.value[field.key]);
     if (field.key === 'totalScore') {
       if (!scores.value.length) return '—';
       return scores.value.slice(0, 3).reduce((sum, item) => sum + item.score, 0);
@@ -416,7 +442,7 @@
     }
   }
   async function save() {
-    if (busy.value || readOnly.value || periodError.value || !isCurrentSession(session)) return;
+    if (busy.value || readOnly.value || periodError.value || totals.value?.exceedsDay || !isCurrentSession(session)) return;
     saving.value = true;
     const token = seq;
     try {
@@ -449,6 +475,32 @@
   });
 </script>
 <style scoped lang="less">
+  .daily-hours {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+    gap: 8px 16px;
+    margin: 0 0 8px;
+    font-variant-numeric: tabular-nums;
+    div {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 4px 8px;
+      padding: 8px 12px;
+      background: var(--di-canvas);
+      border-radius: 6px;
+    }
+    dt {
+      color: var(--di-secondary);
+      font-weight: normal;
+    }
+    dd {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+    }
+  }
   .capacity-dates,
   .skill-input,
   .employee-radar {
