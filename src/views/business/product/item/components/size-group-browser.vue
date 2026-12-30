@@ -15,12 +15,14 @@
           <a-select v-model:value="modelField" aria-label="带入号型" placeholder="不带号型" allow-clear :options="modelOptions" :disabled="checking" />
         </label>
         <a-button v-if="keyword || detailTable?.hasQuery" :disabled="checking" @click="clearSearch">清除筛选与排序</a-button>
+        <a-button v-if="sizeSource.failed.value" :disabled="checking" :loading="sizeSource.loading.value" @click="sizeSource.reload()">重新读取尺码档案字段</a-button>
       </div>
       <a-alert v-if="error" type="warning" show-icon :message="error">
         <template #action><a-button size="small" :disabled="loading || checking" @click="load">重新读取</a-button></template>
       </a-alert>
       <div class="browser-grid">
         <RecordTable
+          @column-visibility="rowAnchors.changed"
           ref="detailTable"
           :columns="columns"
           :data-source="results"
@@ -79,10 +81,12 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
   import { productSizeApi } from '/@/api/business/product/size-group/size-group-api';
   import type { ProductSizeVO } from '/@/api/business/product/size-group/size-group-model';
   import type { Draft, ItemSize } from '/@/api/business/product/item/item-model';
+  import { useItemSizes } from './variant-reference';
   import { useDetailPage } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -117,6 +121,7 @@
   const columns = computed(() => [
     { dataIndex: 'code', title: '尺码编码', width: narrow.value ? 116 : 164, fixed: narrow.value ? undefined : 'left', configurable: false },
     { dataIndex: 'name', title: '尺码名称', width: 120, configurable: false },
+    ...sizeSource.columns.value,
     ...(modelOptions.value.length ? [{ dataIndex: 'spec', title: modelOptions.value.find((option) => option.value === modelField.value)?.label || '号型', width: 134 }] : []),
     ...(sourceView('cupModel') ? [{ dataIndex: 'cupModel', title: '杯型', width: 112 }] : []),
     ...(customerAllowed('customerCode') ? [{ dataIndex: 'customerCode', title: '客户编码', width: 125 }] : []),
@@ -158,6 +163,11 @@
     });
   }
   const all = computed(() => candidates(source.value));
+  const rowAnchors = useReferenceAnchors();
+  const sizeSource = useItemSizes<Candidate>({
+    rows: () => all.value, id: (row) => row.id,
+    enabled: () => allowed.value && sourceView('code') && sourceView('name') && rowAnchors.visible('code', 'name'),
+  });
   const existing = computed(() => all.value.filter((row) => row.condition === '已在款码中').length);
   const results = computed(() => {
     const term = keyword.value.trim().toLowerCase();

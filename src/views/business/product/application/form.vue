@@ -15,7 +15,7 @@
   >
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
-      <a-form v-if="open && !loading && !readOnly" ref="formRef" :model="draft" layout="vertical" :disabled="saving">
+      <a-form v-if="open && !loading && !readOnly" ref="formRef" :inert="saving || undefined" :model="draft" layout="vertical" :disabled="saving">
         <a-row :gutter="20">
           <a-col v-if="view('name')" :xs="24" :md="12">
             <a-form-item label="货品名称" name="name" :rules="writable('name') ? [{required:true,whitespace:true,message:'请填写货品名称'}] : []">
@@ -41,7 +41,9 @@
       </a-form>
       <p v-if="original.id && view('number')">申请单号 {{ original.number }}</p>
       <p v-if="readOnly && view('unitId') && original.unitId">计量单位 <DictLabel :dict-code="PRODUCT_DICT.unitId" :data-value="original.unitId" use-id /></p>
-      <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
+      <ReferenceValues v-if="open && !loading && !unavailable && view('itemId') && original.itemId"
+        source="productItem" label="生成款号" :id="original.itemId" :enabled="user.hasPermission('product:application:query') && view('itemId')" />
+      <InlineFields :unsaved="dirty" v-if="open && !loading && !unavailable" :disabled="saving || readOnly" />
       <template v-if="open && !loading && original.id">
         <ArchiveSummary v-if="details.length" :fields="details" />
         <a-empty v-else-if="readOnly" description="暂无可查看字段" />
@@ -64,6 +66,8 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useUserStore } from '/@/store/modules/system/user';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import DictLabel from '/@/components/support/dict-label/index.vue';
@@ -73,6 +77,7 @@
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import type { Id } from '/@/types/id';
   import { useCatalogEditor } from '/@/components/business/product/catalog';
+  const user = useUserStore();
   defineProps<{ navigation?: RecordNavigation }>();
   const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const {
@@ -81,6 +86,7 @@
     changeLabels,
     trackedDraft,
     blocked,
+    unavailable,
     formRef,
     open,
     saving,

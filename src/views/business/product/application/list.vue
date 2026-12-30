@@ -42,6 +42,7 @@
             :table-id="tableId"
             :refresh="requestRefresh"
             @update:model-value="changeColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -49,7 +50,7 @@
       <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
       <RecordTable
         v-else
-        :columns="companyTools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="displayRows"
         :pagination="false"
         :loading="loading"
@@ -98,12 +99,14 @@
         </a-space></div>
       </template>
     </a-modal>
-    <ItemForm v-if="user.hasPermission('product:item:query') && view('itemId')" ref="itemForm" @reload-list="requestRefresh" />
+    <ItemForm v-if="user.hasPermission('product:item:query') && view('itemId')" ref="itemForm" @reload-list="saved()" />
     <CatalogForm ref="form" :navigation="list.navigation" @reload-list="saved" />
   </div>
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import DictLabel from '/@/components/support/dict-label/index.vue';
   import { PRODUCT_DICT } from '/@/constants/business/product/item/item-const';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
@@ -123,7 +126,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { onMounted } from 'vue';
-  import { useCatalogTable } from '/@/components/business/product/catalog';
+  import { type CatalogRow, useCatalogTable } from '/@/components/business/product/catalog';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import CatalogForm from './form.vue';
@@ -213,4 +216,13 @@
     }
   }
   onMounted(refresh);
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => [...(companyTools.value?.arranged ?? columns.value), ...referenceColumns.value],
+  );
+  const { columns: referenceColumns } = useReferenceFields<Pick<CatalogRow, 'id' | 'itemId'>>({
+    source: 'productItem', label: '生成款号', slot: 'itemId',
+    rows: () => displayRows.value, id: (row) => row.itemId,
+    enabled: () => user.permissionsReady && user.hasPermission('product:application:query') && view('itemId') && referenceVisible('generatedFlag') && !loading.value && !failed.value,
+  });
 </script>

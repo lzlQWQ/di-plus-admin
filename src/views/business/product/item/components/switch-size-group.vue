@@ -21,6 +21,7 @@
   >
     <div class="group-switch" @input.stop @change.stop>
       <div v-if="pending.label" class="group-label">新尺码组 {{ pending.label }}</div>
+      <ReferenceValues v-if="pending.groupId" source="productSizeGroup" label="新尺码组" :id="pending.groupId" :enabled="!blocked" inline />
       <div>只调整以下 {{ linked.length }} 行的来源。保留款码、名称、号型和用料，其他手工款码不变。</div>
       <div v-if="loading" role="status"><a-spin size="small" /> 正在核对新组尺码…</div>
       <a-alert v-else-if="error" type="warning" show-icon :message="error">
@@ -28,6 +29,7 @@
       </a-alert>
       <template v-else>
         <RecordTable
+          @column-visibility="rowAnchors.changed"
           ref="table"
           :columns="columns"
           :data-source="preview"
@@ -41,6 +43,7 @@
         >
           <template #action>
             <span>同码关联 {{ preview.length - manual }} 行，转为手工 {{ manual }} 行</span>
+            <a-button v-if="sizeSource.failed.value" :disabled="checking" :loading="sizeSource.loading.value" @click="sizeSource.reload()">重新读取尺码档案字段</a-button>
             <a-button v-if="hidden" type="link" @click="table?.reset()">显示全部后确认</a-button>
           </template>
           <template #bodyCell="{ column, record }">
@@ -65,9 +68,12 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import type { Id } from '/@/types/id';
   import type { Draft } from '/@/api/business/product/item/item-model';
+  import { useItemSizes } from './variant-reference';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { productSizeApi } from '/@/api/business/product/size-group/size-group-api';
   import type { ProductSizeVO } from '/@/api/business/product/size-group/size-group-model';
   import CommonSelect from '/@/components/system/common-select/index.vue';
@@ -112,6 +118,7 @@
     { dataIndex: 'code', title: '款码编码', width: 144, configurable: false },
     { dataIndex: 'name', title: '本款尺码名称', width: 174 },
     ...(pending.value?.groupId && showName.value ? [{ dataIndex: 'sourceName', title: '新组尺码名称', width: 174 }] : []),
+    ...sizeSource.columns.value,
     { dataIndex: 'result', title: '换组后来源', width: 154, configurable: false },
   ]);
   function compare(sizes: ProductSizeVO[]) {
@@ -133,6 +140,11 @@
   }
   type Preview = NonNullable<ReturnType<typeof compare>>;
   const preview = shallowRef<Preview>([]);
+  const rowAnchors = useReferenceAnchors();
+  const sizeSource = useItemSizes<Preview[number]>({
+    rows: () => preview.value, id: (row) => row.sourceId,
+    enabled: () => !!pending.value?.groupId && !blocked.value && !error.value && rowAnchors.visible('code', 'sourceName'),
+  });
   const manual = computed(() => preview.value.filter((row) => !row.sourceId).length);
   const hidden = computed(() => visible.value !== preview.value.length);
   const ready = computed(() => !!pending.value && !blocked.value && !loading.value && !error.value &&

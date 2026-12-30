@@ -4,7 +4,8 @@
       <div v-if="view('parts') && item.parts?.length" class="sku-line">
         <span>套装组成</span>
         <template v-for="part in item.parts" :key="part.id">
-          <a-button v-if="part.childItemId && (!part.ownerSetId || part.ownerSetId === item.id) && user.hasPermission('product:item:query')" :disabled="locked" @click="emit('navigate', part.childItemId, part.ownerSetId ?? undefined)">
+          <a-button v-if="part.childItemId && (!part.ownerSetId || part.ownerSetId === item.id) && user.hasPermission('product:item:query')"
+            :title="referenceText(partsSource.columns.value, part) || undefined" :disabled="locked" @click="emit('navigate', part.childItemId, part.ownerSetId ?? undefined)">
             {{ childName(part) }} × {{ part.quantity }} · {{ part.ownerSetId ? '内建子款' : '独立款' }}
           </a-button>
           <a-tag v-else>{{ childName(part) }} × {{ part.quantity }}</a-tag>
@@ -19,7 +20,8 @@
               :key="option.id"
               type="button"
               :aria-pressed="selected[group.key] === option.id"
-              :title="option.title"
+              :title="[option.title, option.reference].filter(Boolean).join('\u3000')"
+              :aria-description="option.reference || undefined"
               @click="toggle(group.key, option.id)"
             >
               {{ option.text }}<small v-if="option.disabled">停用</small>
@@ -61,6 +63,8 @@
             <a-button v-if="canPrice()" data-design-button="更新未审核价格" :disabled="!scopeSupported || blocked || locked || !item.skus?.length"
               @click="showScope('price')">更新未审核价格</a-button>
             <a-button data-design-button="规格详情" :disabled="!list.single || busy" @click="list.single && list.open(list.single)">规格详情</a-button>
+            <a-button v-if="skuSource.failed.value || partsSource.failed.value" :loading="skuSource.loading.value || partsSource.loading.value"
+              @click="retrySource">重新读取档案字段</a-button>
             <a-button v-if="newBarcode" data-design-button="新增条码" :disabled="blocked || locked" @click="openSku('add')">新增条码</a-button>
             <a-button v-if="canOpenBarcode" data-design-button="条码详情" :disabled="blocked || locked || !list.single" @click="openSku('barcode')">条码详情</a-button>
             <a-button v-if="canOpenPrice" data-design-button="规格价格" :disabled="blocked || locked || !list.single" @click="openSku('price')">规格价格</a-button>
@@ -90,7 +94,14 @@
           </a-space>
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="columnKey" :show-fullscreen="false" v-model="columns" :table-id="TABLE_ID_CONST.BUSINESS.PRODUCT_ITEM_SKUS" :refresh="refresh" />
+          <TableOperator
+            :key="columnKey"
+            :show-fullscreen="false"
+            v-model="columns"
+            :table-id="TABLE_ID_CONST.BUSINESS.PRODUCT_ITEM_SKUS"
+            :refresh="refresh"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="!itemEnabled" type="info" show-icon message="款号未启用或无法核对状态，暂不可生成规格、变更规格状态或处理价格。" />
@@ -106,7 +117,7 @@
         @local-total="total = $event"
         @query-change="page = 1"
         :local-value="skuValue"
-        :columns="columns"
+        :columns="tableColumns"
         :pin-leading="skuIdentity"
         :data-source="filtered"
         size="small"
@@ -124,7 +135,7 @@
           <ProductPhoto v-else-if="column.dataIndex === 'garmentFile'" :file="skuPhoto(record)" />
           <template v-else-if="column.dataIndex === 'itemColorId'">{{ colorName(text) }}</template>
           <template v-else-if="column.dataIndex === 'itemSizeId'">{{ sizeName(text) }}</template>
-          <template v-else-if="column.dataIndex === 'itemBrandId'">{{ brandName(text) }}</template>
+          <span v-else-if="column.dataIndex === 'itemBrandId'" class="sku-value">{{ brandName(text) }}</span>
           <template v-else-if="column.dataIndex === 'disabledFlag' && typeof text === 'boolean'">
             <a-tag :color="text ? 'default' : 'green'">{{ text ? '停用' : '启用' }}</a-tag>
           </template>
@@ -132,7 +143,7 @@
             <button v-if="priceEntryAllowed && !blocked && !locked" type="button" class="sku-price"
               :title="'打开规格价格 · ' + column.title" :aria-label="'打开规格价格，' + column.title + ' ' + displayDecimal(text)"
               @click.stop="openSku('price', record)" @dblclick.stop>{{ displayDecimal(text) }}</button>
-            <template v-else>{{ displayDecimal(text) }}</template>
+            <span v-else class="sku-value">{{ displayDecimal(text) }}</span>
           </template>
           <template v-else-if="periods.includes(column.dataIndex)">{{ text || '—' }}</template>
           <template v-else-if="(column.dataIndex === 'priceApprovedFlag' || column.dataIndex === 'barcodeApprovedFlag') && typeof text === 'boolean'">
@@ -140,7 +151,10 @@
           </template>
         </template>
       </RecordTable>
-      <RecordPreview :list="list" :columns="columns" title="货品规格">
+      <RecordPreview :list="list" :columns="previewColumns" title="货品规格">
+        <template v-if="skuDetail.failed.value" #children>
+          <a-button :loading="skuDetail.loading.value" @click="skuDetail.reload()">重新读取档案字段</a-button>
+        </template>
         <template #value="{ record, column }">
           <ProductPhoto v-if="column.dataIndex === 'garmentFile'" :file="skuPhoto(record as Sku)" :width="140" />
           <span v-else>{{ skuValue(record as Sku, column.dataIndex!) ?? '—' }}</span>
@@ -191,6 +205,7 @@
           按同色同码补齐空项（{{ matchingRows.length }}）
         </a-button>
         <RowSettings group="mappings" :disabled="busy || loadingChildren || needsReview" />
+        <a-button v-if="childFields.failed.value" :loading="childFields.loading.value" @click="childFields.reload()">重新读取子规格档案字段</a-button>
       </a-space>
       <a-form-item v-for="row in mappingDraft.mappings" :key="row.partId" :label="partLabels.get(row.partId)">
         <a-select
@@ -201,7 +216,15 @@
           show-search
           option-filter-prop="label"
           placeholder="选择已启用的子规格"
-        />
+          :title="childFields.summary(row.partId, row.childSkuId)"
+        >
+          <template #option="entry">
+            <span class="child-choice" :title="[entry.label, entry.reference].filter(Boolean).join('\u3000')">
+              {{ entry.label }}<small v-if="entry.reference">{{ entry.reference }}</small>
+            </span>
+          </template>
+        </a-select>
+        <small class="child-reference" v-if="childFields.summary(row.partId, row.childSkuId)">{{ childFields.summary(row.partId, row.childSkuId) }}</small>
         <RowFields group="mappings" :row="row" :editable="canEditMap" />
       </a-form-item>
     </a-form>
@@ -222,6 +245,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { displayDecimal } from '/@/lib/decimal';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
@@ -235,6 +259,10 @@
   import { itemApi } from '/@/api/business/product/item/item-api';
   import SkuForm from '/@/components/business/product/sku/form.vue';
   import SkuScope from './components/sku-scope.vue';
+  import { referenceText, useSkuReferences } from './components/variant-reference';
+  import { childChoices, useChildChoices } from './components/child-sku-options';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RowFields from '/@/components/business/design/row-fields.vue';
   import RowCell from '/@/components/business/design/row-cell.vue';
@@ -251,9 +279,10 @@
   import { ENABLE_STATUS_ENUM, PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import EnableSwitch from '/@/components/framework/enable-switch/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
-  const props = defineProps<{
+  const props = withDefaults(defineProps<{
     item: Item; colors: Item['colors']; blocked: boolean; skuDrafts?: Sku[]; editable?: boolean; refreshSaved?: () => Promise<boolean>;
-  }>();
+    active?: boolean;
+  }>(), { active: true });
   const emit = defineEmits<{ refresh: []; navigate: [id: string, owner?: string] }>();
   const user = useUserStore();
   const view = (key: string, resource = 'productItem') => user.canViewField(resource, key);
@@ -309,6 +338,7 @@
           id: row.id,
           text: variantName(row),
           title: [row.code, row.name].filter(Boolean).join(' · '),
+          reference: key === 'colors' ? skuSource.colorText(row) : skuSource.sizeText(row),
           disabled: view('disabledFlag', key === 'colors' ? 'productItemColor' : 'productItemSize') && row.disabledFlag,
         })),
       }))
@@ -374,6 +404,24 @@
   const total = ref(0);
   const pageRows = shallowRef<Sku[]>([]);
   const list = useRecordList(() => pageRows.value, { disabled: () => busy.value });
+  const skuLink = {
+    item: () => item.value, axis: (row: Sku) => row, sku: (row: Sku) => row.id,
+    barcode: () => barcodeVisible.value, price: () => amounts.some(priceVisible) || priceVisible('priceApprovedFlag'),
+  };
+  const skuDetail = useSkuReferences<Sku>({
+    ...skuLink, rows: () => list.current ? [list.current] : [],
+    view: 'detail', enabled: () => props.active && list.previewOpen,
+  });
+  const partsSource = useReferenceFields<SetPart>({
+    source: 'productItem', label: '子款', slot: 'child', rows: () => item.value.parts ?? [],
+    id: (row) => !row.ownerSetId || row.ownerSetId === item.value.id ? row.childItemId : undefined,
+    enabled: () => props.active && view('parts') && view('skus') && (view('code') || view('name')) &&
+      user.hasPermission('product:item:query') && !!item.value.parts?.length,
+  });
+  function retrySource() {
+    if (skuSource.failed.value) void skuSource.reload();
+    if (partsSource.failed.value) void partsSource.reload();
+  }
   let afterSave: (() => void) | undefined;
   watch(busy, (active) => {
     if (active || !afterSave) return;
@@ -453,19 +501,24 @@
     return [props.colors, item.value.colors].some((colors) => colors?.some((c) => c.id && used.has(c.id) && (c.garmentFile || c.imageFile)));
   });
   const skuIdentity = ['itemColorId', 'itemSizeId', 'itemBrandId', 'barcode'] as const;
+  const showBrand = computed(() => view('brands') && view('name', 'productBrand') && !!item.value?.splitBrandFlag);
+  // 八列齐全时保留色码和条码的阅读宽度。品牌及三价收紧后，含勾选、边框及滚动条共 1078px。
+  const compactPrices = computed(() => showColorPhoto.value && showBrand.value && view('sizes') && barcodeVisible.value && amounts.every(priceVisible));
   const allowedColumns = computed(() =>
     [
-      { dataIndex: 'itemColorId', title: '款色', width: 130, visible: view('colors') },
-      { dataIndex: 'itemSizeId', title: '款码', width: 108, visible: view('sizes') },
+      { dataIndex: 'itemColorId', title: '款色', width: 176, visible: view('colors') },
+      { dataIndex: 'itemSizeId', title: '款码', width: 152, visible: view('sizes') },
       {
         dataIndex: 'itemBrandId',
         title: '品牌',
-        width: 120,
-        visible: view('brands') && view('name', 'productBrand') && !!item.value?.splitBrandFlag,
+        width: compactPrices.value ? 96 : 120,
+        visible: showBrand.value,
       },
       { dataIndex: 'barcode', title: '条码', width: 182, visible: barcodeVisible.value },
-      { dataIndex: 'garmentFile', title: '款色图', width: 96, visible: showColorPhoto.value },
-      ...amounts.map((key) => ({ dataIndex: key, title: labels[key], width: 120, align: 'right' as const, visible: priceVisible(key) })),
+      { dataIndex: 'garmentFile', title: '款色图', width: 98, visible: showColorPhoto.value },
+      ...amounts.map((key) => ({
+        dataIndex: key, title: labels[key], width: compactPrices.value ? 102 : 120, align: 'right' as const, visible: priceVisible(key),
+      })),
       { dataIndex: 'disabledFlag', title: '状态', width: 100, visible: view('disabledFlag', 'productSku') },
       { dataIndex: 'priceApprovedFlag', title: '价格审核', width: 128, visible: priceVisible('priceApprovedFlag') },
       { dataIndex: 'barcodeApprovedFlag', title: labels.barcodeApprovedFlag, width: 128, visible: barcodeAccess.view('barcodeApprovedFlag') },
@@ -484,11 +537,28 @@
   const saved = ref<typeof allowedColumns.value>();
   watch(columnKey, () => { saved.value = undefined; }, { flush: 'sync' });
   const columns = computed({
-    get: () => (saved.value || allowedColumns.value).filter((c) => allowedColumns.value.some((a) => a.dataIndex === c.dataIndex)),
+    get: () => permittedColumns(saved.value || allowedColumns.value, (column) => allowedColumns.value.some((a) => a.dataIndex === column.dataIndex)),
     set: (val) => {
       saved.value = val;
     },
   });
+  // 个人偏好只保存来源列的排列与宽度。筛选或回读后不能复用上一批数据的取值函数。
+  const { columns: tableColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => combined.value,
+  );
+  const skuSource = useSkuReferences<Sku>({
+    ...skuLink, dimensions: true, rows: () => filtered.value, enabled: () => props.active,
+    visible: referenceVisible,
+    barcode: () => skuLink.barcode() && referenceVisible('barcode'),
+    price: () => skuLink.price() && referenceVisible('priceApprovedFlag', ...amounts),
+  });
+  const combined = computed(() => {
+    const base = columns.value;
+    const firstDetail = base.findIndex((column) => !skuIdentity.some((key) => key === column.dataIndex));
+    const afterIdentity = firstDetail === -1 ? base.length : firstDetail;
+    return [...base.slice(0, afterIdentity), ...skuSource.columns.value, ...base.slice(afterIdentity)];
+  });
+  const previewColumns = computed(() => [...columns.value, ...skuDetail.columns.value]);
   const needsReview = ref(false);
   const savedUnread = ref(false);
   const mappingPanel = ref<InstanceType<typeof RecordPanel>>();
@@ -516,7 +586,9 @@
     (key) => key === 'mappings' ? canEditMap.value : !mapping.value && !!parentSheet?.writable(key),
     () => item.value
   );
-  const options = ref<Record<string, { value: string; label: string }[]>>({});
+  const childFields = useChildChoices(() => props.active && mapping.value && !!mappingDraft.value, () => barcodeVisible.value);
+  const { options, candidates: childCandidates } = childFields;
+  watch(mapping, (open) => { if (!open) childCandidates.value = {}; });
   const session = captureSession();
   async function refreshItemAfterSave() {
     if (!isCurrentSession(session)) return false;
@@ -558,20 +630,24 @@
     const previous = fillMapping(current, sku);
     const draft = mappingDraft.value;
     suggestions.value = {};
-    options.value = {};
+    childCandidates.value = {};
     mapping.value = true;
     loadingChildren.value = true;
+    const choices: typeof childCandidates.value = {};
     try {
       for (const part of current.parts || []) {
         if (!part.id || !part.childItemId) continue;
         const child = (await itemApi.detail(part.childItemId, part.ownerSetId)).data;
         if (current !== item.value || mappingDraft.value !== draft || !mapping.value || !isCurrentSession(session)) return;
+        if (child.id !== part.childItemId || (child.ownerSetId ?? null) !== (part.ownerSetId ?? null)) {
+          needsReview.value = true;
+          return;
+        }
         const suggested = canMatch.value && matchingChildSku(current, sku, child);
         if (suggested) suggestions.value[part.id] = suggested;
-        options.value[part.id] = (child.skus || [])
-          .filter((s) => s.disabledFlag === false || previous.get(part.id!)?.childSkuId === s.id)
-          .map((s) => ({ value: s.id, label: visibleLabel(child, s) }));
+        choices[part.id] = childChoices(child, previous.get(part.id)?.childSkuId);
       }
+      childCandidates.value = choices;
     } catch (e) {
       if (mappingDraft.value === draft && isCurrentSession(session) && !isStaleSessionError(e)) {
         mapping.value = false;
@@ -658,7 +734,7 @@
             mappedSku.value = undefined;
             mappingBaseline.value = '';
             suggestions.value = {};
-            options.value = {};
+            childCandidates.value = {};
           }
         } else {
           busy.value = false;
@@ -720,6 +796,9 @@
   defineExpose({ locked, capturePosition });
 </script>
 <style scoped>
+  .child-choice { display: flex; align-items: baseline; gap: 12px; }
+  .child-choice small { overflow: hidden; text-overflow: ellipsis; color: var(--ant-color-text-secondary); }
+  .child-reference { display: block; overflow-wrap: anywhere; color: var(--ant-color-text-secondary); }
   .sku-summary {
     padding: 6px 12px;
     background: color-mix(in srgb, var(--record-primary) 4%, var(--record-panel-bg));
@@ -776,6 +855,11 @@
   .sku-line :deep(.ant-btn-link) {
     padding: 0;
   }
+  .sku-value,
+  .sku-price {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .sku-price {
     display: block;
     width: 100%;
@@ -784,7 +868,6 @@
     font: inherit;
     font-variant-numeric: tabular-nums;
     text-align: right;
-    overflow-wrap: anywhere;
     color: var(--record-primary);
     background: none;
     border: 0;

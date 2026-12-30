@@ -32,13 +32,22 @@
           <a-input v-model:value="keyword" aria-label="查找规格" allow-clear :disabled="locked"
             :placeholder="(!generating || completed.size) && showBarcode ? '款色、款码或条码' : '款色或款码'" />
           <a-select v-if="item.splitBrandFlag" v-model:value="filterBrand" allow-clear show-search option-filter-prop="label"
-            aria-label="按品牌筛选" placeholder="全部可用品牌" :options="brandOptions" :disabled="locked" />
+            aria-label="按品牌筛选" placeholder="全部可用品牌" :options="brandOptions" :disabled="locked"
+            :dropdown-style="brandOptions.some((option) => option.reference) ? optionWidth : undefined"
+            :title="filterBrand ? skuSource.brandText(filterBrand) : undefined">
+            <template #option="entry">
+              <span class="brand-option" :title="[entry.label, entry.reference].filter(Boolean).join('\u3000')">
+                {{ entry.label }}<small v-if="entry.reference">{{ entry.reference }}</small>
+              </span>
+            </template>
+          </a-select>
           <a-button v-if="keyword || filterBrand || detailTable?.hasQuery" :disabled="locked" @click="clearFilters">清除筛选与排序</a-button>
           <a-button :disabled="locked || (!reviewing && !selected.size)" @click="toggleReview">
             {{ reviewing ? '返回全部' : '查看已选（' + selected.size + '）' }}
           </a-button>
         </div>
         <RecordTable
+          @column-visibility="rowAnchors.changed"
           ref="detailTable"
           :columns="columns"
           :table-id="generating ? TABLE_ID_CONST.BUSINESS.PRODUCT_ITEM_SKU_GENERATION : TABLE_ID_CONST.BUSINESS.PRODUCT_ITEM_SKU_PRICE_REFRESH"
@@ -56,6 +65,7 @@
           @local-rows="syncRows"
         >
           <template #action>
+            <a-button v-if="skuSource.failed.value" :disabled="locked" :loading="skuSource.loading.value" @click="skuSource.reload()">重新读取档案字段</a-button>
             <a-button v-if="!reviewing" type="link" size="small" :disabled="locked || !unselected.length" @click="addVisible">
               全选当前结果（{{ available.length }}）
             </a-button>
@@ -118,6 +128,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { productBrandApi } from '/@/api/business/product/brand/brand-api';
@@ -137,6 +148,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { toId } from '/@/types/id';
   import { missingCombinations, priceCandidates, type Amount, type ScopeRow } from './sku-scope-rows';
+  import { useSkuReferences } from './variant-reference';
 
   const props = defineProps<{
     mode: 'generate' | 'price';
@@ -175,7 +187,10 @@
   const defaults = ref<DetailRow>({});
   const createFields = shallowRef<InstanceType<typeof CreateFields>>();
   const brands = shallowRef(new Map<string, string>());
-  const brandOptions = computed(() => [...brands.value].map(([value, label]) => ({ value, label })));
+  const optionWidth = { minWidth: 'min(440px, calc(100vw - 24px))', maxWidth: 'calc(100vw - 24px)' };
+  const brandOptions = computed(() => [...brands.value].map(([value, label]) => ({
+    value, label, reference: skuSource.brandText(value),
+  })));
   const showBarcode = computed(() => user.hasPermission('product:barcode:query') && user.canViewField('productBarcode', 'barcode'));
   const canInitialize = (key: Amount) => user.canEditField('productPriceCreate', key);
   const priceFields = computed(() => amounts.filter((key) => !generating ||
@@ -211,6 +226,7 @@
   const columns = computed(() => [
     { title: '款色', dataIndex: 'color', width: 146 },
     { title: '款码', dataIndex: 'size', width: 120 },
+    ...skuSource.columns.value,
     ...(original.value.splitBrandFlag ? [{ title: '品牌', dataIndex: 'brand', width: 148 }] : []),
     ...(generating ? [{ title: '条码（选填外码）', dataIndex: 'external', width: 210, headerQuery: false, configurable: false }]
       : [...(showBarcode.value ? [{ title: '条码', dataIndex: 'barcode', width: 152 }] : []),
@@ -228,6 +244,14 @@
     return (reviewing.value ? rows.value.filter(row => selected.value.has(row.id)) : rows.value).filter((row) =>
       (!filterBrand.value || row.combination.itemBrandId === filterBrand.value) &&
       (!term || [row.color, row.size, row.barcode].some((value) => value?.toLowerCase().includes(term))));
+  });
+  const rowAnchors = useReferenceAnchors();
+  const skuSource = useSkuReferences<ScopeRow>({
+    item: () => original.value, rows: () => visible.value, axis: (row) => row.combination, enabled: () => current.value, brands: () => brands.value,
+    sku: (row) => row.target?.id,
+    visible: key => rowAnchors.visible(key === 'itemColorId' ? 'color' : key === 'itemSizeId' ? 'size' : 'brand'),
+    barcode: () => !generating && showBarcode.value && rowAnchors.visible('barcode'),
+    price: () => !generating && rowAnchors.visible(...priceFields.value),
   });
   const { detailTable, localPage, page, size, matched, hasPages, syncRows, queryChanged, switchPage, reveal } = useDetailPage(visible);
   const available = computed(() => matched.value.filter((row) => !row.condition));
@@ -473,6 +497,8 @@
 
 <style scoped>
   .scope-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .brand-option { display: flex; gap: 12px; align-items: baseline; }
+  .brand-option small { overflow: hidden; text-overflow: ellipsis; color: var(--ant-color-text-secondary); }
   .scope-note, .scope-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .scope-filters > .ant-input-affix-wrapper { flex: 1 1 190px; max-width: 320px; }
   .scope-filters .ant-select { flex: 0 1 210px; min-width: 145px; }

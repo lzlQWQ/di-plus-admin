@@ -105,6 +105,7 @@
             v-model="columns"
             :refresh="load"
             :table-id="TABLE_ID_CONST.BUSINESS.PRODUCT_ITEM"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -114,7 +115,7 @@
         <RecordTable
           :query="query"
           @query-change="search"
-          :columns="companyTools?.arranged ?? columns"
+          :columns="personalListColumns"
           :data-source="rows"
           row-key="id"
           v-bind="list.table"
@@ -269,6 +270,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import DispatchPreview from '/@/components/business/product/dispatch-preview.vue';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
@@ -286,6 +288,7 @@
   import { provideDesign } from '/@/components/business/design/page-design';
   import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import PartnerSelect from '/@/components/business/partner/reference-select.vue';
+  import { useArchiveTable } from '/@/components/business/basic/archive-reference';
   import { canReference } from '/@/components/business/partner/reference';
   import ArchiveImport from '/@/components/business/product/archive-import.vue';
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
@@ -691,6 +694,19 @@
       saved.value = value;
     },
   });
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => archiveColumns.value,
+  );
+  const archiveColumns = useArchiveTable<Item>(
+    () => companyTools.value?.arranged ?? columns.value,
+    () => rows.value,
+    [{
+      source: 'partnerFactory', label: '指定加工厂', slot: 'factories',
+      ids: row => row.factories?.map(factory => factory.factoryId),
+      enabled: () => can('query') && !loading.value && !failed.value && view('factories') &&
+        canReference('factory') && referenceVisible('factories'),
+    }]
+  );
   let seq = 0;
   watch(columnKey, () => {
     saved.value = visible.value;

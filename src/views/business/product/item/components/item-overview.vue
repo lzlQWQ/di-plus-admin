@@ -26,12 +26,13 @@
         <span v-for="fact in facts" :key="fact">{{ fact }}</span>
       </div>
       <div v-if="!view('skus')" class="facts">
-        <span v-if="view('colors')">款色 {{ draft.colors.map((row) => row.name || row.code).join('、') || '—' }}</span>
-        <span v-if="view('sizes')">款码 {{ draft.sizes.map((row) => row.name || row.code).join('、') || '—' }}</span>
+        <span v-if="view('colors')">款色 {{ colorSummary || '—' }}</span>
+        <span v-if="view('sizes')">款码 {{ sizeSummary || '—' }}</span>
       </div>
       <div v-if="primary && view('materials')" class="facts" data-change-field="materials">
         <span v-if="primary.name && user.canViewField('materialItem', 'name')">主面料 {{ primary.name }}</span>
         <span v-if="purchaseLabel">含税采购价 {{ purchaseLabel }}</span>
+        <span v-if="primaryMaterialText">{{ primaryMaterialText }}</span>
       </div>
       <div v-if="prices.length" class="prices">
         <label v-for="field in prices" :key="field" :data-change-field="field">
@@ -59,17 +60,64 @@
   import { decimalInput, displayDecimal } from '/@/lib/decimal';
   import { computed } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { fieldNames, replacePhoto, type ItemImage, type Draft } from '/@/api/business/product/item/item-model';
+  import {
+    fieldNames, replacePhoto, type Draft, type ItemBrand, type ItemColor, type ItemCustomer, type ItemImage, type ItemSize, type StyleMaterial,
+  } from '/@/api/business/product/item/item-model';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import { referenceText, useItemColors, useItemSizes } from './variant-reference';
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import { ITEM_IMAGES } from '/@/constants/business/product/item/item-const';
 
-  const props = defineProps<{ readonly: boolean; existing: boolean; photoHost?: HTMLElement }>();
+  const props = withDefaults(defineProps<{ readonly: boolean; existing: boolean; photoHost?: HTMLElement; active?: boolean }>(), { active: true });
   const emit = defineEmits<{ pending: [busy: boolean] }>();
   const draft = defineModel<Draft>({ required: true });
   const user = useUserStore();
   const view = (key: string) => user.canViewField('productItem', key);
-  const primary = computed(() => draft.value.materials?.find((row) => row.primaryFlag)?.snapshot);
+  const showOverview = computed(() => props.existing && props.active);
+  const canViewBrands = computed(() => showOverview.value && view('brands') && user.hasPermission('product:brand:query'));
+  const { columns: brandColumns } = useReferenceFields<ItemBrand>({
+    source: 'productBrand', label: '品牌', slot: 'brand', view: 'detail',
+    rows: () => draft.value.brands, id: (row) => row.brandId,
+    enabled: () => canViewBrands.value && draft.value.brands.some((row) => !!row.brandId),
+  });
+  const primaryCustomer = computed(() =>
+    showOverview.value && view('customers') && user.hasPermission('customer:archive:query') && user.canViewField('productItemCustomer', 'primaryFlag')
+      ? draft.value.customers.find((row) => row.primaryFlag)
+      : undefined
+  );
+  const { columns: customerColumns } = useReferenceFields<ItemCustomer>({
+    source: 'customer', label: '主客户', slot: 'primaryCustomer', view: 'detail',
+    rows: () => primaryCustomer.value ? [primaryCustomer.value] : [], id: (row) => row.customerId,
+    enabled: () => !!primaryCustomer.value?.customerId && user.canViewField('productItemCustomer', 'customerId'),
+  });
+  const { columns: colorColumns } = useItemColors<ItemColor>({
+    rows: () => draft.value.colors, id: (row) => row.colorId, view: 'detail',
+    enabled: () => showOverview.value && !view('skus') && draft.value.colors.some((row) => !!row.colorId),
+  });
+  const { columns: sizeColumns } = useItemSizes<ItemSize>({
+    rows: () => draft.value.sizes, id: (row) => row.sizeId, view: 'detail',
+    enabled: () => showOverview.value && !view('skus') && draft.value.sizes.some((row) => !!row.sizeId),
+  });
+  const colorSummary = computed(() => draft.value.colors.map((row) =>
+    [row.name || row.code, referenceText(colorColumns.value, row)].filter(Boolean).join(' · ')
+  ).join('、'));
+  const sizeSummary = computed(() => draft.value.sizes.map((row) =>
+    [row.name || row.code, referenceText(sizeColumns.value, row)].filter(Boolean).join(' · ')
+  ).join('、'));
+  // 主面料只允许面料档案。来源超出数据范围时后端会清空快照，不能再用残留行号取值。
+  const primaryLine = computed(() =>
+    showOverview.value && view('materials') && user.hasPermission('material:item:query')
+      ? draft.value.materials.find((row) => row.primaryFlag && row.snapshot && !row.snapshot.accessory)
+      : undefined
+  );
+  const primary = computed(() => primaryLine.value?.snapshot);
+  const { columns: materialColumns } = useReferenceFields<StyleMaterial>({
+    source: 'materialItem', label: '主面料', slot: 'primaryMaterial', view: 'detail',
+    rows: () => primaryLine.value ? [primaryLine.value] : [], id: (row) => row.materialId,
+    enabled: () => !!primaryLine.value?.materialId,
+  });
+  const primaryMaterialText = computed(() => primaryLine.value && referenceText(materialColumns.value, primaryLine.value));
   const purchaseLabel = computed(() => {
     const source = primary.value;
     if (source?.purchasePrice == null || source.purchasePrice === '' || !user.canViewField('materialItem', 'purchasePrice')) return '';
@@ -98,20 +146,20 @@
   }
   const facts = computed(() => {
     const item = draft.value;
-    const brands = view('brands') && user.canViewField('productBrand', 'name') ? item.brands.map((row) => row.brandName).filter(Boolean) : [];
-    const primaryCustomer =
-      view('customers') && user.hasPermission('customer:archive:query') && user.canViewField('productItemCustomer', 'primaryFlag')
-        ? item.customers.find((row) => row.primaryFlag)
-        : undefined;
+    const brands = canViewBrands.value ? item.brands.map((row) =>
+      [user.canViewField('productBrand', 'name') && row.brandName, referenceText(brandColumns.value, row)].filter(Boolean).join(' · ')
+    ).filter(Boolean) : [];
+    const customer = primaryCustomer.value;
     const primaryCustomerLabel =
-      primaryCustomer &&
+      customer &&
       [
-        user.canViewField('customer', 'name') ? primaryCustomer.customerName : undefined,
-        user.canViewField('customer', 'code') ? primaryCustomer.customerCode : undefined,
+        user.canViewField('customer', 'name') ? customer.customerName : undefined,
+        user.canViewField('customer', 'code') ? customer.customerCode : undefined,
       ].find(Boolean);
     return [
       brands.length && brands.join('、'),
       primaryCustomerLabel && '主客户 ' + primaryCustomerLabel,
+      customer && referenceText(customerColumns.value, customer),
       view('productYear') && item.productYear && item.productYear + ' 年',
       view('designNo') && item.designNo && '设计款号 ' + item.designNo,
       view('setFlag') && item.setFlag === false && '普通款',

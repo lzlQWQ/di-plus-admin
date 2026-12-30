@@ -52,6 +52,11 @@
             <ProductPhoto :width="140" :file="{ fileUrl: row.preview, fileType: 'image' }" />
             <div><strong>{{ row.score.toFixed(1) }}%</strong> · {{ row.kind }}</div>
             <div v-if="row.code && user.canViewField(archive(source), 'code')" class="code" :title="row.code">{{ row.code }}</div>
+            <div v-if="sourceFields.length" class="match-fields">
+              <div v-for="column in sourceFields" :key="column.key">
+                <strong>{{ column.title }}</strong> {{ column.companyDisplay(row) }}
+              </div>
+            </div>
             <a-button type="link" @click="open(row)">查看原档案</a-button>
           </article>
         </div>
@@ -61,6 +66,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { computed, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue';
   import { useRouter } from 'vue-router';
   import { FileImageOutlined } from '@ant-design/icons-vue';
@@ -221,6 +227,13 @@
       }
     }
   }
+
+  // 相似度计算过程中前 50 项不断变化，完成后对最终结果一次批读。不使用图片 fileId。
+  const { columns: sourceFields } = useReferenceFields<Candidate>({
+    source: () => archive(source.value), label: '原档案', slot: 'image',
+    rows: () => visible.value, id: (row) => row.id,
+    enabled: () => !running.value && available.value.includes(source.value) && !!visible.value.length,
+  });
 </script>
 
 <style scoped lang="less">
@@ -280,6 +293,14 @@
       border-radius: 8px;
       .anticon { font-size: 32px; }
       img { width: 100%; max-height: 208px; object-fit: contain; }
+    }
+    .match-fields {
+      max-height: 8em;
+      overflow: auto;
+      overflow-wrap: anywhere;
+      text-align: left;
+      font-size: 12px;
+      strong { color: var(--di-secondary); font-weight: normal; }
     }
     .matches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(162px, 100%), 1fr)); gap: 12px; }
     article { text-align: center; padding: 10px; border: 1px solid #8899aa40; border-radius: 8px; min-width: 0; }

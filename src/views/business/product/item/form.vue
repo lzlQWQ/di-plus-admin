@@ -43,10 +43,10 @@
               <ItemFields section="base" v-model="draft" :readonly="readonly || locked || stale">
                 <template #adjacent>
                   <Teleport :disabled="tab !== 'variants' || !variantHost" :to="variantHost || 'body'">
-                    <ItemVariants ref="variants" :blocked="dirty || stale || locked" :compact="tab !== 'variants'" @expand="toggleVariants" v-model="draft" :original="original" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
+                    <ItemVariants ref="variants" :active="tab === 'base' || tab === 'variants'" :blocked="dirty || stale || locked" :compact="tab !== 'variants'" @expand="toggleVariants" v-model="draft" :original="original" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
                   </Teleport>
                   <a-card v-if="view('images') || original" class="item-overview-card" size="small" title="款号概览">
-                    <ItemOverview :photo-host="tab === 'images' ? photoHost : undefined" v-model="draft" :readonly="readonly || busy || stale" :existing="!!original" @pending="pendingPhoto" />
+                    <ItemOverview :active="tab === 'base'" :photo-host="tab === 'images' ? photoHost : undefined" v-model="draft" :readonly="readonly || busy || stale" :existing="!!original" @pending="pendingPhoto" />
                   </a-card>
                 </template>
               </ItemFields>
@@ -59,6 +59,7 @@
           <a-tab-pane v-if="original && view('skus')" key="skus" :tab="'货品规格 · ' + (original.skus?.length || 0)">
             <ItemSkus
               ref="specs"
+              :active="tab === 'skus'"
               :item="original"
               :colors="draft.colors"
               :sku-drafts="draft.skus"
@@ -73,6 +74,7 @@
             <a-alert v-if="original?.ownerSetId" type="info" show-icon message="按一件子款填写单耗，色码以本子款为准。整套共用的物料请在套装主档填写，避免重复计入。" />
             <StyleMaterials
               ref="materialPanel"
+              :active="tab === 'materials'"
               :retaining="busy"
               :colors="draft.colors"
               :sizes="draft.sizes"
@@ -83,25 +85,7 @@
             />
           </a-tab-pane>
           <a-tab-pane v-if="view('factories') && canReference('factory')" key="factories" :tab="'指定加工厂（' + draft.factories.length + '）'">
-            <section data-change-field="factories" class="factory-panel">
-              <RowSettings group="factories" />
-              <div v-if="factoryEditable && draft.factories.length < 200" class="factory-picker">
-                <PartnerSelect
-                  :key="selectedFactories.join(',')"
-                  kind="factory"
-                  placeholder="搜索编码或名称，选择后添加"
-                  :exclude="selectedFactories"
-                  @pick="addFactory"
-                />
-              </div>
-              <a-empty v-if="!draft.factories.length" description="尚未指定加工厂" />
-              <div v-for="(row, index) in draft.factories" :key="row.factoryId" class="factory-row">
-                <strong>{{ row.factoryCode }} · {{ row.factoryName }}</strong>
-                <label>工厂款号<a-input v-model:value="row.factoryItemCode" :disabled="!factoryEditable" :maxlength="64" placeholder="选填" /></label>
-                <a-button v-if="factoryEditable" type="link" danger @click="draft.factories.splice(index, 1)">移除</a-button>
-      <RowFields group="factories" :row="row" :editable="factoryEditable" />
-              </div>
-            </section>
+            <ItemFactories ref="factories" :active="tab === 'factories'" v-model="draft.factories" :readonly="readonly || locked || stale" />
           </a-tab-pane>
           <a-tab-pane v-for="section in fieldSections" :key="section.key" :tab="section.title">
             <a-form class="item-profile" layout="vertical" @submit.prevent>
@@ -109,10 +93,10 @@
             </a-form>
           </a-tab-pane>
           <a-tab-pane v-if="view('brands') || canViewCustomers" key="relations" tab="品牌与客户">
-            <ItemRelations v-model="draft" :readonly="readonly || locked || stale" />
+            <ItemRelations :active="tab === 'relations'" v-model="draft" :readonly="readonly || locked || stale" />
           </a-tab-pane>
           <a-tab-pane v-if="view('parts') && (draft.setFlag || draft.parts.length)" key="parts" tab="套装组成">
-            <SetParts ref="setParts" v-model="draft" :readonly="readonly || locked || stale || !!original?.partsApprovedFlag" />
+            <SetParts :active="tab === 'parts'" ref="setParts" v-model="draft" :readonly="readonly || locked || stale || !!original?.partsApprovedFlag" />
             <SuitComparison v-if="original && tab === 'parts'" :item="original" :draft-parts="draft.parts" :blocked="locked || stale" @navigate="navigate" />
           </a-tab-pane>
           <a-tab-pane v-if="view('images')" key="images" tab="款图">
@@ -122,13 +106,13 @@
             <ItemTechnical ref="technicalPanels" :retaining="busy" :fields="section.fields" v-model="draft" :readonly="readonly || busy || stale || (section.key === 'attachments' && !!original?.attachmentsApprovedFlag)" @pending="pendingPhoto" />
           </a-tab-pane>
           <a-tab-pane v-if="original && !original.ownerSetId && measureVisible()" key="measure" tab="尺寸与充绒">
-            <ItemMeasure ref="measurePanel" :capture-scroll="captureScroll" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
+            <ItemMeasure :active="tab === 'measure'" ref="measurePanel" :capture-scroll="captureScroll" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
           </a-tab-pane>
           <a-tab-pane v-if="original && !original.ownerSetId && packingVisible()" key="packing" tab="箱规">
-            <ItemPacking ref="packingPanel" :capture-scroll="captureScroll" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
+            <ItemPacking :active="tab === 'packing'" ref="packingPanel" :capture-scroll="captureScroll" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
           </a-tab-pane>
           <a-tab-pane v-if="original && !original.ownerSetId && techVisible()" key="usageAndPack" tab="用料与包装">
-            <ItemTech ref="techPanel" :capture-scroll="captureScroll" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
+            <ItemTech :active="tab === 'usageAndPack'" ref="techPanel" :capture-scroll="captureScroll" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
           </a-tab-pane>
           <a-tab-pane v-if="original && !original.ownerSetId && canReadUsage('productItem', user)" key="usage" tab="关联使用">
             <ArchiveUsage v-if="tab === 'usage'" :key="original.id" source="productItem" :record-id="original.id" :blocked="dirty || locked || stale" />
@@ -160,14 +144,17 @@
         <a-alert v-if="stale" type="warning" show-icon :message="readbackNotice || '记录已变化或保存结果未知，请关闭后核对。'" />
         <span v-else-if="sampleCopied.size">已处理 {{ sampleCopied.size }} 行，剩余 {{ sampleOptions.length }} 行。</span>
         <span v-else>选择要带入当前款号的用料，保存后按款号规则处理确认和分码。</span>
+        <a-button v-if="sampleMaterials.failed.value || sampleAccessories.failed.value" size="small"
+          :loading="sampleMaterials.loading.value || sampleAccessories.loading.value" @click="retrySampleFields">重新读取面辅料档案字段</a-button>
         <a-checkbox :checked="!!sampleLines.length && sampleLines.length === sampleOptions.length"
           :indeterminate="!!sampleLines.length && sampleLines.length !== sampleOptions.length"
           :disabled="sampleLocked || !sampleOptions.length" @change="toggleSampleLines">
           全选剩余用料（已选 {{ sampleLines.length }} 行，每次最多 200 行）
         </a-checkbox>
         <a-checkbox-group v-model:value="sampleLines" class="source-items" :disabled="sampleLocked">
-          <a-checkbox v-for="option in sampleSource?.options" :key="option.value" :value="option.value" :disabled="sampleLocked || sampleCopied.has(option.value)">
+          <a-checkbox v-for="option in sampleChoices" :key="option.value" :value="option.value" :disabled="sampleLocked || sampleCopied.has(option.value)">
             <a-tag v-if="sampleCopied.has(option.value)" color="green">已处理</a-tag>{{ option.label }}
+            <small v-if="option.reference" class="sample-reference">{{ option.reference }}</small>
           </a-checkbox>
         </a-checkbox-group>
         <a-checkbox v-model:checked="replaceExisting" :disabled="sampleLocked || !sampleOptions.length">覆盖同物料、同规格、同部位行的单耗、损耗和备注</a-checkbox>
@@ -198,8 +185,9 @@
 </template>
 <script setup lang="ts">
   import { mainViolation } from '/@/components/business/design/value-rule';
-  import RowSettings from '/@/components/business/design/row-settings.vue';
-  import RowFields from '/@/components/business/design/row-fields.vue';
+  import ItemFactories from './components/item-factories.vue';
+  import { referenceText } from './components/variant-reference';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
 
   import DesignTools from '/@/components/business/design/design-tools.vue';
   import { fieldIssue, useDesign } from '/@/components/business/design/page-design';
@@ -215,7 +203,7 @@
   import { sampleApi, type DocumentRow } from '/@/api/business/sample/sample-api';
   import { useUserStore } from '/@/store/modules/system/user';
   import { itemApi } from '/@/api/business/product/item/item-api';
-  import { buildItemInput, identity, draftOf, fieldNames, type Item, type Draft, type Identity, type ItemFactory } from '/@/api/business/product/item/item-model';
+  import { buildItemInput, identity, draftOf, fieldNames, type Item, type Draft, type Identity } from '/@/api/business/product/item/item-model';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import ItemOverview from './components/item-overview.vue';
@@ -231,7 +219,7 @@
   import ItemTech, { techVisible } from './components/item-tech.vue';
   import ArchiveUsage from '/@/components/business/product/archive-usage.vue';
   import { canReadUsage } from '/@/components/business/product/usage';
-  import PartnerSelect from '/@/components/business/partner/reference-select.vue';
+
   import { canReference } from '/@/components/business/partner/reference';
   import StyleMaterials from '/@/views/business/product/item/components/style-materials.vue';
   import SetParts from './components/set-parts.vue';
@@ -261,6 +249,7 @@
   const busy = ref(false);
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const captureScroll = () => panel.value?.captureScroll?.();
+  const factories = ref<InstanceType<typeof ItemFactories>>();
   const variants = ref<InstanceType<typeof ItemVariants>>();
   const setParts = ref<InstanceType<typeof SetParts>>();
   const specs = ref<InstanceType<typeof ItemSkus>>();
@@ -308,7 +297,27 @@
     view('materials') && edit('materials') && user.hasPermission('product:item:query') && user.hasPermission('product:item:importSample') && user.hasPermission('product:item:update') &&
     user.hasPermission('sample:order:query') && ['styleId', 'materials', 'status', 'materialId', 'spec', 'quantity', 'usageName', 'lossRate', 'lineRemark']
       .every((key) => user.canViewField('sampleOrder', key)));
-  const sampleSource = shallowRef<{ target: Item; id: string; version: number; options: { value: string; label: string }[] }>();
+  type SampleChoice = { value: string; label: string; materialId?: string };
+  const sampleSource = shallowRef<{ target: Item; id: string; version: number; options: SampleChoice[] }>();
+  // 样单行主键仅用于回拷。面料和辅料共用物料主键，分别由档案服务验证实际类别及数据范围。
+  function sampleFields(accessory: boolean) {
+    return useReferenceFields<SampleChoice>({
+      source: accessory ? 'materialAccessory' : 'materialItem', label: accessory ? '辅料' : '面料', slot: accessory ? 'accessory' : 'material',
+      rows: () => sampleSource.value?.options ?? [], id: (row) => row.materialId,
+      enabled: () => !!sampleSource.value && sampleSource.value.target === original.value && !!canCopySample.value &&
+        user.hasPermission(accessory ? 'material:accessory:query' : 'material:item:query'),
+    });
+  }
+  const sampleMaterials = sampleFields(false);
+  const sampleAccessories = sampleFields(true);
+  const sampleChoices = computed(() => {
+    const fields = [...sampleMaterials.columns.value, ...sampleAccessories.columns.value];
+    return sampleSource.value?.options.map((row) => ({ ...row, reference: referenceText(fields, row) })) ?? [];
+  });
+  function retrySampleFields() {
+    if (sampleMaterials.failed.value) void sampleMaterials.reload();
+    if (sampleAccessories.failed.value) void sampleAccessories.reload();
+  }
   const sampleLines = ref<string[]>([]);
   const sampleCopied = shallowRef(new Set<string>());
   const sampleOptions = computed(() => sampleSource.value?.options.filter((option) => !sampleCopied.value.has(option.value)) ?? []);
@@ -346,7 +355,8 @@
       }
       const options = Array.isArray(data.materials) ? data.materials.flatMap((row, index) =>
         row.id && row.materialId && row.quantity != null
-          ? [{ value: String(row.id), label: [index + 1, row.materialName, row.spec, row.usageName, '用量 ' + row.quantity,
+          ? [{ value: row.id, materialId: typeof row.materialId === 'string' ? row.materialId : undefined,
+            label: [index + 1, row.materialName, row.spec, row.usageName, '用量 ' + row.quantity,
             row.lossRate != null && '损耗 ' + row.lossRate + '%', row.lineRemark].filter(Boolean).join(' · ') }] : []) : [];
       if (!options.length) return message.info('此样单没有可回拷的用料');
       sampleSource.value = { target: current, id: source.id, version: data.version, options };
@@ -537,7 +547,7 @@
     const snapshot = session;
     const current = () => request === seq && open.value && isCurrentSession(snapshot);
     // 先记录选择再锁定。只读阶段有些明细会暂时撤掉复选框。
-    const positions = [variants.value, setParts.value, materialPanel.value, specs.value, ...technicalPanels.value]
+    const positions = [variants.value, factories.value, setParts.value, materialPanel.value, specs.value, ...technicalPanels.value]
       .map((child) => child?.capturePosition?.());
     const scroll = captureScroll();
     busy.value = true;
@@ -656,12 +666,6 @@
   }
   const refresh = () => refreshRecord(false);
   const refreshSaved = () => refreshRecord(true);
-  const factoryEditable = computed(() => !readonly.value && !locked.value && !stale.value && edit('factories'));
-  const selectedFactories = computed(() => draft.value.factories.map(row => row.factoryId));
-  function addFactory(row?: { id: ItemFactory['factoryId']; code?: string; name: string }) {
-    if (!row || !factoryEditable.value || draft.value.factories.length >= 200 || selectedFactories.value.includes(row.id)) return;
-    draft.value.factories.push({ factoryId: row.id, factoryCode: row.code, factoryName: row.name });
-  }
   const tab = ref('base');
   const title = computed(() =>
     !ready.value ? '款号档案' : !original.value ? (readbackNotice.value ? '款号档案' : '新建款号') : '款号档案' + (view('code') && original.value.code ? ' · ' + original.value.code : '')
@@ -934,32 +938,6 @@
   .item-tabs :deep(.ant-alert + .ant-form) {
     margin-block-start: var(--record-section-gap);
   }
-  .factory-panel {
-    display: grid;
-    gap: 12px;
-  }
-  .factory-picker {
-    width: min(100%, 360px);
-  }
-  .factory-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 0;
-    border-bottom: 1px solid var(--ant-color-border-secondary);
-  }
-  .factory-row strong {
-    flex: 1 1 220px;
-    overflow-wrap: anywhere;
-  }
-  .factory-row label {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    white-space: nowrap;
-    flex: 1 1 240px;
-  }
   .photo-host { padding: 16px 6px; }
   .item-tabs :deep(.ant-tabs-tabpane) {
     min-width: 0;
@@ -1010,4 +988,5 @@
   }
   .source-list { width: 100%; }
   .source-items { display: grid; gap: 8px; max-height: 36vh; overflow: auto; }
+  .sample-reference { display: block; overflow-wrap: anywhere; color: var(--ant-color-text-secondary); }
 </style>

@@ -343,6 +343,8 @@ export function draftOf(item?: Item): Draft {
 /** 复制业务值，去掉主档、子表和审核身份。内建子款按名称新建。 */
 export function copyDraft(source: Item, writable: FieldCheck): Draft {
   const copy = draftOf(structuredClone(source));
+  // 主表扩展值由 design.reset 按当前授权和布局带入，业务草稿不保留第二份未裁剪原值。
+  delete copy.extensions;
   for (const key of ['id', 'version', 'ownerSetId', 'code', 'autoCode', 'disabledFlag', 'skus', 'mappings', 'createTime', 'updateTime', 'createBy', 'updateBy', 'createByName', 'updateByName'] as const)
     delete copy[key];
   for (const key of Object.keys(fieldNames) as (keyof ItemFields)[]) if (!writable(key)) delete copy[key];

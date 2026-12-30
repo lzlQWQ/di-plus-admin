@@ -14,7 +14,16 @@
     <p>已选 {{ selected.length }} 款，任一款不符合条件时整批取消。</p>
     <template v-if="action === 'syncPeers'">
       <p>选择来源款和要同步的资料。仅覆盖本次勾选的同分类未审核款，空值不能覆盖。</p>
-      <a-select v-model:value="sourceId" :options="sources" placeholder="请选择来源款" style="width:100%" :disabled="locked" />
+      <a-select v-model:value="sourceId" :options="sources" placeholder="请选择来源款" aria-label="来源款"
+        show-search option-filter-prop="label" style="width:100%" :disabled="locked" @dropdown-visible-change="optionsOpen = $event">
+        <template #option="{ value, label }">
+          <span class="reference-option" :title="optionTitle(value, label)">
+            <span class="option-label">{{ label }}</span>
+            <span v-if="optionNotes.get(value)" class="option-fields">{{ optionNotes.get(value) }}</span>
+          </span>
+        </template>
+      </a-select>
+      <ReferenceValues v-if="source" source="productItem" label="来源款" :id="source.id" :enabled="canReadSource()" />
       <div v-if="source" class="peer-fields">
         <div v-for="field in available" :key="field" class="peer-field">
           <a-checkbox :checked="chosen.includes(field)" :disabled="locked || !source[field]?.trim()" @change="toggleField(field)">
@@ -46,7 +55,16 @@
     <template v-if="action === 'quote' || action === 'unquote'">
       <p v-if="action === 'quote'">请选择所有款号共同关联的客户。公司启用自动报价后，由申请生成的款号将按用料快照生成报价草稿，可在款号申请中查看报价单号。</p>
       <p v-else>请选择原送审客户。如已自动生成报价，请先在报价单中作废，再撤回送审。</p>
-      <a-select v-model:value="customerId" :options="customers" placeholder="选择共同客户" style="width:100%" :disabled="busy" />
+      <a-select v-model:value="customerId" :options="customers" placeholder="选择共同客户" aria-label="共同客户"
+        show-search option-filter-prop="label" style="width:100%" :disabled="busy" @dropdown-visible-change="optionsOpen = $event">
+        <template #option="{ value, label }">
+          <span class="reference-option" :title="optionTitle(value, label)">
+            <span class="option-label">{{ label }}</span>
+            <span v-if="optionNotes.get(value)" class="option-fields">{{ optionNotes.get(value) }}</span>
+          </span>
+        </template>
+      </a-select>
+      <ReferenceValues v-if="currentCustomer?.value" source="customer" label="客户" :id="currentCustomer.value" :enabled="canReadCustomer()" />
     </template>
     <p v-if="action === 'batchApprove'">审核后普通编辑锁定，需先撤审或使用独立的强改权限。</p>
     <p v-if="action === 'design' || action === 'formalize'">保留原款号编码及关联资料。已有规格或下游引用的款号不能转回设计。</p>
@@ -63,6 +81,8 @@
   import { message } from 'ant-design-vue';
   import { DownOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
@@ -70,6 +90,7 @@
   import type { Id } from '/@/types/id';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
+  import { referenceText } from './variant-reference';
 
   const props = defineProps<{
     targets: Item[];
@@ -128,12 +149,39 @@
   const customers = computed(() => (selected.value[0]?.customers ?? [])
     .filter(c => c.customerId && c.customerName && selected.value.every(row => row.customers?.some(next => next.customerId === c.customerId)))
     .map(c => ({ value: c.customerId, label: c.customerName })));
+  const currentCustomer = computed(() => customers.value.find(row => row.value === customerId.value));
+  // 候选沿用流转操作的权限交集。展示字段不拼入下拉标签，也不加入 flowInput。
+  const optionsOpen = ref(false);
+  const canReadSource = () => action.value === 'syncPeers' && actions.value.includes(action.value);
+  const canReadCustomer = () => (action.value === 'quote' || action.value === 'unquote') && actions.value.includes(action.value);
+  const sourceFields = useReferenceFields<{ value?: Id }>({
+    source: 'productItem', slot: 'peer', label: '来源款', rows: () => sources.value, id: row => row.value,
+    enabled: () => optionsOpen.value && canReadSource(),
+  });
+  const customerFields = useReferenceFields<{ value?: Id }>({
+    source: 'customer', slot: 'customer', label: '客户', rows: () => customers.value, id: row => row.value,
+    enabled: () => optionsOpen.value && canReadCustomer(),
+  });
+  const optionNotes = computed(() => {
+    const notes = new Map<Id, string>();
+    if (!optionsOpen.value || !(canReadSource() || canReadCustomer())) return notes;
+    const fields = canReadSource() ? sourceFields : customerFields;
+    if (fields.loading.value || fields.failed.value || !fields.columns.value.length) return notes;
+    for (const row of canReadSource() ? sources.value : customers.value) {
+      if (row.value) notes.set(row.value, referenceText(fields.columns.value, row));
+    }
+    return notes;
+  });
+  function optionTitle(value: Id, label: string) {
+    const note = optionNotes.value.get(value);
+    return note ? label + '\u3000' + note : label;
+  }
   const ready = computed(() => {
     if (locked.value || !action.value || !actions.value.includes(action.value) || props.disabled) return false;
     if (action.value === 'syncPeers') return selected.value.length > 1 && !!source.value && pendingFields.value.length > 0
       && pendingFields.value.every(field => available.value.includes(field) && !!source.value?.[field]?.trim());
     if (action.value === 'generateColors') return !!pendingColors.value.length && !tooMany.value;
-    if (action.value === 'quote' || action.value === 'unquote') return !!customerId.value;
+    if (action.value === 'quote' || action.value === 'unquote') return !!currentCustomer.value?.value;
     return true;
   });
   let session = captureSession();
@@ -149,6 +197,7 @@
   function cancel() {
     if (busy.value) return;
     action.value = undefined;
+    optionsOpen.value = false;
     selected.value = [];
     chosen.value = [];
     sourceId.value = customerId.value = undefined;
@@ -231,6 +280,10 @@
   }
 </script>
 <style scoped>
+  .reference-option { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+  .option-label, .option-fields { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .option-label { flex: 0 1 auto; min-width: 34%; }
+  .option-fields { flex: 1 1 52%; font-size: 0.93em; opacity: 0.82; }
   .peer-fields { margin: 16px 0; max-height: 42vh; overflow: auto; }
   .peer-field { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 8px; padding: 6px 0; overflow-wrap: anywhere; }
   .peer-field + .peer-field { border-top: 1px solid var(--di-line); }

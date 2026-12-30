@@ -3,7 +3,7 @@
     <template #extra><span style="display:inline-flex;margin-inline-end:8px"><RowSettings group="brands" /></span>
       <a-space wrap>
         <a-button data-design-button="添加品牌"
-          v-if="edit('brands') && user.hasPermission('product:brand:query')"
+          v-if="canSelectBrand"
           type="primary"
           @click="draft.brands.push({ primaryFlag: !draft.brands.length })"
           >添加品牌</a-button
@@ -16,16 +16,19 @@
     <a-row v-for="(row, i) in draft.brands" :key="row.id || i" :gutter="[12, 8]" align="middle" class="line">
       <a-col :xs="24" :sm="12">
         <CommonSelect
-          v-if="!row.id && edit('brands') && user.hasPermission('product:brand:query')"
+          v-if="!row.id && canSelectBrand"
           v-model:value="row.brandId"
           type="productBrand"
           :exclude-values="draft.brands.flatMap((b) => (b !== row && b.brandId ? [b.brandId] : []))"
         />
-        <span v-else>{{ row.brandName || row.brandId }}</span>
+        <span v-else>{{ canViewBrands && user.canViewField('productBrand', 'name') ? row.brandName || '—' : '—' }}</span>
       </a-col>
       <a-col>
         <a-radio :checked="row.primaryFlag" :disabled="!edit('brands')" @change="primary(draft.brands, i)">主品牌</a-radio>
         <a-checkbox v-if="edit('brands')" v-model:checked="checked[i]" :disabled="!!row.id && draft.skus?.some((s) => s.itemBrandId === row.id)" />
+      </a-col>
+      <a-col v-if="showBrandValues(row) && brandColumns.length" :span="24" class="reference-values">
+        <span v-for="column in brandColumns" :key="column.dataIndex"><span>{{ column.title }}</span>{{ column.companyDisplay(row) }}</span>
       </a-col>
       <RowFields group="brands" :row="row" :editable="edit('brands')" />
     </a-row>
@@ -34,7 +37,7 @@
     <template #extra><span style="display:inline-flex;margin-inline-end:8px"><RowSettings group="customers" /></span>
       <a-space wrap>
         <a-button data-design-button="添加客户"
-          v-if="canEditCustomers && editCustomerField('customerId')"
+          v-if="canSelectCustomer"
           type="primary"
           @click="addCustomer"
           >添加客户</a-button
@@ -47,7 +50,7 @@
     <a-row v-for="(row, i) in draft.customers" :key="row.id || 'new-customer-' + i" :gutter="[12, 8]" align="middle" class="line">
       <a-col v-if="showCustomerIdentity" :xs="24" :sm="7">
         <CommonSelect
-          v-if="!row.id && canEditCustomers && editCustomerField('customerId')"
+          v-if="!row.id && canSelectCustomer"
           v-model:value="row.customerId"
           type="customer"
           placeholder="选择客户"
@@ -89,6 +92,9 @@
           【无修改权限】
         </div>
       </a-col>
+      <a-col v-if="showCustomerValues(row) && customerColumns.length" :span="24" class="reference-values">
+        <span v-for="column in customerColumns" :key="column.dataIndex"><span>{{ column.title }}</span>{{ column.companyDisplay(row) }}</span>
+      </a-col>
       <RowFields group="customers" :row="row" :editable="canEditCustomers" />
     </a-row>
   </a-card>
@@ -96,12 +102,13 @@
 <script setup lang="ts">
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import RowFields from '/@/components/business/design/row-fields.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
 
   import { computed, ref } from 'vue';
-  import type { Draft, ItemCustomer } from '/@/api/business/product/item/item-model';
+  import type { Draft, ItemBrand, ItemCustomer } from '/@/api/business/product/item/item-model';
   import { useUserStore } from '/@/store/modules/system/user';
   import CommonSelect from '/@/components/system/common-select/index.vue';
-  const props = defineProps<{ readonly: boolean }>();
+  const props = withDefaults(defineProps<{ readonly: boolean; active?: boolean }>(), { active: true });
   const draft = defineModel<Draft>({ required: true });
   const user = useUserStore();
   const view = (field: string) => user.canViewField('productItem', field);
@@ -116,6 +123,25 @@
   const showCustomerIdentity = computed(
     () => viewCustomerField('customerId') || canViewCustomerCode.value || canViewCustomerName.value
   );
+  const canViewBrands = computed(() => view('brands') && user.hasPermission('product:brand:query'));
+  const canSelectBrand = computed(() => canViewBrands.value && edit('brands'));
+  const canViewCustomerId = computed(() => canViewCustomers.value && viewCustomerField('customerId'));
+  const canSelectCustomer = computed(() => canViewCustomerId.value && canEditCustomers.value && editCustomerField('customerId'));
+  // 新行选择框已展示所选档案。纯文本行按来源档案主键批读，关联行 id 不能用作来源。
+  const showBrandValues = (row: ItemBrand) => props.active && canViewBrands.value && !!row.brandId && (!!row.id || !canSelectBrand.value);
+  const showCustomerValues = (row: ItemCustomer) => props.active && canViewCustomerId.value && !!row.customerId && (!!row.id || !canSelectCustomer.value);
+  const { columns: brandColumns } = useReferenceFields<ItemBrand>({
+    source: 'productBrand', label: '品牌', slot: 'brand', view: 'detail',
+    rows: () => draft.value.brands.filter(showBrandValues),
+    id: (row) => row.brandId,
+    enabled: () => props.active && canViewBrands.value && draft.value.brands.some(showBrandValues),
+  });
+  const { columns: customerColumns } = useReferenceFields<ItemCustomer>({
+    source: 'customer', label: '客户', slot: 'customer', view: 'detail',
+    rows: () => draft.value.customers.filter(showCustomerValues),
+    id: (row) => row.customerId,
+    enabled: () => props.active && canViewCustomerId.value && draft.value.customers.some(showCustomerValues),
+  });
   function primary(rows: Draft['brands'], index: number) {
     rows.forEach((row, i) => {
       row.primaryFlag = i === index;
@@ -135,8 +161,7 @@
       canViewCustomerCode.value ? row.customerCode : undefined,
       canViewCustomerName.value ? row.customerName : undefined,
     ].filter(Boolean);
-    if (parts.length) return parts.join(' · ');
-    return viewCustomerField('customerId') && row.customerId ? row.customerId : '—';
+    return parts.join(' · ') || '—';
   }
   function setPrimaryCustomer(index: number) {
     if (!canEditCustomers.value || !editCustomerField('primaryFlag')) return;
@@ -145,7 +170,7 @@
     });
   }
   function addCustomer() {
-    if (!canEditCustomers.value || !editCustomerField('customerId')) return;
+    if (!canSelectCustomer.value) return;
     const primaryFlag = !draft.value.customers.length && editCustomerField('primaryFlag');
     draft.value.customers.push({ primaryFlag });
   }
@@ -160,5 +185,16 @@
 <style scoped>
   .line + .line {
     margin-top: 10px;
+  }
+  .reference-values {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 20px;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+  }
+  .reference-values > span > span {
+    margin-inline-end: 6px;
+    opacity: 0.72;
   }
 </style>

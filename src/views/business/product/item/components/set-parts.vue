@@ -9,6 +9,7 @@
     </template>
     <p v-if="!readonly && !editable" class="denied">【无修改权限】</p>
     <a-alert v-if="!readonly" message="每套只选一个主件。保存后可并排对比或打开子款，再到货品规格维护套装对照。" type="info" show-icon />
+    <a-button v-if="childSource.failed.value" size="small" :loading="childSource.loading.value" @click="childSource.reload()">重新读取子款档案字段</a-button>
     <a-empty v-if="!draft.parts.length" description="暂无组成" />
     <a-row v-for="(part, i) in draft.parts" :key="part.id || part.childItemId || i" :gutter="[12, 8]" class="part" align="middle">
       <a-col :xs="24" :lg="11">
@@ -30,6 +31,13 @@
       <a-col><a-input-number v-model:value="part.sortOrder" addon-before="排序" :precision="0" :min="0" :disabled="!editable" /></a-col>
       <a-col><a-radio :checked="part.primaryFlag" :disabled="!editable" @change="primary(i)">主件</a-radio></a-col>
       <a-col v-if="editable"><a-checkbox v-model:checked="checked[i]" /></a-col>
+      <a-col v-if="childId(part) && childFields.length" :span="24">
+        <div class="part-references">
+          <span v-for="field in childFields" :key="field.dataIndex">
+            <span class="reference-title">{{ field.title }}</span> {{ field.companyDisplay(part) }}
+          </span>
+        </div>
+      </a-col>
       <RowFields group="parts" :row="part" :editable="editable" />
     </a-row>
   </a-card>
@@ -54,17 +62,24 @@
         <a-button :disabled="busy || !count" @click="clear">清空选择</a-button>
       </div>
       <div class="table-setting-block" :style="{ display: reviewing ? 'none' : undefined }">
-        <TableOperator v-model="columns" :show-fullscreen="false" :table-id="TABLE_ID_CONST.BUSINESS.PRODUCT_SET_PICKER" :refresh="fetchItems" />
+        <TableOperator
+          v-model="columns"
+          :show-fullscreen="false"
+          :table-id="TABLE_ID_CONST.BUSINESS.PRODUCT_SET_PICKER"
+          :refresh="fetchItems"
+          @columns-state="referenceSettingsChanged"
+        />
       </div>
     </div>
     <a-alert v-if="failure" :message="failure" type="error" show-icon />
+    <a-button v-if="pickerSource.failed.value" size="small" :loading="pickerSource.loading.value" @click="pickerSource.reload()">重新读取独立款档案字段</a-button>
     <RecordTable
       :key="reviewing ? 'review' : 'candidates'"
       :data-source="rows"
       :query="reviewing ? undefined : query"
       @query-change="pageChange(1, query.pageSize)"
       :loading="busy"
-      :columns="reviewing ? reviewColumns : columns"
+      :columns="pickerColumns"
       v-bind="tableBinding"
       row-key="id"
       size="small"
@@ -79,10 +94,13 @@
         </template>
       </template>
     </RecordTable>
-    <RecordPreview :list="list" :columns="reviewing ? reviewColumns : columns" title="独立款详情">
+    <RecordPreview :list="list" :columns="previewColumns" title="独立款详情">
+      <template v-if="previewSource.failed.value" #children>
+        <a-button size="small" :loading="previewSource.loading.value" @click="previewSource.reload()">重新读取独立款档案字段</a-button>
+      </template>
       <template #value="{ column, record, value }">
         <ProductPhoto v-if="column.dataIndex === 'images'" :file="(record as Item).images?.[0]?.file" :width="140" />
-        <span v-else>{{ value ?? '—' }}</span>
+        <span v-else>{{ previewValue(column.dataIndex, record as Item, value) }}</span>
       </template>
     </RecordPreview>
     <div class="query-table-page">
@@ -112,8 +130,11 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import RowFields from '/@/components/business/design/row-fields.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
 
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -124,18 +145,27 @@
   import { useSourceSelection } from '/@/components/business/source-selection';
   import { computed, reactive, ref, watch } from 'vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
-  import type { Draft, Item, ItemQuery } from '/@/api/business/product/item/item-model';
+  import type { Draft, Item, ItemQuery, SetPart } from '/@/api/business/product/item/item-model';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import { useUserStore } from '/@/store/modules/system/user';
   import { savedRows } from '/@/views/business/product/item/components/saved-position';
 
-  const props = defineProps<{ readonly: boolean }>();
+  const props = withDefaults(defineProps<{ readonly: boolean; active?: boolean }>(), { active: true });
   const draft = defineModel<Draft>({ required: true });
   const user = useUserStore();
   const view = (key: string) => user.canViewField('productItem', key);
   const editable = computed(() => !props.readonly && view('parts') && user.canEditField('productItem', 'parts'));
-  const canReference = computed(() => editable.value && user.hasPermission('product:item:query') && (view('code') || view('name')));
+  const seeChild = () => view('parts') && user.hasPermission('product:item:query') && (view('code') || view('name'));
+  const canReference = computed(() => editable.value && seeChild());
+  // 组成行主键不等于子款号主键。尚未保存的内建子款只有名称，不能按名称关联。
+  const childId = (part: SetPart) => part.childItemId !== draft.value.id && (!part.ownerSetId || part.ownerSetId === draft.value.id)
+    ? part.childItemId : undefined;
+  const childSource = useReferenceFields<SetPart>({
+    source: 'productItem', label: '子款', slot: 'child', view: 'detail', rows: () => draft.value.parts, id: childId,
+    enabled: () => props.active && seeChild() && draft.value.parts.some(part => !!childId(part)),
+  });
+  const childFields = childSource.columns;
   const keywordHint = computed(() => [view('code') && '款号', view('name') && '款名'].filter(Boolean).join(' / '));
   const canCreateChild = computed(() => editable.value && user.hasPermission('product:item:add') && user.canEditField('productItem', 'name'));
   const open = ref(false);
@@ -184,19 +214,40 @@
     report: (error) => errorReporter.captureError(error),
   });
   const { busy, appending, failure, rows, tableBinding, targets, total, count, reviewing, needsReview, review, clear, list } = selection;
-  const available = computed(() =>
+  const pickerEnabled = () => props.active && open.value && canReference.value;
+  const previewSource = useReferenceFields<Item>({
+    source: 'productItem', label: '独立款', slot: 'style', view: 'detail',
+    rows: () => list.current ? [list.current] : [], id: row => row.id,
+    enabled: () => pickerEnabled() && list.previewOpen && !!list.current,
+  });
+  const standard = computed(() =>
     [
       { title: '款图', dataIndex: 'images', width: 86 },
       { title: '款号', dataIndex: 'code', width: 182 },
       { title: '款名', dataIndex: 'name', width: 220 },
     ].filter((c) => user.canViewField('productItem', c.dataIndex))
   );
-  const saved = ref<typeof available.value>();
+  const saved = ref<typeof standard.value>();
   const columns = computed({
-    get: () => (saved.value ?? available.value).filter((column) => user.canViewField('productItem', column.dataIndex)),
+    get: () => permittedColumns(saved.value ?? standard.value, column => view(column.dataIndex)),
     set: (value) => { saved.value = value; },
   });
-  const reviewColumns = computed(() => available.value.map((col) => ({ ...col, headerQuery: 'resize' })));
+  // 个人列设置只决定显示次序及宽度，翻页后使用本批次的取值函数。来源列不提交至款号主表筛选。
+  const { columns: pickerColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => reviewing.value ? reviewColumns.value : [...columns.value, ...pickerSource.columns.value],
+  );
+  const pickerSource = useReferenceFields<Item>({
+    source: 'productItem', label: '独立款', slot: 'style', rows: () => rows.value, id: row => row.id,
+    enabled: () => pickerEnabled() && !failure.value && !busy.value && referenceVisible('code', 'name'),
+  });
+  const reviewColumns = computed(() => [...standard.value, ...pickerSource.columns.value].map(col => ({ ...col, headerQuery: 'resize' as const })));
+  const previewColumns = computed(() => [
+    ...(reviewing.value ? standard.value : columns.value),
+    ...previewSource.columns.value,
+  ]);
+  function previewValue(key: string | undefined, record: Item, value: unknown) {
+    return previewSource.columns.value.find(column => column.dataIndex === key)?.companyDisplay(record) ?? value ?? '—';
+  }
   function pick() {
     return selection.confirm((items) => {
       items.forEach((row) => add(row));
@@ -253,4 +304,6 @@
   .part :deep(.ant-input-number-group-wrapper) {
     width: 132px;
   }
+  .part-references { display: flex; flex-wrap: wrap; gap: 4px 20px; overflow-wrap: anywhere; }
+  .reference-title { margin-inline-end: 4px; color: var(--di-secondary); }
 </style>
