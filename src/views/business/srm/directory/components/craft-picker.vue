@@ -1,9 +1,9 @@
 <template>
   <RecordPanel :open="open" title="选择加工工艺" :dialog-width="740" @close="close">
     <template v-if="open && allowed">
-      <a-form class="query-form" :model="query" @finish="search">
+      <a-form v-if="!reviewing" class="query-form" :model="query" :disabled="busy" @finish="search">
         <a-row class="query-form-row">
-          <a-form-item label="名称" class="query-form-item"><a-input v-model:value.trim="query.name" allow-clear /></a-form-item>
+          <a-form-item label="名称" class="query-form-item"><a-input v-model:value.trim="name" allow-clear /></a-form-item>
           <a-form-item class="query-form-item"
             ><a-space>
               <a-button type="primary" html-type="submit">查询</a-button>
@@ -13,32 +13,38 @@
         </a-row>
       </a-form>
       <div class="table-btn-block">
-        <div class="table-setting-block">
+        <div class="table-operate-block">
+          <a-button :disabled="busy || !count" @click="review">{{ reviewing ? '返回候选' : '查看已选（' + count + '）' }}</a-button>
+          <a-button :disabled="busy || !count" @click="clear">清空选择</a-button>
+        </div>
+        <div class="table-setting-block" :style="{ display: reviewing ? 'none' : undefined }">
           <TableOperator v-model="columns" :refresh="load" :show-fullscreen="false" :table-id="TABLE_ID_CONST.SRM.DIRECTORY_CRAFTS" />
         </div>
       </div>
-      <a-alert v-if="failed" type="error" message="无法加载工艺，请刷新重试" />
+      <a-alert v-if="failure" type="error" show-icon :message="failure" />
       <RecordTable
-        v-else
+        :key="reviewing ? 'review' : 'candidates'"
         row-key="id"
         size="small"
         bordered
-        :columns="columns"
+        :columns="reviewing ? reviewColumns : columns"
         :data-source="rows"
         :pagination="false"
         :loading="busy"
-        :query="query"
-        :scroll="{ x: 'max-content' }"
-        v-bind="list.table"
-        @query-change="search"
+        :query="reviewing ? undefined : query"
+        :scroll="{ x: 'max-content', y: 'min(44dvh,440px)' }"
+        v-bind="tableBinding"
+        @query-change="pageChange(1, query.pageSize)"
       >
         <template #bodyCell="{ column, text, record }">
           <template v-if="column.dataIndex === 'name'">{{ text }} <a-tag v-if="excluded.includes(record.id)">已关联</a-tag></template>
         </template>
       </RecordTable>
       <div class="query-table-page">
-        <span class="record-count">已选 {{ list.selected.length }} 条，可追加 {{ targets.length }} 条</span>
+        <span class="record-count" aria-live="polite">已选 {{ count }} 项，最多可追加 {{ Math.max(0, 200 - excluded.length) }} 项</span>
         <a-pagination
+          v-if="!reviewing"
+          :disabled="busy"
           :current="query.pageNum"
           :page-size="query.pageSize"
           show-size-changer
@@ -52,25 +58,25 @@
       </div>
     </template>
     <template #footer="{ close: leave }">
-      <a-space style="margin-right: auto">
+      <a-space wrap style="margin-right: auto">
         <a-button @click="leave()">取消</a-button>
-        <a-button type="primary" :disabled="busy || !targets.length || !allowed" @click="append">追加所选</a-button>
+        <a-button type="primary" :loading="appending" :disabled="busy || !targets.length || !allowed" @click="append">
+          {{ needsReview ? '核对已选（' + count + '）' : count ? '追加所选（' + count + '）' : '追加当前行' }}
+        </a-button>
       </a-space>
     </template>
   </RecordPanel>
 </template>
 <script setup lang="ts">
   import { computed, reactive, ref, shallowRef, watch } from 'vue';
-  import { message } from 'ant-design-vue';
   import { productCraftApi } from '/@/api/business/product/craft/craft-api';
   import type { ProductCraftVO, ProductCraftQueryDTO } from '/@/api/business/product/craft/craft-model';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import type { Id } from '/@/types/id';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import { useRecordList } from '/@/components/framework/record-list';
+  import { useSourceSelection } from '/@/components/business/source-selection';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -81,66 +87,59 @@
   const view = (key: string) => user.canViewField('productCraft', key);
   const allowed = computed(() => user.hasPermission('product:craft:query') && view('name'));
   const open = ref(false);
-  const busy = ref(false);
-  const failed = ref(false);
+  const name = ref<string>();
   const query = reactive<ProductCraftQueryDTO>({ pageNum: 1, pageSize: PAGE_SIZE });
   const columns = shallowRef<TableColumn[]>([]);
-  const rows = shallowRef<ProductCraftVO[]>([]);
-  const total = ref(0);
-  const list = useRecordList(() => rows.value, { disabled: () => busy.value, open: () => {} });
-  const targets = computed(() => list.targets.filter((row) => row.name && !props.excluded.includes(row.id)));
-  let sequence = 0;
-  async function load() {
-    if (!allowed.value || !open.value) return;
-    const seq = ++sequence;
-    const session = captureSession();
-    busy.value = true;
-    try {
-      const { data } = await productCraftApi.queryPage({ ...query });
-      if (seq !== sequence || !isCurrentSession(session)) return;
-      failed.value = false;
-      rows.value = data.list;
-      total.value = data.total;
-    } catch (error) {
-      if (seq !== sequence || !isCurrentSession(session)) return;
-      failed.value = true;
-      rows.value = [];
-      total.value = 0;
-      errorReporter.captureError(error);
-    } finally {
-      if (seq === sequence) busy.value = false;
-    }
-  }
+  const available = computed(() =>
+    [
+      { title: '工艺名称', dataIndex: 'name', width: 200 },
+      { title: '工艺编码', dataIndex: 'code', width: 150 },
+    ].filter((col) => view(col.dataIndex))
+  );
+  const reviewColumns = computed(() => available.value.map((col) => ({ ...col, headerQuery: 'resize' })));
+  const selection = useSourceSelection<ProductCraftVO, ProductCraftQueryDTO>({
+    title: '加工工艺',
+    allowed: () => open.value && allowed.value,
+    key: (row) => row.id,
+    version: (row) => [row.version, row.name, view('code') && row.code],
+    eligible: (row) => !!row.id && !!row.name && !props.excluded.includes(row.id),
+    validate: (rows) => props.excluded.length + rows.length > 200 ? '最多关联 200 项工艺，请减少选择' : undefined,
+    fetch: async (params) => (await productCraftApi.queryPage(params)).data,
+    report: (error) => errorReporter.captureError(error),
+  });
+  const { busy, appending, failure, rows, tableBinding, targets, total, count, reviewing, needsReview, review, clear } = selection;
+  const load = () => selection.load(query, (page) => { query.pageNum = page; });
   function pageChange(page: number, size: number) {
+    if (reviewing.value || appending.value) return;
     query.pageNum = query.pageSize === size ? page : 1;
     query.pageSize = size;
     return load();
   }
-  const search = () => pageChange(1, query.pageSize);
+  function search() {
+    query.name = name.value || undefined;
+    return pageChange(1, query.pageSize);
+  }
   function reset() {
-    Object.assign(query, { name: undefined, headerSort: undefined, headerFilters: [] });
+    name.value = undefined;
+    Object.assign(query, { headerSort: undefined, headerFilters: [] });
     return search();
   }
   function showModal() {
     if (!allowed.value) return;
-    columns.value = [
-      { title: '工艺名称', dataIndex: 'name', width: 200 },
-      { title: '工艺编码', dataIndex: 'code', width: 150 },
-    ].filter((col) => view(col.dataIndex));
+    selection.reset();
+    columns.value = available.value.map((column) => ({ ...column }));
     open.value = true;
     void reset();
   }
   function append() {
-    if (!allowed.value || !targets.value.length || busy.value) return;
-    if (props.excluded.length + targets.value.length > 200) return message.warning('最多关联 200 项工艺');
-    emit('append', targets.value);
-    close();
+    return selection.confirm((items) => {
+      emit('append', items);
+      close();
+    });
   }
   function close() {
-    ++sequence;
-    open.value = busy.value = false;
-    rows.value = [];
-    total.value = 0;
+    open.value = false;
+    selection.reset();
   }
   watch([allowed, () => user.permissionVersion, () => user.loginStamp], close);
   defineExpose({ showModal });

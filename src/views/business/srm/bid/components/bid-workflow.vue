@@ -4,6 +4,7 @@
     :title="referenceOnly || !view('status') || doc.status !== 'OPEN' ? '询价记录' : '询价办理'"
   >
     <template #meta>
+      <span v-if="lineLabel" aria-live="polite">{{ lineLabel }}</span>
       <a-space wrap>
         <a-button v-if="allowed('assign')" :disabled="disabled || expired" type="primary" @click="chooseSupplier">分配供方</a-button>
         <a-button v-if="allowed('reopen')" :disabled="disabled" @click="start('reopen')">申请重报</a-button>
@@ -316,7 +317,7 @@
   import ScoreEvidence from '/@/views/business/srm/evidence/form.vue';
   import PriceEntry from '/@/views/business/srm/bid/components/price-entry.vue';
 
-  const props = defineProps<{ doc: BidVO; line?: BidLine; disabled: boolean; referenceOnly?: boolean }>();
+  const props = defineProps<{ doc: BidVO; line?: BidLine; lineLabel?: string; disabled: boolean; referenceOnly?: boolean }>();
   const fileReader = computed(() => createBidFileReader(props.doc.id));
   const emit = defineEmits<{ reload: []; blocked: [message: string] }>();
   const user = useUserStore();
@@ -842,6 +843,7 @@
     globalThis.clearInterval(clock);
     picker.value?.close();
   });
+  defineExpose({ editing: computed(() => !!action.value || submitting.value || uploading.value) });
 </script>
 <style scoped>
   .entry {

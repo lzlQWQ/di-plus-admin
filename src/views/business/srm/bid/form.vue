@@ -75,91 +75,91 @@
           </div>
         </RecordSection>
         <RecordSection v-if="view('lines')" class="block" title="需求明细" :hint="lineHint">
-          <template #meta>
-            <a-button v-if="!doc && create('lines')" :disabled="busy || draft.lines.length >= 200" @click="addLine">新增需求行</a-button>
-            <a-button v-if="!doc && create('lines') && draft.lines.length > 1" danger :disabled="busy" @click="removeLine">删除当前行</a-button>
+          <DemandGrid
+            ref="grid"
+            v-model:selected="selected"
+            :rows="displayLines"
+            :doc-id="doc?.id"
+            :editable="canSave && create('lines')"
+            :busy="busy || !!workflow?.editing"
+            :hidden-kinds="hiddenKinds"
+            @kind="resetKind"
+            @edit-detail="focusDetail"
+          >
+            <a-button v-if="canSave && create('lines')" :disabled="busy || draft.lines.length >= 200" @click="addLine">新增需求行</a-button>
+            <a-button v-if="canSave && create('lines') && draft.lines.length > 1" danger :disabled="busy || !entry" @click="removeLine"
+              >删除当前行</a-button
+            >
             <RowSettings v-if="!referenceOnly" group="lines" :disabled="busy || !!panel?.dirty" />
-          </template>
-          <a-tabs v-if="displayLines.length" v-model:active-key="selected">
-            <a-tab-pane v-for="(line, index) in displayLines" :key="line.key" :disabled="busy" :tab="lineLabel(line, index)" />
-          </a-tabs>
-          <a-empty v-else description="暂无可见需求行" />
-          <a-form v-if="!doc && entry" :key="selected" layout="vertical" :model="entry" :disabled="busy" class="grid" data-change-field="lines">
-            <a-form-item name="kind" label="工艺类型" required>
-              <EnumSelect
-                v-model:value="entry.kind"
-                enum-name="SRM_BID_KIND_ENUM"
-                :hidden-option="hiddenKinds"
-                :disabled="busy"
-                @change="resetKind"
-              />
-            </a-form-item>
-            <a-form-item name="categoryId" label="供货分类" required>
-              <CategorySelect v-if="create('categoryId')" v-model:value="entry.categoryId" :disabled="busy" />
-            </a-form-item>
-            <a-form-item name="quantity" label="数量" required
-              ><DecimalNumber v-model:value="entry.quantity" :controls="false" :min="0"
-            /></a-form-item>
-            <a-form-item name="unitName" :label="entry.kind === 'TRIM' ? '长度单位' : '单位'" required
-              ><a-input v-model:value.trim="entry.unitName" :maxlength="32" :placeholder="entry.kind === 'TRIM' ? '如米、厘米' : '如件、个'"
-            /></a-form-item>
-            <template v-if="entry.kind === 'EMBROIDERY' && editableKind('EMBROIDERY')">
-              <a-form-item name="part" label="绣花部位" required><a-input v-model:value.trim="entry.part" :maxlength="128" /></a-form-item>
-              <a-form-item name="stitches" label="针数" required
-                ><a-input-number v-model:value="entry.stitches" :min="1" :precision="0" :max="2147483647"
-              /></a-form-item>
-              <a-form-item name="artworkId" label="对应图稿" required extra="上传 1 张图片，须小于 10 MB">
-                <a-form-item-rest>
-                  <FileUpload
-                    :folder="FILE_FOLDER_TYPE_ENUM.COMMON.value"
-                    :disabled="busy"
-                    :default-file-list="entry.artwork ? [entry.artwork] : []"
-                    :max-upload-size="1"
-                    :max-size="10"
-                    accept=".png,.jpg,.jpeg,.webp"
-                    list-type="text"
-                    @pending="uploading = $event"
-                    @change="artwork"
-                  />
-                </a-form-item-rest>
+          </DemandGrid>
+          <div
+            v-if="!doc && entry"
+            ref="details"
+            class="line-details"
+            data-change-field="lines"
+            @focusin="grid?.hold()"
+            @focusout="grid?.release($event)"
+          >
+            <strong aria-live="polite">{{ selectedLabel }}</strong>
+            <a-form layout="vertical" :model="entry" :disabled="busy || !canSave" class="grid">
+              <a-form-item v-if="view('categoryId')" name="categoryId" data-demand-field="categoryId" label="供货分类" required class="wide">
+                <CategorySelect v-if="create('categoryId')" :value="entry.categoryId" :disabled="busy || !canSave" @change="pickCategory" />
               </a-form-item>
-            </template>
-            <template v-else-if="entry.kind === 'METAL' && editableKind('METAL')">
-              <a-form-item name="spec" label="规格" required><a-input v-model:value.trim="entry.spec" :maxlength="128" /></a-form-item>
-              <a-form-item name="material" label="材质" required><a-input v-model:value.trim="entry.material" :maxlength="128" /></a-form-item>
-              <a-form-item name="mold" label="模具" required><a-input v-model:value.trim="entry.mold" :maxlength="128" /></a-form-item>
-            </template>
-            <template v-else-if="entry.kind === 'TRIM' && editableKind('TRIM')">
-              <a-form-item name="width" label="宽度" required><DecimalNumber v-model:value="entry.width" :controls="false" :min="0" /></a-form-item>
-              <a-form-item name="technique" label="工艺" required><a-input v-model:value.trim="entry.technique" :maxlength="128" /></a-form-item>
-            </template>
-            <RowFields group="lines" :row="entry" :editable="!busy && create('lines')" />
-          </a-form>
-          <template v-else-if="doc && line">
-            <dl class="overview">
-              <div v-for="key in lineKeys" :key="key">
-                <dt>{{ labels[key] }}</dt>
-                <dd>
-                  <FilePreview
-                    v-if="key === 'artworkId'"
-                    :key="line.artwork?.id"
-                    :file-list="line.artwork ? [line.artwork] : []"
-                    :content-reader="fileReader(line.artwork)"
-                  />
-                  <template v-else>{{ text(line, key) }}</template>
-                </dd>
-              </div>
-            </dl>
-            <RowFields group="lines" :row="line" :editable="false" />
-          </template>
+              <template v-if="entry.kind === 'EMBROIDERY' && editableKind('EMBROIDERY')">
+                <a-form-item name="part" data-demand-field="part" label="绣花部位" required
+                  ><a-input v-model:value.trim="entry.part" :maxlength="128"
+                /></a-form-item>
+                <a-form-item name="stitches" data-demand-field="stitches" label="针数" required
+                  ><a-input-number v-model:value="entry.stitches" :min="1" :precision="0" :max="2147483647"
+                /></a-form-item>
+                <a-form-item name="artworkId" data-demand-field="artworkId" label="对应图稿" required extra="上传 1 张图片，须小于 10 MB">
+                  <a-form-item-rest>
+                    <FileUpload
+                      :key="entry.key"
+                      :folder="FILE_FOLDER_TYPE_ENUM.COMMON.value"
+                      :disabled="busy || !canSave"
+                      :default-file-list="entry.artwork ? [entry.artwork] : []"
+                      :max-upload-size="1"
+                      :max-size="10"
+                      accept=".png,.jpg,.jpeg,.webp"
+                      list-type="text"
+                      @pending="uploading = $event"
+                      @change="artwork"
+                    />
+                  </a-form-item-rest>
+                </a-form-item>
+              </template>
+              <template v-else-if="entry.kind === 'METAL' && editableKind('METAL')">
+                <a-form-item name="spec" data-demand-field="spec" label="规格" required
+                  ><a-input v-model:value.trim="entry.spec" :maxlength="128"
+                /></a-form-item>
+                <a-form-item name="material" data-demand-field="material" label="材质" required
+                  ><a-input v-model:value.trim="entry.material" :maxlength="128"
+                /></a-form-item>
+                <a-form-item name="mold" data-demand-field="mold" label="模具" required
+                  ><a-input v-model:value.trim="entry.mold" :maxlength="128"
+                /></a-form-item>
+              </template>
+              <template v-else-if="entry.kind === 'TRIM' && editableKind('TRIM')">
+                <a-form-item name="width" data-demand-field="width" label="宽度" required
+                  ><DecimalNumber v-model:value="entry.width" :controls="false" :min="0"
+                /></a-form-item>
+                <a-form-item name="technique" data-demand-field="technique" label="工艺" required
+                  ><a-input v-model:value.trim="entry.technique" :maxlength="128"
+                /></a-form-item>
+              </template>
+            </a-form>
+          </div>
         </RecordSection>
         <BidWorkflow
-          v-if="doc"
+          v-if="doc && (!view('lines') || !displayLines.length || line)"
+          ref="workflow"
           :key="selected"
           class="block"
           :doc="doc"
           :reference-only="referenceOnly"
           :line="line"
+          :line-label="selectedLabel"
           :disabled="busy || !!blocked || !extra.ready.value || !!extra.problem.value"
           @reload="reload"
           @blocked="uncertain"
@@ -177,10 +177,12 @@
   <DocumentPicker v-if="samplePicker && create('sampleId')" @cancel="samplePicker = false" @pick="pickSample" />
 </template>
 <script setup lang="ts">
-  import { ref, shallowRef, computed, onBeforeUnmount, watch } from 'vue';
+  import { ref, shallowRef, computed, nextTick, onBeforeUnmount, watch } from 'vue';
   import dayjs from 'dayjs';
   import { message } from 'ant-design-vue';
-  import { bidApi, createBidFileReader } from '/@/api/business/srm/bid/bid-api';
+  import { bidApi } from '/@/api/business/srm/bid/bid-api';
+  import type { DirectoryVO } from '/@/api/business/srm/directory/directory-model';
+  import { directoryLabel } from '/@/constants/business/srm/directory/directory-const';
   import {
     bidAccess,
     createPayload,
@@ -192,10 +194,18 @@
     type BidAdd,
     type Kind,
   } from '/@/api/business/srm/bid/bid-model';
-  import { labels, requiredHeader, processFields, SRM_BID_STATUS_ENUM, SRM_BID_KIND_ENUM, lineStates } from '/@/constants/business/srm/bid/bid-const';
+  import {
+    labels,
+    requiredHeader,
+    requiredLine,
+    processFields,
+    SRM_BID_STATUS_ENUM,
+    SRM_BID_KIND_ENUM,
+    lineStates,
+  } from '/@/constants/business/srm/bid/bid-const';
   import type { Id } from '/@/types/id';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { displayDecimal } from '/@/lib/decimal';
+  import { compareNumber } from '/@/lib/decimal';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -203,21 +213,20 @@
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
-  import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import FileUpload from '/@/components/support/file-upload/index.vue';
-  import FilePreview from '/@/components/support/file-preview/index.vue';
   import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import { useInlineFields } from '/@/components/business/design/inline';
+  import { fieldIssue } from '/@/components/business/design/page-design';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { useRowColumns } from '/@/components/business/design/row-columns';
   import RowSettings from '/@/components/business/design/row-settings.vue';
-  import RowFields from '/@/components/business/design/row-fields.vue';
   import HookRows from '/@/components/business/design/hook-rows.vue';
   import CategorySelect from '/@/views/business/srm/directory/components/category-select.vue';
   import DocumentPicker from '/@/views/business/srm/bid/components/document-picker.vue';
   import BidWorkflow from '/@/views/business/srm/bid/components/bid-workflow.vue';
+  import DemandGrid from '/@/views/business/srm/bid/components/demand-grid.vue';
 
   const props = defineProps<{ navigation?: RecordNavigation; referenceOnly?: boolean }>();
   const emit = defineEmits<{ reloadList: [] }>();
@@ -227,8 +236,10 @@
   const extra = useInlineFields('srmBid'),
     rowFields = useRowColumns(extra.design);
   const doc = shallowRef<BidVO>();
-  const fileReader = computed(() => createBidFileReader(doc.value?.id));
-  type NewLine = Demand & { key: string };
+  const grid = shallowRef<InstanceType<typeof DemandGrid>>();
+  const details = shallowRef<HTMLElement>();
+  const workflow = shallowRef<InstanceType<typeof BidWorkflow>>();
+  type NewLine = Demand & { key: string; categoryName?: string };
   const draft = ref<Omit<BidAdd, 'lines'> & { lines: NewLine[] }>({ lines: [] });
   const isOpen = ref(false),
     loading = ref(false),
@@ -263,25 +274,20 @@
   ];
   const displayLines = computed(() => (doc.value ? (doc.value.lines ?? []).map((row) => ({ ...row, key: row.id })) : draft.value.lines));
   const lineHint = computed(() => {
-    if (!doc.value) return '每行填写一种工艺，保存后按行分配供方';
+    if (!doc.value) return '表内填写工艺、数量和单位，选中行后在下方补充分类和工艺参数。保存时提交全部需求行。';
     if (view('status') && doc.value.status === 'VOID') return '整单已作废，以下仅供核对历史记录';
-    return displayLines.value.length > 1 ? '切换需求行，查看该行的办理记录' : undefined;
+    return displayLines.value.length > 1 ? '选中需求行，在下方查看供方分配、报价和审批。' : undefined;
   });
   const entry = computed(() => draft.value.lines.find((r) => r.key === selected.value));
   const line = computed(() => (view('lines') ? doc.value?.lines?.find((r) => r.id === selected.value) : undefined));
-  const lineKeys = computed(() =>
-    [
-      'categoryName',
-      'quantity',
-      'unitName',
-      ...(view('kind') && line.value?.kind ? processFields[line.value.kind] : []),
-      'deadline',
-      'roundNo',
-    ].filter(view)
-  );
+  const selectedLabel = computed(() => {
+    if (!view('lines')) return '';
+    const index = displayLines.value.findIndex((row) => row.key === selected.value);
+    return index < 0 ? '' : lineLabel(displayLines.value[index], index);
+  });
   function text(row: object, key: string) {
     const v = Reflect.get(row, key);
-    return ['width', 'quantity'].includes(key) ? displayDecimal(v) : v == null ? '—' : typeof v === 'boolean' ? (v ? '是' : '否') : v;
+    return v == null ? '—' : typeof v === 'boolean' ? (v ? '是' : '否') : v;
   }
   function lineLabel(row: Demand & Partial<BidLine>, index: number) {
     return [
@@ -299,23 +305,50 @@
     samplePicker.value = false;
   }
   function artwork(files: UploadPreviewFile[]) {
-    if (!entry.value || !create('artworkId')) return;
+    if (!canSave.value || !entry.value || entry.value.kind !== 'EMBROIDERY' || !create('artworkId')) return;
     entry.value.artwork = files[0];
     entry.value.artworkId = files[0]?.id;
   }
-  function resetKind() {
-    if (!entry.value) return;
-    for (const k of [...Object.values(processFields).flat(), 'artwork', 'categoryId']) Reflect.deleteProperty(entry.value, k);
+  function pickCategory(id: Id | Id[] | undefined, choices: DirectoryVO[]) {
+    if (busy.value || !canSave.value || !entry.value || !create('categoryId') || Array.isArray(id)) return;
+    const choice = choices.find((row) => row.id === id);
+    if (id && !choice) return;
+    entry.value.categoryId = id;
+    entry.value.categoryName = choice && directoryLabel(choice);
+  }
+  function resetKind(key: string, kind?: Kind) {
+    if (busy.value || !canSave.value || !create('kind') || (kind && !editableKind(kind))) return;
+    const row = draft.value.lines.find((item) => item.key === key);
+    if (!row || row.kind === kind) return;
+    selected.value = key;
+    if (row.kind) {
+      for (const k of [...Object.values(processFields).flat(), 'artwork', 'categoryId', 'categoryName']) Reflect.deleteProperty(row, k);
+    }
+    row.kind = kind;
+  }
+  async function focusDetail(field: string) {
+    await nextTick();
+    const key = field === 'process' && entry.value?.kind ? processFields[entry.value.kind][0] : field;
+    const item = details.value?.querySelector?.<HTMLElement>('[data-demand-field="' + key + '"]');
+    item?.querySelector<HTMLElement>('input:not([type=file]),button,[role=button]')?.focus({ preventScroll: true });
+    (item ?? details.value)?.scrollIntoView?.({ block: 'nearest' });
   }
   let localKey = 0;
-  function addLine() {
+  function appendLine() {
     const key = 'draft-' + ++localKey;
     draft.value.lines.push({ key });
     selected.value = key;
   }
+  function addLine() {
+    if (!canSave.value || busy.value || !create('lines') || draft.value.lines.length >= 200) return;
+    appendLine();
+    grid.value?.reveal(draft.value.lines.length - 1, 'kind');
+  }
   function removeLine() {
-    draft.value.lines = draft.value.lines.filter((r) => r.key !== selected.value);
-    selected.value = draft.value.lines[0]?.key;
+    if (!canSave.value || busy.value || !create('lines') || !entry.value || draft.value.lines.length < 2) return;
+    const index = draft.value.lines.indexOf(entry.value);
+    draft.value.lines.splice(index, 1);
+    selected.value = (draft.value.lines[index] ?? draft.value.lines[index - 1]).key;
   }
   let token = 0,
     session = captureSession();
@@ -353,7 +386,7 @@
       if (id && record?.id !== id) throw new Error('询价记录已变化');
       doc.value = record;
       if (record) selected.value = initialLine(record, focus) ?? '';
-      else addLine();
+      else appendLine();
       await extra.load(record?.id, record?.version, false, record, !record && can('add'));
       if (seq !== token || !isCurrentSession(session)) return;
       ready.value = true;
@@ -387,12 +420,23 @@
       if (!data.deadline || !dayjs(data.deadline).isAfter(dayjs())) return message.warning('报价截止时间须晚于当前时间');
       if (!data.lines.length) return message.warning('请至少添加一行需求');
       if (!extra.validate()) return;
+      const fields = rowFields.fields('lines');
       for (const [index, detail] of data.lines.entries()) {
         const row = draft.value.lines[index];
-        const error = validateDemand(detail) ?? rowFields.missing({ lines: [row] }, undefined, (g) => g === 'lines')?.message;
-        if (error) {
+        const error = validateDemand(detail);
+        const dynamic = !error ? fieldIssue(fields, row.rowExtensions ?? {}, {}, true) : undefined;
+        if (error || dynamic) {
           selected.value = row.key;
-          return message.warning('第 ' + (index + 1) + ' 行，' + error);
+          const process = detail.kind ? processFields[detail.kind] : [];
+          const missing = [...requiredLine, ...process].find((key) => missingField(detail, [key]));
+          const key =
+            dynamic?.field.code ??
+            missing ??
+            ((compareNumber(detail.quantity, '0') ?? 0) <= 0 ? 'quantity' : detail.kind === 'TRIM' ? 'width' : 'stitches');
+          const below = !dynamic && (key === 'categoryId' || process.includes(key));
+          grid.value?.reveal(index, below ? undefined : key);
+          if (below) void focusDetail(key);
+          return message.warning('第 ' + (index + 1) + ' 行，' + (error ?? dynamic?.message));
         }
         rowFields.patch('lines', row, undefined, detail);
       }
@@ -439,6 +483,15 @@
   }
   .wide {
     grid-column: 1/-1;
+  }
+  .line-details {
+    margin-top: var(--record-section-gap);
+    padding-top: 12px;
+    border-top: 1px solid var(--di-line);
+  }
+  .line-details > strong {
+    display: block;
+    margin-bottom: 8px;
   }
   .overview {
     display: flex;
