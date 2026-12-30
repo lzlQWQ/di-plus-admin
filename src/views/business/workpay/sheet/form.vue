@@ -4,16 +4,17 @@
     :navigation="original ? navigation : undefined"
     :open="open"
     :initial-dock-width="1090"
-    :title="'工票计件与工资月结 · ' + (original?.number ?? (original ? '详情' : '新建'))"
+    :title="'工票计件与工资月结 · ' + (opening ? '加载中' : original?.number ?? (original ? '详情' : '新建'))"
     :draft="draft"
     :dirty="dirty"
     :change-labels="labels"
     :busy="busy"
-    :tracking-ready="open"
+    :tracking-ready="open && !opening"
     :save-changes="editable ? save : undefined"
     @close="close"
   >
-    <section class="salary">
+    <a-spin v-if="opening" class="loading" />
+    <section v-else class="salary">
       <a-space wrap>
         <a-tag v-if="draft.status">{{ states[draft.status] }}</a-tag>
         <span v-if="draft.baseAmount != null">工票小计 ¥ {{ displayDecimal(draft.baseAmount) }}</span>
@@ -49,14 +50,8 @@
         <InlineFields :disabled="busy || !editable" :unsaved="dirty" />
       </div>
       <template v-if="view('items')">
-        <div class="table-btn-block">
-          <a-space wrap>
-            <strong>工资工票（{{ draft.items?.length ?? 0 }}）</strong>
-            <a-button v-if="appendable" data-design-button="添加工票" :disabled="busy" @click="draft.items?.push({})">添加工票</a-button>
-            <RowSettings group="items" :disabled="busy || dirty" />
-          </a-space>
-        </div>
-        <p v-if="appendable">裁床、派工及质检的工序和数量按来源带入。质检单须已签收并完成返修才能计件。临时工序按件，计时工资按小时。保存后需单独调价，选错来源请作废重建。</p>
+        <p v-if="appendable">已进入质检的派工请选质检计件，须已签收并完成返修。临时工序按件，计时工资按小时。试算不含绩效，保存时复核原单。保存后可单独调价，选错来源请作废重建。</p>
+        <p v-else-if="draft.status === 'VOID'">已作废，工票占用已解除，关联原单的编号、工序和数量不再显示。</p>
         <RecordTable
           :table-id="TABLE_ID_CONST.BUSINESS.WORKPAY_ITEMS"
           :columns="columns"
@@ -67,6 +62,14 @@
           bordered
           :scroll="{ x: 'max-content' }"
         >
+          <template #action>
+            <a-space wrap>
+              <strong>工资工票（{{ draft.items?.length ?? 0 }}）</strong>
+              <a-button v-if="appendable" data-design-button="添加工票" :disabled="busy" @click="draft.items?.push({})">添加工票</a-button>
+              <RowSettings group="items" :disabled="busy || dirty" />
+              <strong v-if="estimated != null">试算工票小计 ¥ {{ displayDecimal(estimated) }}</strong>
+            </a-space>
+          </template>
           <template #bodyCell="{ column, record }">
             <RowCell v-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="items" :editable="!busy && write('items')" />
             <template v-else-if="column.key === 'controls'">
@@ -88,11 +91,12 @@
               :filter-option="false"
               :value="record.sourceId"
               :options="optionsFor(record)"
+              :loading="searching && active === record"
               :disabled="busy"
               placeholder="搜索原单"
               @focus="lookup(record)"
               @search="(value: string) => lookup(record, value)"
-              @change="(id: string, option: Choice) => choose(record, id, option.label)"
+              @change="(id: string, option: Choice) => choose(record, id, option)"
             />
             <a-input
               v-else-if="column.dataIndex === 'processName' && record.kind && !linked(record.kind)"
@@ -107,14 +111,17 @@
               :disabled="busy"
               :controls="false"
             />
-            <template v-else-if="linked(record.kind) && ['quantity', 'processName'].includes(column.dataIndex)">按原单</template>
+            <template v-else-if="column.dataIndex === 'itemAmount'">{{ displayDecimal(trialAmount(record)) }}</template>
+            <template v-else-if="linked(record.kind) && ['quantity', 'processName'].includes(column.dataIndex)">
+              {{ record[column.dataIndex] == null ? '按原单' : cell(record, column.dataIndex) }}
+            </template>
             <template v-else>—</template>
           </template>
         </RecordTable>
       </template>
     </section>
     <template #footer>
-      <a-space
+      <a-space v-if="!opening"
         ><a-button :disabled="busy" @click="requestClose">{{ editable ? '取消' : '关闭' }}</a-button>
         <a-button v-if="editable" data-design-button="保存" type="primary" :loading="busy" :disabled="!!original && !dirty" @click="save"
           >保存</a-button
@@ -157,11 +164,12 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { workpayApi as api } from '/@/api/business/workpay/sheet/sheet-api';
   import type { Item, Kind, Saved, Sheet } from '/@/api/business/workpay/sheet/sheet-model';
-  import { itemInput, kinds, labels, linked, resource, states } from '/@/constants/business/workpay/sheet/sheet-const';
+  import { itemInput, kinds, labels, linked, resource, states, trialAmount, trialBase, qualityQuantity } from '/@/constants/business/workpay/sheet/sheet-const';
   import { dispatchApi } from '/@/api/business/dispatch/dispatch-api';
   import { cuttingApi } from '/@/api/business/cutting/plan/plan-api';
   import { workshopApi } from '/@/api/business/quality/workshop/workshop-api';
   import { displayDecimal } from '/@/lib/decimal';
+  import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
 
   defineProps<{ navigation?: RecordNavigation }>();
@@ -170,12 +178,16 @@
   const original = ref<Saved>(),
     draft = ref<Sheet>({});
   const busy = ref(false),
+    opening = ref(false),
     open = ref(false),
     collapsed = ref(false);
   const adjustment = ref<{ itemId: string; price: string; reason: string }>();
   const user = useUserStore();
   const can = (action: string) => user.hasPermission('workpay:sheet:' + action);
   const view = (key: string) => user.canViewField(resource, key);
+  const estimated = computed(() =>
+    ['items', 'quantity', 'price', 'itemAmount', 'baseAmount'].every(view) ? trialBase(draft.value.items ?? []) : undefined
+  );
   const editable = computed(
     () => can('query') && view('status') && (original.value ? original.value.status === 'DRAFT' && can('update') : can('add'))
   );
@@ -196,7 +208,7 @@
     (group) => group === 'items' && write('items'),
     () => original.value
   );
-  const dirty = computed(() => open.value && (extra.dirty.value || JSON.stringify(draft.value) !== initial));
+  const dirty = computed(() => open.value && !opening.value && (extra.dirty.value || JSON.stringify(draft.value) !== initial));
   const kindOptions = computed(() =>
     (Object.keys(kinds) as Kind[])
       .filter(
@@ -207,12 +219,13 @@
       )
       .map((value) => ({ value, label: kinds[value] }))
   );
+  const widths: Record<string, number> = { kind: 126, sourceId: 206, processName: 152, quantity: 126, price: 116, itemAmount: 112 };
   const columns = computed(() => [
     ...['kind', 'sourceId', 'processName', 'quantity', 'price', 'itemAmount']
       .filter(view)
-      .map((dataIndex) => ({ dataIndex, title: labels[dataIndex], width: dataIndex === 'sourceId' ? 224 : 145 })),
+      .map((dataIndex) => ({ dataIndex, title: labels[dataIndex], width: widths[dataIndex] })),
     ...cols.columns('items'),
-    ...(canAdjust.value || appendable.value ? [{ key: 'controls', headerQuery: 'resize' as const, title: '操作', width: 90, fixed: 'right' as const }] : []),
+    ...(canAdjust.value || appendable.value ? [{ key: 'controls', headerQuery: 'resize' as const, title: '操作', width: 80, fixed: 'right' as const }] : []),
   ]);
   let initial = '',
     serial = 0,
@@ -228,7 +241,7 @@
       : key === 'sourceId'
       ? row.sourceNumber ?? '—'
       : key === 'processName'
-      ? row.processName
+      ? row.processName ?? '—'
       : displayDecimal(row[key]);
   const employee = (value?: string) => {
     draft.value.employeeId = value;
@@ -236,7 +249,8 @@
   function remove(row: Item) {
     draft.value.items = draft.value.items?.filter((i) => i !== row);
   }
-  type Choice = { label: string; value: string };
+  type Choice = { label: string; value: string; quantity?: string; processName?: string };
+  const searching = ref(false);
   const choices = ref<Choice[]>([]);
   const active = ref<Item>();
   const optionsFor = (row: Item) => (row === active.value ? choices.value : row.sourceId ? [{ label: row.sourceNumber, value: row.sourceId }] : []);
@@ -246,9 +260,11 @@
     choices.value = [];
     Object.assign(row, { kind: value, sourceId: undefined, sourceNumber: undefined, quantity: undefined, processName: undefined });
   }
-  function choose(row: Item, value: string, label: string) {
+  function choose(row: Item, value: string, option: Choice) {
     row.sourceId = value;
-    row.sourceNumber = label;
+    row.sourceNumber = option.label;
+    row.quantity = option.quantity;
+    row.processName = option.processName;
   }
   async function lookup(row: Item, keyword?: string) {
     if (!linked(row.kind) || !write('sourceId')) return;
@@ -256,17 +272,36 @@
       session = captureSession();
     active.value = row;
     choices.value = [];
-    let result: Choice[];
-    if (row.kind === 'CUT') result = (await cuttingApi.tickets(keyword)).data.map((item) => ({ value: item.id, label: item.number }));
-    else if (row.kind === 'QUALITY')
-      result = (await workshopApi.page({ project: false, status: 'RESULT', pageNum: 1, pageSize: PAGE_SIZE, keyword })).data.list.flatMap((item) =>
-        item.number ? [{ value: item.id, label: item.number }] : []
-      );
-    else
-      result = (await dispatchApi.options(keyword)).data.flatMap((item) =>
-        typeof item.value === 'string' ? [{ value: item.value, label: item.label }] : []
-      );
-    if (token === epoch && isCurrentSession(session)) choices.value = result;
+    searching.value = true;
+    try {
+      let result: Choice[];
+      if (row.kind === 'CUT') {
+        result = (await cuttingApi.tickets(keyword)).data.map((item) => ({
+          value: item.id,
+          label: item.number,
+          quantity: view('quantity') && user.canViewField('cuttingPlan', 'ticketQty') ? item.quantity : undefined,
+          processName: view('processName') ? '裁床计件' : undefined,
+        }));
+      } else if (row.kind === 'QUALITY') {
+        const page = await workshopApi.page({ project: false, status: 'RESULT', pageNum: 1, pageSize: PAGE_SIZE, keyword });
+        const readable = (key: string) => user.canViewField('qualityWorkshop', key);
+        result = page.data.list.flatMap((item) => item.number ? [{
+          value: item.id,
+          label: item.number,
+          quantity: view('quantity') && ['acceptedQty', 'repairedQty', 'badQty'].every(readable) ? qualityQuantity(item) : undefined,
+          processName: view('processName') && readable('processName') ? item.processName : undefined,
+        }] : []);
+      } else {
+        result = (await dispatchApi.options(keyword)).data.flatMap((item) =>
+          typeof item.value === 'string' ? [{ value: item.value, label: item.label }] : []
+        );
+      }
+      if (token === epoch && isCurrentSession(session)) choices.value = result;
+    } catch (error) {
+      if (token === epoch && isCurrentSession(session)) errorReporter.captureError(error);
+    } finally {
+      if (token === epoch) searching.value = false;
+    }
   }
   function requestClose() {
     return adjustment.value ? false : panel.value?.requestClose() ?? true;
@@ -283,40 +318,63 @@
   async function showModal(id?: string) {
     if (busy.value || open.value || !can('query')) return;
     const session = captureSession();
-    busy.value = true;
+    busy.value = opening.value = open.value = true;
+    let ready = false;
     try {
       const row = id ? (await api.detail(id)).data : undefined;
-      if (!isCurrentSession(session)) return;
+      if (!open.value || !isCurrentSession(session)) return;
+      if (id && (!row || row.id !== id || row.version == null)) {
+        message.warning('工资单或版本不可用，请刷新后重新打开');
+        return;
+      }
       original.value = row;
       collapsed.value = false;
       draft.value = row ? JSON.parse(JSON.stringify(row)) : { items: [{}] };
       initial = JSON.stringify(draft.value);
       await extra.load(row?.id, row?.version, false, row, editable.value);
-      if (isCurrentSession(session)) open.value = true;
+      ready = open.value && isCurrentSession(session);
+    } catch (error) {
+      if (isCurrentSession(session)) errorReporter.captureError(error);
     } finally {
-      busy.value = false;
+      if (!ready) close();
+      busy.value = opening.value = false;
     }
   }
   function startAdjustment(row: Item) {
     if (row.id && row.price && canAdjust.value) adjustment.value = { itemId: row.id, price: row.price, reason: '' };
+  }
+  function writeFailure(error: unknown) {
+    errorReporter.captureError(error);
+    const e = error as { data?: { code?: number }; response?: { status?: number } };
+    // 业务校验失败由请求层提示，保留输入供修正。结果未知或版本已变化时先核对原单。
+    if (e?.data?.code === 30004 || e?.data?.code === 30038 || (e?.data?.code == null && e?.response?.status !== 403)) {
+      message.warning('结果未明或版本变化，请刷新核对后再操作');
+      close();
+      emit('reloadList');
+    }
   }
   async function adjust() {
     if (!canAdjust.value || busy.value || !original.value || !adjustment.value) return;
     const { id, version } = original.value;
     if (!adjustment.value.reason.trim() || !adjustment.value.price) return message.warning('请输入核准单价和原因');
     busy.value = true;
+    const session = captureSession();
     try {
       await api.adjust({ id, version, ...adjustment.value });
+      if (!isCurrentSession(session)) return;
       message.success('已调整工价并保留调价前金额');
       close();
       emit('reloadList');
+    } catch (error) {
+      if (isCurrentSession(session)) writeFailure(error);
     } finally {
       busy.value = false;
     }
   }
   async function save() {
-    if (busy.value || !editable.value) return false;
+    if (busy.value || !open.value || !editable.value) return false;
     busy.value = true;
+    const session = captureSession();
     try {
       const doc = draft.value,
         old = original.value;
@@ -349,7 +407,15 @@
           return row;
         });
       }
-      await api.save(extra.attach(payload), extra.design.actionConfig());
+      const body = extra.attach(payload);
+      const config = extra.design.actionConfig();
+      try {
+        await api.save(body, config);
+      } catch (error) {
+        if (isCurrentSession(session)) writeFailure(error);
+        return false;
+      }
+      if (!isCurrentSession(session)) return false;
       message.success('工资草稿已保存');
       close();
       emit('reloadList');
@@ -361,6 +427,10 @@
   defineExpose({ showModal, requestClose, dirty, open });
 </script>
 <style scoped>
+  .loading {
+    display: block;
+    padding: 48px 0;
+  }
   .salary {
     display: flex;
     flex-direction: column;

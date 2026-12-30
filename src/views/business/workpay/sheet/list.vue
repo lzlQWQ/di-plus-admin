@@ -148,7 +148,11 @@
       )
   );
   const canHistory = computed(() => user.hasPermission('support:dataChangeLog:query') && view('status') && can('query'));
-  const keys = ['number', 'status', 'month', 'employeeId', 'baseAmount', 'includeReward', 'reward', 'amount', 'remark', 'createTime', 'updateTime'];
+  const widths: Record<string, number> = {
+    number: 190, status: 115, month: 115, employeeId: 142, amount: 128, baseAmount: 128, includeReward: 100, reward: 124,
+    remark: 210, createTime: 180, updateTime: 180,
+  };
+  const keys = Object.keys(widths);
   const statusOptions = Object.entries(states).map(([value, label]) => ({ value, label }));
   const rows = ref<Saved[]>([]),
     busy = ref(false),
@@ -273,7 +277,7 @@
         .map((dataIndex) => ({
           dataIndex,
           title: labels[dataIndex],
-          width: dataIndex === 'number' ? 205 : 156,
+          width: widths[dataIndex],
           headerQuery: ['month', 'status', 'number', 'createTime', 'updateTime'].includes(dataIndex) ? undefined : ('resize' as const),
         }));
       void reset();
