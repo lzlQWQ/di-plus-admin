@@ -53,6 +53,9 @@
             <TableOperator :key="signature" :model-value="columns" :table-id="tableId" :refresh="load" @update:model-value="changeColumns" />
           </div>
         </div>
+        <a-alert v-if="detailError && !blocked" type="error" show-icon closable :message="detailError.reason" @close="detailError = undefined">
+          <template v-if="detailError.retry" #action><a-button size="small" @click="retryDetail">重新加载详情</a-button></template>
+        </a-alert>
         <a-alert v-if="failed" type="error" show-icon message="列表加载失败，请刷新重试" />
         <RecordTable
           v-else
@@ -104,18 +107,22 @@
     />
     <RecordPanel
       ref="panel"
-      :open="open"
+      :open="panelOpen"
       :initial-dock-width="920"
       :navigation="current ? (embedded ? navigation : list.navigation) : undefined"
-      :title="stock ? '库存台账 · ' + (current?.materialIdLabel || '批次') : meta.title + ' · ' + (current?.number || (current ? '详情' : '新建'))"
+      :title="stock ? '库存台账 · ' + (current?.materialIdLabel || '批次') : meta.title + ' · ' + (current?.number || (current || opening ? '详情' : '新建'))"
       :draft="draft" :dirty="dirty"
       :change-labels="names"
-      :busy="busy"
+      :busy="busy && !opening"
       :tracking-ready="open"
-      :save-changes="editable ? save : undefined"
+      :save-changes="open && editable ? save : undefined"
       @close="close"
     >
-      <section class="sheet" :class="{ delivery: !!delivery }">
+      <section v-if="opening" aria-busy="true">
+        <p role="status">正在加载{{ stock ? '库存台账' : meta.title }}详情…</p>
+        <a-skeleton active :title="false" :paragraph="{ rows: 6 }" />
+      </section>
+      <section v-else-if="open" class="sheet" :class="{ delivery: !!delivery }">
         <div class="heading">
           <a-tag v-if="current?.status" :color="tint(current.status)">{{ states[current.status] }}</a-tag>
           <a-tag v-if="kind === 'Hold' && current?.manualEditLocked" color="purple">由库存调拨单控制</a-tag>
@@ -235,10 +242,6 @@
           <a-descriptions-item v-for="key in summary" :key="key" :label="names[key]">{{ display(current!, key) }}</a-descriptions-item>
         </a-descriptions>
         <a-tabs v-if="current && (tabs.length || traceable)" v-model:active-key="tab">
-          <a-tab-pane v-if="traceable" key="inspection" :tab="delivery ? '收货与检验' : '检验追溯'">
-            <InspectionLinks v-if="!dirty" :key="current.id + '/' + linkRevision" :kind="kind" :id="current.id" :readonly="embedded && !navigation" />
-            <a-alert v-else message="保存修改后查看关联记录" type="info" show-icon />
-          </a-tab-pane>
           <a-tab-pane v-for="item in tabs" :key="item.key" :tab="item.title">
             <RecordTable
               :table-id="item.tableId"
@@ -251,10 +254,15 @@
               row-key="_key"
             />
           </a-tab-pane>
+          <a-tab-pane v-if="traceable" key="inspection" :tab="delivery ? '收货与检验' : '检验追溯'">
+            <InspectionLinks v-if="tab === 'inspection' && !dirty" :key="current.id + '/' + linkRevision" :kind="kind" :id="current.id" :readonly="embedded && !navigation" />
+            <a-alert v-else-if="dirty" message="保存修改后查看关联记录" type="info" show-icon />
+          </a-tab-pane>
         </a-tabs>
       </section>
       <template #footer="{ close: leave }">
-        <div class="tools">
+        <a-button v-if="opening" @click="leave">取消加载</a-button>
+        <div v-else-if="open" class="tools">
           <a-button @click="leave">{{ editable ? '取消' : '关闭' }}</a-button>
           <a-button v-if="reservation && editable && !current && !embedded" :disabled="busy || queued.length >= 50" @click="save(true)">加入本批</a-button>
           <a-button v-if="editable" type="primary" :loading="busy" :disabled="!!current && !dirty" :data-design-button="queued.length ? '批量保存' : '保存'" @click="save()">
@@ -438,6 +446,8 @@
   const current = ref<SupplyRow>(),
     rows = ref<SupplyRow[]>([]),
     open = ref(false),
+    opening = ref(false),
+    panelOpen = computed(() => opening.value || open.value),
     tab = ref(''),
     panel = ref<InstanceType<typeof RecordPanel>>();
   const draft = ref<Record<string, string>>({}),
@@ -766,15 +776,37 @@
       if (t === ticket[k]) pending[k] = false;
     }
   }
+  let cancelOpening: (() => void) | undefined;
+  const detailError = ref<{ row: SupplyRow; reason: string; retry: boolean }>();
   const list = useRecordList<SupplyRow>(() => rows.value, {
     disabled: () => loading.value || busy.value || frameOpen.value,
-    isOpen: () => open.value,
+    isOpen: () => panelOpen.value,
     beforeLeave: () => panel.value?.requestClose() ?? !open.value,
-    open: (row) => {
+    open: async (row) => {
+      const session = captureSession();
       const show = () => start(row);
-      return companyTools.value ? companyTools.value.detail(row.id, show) : show();
+      try {
+        await (companyTools.value ? companyTools.value.detail(row.id, show) : show());
+      } catch (error) {
+        // 原动作已失败，不发送详情通知。请求提示消失后仍允许从同一行重新读取。
+        if (!isCurrentSession(session) || !canQuery.value || list.current !== row) return;
+        const { code, msg } = readSaveFailure(error);
+        const status = (error as { response?: { status?: number } })?.response?.status;
+        if (status === 401 || [401, 30007, 30008, 30012].includes(code ?? 0)) return;
+        const denied = status === 403 || code === 403 || code === 30005;
+        const missing = status === 404 || code === 404 || code === 30002;
+        const reason = denied ? '无权查看当前记录，请核对权限' : missing ? '未找到当前记录，请刷新列表' : '详情加载失败，请重试';
+        detailError.value = { row, reason: msg?.trim() || reason, retry: !denied && !missing };
+        errorReporter.captureError(error);
+      }
     },
   });
+  watch(() => list.current, () => { detailError.value = undefined; }, { flush: 'sync' });
+  function retryDetail() {
+    const row = detailError.value?.row;
+    if (!row || !detailError.value?.retry || list.current !== row || blocked.value || !canQuery.value || !isCurrentSession(openingSession)) return;
+    return list.open(row);
+  }
   const batchSelected = (op: string) => list.selected.length > 1 && (reservation || (kind === 'Rate' && op === 'approve'));
   function canBatch(op: string) {
     if (!batchSelected(op)) return false;
@@ -908,6 +940,11 @@
     }
   }
   function close() {
+    detailError.value = undefined;
+    if (panelOpen.value) extra.discardLoad();
+    cancelOpening?.();
+    cancelOpening = undefined;
+    opening.value = false;
     queued.value = [];
     choosingExecution.value = false;
     const notify = props.embedded && (open.value || busy.value);
@@ -922,27 +959,41 @@
     busy.value = false;
     if (notify) emit('close');
   }
-  async function start(row?: Pick<SupplyRow, 'id'>, origin?: SupplyOrigin) {
-    if (busy.value || open.value || frameOpen.value) return;
+  function start(row?: Pick<SupplyRow, 'id'>, origin?: SupplyOrigin) {
+    if (busy.value || open.value || frameOpen.value) return Promise.resolve();
+    if (!row) return loadPanel(undefined, origin);
+    // 本页和嵌入调用者均应立即结束等待，允许重新打开同一行。迟到的响应仍须通过 generation 检查。
+    const cancelled = new Promise<void>((resolve) => { cancelOpening = resolve; });
+    return Promise.race([loadPanel(row), cancelled]);
+  }
+  async function loadPanel(row?: Pick<SupplyRow, 'id'>, origin?: SupplyOrigin) {
     const session = (openingSession = captureSession()),
       id = ++generation;
     busy.value = true;
     try {
+      if (!isCurrentSession(session)) return;
       if (!user.permissionsReady || !can(stock.value ? 'inventory' : 'query') || (!row && !editable.value)) {
         message.warning('缺少查询、新增或转单权限');
         return;
       }
+      opening.value = !!row;
+      detailError.value = undefined;
+      // 仅当前授权列表中的对象可并行预读。跨单跳转、库存来源和新建均沿用原读取顺序。
+      const listed = row && !stock.value && !props.embedded ? rows.value.find((item) => item === row) : undefined;
+      const prepared = listed && extra.prepareDetail(listed.id, listed.version);
       const r = row
         ? stock.value
           ? (await api.inventory({ id: row.id, pageNum: 1, pageSize: query.pageSize })).data.list[0]
           : (await api.detail(row.id)).data
         : undefined;
-      if (row && !r) {
-        message.warning('该批次已不可见，请刷新');
+      if (id !== generation || !isCurrentSession(session)) return;
+      if (row && (!r || r.id !== row.id || (!stock.value && (!Number.isSafeInteger(r.version) || r.version < 0)))) {
+        message.warning(stock.value ? '该批次已不可见，请刷新' : '未取得当前单据，请刷新列表并核对查看权限');
         return;
       }
-      if (id !== generation || !isCurrentSession(session)) return;
-      if (!stock.value) await extra.load(r?.id,r?.version);
+      if (prepared && r) {
+        if (!(await prepared(r))) return;
+      } else if (!stock.value) await extra.load(r?.id, r?.version);
       if (id !== generation || !isCurrentSession(session)) return;
       current.value = r;
       deliveryFiles.value = delivery && view('deliveryImages') && Array.isArray(r?.deliveryFiles) ? r.deliveryFiles : [];
@@ -1000,12 +1051,14 @@
       }
       draft.value = form;
       initial.value = { ...form };
-      tab.value = traceable.value ? 'inspection' : tabs.value[0]?.key || '';
+      tab.value = tabs.value.find((item) => item.rows?.length)?.key ?? tabs.value[0]?.key ?? (traceable.value ? 'inspection' : '');
       open.value = true;
       if (origin?.deliveryId && kind === 'Receipt') void suggestWarehouse();
       else if (origin) changed(origin.field);
     } finally {
       if (id === generation) {
+        cancelOpening = undefined;
+        opening.value = false;
         busy.value = false;
         if (props.embedded && !open.value) emit('close');
       }
@@ -1014,7 +1067,7 @@
   defineExpose({
     open: (origin?: SupplyOrigin) => start(undefined, origin), detail: (id: string) => start({ id }),
     refreshLinks: () => ++linkRevision.value,
-    isOpen: open, busy, dirty, transition, requestClose: () => !busy.value && (panel.value?.requestClose() ?? !open.value),
+    isOpen: panelOpen, busy, dirty, transition, requestClose: () => (opening.value || !busy.value) && (panel.value?.requestClose() ?? !panelOpen.value),
   });
   async function save(append = false) {
     if (deliveryUploading.value) return void message.warning('请等待送货图片上传完成');
@@ -1150,7 +1203,7 @@
     }
   );
   watch(
-    () => [user.permissionsReady, user.permissionVersion, user.fieldPermissionMap, can('inventory'), can('query'), signature.value],
+    () => [user.permissionsReady, user.loginStamp, user.permissionVersion, user.fieldPermissionMap, can('inventory'), can('query'), signature.value],
     () => {
       frameOpen.value = false;
       close();
@@ -1174,6 +1227,7 @@
     { immediate: true }
   );
   onBeforeUnmount(() => {
+    cancelOpening?.();
     warehouseRequest++;
     generation++;
     reading++;

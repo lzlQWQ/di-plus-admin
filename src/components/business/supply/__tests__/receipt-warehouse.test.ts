@@ -41,7 +41,7 @@ vi.mock('/@/store/modules/system/user', () => ({
 }));
 vi.mock('/@/components/business/design/inline', () => ({ useInlineFields: () => ({
   design: { schema: { value: undefined }, shown: () => true },
-  load: vi.fn(), dirty: { value: false }, validate: () => true, reset: vi.fn(), attach: (body: unknown) => body,
+  load: vi.fn(), discardLoad: vi.fn(), prepareDetail: vi.fn(), dirty: { value: false }, validate: () => true, reset: vi.fn(), attach: (body: unknown) => body,
 }) }));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({ __esModule: true, default: () => null }));
 vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: () => null }));
@@ -63,7 +63,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
     setup:
       (_, { attrs, slots }) =>
       () =>
-        h('panel', attrs, attrs.open ? [...(slots.default?.() || []), ...(slots.footer?.({ close: vi.fn() }) || [])] : []),
+        h('panel', attrs, attrs.open ? [h('main', slots.default?.()), h('footer', slots.footer?.({ close: vi.fn() }))] : []),
   }),
 }));
 
@@ -97,6 +97,7 @@ async function mount(embedded = false, kind = 'Receipt', create = true) {
     'a-alert',
     'a-tag',
     'a-tabs',
+    'a-skeleton',
     'a-tab-pane',
     'a-input',
     'a-pagination',
@@ -260,7 +261,7 @@ describe('生产领补料选择制单', () => {
   });
   it('旧退料无数量修改权时不可更换原领料', async () => {
     api.denied.add('supplyRefund.quantity');
-    api.detail.mockResolvedValue({ data: { id: '20', status: 'DRAFT', sourceId: '11' } });
+    api.detail.mockResolvedValue({ data: { id: '20', version: 0, status: 'DRAFT', sourceId: '11' } });
     const { select, vm, form } = await mount(true, 'Refund');
     await vm.detail('20');
     await settle();

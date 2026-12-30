@@ -47,14 +47,40 @@ export function useInlineFields(resource: Module) {
   const dirty = computed(() => (writable.value || !!problem.value) && Object.keys(patch.value).length > 0);
   let seq = 0;
   let active: { id?: string; version?: number; copy: boolean; detail?: Detail; editable?: boolean } | undefined;
-  onScopeDispose(() => {
+  function discardLoad() {
     seq++;
     active = undefined;
-  });
+  }
+  onScopeDispose(discardLoad);
 
   async function readEntry(key: string) {
     const response = (await getRequest(base + '/page', { ids: key, size: 1 })) as unknown as { data: { rows: Entry[] } };
     return response.data.rows[0];
+  }
+  // 仅预读已授权列表中的一条记录。主单返回前不回填、不改变当前编辑状态、不登记详情通知。
+  function prepareDetail(id: string, version: number) {
+    const layout = schema.value;
+    if (fromDetail || modules[resource].source !== resource || !design.access.value.query || !layout || !fields.value.length ||
+      !id || !Number.isSafeInteger(version) || version < 0) return;
+    const session = captureSession();
+    const token = seq;
+    const revision = layout.revision;
+    // 主单读取被取消或失败时可能永远不会消费本请求，预先接住失败，再交给正常加载逻辑处理。
+    const pending = readEntry(id).then((row) => ({ row }), (error: unknown) => ({ error }));
+    return async (detail: Pick<Detail, 'id' | 'version'>) => {
+      if (token !== seq || !isCurrentSession(session) || !design.access.value.query ||
+        detail.id !== id || !Number.isSafeInteger(detail.version) || detail.version < 0) return false;
+      if (detail.version !== version || schema.value !== layout || layout.revision !== revision) {
+        await load(id, detail.version);
+      } else {
+        await loadWith(async () => {
+          const result = await pending;
+          if ('error' in result) throw result.error;
+          return result.row;
+        }, id, version);
+      }
+      return token + 1 === seq && isCurrentSession(session) && design.access.value.query;
+    };
   }
   // 往来单位的子表独立保存。新版本与字段逐一核对通过后再换基线，读取失败不得清空当前输入。
   async function refreshVersion(id: string, before: number, version: number, current: () => boolean) {
@@ -84,7 +110,10 @@ export function useInlineFields(resource: Module) {
     return true;
   }
   // 独立业务只复用字段定义，详情、状态及操作权由原单提供。
-  async function load(id?: unknown, version?: unknown, copy = false, detail?: Detail, editable?: boolean) {
+  function load(id?: unknown, version?: unknown, copy = false, detail?: Detail, editable?: boolean) {
+    return loadWith(readEntry, id, version, copy, detail, editable);
+  }
+  async function loadWith(read: typeof readEntry, id?: unknown, version?: unknown, copy = false, detail?: Detail, editable?: boolean) {
     const token = ++seq;
     const session = captureSession();
     const key = id == null ? undefined : typeof id === 'string' ? id : String(id);
@@ -121,7 +150,7 @@ export function useInlineFields(resource: Module) {
           }
           row = { id: key, version: detail.version, editable: canWrite.value, extensions };
         } else if (!fromDetail) {
-          row = await readEntry(key);
+          row = await read(key);
           if (token !== seq || !isCurrentSession(session)) return;
         }
         if (!row) {
@@ -231,6 +260,8 @@ export function useInlineFields(resource: Module) {
     writable,
     dirty,
     load,
+    prepareDetail,
+    discardLoad,
     refreshVersion,
     validate,
     attach,

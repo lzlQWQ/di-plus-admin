@@ -8,7 +8,9 @@ const api = vi.hoisted(() => ({
   read: vi.fn(), detail: vi.fn(), showModal: vi.fn(), denied: new Set<string>(), errors: vi.fn(),
 }));
 vi.mock('/@/api/business/supply/supply-api', () => ({ supplyApi: () => ({ links: api.read }) }));
-vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('/@/lib/session-response', async (original) => ({
+  ...await original<typeof import('/@/lib/session-response')>(), captureSession: () => ({}), isCurrentSession: () => true,
+}));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: api.errors } }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
@@ -38,7 +40,8 @@ afterEach(() => unmount?.());
 
 async function mount(readonly = false) {
   const root = node('root');
-  const app = renderer.createApp(Links, { id: self.id, kind: self.kind, readonly });
+  const id = ref(self.id);
+  const app = renderer.createApp({ setup: () => () => h(Links, { id: id.value, kind: self.kind, readonly }) });
   app.config.globalProperties.$privilege = () => true;
   for (const name of ['space', 'button', 'tag', 'alert']) app.component('a-' + name, container(name));
   app.component('a-table', defineComponent({
@@ -57,7 +60,7 @@ async function mount(readonly = false) {
   const custom = (row: InspectionLink) => table()['custom-row'](row);
   const button = () => all(root).find((item) => item.type === 'button' && content(item) === '查看关联单');
   expect(table().columns).not.toContainEqual(expect.objectContaining({ dataIndex: 'number' }));
-  return { root, table, custom, button };
+  return { root, table, custom, button, id };
 }
 
 it('隐藏单号后可在工具栏打开选中关联单，跨类型同键也不会打开本单', async () => {
@@ -103,4 +106,37 @@ it('只读嵌套追溯不提供按钮或双击入口', async () => {
   const { button, table } = await mount(true);
   expect(button()).toBeUndefined();
   expect(table()['custom-row']).toBeUndefined();
+});
+
+it('追溯等待时禁止重复查询，切换来源后忽略上轮迟到响应', async () => {
+  const { root, id, table } = await mount();
+  let finish!: (result: unknown) => void;
+  api.read.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; })).mockResolvedValueOnce({ data: [inspection] });
+  const refresh = all(root).find((item) => item.type === 'button' && content(item) === '刷新关联')!;
+  const first = refresh.props.onClick();
+  await settle();
+  expect(refresh.props.disabled).toBe(true);
+  expect(content(refresh)).toContain('正在查询关联记录');
+  await refresh.props.onClick();
+  expect(api.read).toHaveBeenCalledTimes(2);
+  id.value = '7';
+  await settle();
+  expect(api.read).toHaveBeenLastCalledWith('7');
+  finish({ data: [self, inbound] });
+  await first;
+  expect(table().dataSource).toEqual([inspection]);
+});
+
+it('业务拒绝保留原提示且可重新读取，网络异常不暴露底层错误', async () => {
+  const { root, table } = await mount();
+  api.read.mockRejectedValueOnce({ data: { code: 30038, msg: '采购行已变化，请刷新采购单' } });
+  await click(root, '刷新关联');
+  const alert = () => all(root).find((item) => item.type === 'alert');
+  expect(alert()?.props.message).toBe('采购行已变化，请刷新采购单');
+  api.read.mockRejectedValueOnce(new Error('network details'));
+  await click(root, '刷新关联');
+  expect(alert()?.props.message).toBe('关联记录加载失败，请刷新重试');
+  await click(root, '刷新关联');
+  expect(alert()).toBeUndefined();
+  expect(table().dataSource).toEqual([self, inbound, inspection]);
 });

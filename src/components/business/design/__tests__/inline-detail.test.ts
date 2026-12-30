@@ -3,13 +3,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { node, renderer } from '/@/test-utils/renderer';
 import { useInlineFields } from '/@/components/business/design/inline';
 import type { Module } from '/@/components/business/design/modules';
-import type { Visible } from '/@/components/business/design/page-design';
+import { openBusinessDetail, type Visible } from '/@/components/business/design/page-design';
 
 const { read, write, warning } = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn(), warning: vi.fn() }));
 vi.mock('/@/lib/axios', () => ({ getRequest: read, putRequest: write }));
 vi.mock('ant-design-vue', () => ({ message: { warning } }));
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
-vi.mock('/@/lib/session-response', () => ({ captureSession: () => 1, isCurrentSession: () => true }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => session, isCurrentSession: (value: number) => value === session }));
 
 const user = reactive({ permissionsReady: true, permissionVersion: '1', hasPermission: () => true, canViewField: () => true });
 const row = { id: '9223372036854775800', version: 0, extensions: { edit: ['0'], create: ['文本'], hidden: ['隐藏值'], unknown: ['未授权'] } };
@@ -22,6 +22,7 @@ function field(code: string): Visible {
   };
 }
 let revision = 1;
+let session = 1;
 let unmount: () => void;
 async function setup(resource: Module = 'qualityWorkshop') {
   let extra!: ReturnType<typeof useInlineFields>;
@@ -37,6 +38,7 @@ async function setup(resource: Module = 'qualityWorkshop') {
   return extra;
 }
 beforeEach(() => {
+  session = 1;
   revision = 1;
   user.permissionsReady = true;
   read.mockImplementation(async (url: string) => {
@@ -45,6 +47,87 @@ beforeEach(() => {
   });
 });
 afterEach(() => unmount());
+
+it('预读不回填也不提前登记详情通知，当前主单与扩展版本核对成功后只通知一次', async () => {
+  const extra = await setup('supplyInbound');
+  const send = vi.fn();
+  await openBusinessDetail('supplyInbound', row.id, async () => {
+    const consume = extra.prepareDetail(row.id, row.version)!;
+    await nextTick();
+    expect(read).toHaveBeenCalledWith('/admin/pageFields/supplyInbound/page', { ids: row.id, size: 1 });
+    expect(extra.ready.value).toBe(false);
+    expect(extra.design.values.value).toEqual({});
+    expect(await consume(row)).toBe(true);
+    expect(await consume(row)).toBe(false);
+  }, send);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledExactlyOnceWith(row.id);
+  expect(extra.design.values.value.edit).toEqual(['0']);
+  expect(extra.dirty.value).toBe(false);
+});
+
+it('列表版本落后时用详情版本重新读取，预读旧值不得污染新基线', async () => {
+  const extra = await setup('supplyReceipt');
+  const consume = extra.prepareDetail(row.id, row.version)!;
+  read.mockResolvedValueOnce({ data: { rows: [{ ...row, version: 1, editable: false, extensions: { edit: ['新值'] } }] } });
+  expect(await consume({ ...row, version: 1 })).toBe(true);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(extra.design.values.value.edit).toEqual(['新值']);
+  expect(extra.writable.value).toBe(false);
+});
+
+it('原单独立字段、无读取权、空字段、非法版本不预读', async () => {
+  let extra = await setup();
+  expect(extra.prepareDetail(row.id, 0)).toBeUndefined();
+  unmount();
+  extra = await setup('supplyIssue');
+  expect(extra.prepareDetail(row.id, Number.NaN)).toBeUndefined();
+  extra.design.fields.value = [];
+  expect(extra.prepareDetail(row.id, 0)).toBeUndefined();
+  extra.design.fields.value = [field('edit')];
+  user.permissionsReady = false;
+  expect(extra.prepareDetail(row.id, 0)).toBeUndefined();
+  expect(read.mock.calls.filter(([path]) => path.endsWith('/page'))).toHaveLength(0);
+});
+
+it('主单失败、预读失败、扩展版本冲突均不得发送详情通知或启用提交', async () => {
+  const extra = await setup('supplyIssue');
+  const send = vi.fn();
+  const open = (fn: () => unknown) => openBusinessDetail('supplyIssue', row.id, fn, send);
+  await open(async () => {
+    extra.prepareDetail(row.id, 0);
+    await nextTick();
+  });
+  read.mockRejectedValueOnce(new Error('network'));
+  await open(() => extra.prepareDetail(row.id, 0)!(row));
+  expect(extra.problem.value).toContain('动态字段加载失败');
+  expect(extra.validate()).toBe(false);
+  read.mockResolvedValueOnce({ data: { rows: [{ ...row, version: 1 }] } });
+  await open(() => extra.prepareDetail(row.id, 0)!(row));
+  expect(extra.problem.value).toContain('版本不一致');
+  expect(extra.validate()).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('跨单、换登录及取消后的迟到数据不会回填或发送通知', async () => {
+  const extra = await setup('supplyInbound');
+  expect(await extra.prepareDetail(row.id, 0)!({ ...row, id: '2' })).toBe(false);
+  const old = extra.prepareDetail(row.id, 0)!;
+  session++;
+  expect(await old(row)).toBe(false);
+  let finish!: (value: unknown) => void;
+  read.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  const send = vi.fn();
+  const load = openBusinessDetail('supplyInbound', row.id, () => extra.prepareDetail(row.id, 0)!(row), send);
+  extra.discardLoad();
+  await extra.load('2', 1);
+  finish({ data: { rows: [{ ...row, editable: true }] } });
+  await load;
+  expect(send).not.toHaveBeenCalled();
+  expect(extra.recordId.value).toBeUndefined();
+  expect(extra.design.values.value).toEqual({});
+  expect(extra.problem.value).toContain('与当前记录不符');
+});
 
 it('供方档案变更在原申请保存，审批时即使有动态列修改权限也不能改申请值', async () => {
   const extra = await setup('srmProfileChange');

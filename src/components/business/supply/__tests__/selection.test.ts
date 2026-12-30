@@ -10,6 +10,7 @@ import SupplyList from '/@/components/business/supply/list.vue';
 const api = vi.hoisted(() => ({
   getRequest: vi.fn(), postRequest: vi.fn(), denied: new Set<string>(), captureError: vi.fn(),
   confirm: vi.fn(), warning: vi.fn(), success: vi.fn(), current: true,
+  prepare: vi.fn(), discard: vi.fn(), fields: vi.fn(),
 }));
 vi.mock('/@/lib/axios', () => api);
 vi.mock('/@/lib/session-response', async (original) => ({
@@ -18,7 +19,7 @@ vi.mock('/@/lib/session-response', async (original) => ({
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: api }));
 vi.mock('ant-design-vue', () => ({
   theme: { useToken: () => ({ token: ref({}) }) },
-  Modal: { confirm: api.confirm, warning: api.warning }, message: { success: api.success },
+  Modal: { confirm: api.confirm, warning: api.warning }, message: { success: api.success, warning: api.warning, loading: () => () => {} },
 }));
 vi.mock('@ant-design/icons-vue', () => ({ PlusOutlined: () => null, SearchOutlined: () => null, ReloadOutlined: () => null }));
 vi.mock('/@/store/modules/system/user', () => ({
@@ -30,7 +31,7 @@ vi.mock('/@/store/modules/system/user', () => ({
   }),
 }));
 vi.mock('/@/components/business/design/inline', () => ({
-  useInlineFields: () => ({ dirty: ref(false), load: vi.fn(), design: { schema: ref(), shown: () => true } }),
+  useInlineFields: () => ({ dirty: ref(false), load: api.fields, prepareDetail: api.prepare, discardLoad: api.discard, design: { schema: ref(), shown: () => true } }),
 }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/source-fields.vue', () => ({ default: container('source-fields') }));
@@ -44,7 +45,7 @@ vi.mock('/@/components/business/design/company-tools.vue', () => ({
   }),
 }));
 vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: container('filters') }));
-vi.mock('/@/components/business/supply/inspection/links.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/supply/inspection/links.vue', () => ({ default: container('links') }));
 vi.mock('/@/components/business/workday/suggestion.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/mps/source-picker.vue', () => ({ default: () => null }));
 vi.mock('/@/views/business/mps/order/access', () => ({ useMpsAccess: () => ({ view: () => true }) }));
@@ -55,26 +56,26 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({ setup(_props, { attrs, expose, slots }) {
     expose({ requestClose: () => true });
-    return () => h('panel', attrs, attrs.open && String(attrs.title).startsWith('库存台账') ? slots.default?.() : undefined);
+    return () => h('panel', attrs, attrs.open ? [h('main', slots.default?.()), h('footer', slots.footer?.({ close: attrs.onClose }))] : undefined);
   } }),
 }));
 
 const row = { id: '9007199254740993000', number: 'K001', status: 'DRAFT', version: 3 };
 const path = '/admin/supply/Subject/page';
 let unmount: (() => void) | undefined;
-async function mount(kind = 'Subject', inventory = false) {
+async function mount(kind = 'Subject', inventory = false, embedded = false) {
   const root = node('root');
-  const app = renderer.createApp(SupplyList, { kind, inventory });
+  const app = renderer.createApp(SupplyList, { kind, inventory, embedded });
   for (const name of ['a-button', 'a-form', 'a-form-item', 'a-input', 'a-tag', 'a-space', 'a-row', 'a-card', 'a-alert', 'a-pagination', 'a-result',
-    'a-select', 'a-date-picker', 'a-textarea', 'a-descriptions', 'a-descriptions-item', 'a-tab-pane', 'a-tabs']) {
+    'a-select', 'a-date-picker', 'a-textarea', 'a-descriptions', 'a-descriptions-item', 'a-tab-pane', 'a-tabs', 'a-skeleton']) {
     app.component(name, container(name));
   }
 
-  app.mount(root);
+  const vm = app.mount(root) as unknown as InstanceType<typeof SupplyList>;
   unmount = () => app.unmount();
   await settle();
   const props = (type: string) => all(root).find((item) => item.type === type)!.props;
-  return { root, props };
+  return { root, props, vm };
 }
 
 beforeEach(() => {
@@ -86,6 +87,155 @@ beforeEach(() => {
 afterEach(() => {
   unmount?.();
   unmount = undefined;
+});
+
+describe('单据详情加载', () => {
+  it.each(['Inbound', 'Receipt', 'Issue'])('%s 双击后立即可取消，主单与预读均通过前不显示内容，追溯仅在选中时加载', async (kind) => {
+    const { root, props } = await mount(kind);
+    let finish!: (result: unknown) => void;
+    let ready!: (result: boolean) => void;
+    const consume = vi.fn(() => new Promise<boolean>((resolve) => { ready = resolve; }));
+    api.prepare.mockReturnValueOnce(consume);
+    api.getRequest.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    props('table').customRow(row).onDblclick({});
+    await settle();
+    expect(api.prepare).toHaveBeenCalledExactlyOnceWith(row.id, row.version);
+    expect(api.getRequest).toHaveBeenLastCalledWith('/admin/supply/' + kind + '/' + row.id);
+    expect(consume).not.toHaveBeenCalled();
+    expect(props('panel').open).toBe(true);
+    expect(content(root)).toContain('取消加载');
+    expect(props('panel').title).not.toContain('新建');
+    expect(all(root).some((item) => item.type === 'a-skeleton')).toBe(true);
+    const detail = { ...row, version: 4, history: [{ action: 'approve' }], movements: [] };
+    finish({ data: detail });
+    await settle();
+    expect(consume).toHaveBeenCalledExactlyOnceWith(detail);
+    expect(content(root)).not.toContain('保存草稿');
+    ready(true);
+    await settle();
+    expect(props('panel').title).toContain(row.number);
+    expect(content(root)).not.toContain('取消加载');
+    expect(api.fields).not.toHaveBeenCalled();
+    const links = () => all(root).find((item) => item.type === 'links');
+    expect(links()).toBeUndefined();
+    if (kind !== 'Issue') {
+      const tabs = props('a-tabs');
+      expect(tabs['active-key']).toBe('history');
+      tabs['onUpdate:activeKey']('inspection');
+      await settle();
+      expect(links()?.props).toMatchObject({ id: row.id, kind });
+      tabs['onUpdate:activeKey']('history');
+      await settle();
+      expect(links()).toBeUndefined();
+    }
+  });
+
+  it('取消后可立即重开同一行，首轮迟到不改动内容也不触发扩展登记', async () => {
+    const { root, props } = await mount('Inbound');
+    let late!: (result: unknown) => void;
+    const consume = vi.fn();
+    api.prepare.mockReturnValueOnce(consume);
+    api.getRequest.mockReturnValueOnce(new Promise((resolve) => { late = resolve; })).mockResolvedValueOnce({ data: row });
+    props('table').customRow(row).onDblclick({});
+    await settle();
+    await click(root, '取消加载');
+    expect(props('panel').open).toBe(false);
+    expect(api.discard).toHaveBeenCalledOnce();
+    props('table').customRow(row).onDblclick({});
+    await settle();
+    expect(props('panel').title).toContain(row.number);
+    late({ data: { ...row, number: '旧单号' } });
+    await settle();
+    expect(props('panel').title).toContain(row.number);
+    expect(api.fields).toHaveBeenCalledExactlyOnceWith(row.id, row.version);
+    expect(consume).not.toHaveBeenCalled();
+  });
+
+  it('跨单跳转不猜测版本，响应主键不符及会话失效均不加载动态资料', async () => {
+    const { vm, props } = await mount('Receipt');
+    api.getRequest.mockResolvedValueOnce({ data: { ...row, id: '2' } }).mockResolvedValueOnce({ data: row });
+    await vm.detail(row.id);
+    expect(api.warning).toHaveBeenCalledOnce();
+    api.current = false;
+    await vm.detail(row.id);
+    await settle();
+    expect(api.warning).toHaveBeenCalledOnce();
+    expect(api.prepare).not.toHaveBeenCalled();
+    expect(api.fields).not.toHaveBeenCalled();
+    expect(props('panel').open).toBe(false);
+  });
+
+  it('嵌入详情取消时立即通知父列表，已取消请求的迟到失败不影响下一次打开', async () => {
+    const { vm, props, root } = await mount('Receipt', false, true);
+    let fail!: () => void;
+    api.getRequest.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = () => reject(new Error('cancelled')); }));
+    const released = vi.fn();
+    const pending = vm.detail(row.id).then(released);
+    await settle();
+    await click(root, '取消加载');
+    expect(released).toHaveBeenCalledOnce();
+    expect(vm.busy).toBe(false);
+    api.getRequest.mockResolvedValueOnce({ data: row });
+    await vm.detail(row.id);
+    fail();
+    await pending;
+    await settle();
+    expect(props('panel').title).toContain(row.number);
+    expect(api.prepare).not.toHaveBeenCalled();
+    expect(api.fields).toHaveBeenCalledExactlyOnceWith(row.id, row.version);
+  });
+
+  it('主单读取被拒绝时释放窗口与等待状态，不登记扩展成功也不覆盖业务提示', async () => {
+    const { props, vm, root } = await mount('Receipt');
+    const failure = { data: { code: 30038, msg: '采购收货单已变化' } };
+    const consume = vi.fn();
+    api.prepare.mockReturnValueOnce(consume);
+    api.getRequest.mockRejectedValueOnce(failure);
+    props('table').customRow(row).onDblclick({});
+    await settle();
+    expect(props('panel').open).toBe(false);
+    expect(vm.busy).toBe(false);
+    expect(api.captureError).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(api.warning).not.toHaveBeenCalled();
+    expect(consume).not.toHaveBeenCalled();
+    expect(props('a-alert').message).toBe(failure.data.msg);
+    api.getRequest.mockResolvedValueOnce({ data: row });
+    await click(root, '重新加载详情');
+    expect(props('panel').open).toBe(true);
+    expect(props('panel').title).toContain(row.number);
+    expect(api.getRequest).toHaveBeenLastCalledWith('/admin/supply/Receipt/' + row.id);
+    expect(content(root)).not.toContain('重新加载详情');
+  });
+
+  it('换行后清除重读入口，旧按钮不能打开其他单据', async () => {
+    const other = { ...row, id: '2' };
+    api.getRequest.mockResolvedValueOnce({ data: { list: [row, other], total: 2 } }).mockRejectedValueOnce(new Error('network details'));
+    const { root, props } = await mount('Inbound');
+    props('table').customRow(row).onDblclick({});
+    await settle();
+    const retry = all(root).find((item) => item.type === 'a-button' && content(item) === '重新加载详情')!.props.onClick;
+    expect(props('a-alert').message).toBe('详情加载失败，请重试');
+    props('table').customRow(other).onClick({ detail: 1 });
+    await settle();
+    expect(content(root)).not.toContain('重新加载详情');
+    await retry();
+    expect(api.getRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [{ data: { code: 30005, msg: '没有该仓库的查看权' } }, '没有该仓库的查看权'],
+    [{ response: { status: 403 } }, '无权查看当前记录，请核对权限'],
+    [{ data: { code: 30002 } }, '未找到当前记录，请刷新列表'],
+    [{ data: { code: 30007 } }, undefined],
+  ] as const)('权限不足、记录已移除或登录失效时不提示重复读取 %s', async (failure, reason) => {
+    const { props, root } = await mount('Receipt');
+    api.getRequest.mockRejectedValueOnce(failure);
+    props('table').customRow(row).onDblclick({});
+    await settle();
+    expect(all(root).find((item) => item.type === 'a-alert')?.props.message).toBe(reason);
+    expect(content(root)).not.toContain('重新加载详情');
+    expect(props('panel').open).toBe(false);
+  });
 });
 
 describe('工价逐单批量审核', () => {

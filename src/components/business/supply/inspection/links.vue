@@ -5,9 +5,11 @@
       <a-button v-for="target in targets" :key="target.kind" :disabled="busy || loading" @click="open(target)">
         {{ target.title }}
       </a-button>
-      <a-button :loading="loading" :disabled="busy" @click="refresh">刷新关联</a-button>
+      <a-button :loading="loading" :disabled="busy || loading" @click="refresh">
+        <span role="status">{{ loading ? '正在查询关联记录…' : '刷新关联' }}</span>
+      </a-button>
     </a-space>
-    <a-alert v-if="failed" type="error" show-icon message="关联记录加载失败，请刷新重试" />
+    <a-alert v-if="failed" type="error" show-icon :message="failed" />
     <RecordTable
       :table-id="TABLE_ID_CONST.EMBEDDED.INSPECTION_LINKS"
       v-else
@@ -41,7 +43,7 @@
   import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, type Component } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { displayDecimal } from '/@/lib/decimal';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import { supplyApi, type InspectionLink, type SupplyOrigin } from '/@/api/business/supply/supply-api';
   import { configs, states } from '/@/api/business/supply/supply-meta';
@@ -61,7 +63,7 @@
   const user = useUserStore();
   const rows = ref<InspectionLink[]>([]);
   const loading = ref(false);
-  const failed = ref(false);
+  const failed = ref('');
   const busy = ref(false);
   const activeKind = ref('');
   const child = shallowRef<Component>();
@@ -140,24 +142,25 @@
   }
   let ticket = 0;
   async function refresh() {
+    if (loading.value) return;
     const token = ++ticket;
+    list.clear();
     list.locate(undefined);
     rows.value = [];
-    failed.value = false;
-    loading.value = false;
+    failed.value = '';
     if (!canQuery.value) return;
     const session = captureSession();
     loading.value = true;
     try {
       const api = supplyApi(props.kind);
       const { data } = props.id ? await api.links(props.id) : await api.inspections({ purchaseId: props.purchaseId, materialId: props.materialId });
-      if (token !== ticket || !isCurrentSession(session)) return;
+      if (token !== ticket || !canQuery.value || !isCurrentSession(session)) return;
       rows.value = data.filter(
         (row) => ['Receipt', 'Quality', 'FabricQuality', 'AccessoryQuality', 'FabricDelivery', 'AccessoryDelivery', 'Inbound', 'Reject', 'Return'].includes(row.kind) && canRead(row)
       );
     } catch (error) {
-      if (token !== ticket || !isCurrentSession(session)) return;
-      failed.value = true;
+      if (token !== ticket || !canQuery.value || !isCurrentSession(session)) return;
+      failed.value = readSaveFailure(error).msg?.trim() || '关联记录加载失败，请刷新重试';
       errorReporter.captureError(error);
     } finally {
       if (token === ticket) loading.value = false;
@@ -212,6 +215,8 @@
     () => [props.kind, props.id, props.materialId, props.purchaseId, props.readonly, canQuery.value, user.loginStamp, user.permissionVersion, user.fieldPermissionMap],
     () => {
       resetChild();
+      // 目标或权限变化必须重新读取，上一轮请求即使仍在等待也不能沿用。
+      loading.value = false;
       void refresh();
     },
     { immediate: true }
