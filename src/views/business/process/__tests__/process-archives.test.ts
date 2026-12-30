@@ -12,6 +12,7 @@ import * as VueRuntime from 'vue';
 import { defineComponent, h, ssrContextKey } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
+import { queryLocal, type HeaderQuery } from '/@/components/framework/record-list/header-query';
 import { advanceSession, unbindTabSession } from '/@/lib/session-response';
 import type { Id } from '/@/types/id';
 import type { ResponseModel } from '/@/api/base-model/response-model';
@@ -50,6 +51,7 @@ const {
   messageSuccessMock,
   messageInfoMock,
   modalConfirmMock,
+  companyDetail,
   permState,
   formValidateState,
 } = vi.hoisted(() => {
@@ -140,6 +142,7 @@ const {
     messageSuccessMock: vi.fn(),
     messageInfoMock: vi.fn(),
     modalConfirmMock: vi.fn(),
+    companyDetail: vi.fn((_id: string, open: () => unknown) => open()),
     permState: {
       permissions: new Set<string>(),
       hiddenFields: new Set<string>(),
@@ -247,6 +250,19 @@ vi.mock('../../../../api/business/product/item/item-api', () => ({
   itemApi: { page: vi.fn().mockResolvedValue({ code: 0, data: { list: [], total: 0 } }) },
 }));
 
+vi.mock('/@/components/business/design/company-tools.vue', () => ({
+  __esModule: true,
+  default: defineComponent({
+    setup(_props, { expose }) {
+      expose({ detail: companyDetail });
+      return () => h('company-tools');
+    },
+  }),
+}));
+vi.mock('/@/components/business/design/inline-fields.vue', () => ({
+  __esModule: true,
+  default: defineComponent({ setup: () => () => h('inline-fields') }),
+}));
 vi.mock('../../../../components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
     name: 'RecordPanel',
@@ -273,10 +289,20 @@ vi.mock('../../../../components/framework/record-list/record-table.vue', () => (
   default: defineComponent({
     name: 'RecordTable',
     props: ['columns', 'dataSource', 'loading', 'query'],
-    emits: ['queryChange', 'expandedRowsChange'],
-    setup(props, { slots, emit }) {
+    emits: ['queryChange', 'expandedRowsChange', 'localRows'],
+    setup(props, { slots, emit, attrs, expose }) {
+      const hasQuery = VueRuntime.ref(false);
+      const owner = Symbol();
+      function local(header: HeaderQuery = {}) {
+        hasQuery.value = !!header.headerFilters?.length || !!header.headerSort;
+        const rows = queryLocal(props.dataSource, header);
+        (attrs.recordView as ((owner: symbol, items?: readonly object[]) => void) | undefined)?.(owner, hasQuery.value ? rows : undefined);
+        emit('localRows', rows);
+      }
+      expose({ hasQuery, reset: () => local() });
       return () => h('record-table', {
         columns: props.columns, dataSource: props.dataSource, query: props.query, onHeader: () => emit('queryChange'),
+        onLocal: local, onExpand: (keys: string[]) => emit('expandedRowsChange', keys),
       }, slots.default?.());
     },
   }),
@@ -785,6 +811,235 @@ describe('T4 工序档案管理端 4 页面单元测试', () => {
     });
   });
 
+  it.each([
+    { label: '工序组', kind: 'group', component: ProcessGroupList, api: groupApiMock, first: SAMPLE_GROUP_1 },
+    { label: '工序', kind: 'operation', component: ProcessOperationList, api: operationApiMock, first: SAMPLE_OPERATION_1 },
+    { label: '部位', kind: 'part', component: ProcessPartList, api: partApiMock, first: SAMPLE_PART_1 },
+    { label: '外发工序', kind: 'outsource', component: ProcessOutsourceList, api: outsourceApiMock, first: SAMPLE_OUTSOURCE_1 },
+  ])('$label 工具栏只采用唯一目标，双击明确行，勾选变化或撤权不删除', async ({ kind, component, api, first }) => {
+    const second = { ...first, id: '1933058779095909511', name: '第二条', version: 17 };
+    const third = { ...first, id: '1933058779095909512', name: '第三条', version: 20 };
+    const records = [first, second, third];
+    if ('queryPage' in api) api.queryPage.mockResolvedValue(ok({ list: records, total: records.length }));
+    else api.queryTree.mockResolvedValue(ok(records));
+    api.queryDetail.mockImplementation((id: string) => Promise.resolve(ok(records.find((row) => row.id === id))));
+    const app = createTestApp(component);
+    const root = node('root');
+    app.mount(root);
+    await settle();
+    await settle();
+    const table = () => findNode(root, (n) => n.type === 'record-table' && n.props.dataSource?.[0]?.id === first.id)!.props;
+    const button = (text: string) => findNodes(root, (n) => n.type === 'a-button' && content(n).trim() === text).at(-1)!.props;
+    const select = async (...ids: string[]) => { table().rowSelection.onChange(ids); await settle(); };
+    await select(second.id);
+    expect(button('详情').disabled).toBe(false);
+    table().customRow(first).onClick({ detail: 1 });
+    await settle();
+    await select(second.id, third.id);
+    expect(button('详情').disabled).toBe(true);
+    await button('详情').onClick();
+    expect(api.queryDetail).not.toHaveBeenCalled();
+    await select(second.id);
+    button('删除').onClick();
+    const pending = modalConfirmMock.mock.calls.at(-1)![0];
+    expect(pending.content).toContain(second.name);
+    await select(third.id);
+    await pending.onOk();
+    await select(second.id);
+    button('删除').onClick();
+    permState.permissions.delete('process:' + kind + ':delete');
+    await modalConfirmMock.mock.calls.at(-1)![0].onOk();
+    expect(api.remove).not.toHaveBeenCalled();
+    await button('详情').onClick();
+    await settle();
+    expect(api.queryDetail).toHaveBeenLastCalledWith(second.id);
+    expect(companyDetail).toHaveBeenLastCalledWith(second.id, expect.any(Function));
+    table().customRow(third).onDblclick({ detail: 2 });
+    await settle();
+    expect(api.queryDetail).toHaveBeenLastCalledWith(third.id);
+    app.unmount();
+  });
+
+  it('工序组移位以勾选行和真实相邻版本为准，确认后失效的查排结果不能调序', async () => {
+    const app = createTestApp(ProcessGroupList);
+    const root = node('root');
+    app.mount(root);
+    await settle();
+    const table = () => findNode(root, (n) => n.type === 'record-table')!.props;
+    const up = () => findNode(root, (n) => n.type === 'a-button' && content(n).trim() === '上移')!.props;
+    table().customRow(SAMPLE_GROUP_1).onClick({ detail: 1 });
+    await settle();
+    table().rowSelection.onChange([SAMPLE_GROUP_2.id]);
+    await settle();
+    expect(up().disabled).toBe(false);
+    await up().onClick();
+    expect(groupApiMock.moveOrder).toHaveBeenCalledWith({
+      id: SAMPLE_GROUP_2.id, version: SAMPLE_GROUP_2.version, direction: 'UP',
+      adjacentId: SAMPLE_GROUP_1.id, adjacentVersion: SAMPLE_GROUP_1.version,
+    });
+    table().query.name = '组';
+    table().onHeader();
+    await settle();
+    table().query.name = undefined;
+    table().rowSelection.onChange([SAMPLE_GROUP_2.id]);
+    await settle();
+    expect(up().disabled).toBe(true);
+    await up().onClick();
+    expect(groupApiMock.moveOrder).toHaveBeenCalledOnce();
+    app.unmount();
+  });
+
+  async function mountPrerequisites(total = 2) {
+    const rows = [SAMPLE_OPERATION_1, { ...SAMPLE_OPERATION_1, id: '1933058779095909202', name: '包边', version: 8 }];
+    operationApiMock.queryPage.mockResolvedValue(ok({ total, list: rows }));
+    operationApiMock.generatePre.mockResolvedValue(ok(undefined));
+    const root = node('root');
+    const app = createTestApp(ProcessOperationList);
+    app.mount(root);
+    await settle();
+    const table = () => findNode(root, (n) => n.type === 'record-table' && !!n.props.query)!.props;
+    const query = table().query;
+    query.categoryId = SAMPLE_OPERATION_1.categoryId;
+    table().onHeader();
+    await settle();
+    const button = (name: string) => findNodes(root, (n) => n.type === 'a-button' && content(n).trim() === name).at(-1)!.props;
+    const select = async (...ids: string[]) => {
+      table().rowSelection.onChange(ids);
+      await settle();
+    };
+    const selected = () => button('生成所选前置工序');
+    const category = () => button('整类生成前置工序');
+    const confirm = () => modalConfirmMock.mock.calls[modalConfirmMock.mock.calls.length - 1][0];
+    return { app, table, button, query, rows, select, selected, category, confirm };
+  }
+
+  it('工序调序绑定勾选目标和相邻行，撤销字段修改权后不可移动或更改状态', async () => {
+    const { app, table, button, rows, query, select, confirm } = await mountPrerequisites();
+    table().customRow(rows[0]).onClick({ detail: 1 });
+    await settle();
+    await select(rows[1].id);
+    await button('上移').onClick();
+    expect(operationApiMock.moveOrder).toHaveBeenCalledWith({
+      id: rows[1].id, version: rows[1].version, direction: 'UP', categoryId: query.categoryId,
+      adjacentId: rows[0].id, adjacentVersion: rows[0].version,
+    });
+    await select(rows[1].id);
+    button('停用').onClick();
+    permState.readonlyFields.add('processOperation.status');
+    await confirm().onOk();
+    permState.readonlyFields.add('processOperation.sortOrder');
+    await button('上移').onClick();
+    expect(operationApiMock.disable).not.toHaveBeenCalled();
+    expect(operationApiMock.moveOrder).toHaveBeenCalledOnce();
+    app.unmount();
+  });
+
+  it('整类前置按系统每页条数复读，跨页重复不写入，按页顺序提交每行版本', async () => {
+    const { app, table, rows, query, category, confirm } = await mountPrerequisites(6);
+    const records = [...rows, ...Array.from({ length: 4 }, (_, i) => ({ ...rows[1], id: '193305877909590921' + i }))];
+    const firstPage = ok({ total: records.length, list: records.slice(0, 5) });
+    operationApiMock.queryPage.mockResolvedValue(firstPage);
+    query.pageSize = 5;
+    table().onHeader();
+    await settle();
+    category().onClick();
+    operationApiMock.queryPage.mockResolvedValueOnce(firstPage).mockResolvedValueOnce(ok({ total: 6, list: [records[0]] }));
+    await confirm().onOk();
+    expect(operationApiMock.generatePre).not.toHaveBeenCalled();
+    operationApiMock.queryPage.mockClear();
+    category().onClick();
+    operationApiMock.queryPage.mockResolvedValueOnce(firstPage).mockResolvedValueOnce(ok({ total: 6, list: [records[5]] }));
+    await confirm().onOk();
+    expect(operationApiMock.queryPage).toHaveBeenNthCalledWith(1, expect.objectContaining({ pageSize: 5, pageNum: 1 }));
+    expect(operationApiMock.queryPage).toHaveBeenNthCalledWith(2, expect.objectContaining({ pageSize: 5, pageNum: 2 }));
+    expect(operationApiMock.generatePre).toHaveBeenCalledWith({
+      categoryId: query.categoryId, items: records.map(({ id, version }) => ({ id, version })),
+    });
+    app.unmount();
+  });
+
+  it('所选前置工序不能以空选或单行改整类，确认后再次检查勾选与授权，按长 ID 及版本提交', async () => {
+    const { app, rows, query, selected, category, select, confirm } = await mountPrerequisites();
+    const ids = rows.map((row) => row.id);
+    expect(selected().disabled).toBe(true);
+    selected().onClick();
+    await select(ids[0]);
+    expect(selected().disabled).toBe(true);
+    expect(category().disabled).toBe(true);
+    category().onClick();
+    expect(modalConfirmMock).not.toHaveBeenCalled();
+    await select(...ids);
+    selected().onClick();
+    expect(confirm().title).toContain('勾选的 2 条工序');
+    await select();
+    await confirm().onOk();
+    await select(...ids);
+    selected().onClick();
+    permState.readonlyFields.add('processOperation.preOperationId');
+    await confirm().onOk();
+    expect(operationApiMock.generatePre).not.toHaveBeenCalled();
+    permState.readonlyFields.clear();
+    selected().onClick();
+    const accepted = confirm();
+    await accepted.onOk();
+    await accepted.onOk();
+    expect(operationApiMock.generatePre).toHaveBeenCalledOnce();
+    expect(operationApiMock.generatePre).toHaveBeenCalledWith({
+      categoryId: query.categoryId,
+      items: rows.map(({ id, version }) => ({ id, version })),
+    });
+    app.unmount();
+  });
+
+  it('整类生成阻止筛选残留、确认期间换类、跨页审核项或版本过期，核实整类后才批量提交', async () => {
+    const { app, table, rows, query, category, confirm } = await mountPrerequisites(3);
+    query.headerFilters = [{ field: 'name', value: '包' }];
+    table().onHeader();
+    await settle();
+    expect(category().disabled).toBe(true);
+    query.headerFilters = undefined;
+    await settle();
+    expect(category().disabled).toBe(true);
+    table().onHeader();
+    await settle();
+    category().onClick();
+    expect(confirm().title).toContain('全部 3 条工序（含其他页）');
+    query.categoryId = '1933058779095909102';
+    await confirm().onOk();
+    query.categoryId = SAMPLE_OPERATION_1.categoryId;
+    const other = { ...rows[0], id: '1933058779095909203', name: '锁眼' };
+    category().onClick();
+    operationApiMock.queryPage.mockResolvedValueOnce(ok({ total: 3, list: [{ ...rows[0], version: 7 }, rows[1], other] }));
+    await confirm().onOk();
+    category().onClick();
+    operationApiMock.queryPage.mockResolvedValueOnce(ok({
+      total: 3, list: [...rows, { ...other, checkState: PROCESS_CHECK_STATE_ENUM.CHECKED.value }],
+    }));
+    await confirm().onOk();
+    expect(operationApiMock.generatePre).not.toHaveBeenCalled();
+    category().onClick();
+    operationApiMock.queryPage.mockResolvedValueOnce(ok({ total: 3, list: [...rows, other] }));
+    await confirm().onOk();
+    expect(operationApiMock.generatePre).toHaveBeenCalledWith({
+      categoryId: query.categoryId, items: [...rows, other].map(({ id, version }) => ({ id, version })),
+    });
+    app.unmount();
+  });
+
+  it('超过批量上限须明确确认整类，分类总数变化时终止', async () => {
+    const { app, rows, query, category, confirm } = await mountPrerequisites(201);
+    category().onClick();
+    expect(confirm().okText).toBe('确认整类生成');
+    expect(confirm().title).toContain('全部 201 条工序');
+    operationApiMock.queryPage.mockResolvedValueOnce(ok({ total: 202, list: rows }));
+    await confirm().onOk();
+    expect(operationApiMock.generatePre).not.toHaveBeenCalled();
+    category().onClick();
+    await confirm().onOk();
+    expect(operationApiMock.generatePre).toHaveBeenCalledWith({ categoryId: query.categoryId, items: undefined });
+    app.unmount();
+  });
+
   it('工序档案：19 列导入契约、高精度字符串与 decimal.js 打单价联动、4 标志互斥、复制与已审核锁定', async () => {
     // 1. 列表页校验 TABLE_ID 与 19 列导入表头
     const listRoot = node('root');
@@ -911,6 +1166,80 @@ describe('T4 工序档案管理端 4 页面单元测试', () => {
     await settle();
     expect(formExposed!.isAuditedLocked).toBe(true);
     expect(await formExposed!.handleSave()).toBe(false);
+  });
+
+  it('部位表头筛选、排序和未重新查询的筛选结果均禁止调序，清除后按唯一勾选行操作', async () => {
+    const rows = [SAMPLE_PART_1, { ...SAMPLE_PART_1, id: '1933058779095909302', name: '口袋' },
+      { ...SAMPLE_PART_1, id: '1933058779095909303', name: '后片' }];
+    partApiMock.queryTree.mockResolvedValue(ok(rows));
+    const root = node('root');
+    const app = createTestApp(ProcessPartList);
+    const vm = app.mount(root) as unknown as { query: { name?: string }; handleSearch(): Promise<void>; handleReset(): Promise<void> };
+    await settle();
+    const table = () => findNode(root, (n) => n.type === 'record-table' && !n.props.query)!.props;
+    const button = (label: string) => findNode(root, (n) => n.type === 'a-button' && content(n).trim() === label)!.props;
+    table().customRow(rows[0]).onClick({ detail: 1 });
+    await settle();
+    expect(button('下移').disabled).toBe(false);
+    for (const header of [{ headerFilters: [{ field: 'name', value: '片' }] }, { headerSort: { field: 'name', asc: false } }]) {
+      table().onLocal(header);
+      await settle();
+      expect(button('下移').disabled).toBe(true);
+      expect(button('上移').disabled).toBe(true);
+      await button('下移').onClick();
+      button('清除表头筛选和排序').onClick();
+      await settle();
+      expect(button('下移').disabled).toBe(false);
+    }
+    vm.query.name = '片';
+    await vm.handleSearch();
+    vm.query.name = undefined;
+    await settle();
+    expect(button('下移').disabled).toBe(true);
+    await button('下移').onClick();
+    expect(partApiMock.moveOrder).not.toHaveBeenCalled();
+    table().onLocal({ headerSort: { field: 'code', asc: true } });
+    await vm.handleReset();
+    table().rowSelection.onChange([rows[1].id]);
+    await settle();
+    expect(button('下移').disabled).toBe(false);
+    await button('下移').onClick();
+    expect(partApiMock.moveOrder).toHaveBeenCalledWith({ id: rows[1].id, version: rows[1].version, direction: 'DOWN' });
+    app.unmount();
+  });
+
+  it('部位删除排除筛掉和收起的子项，确认期间可见选择变化则取消提交', async () => {
+    const hidden = { ...SAMPLE_PART_1, id: '1933058779095909302', name: '口袋', parentId: SAMPLE_PART_1.id };
+    const shown = { ...hidden, id: '1933058779095909303', name: '后片' };
+    partApiMock.queryTree.mockResolvedValue(ok([{ ...SAMPLE_PART_1, children: [hidden, shown] }]));
+    const root = node('root');
+    const app = createTestApp(ProcessPartList);
+    app.mount(root);
+    await settle();
+    const table = () => findNode(root, (n) => n.type === 'record-table' && !n.props.query)!.props;
+    const remove = () => findNode(root, (n) => n.type === 'a-button' && content(n).trim() === '删除')!.props;
+    table().rowSelection.onChange([shown.id, hidden.id]);
+    table().onLocal({ headerFilters: [{ field: 'name', value: '片' }] });
+    await settle();
+    remove().onClick();
+    const confirm = modalConfirmMock.mock.calls[0][0];
+    expect(confirm.title).toContain('1 条');
+    expect(confirm.content).toContain('后片');
+    expect(confirm.content).not.toContain('口袋');
+    table().onExpand([]);
+    await settle();
+    expect(remove().disabled).toBe(true);
+    await confirm.onOk();
+    expect(partApiMock.remove).not.toHaveBeenCalled();
+    table().onExpand([SAMPLE_PART_1.id]);
+    await settle();
+    expect(remove().disabled).toBe(true);
+    table().rowSelection.onChange([shown.id, hidden.id]);
+    await settle();
+    remove().onClick();
+    await modalConfirmMock.mock.calls[1][0].onOk();
+    expect(partApiMock.remove).toHaveBeenCalledWith({ items: [{ id: shown.id, version: shown.version }] });
+    app.unmount();
   });
 
   it('部位反查按关联字段授权，表头和翻页复用部位条件，重置只清工序筛选', async () => {
@@ -1054,6 +1383,11 @@ describe('T4 工序档案管理端 4 页面单元测试', () => {
     permState.readonlyFields.add('processOutsource.isOutsourceCut');
     expect(listExposed!.isSwitchDisabled(row, 'isOutsourceCut')).toBe(true);
     permState.readonlyFields.clear();
+    await listExposed!.handleInlineSwitch({ ...row }, 'isWholeSew', true);
+    permState.permissions.delete('process:outsource:update');
+    await listExposed!.handleInlineSwitch(row, 'isWholeSew', true);
+    expect(outsourceApiMock.switchField).not.toHaveBeenCalled();
+    permState.permissions.add('process:outsource:update');
 
     // 成功切换：整行按 row.id 加锁，在途期间同行的其他开关同步禁用，完成后更新 version 4 -> 5
     let resolveSwitch!: (value: ResponseModel<number>) => void;

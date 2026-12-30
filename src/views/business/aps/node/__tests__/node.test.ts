@@ -183,7 +183,12 @@ vi.mock('/@/components/business/design/quick-filter.vue', () => ({
 }));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({
   __esModule: true,
-  default: defineComponent({ setup: () => () => h('company-tools') }),
+  default: defineComponent({
+    setup(_props, { expose }) {
+      expose({ detail: (_id: string, open: () => unknown) => open() });
+      return () => h('company-tools');
+    },
+  }),
 }));
 vi.mock('/@/components/business/archive-summary.vue', () => ({
   default: defineComponent({ props: ['fields'], setup: () => () => h('archive-summary') }),
@@ -460,6 +465,47 @@ describe('排产档案-生产节点前端与共享多选选择器单元测试', 
     expect(getSourceSwitchClearableFields(19, 20, { reportNodeCode: '001' }).map((i) => i.field)).toEqual([
       'reportNodeCode',
     ]);
+  });
+
+  it('节点按勾选项调序和打开，双击按实际行，撤权后旧删除确认失效', async () => {
+    permState.permissions = new Set(['aps:node:query', 'aps:node:sort', 'aps:node:delete']);
+    const first = sampleNode({ name: '首检' });
+    const second = sampleNode({ name: '复检', id: '900719925474099302', version: 8 });
+    const third = sampleNode({ name: '终检', id: '900719925474099303', version: 9 });
+    const rows = [first, second, third];
+    nodeApiMock.queryPage.mockResolvedValue({ data: { list: rows, total: 3 } });
+    nodeApiMock.queryDetail.mockImplementation((id: string) => Promise.resolve({ data: rows.find((row) => row.id === id) }));
+    const { root } = mountNode(ApsNodeList);
+    await settle();
+    const table = () => all(root).find((item) => item.type === 'record-table')!.props;
+    const button = (label: string) => all(root).find((item) => item.type === 'a-button' && content(item).trim() === label)!.props;
+    table().customRow(first).onClick({ detail: 1 });
+    await settle();
+    table().rowSelection.onChange([second.id, third.id]);
+    await settle();
+    expect(button('详情').disabled).toBe(true);
+    expect(button('上移').disabled).toBe(true);
+    table().rowSelection.onChange([second.id]);
+    await settle();
+    button('删除').onClick();
+    permState.permissions.delete('aps:node:delete');
+    await modalConfirmMock.mock.calls.at(-1)![0].onOk();
+    expect(nodeApiMock.remove).not.toHaveBeenCalled();
+    button('上移').onClick();
+    await settle();
+    expect(nodeApiMock.moveOrder).toHaveBeenCalledWith({
+      id: second.id, version: second.version, direction: 'UP', adjacentId: first.id, adjacentVersion: first.version,
+    });
+    table().customRow(first).onClick({ detail: 1 });
+    await settle();
+    table().rowSelection.onChange([second.id]);
+    await settle();
+    button('详情').onClick();
+    await settle();
+    expect(nodeApiMock.queryDetail).toHaveBeenLastCalledWith(second.id);
+    table().customRow(third).onDblclick({ detail: 2 });
+    await settle();
+    expect(nodeApiMock.queryDetail).toHaveBeenLastCalledWith(third.id);
   });
 
   it('列表页校验查询权限、高精度字符串展示、筛选禁调序、相邻调序与导出', async () => {

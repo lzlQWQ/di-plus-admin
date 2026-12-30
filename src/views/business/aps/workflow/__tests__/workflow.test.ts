@@ -224,7 +224,12 @@ vi.mock('/@/components/business/design/quick-filter.vue', () => ({
 }));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({
   __esModule: true,
-  default: defineComponent({ setup: () => () => h('company-tools') }),
+  default: defineComponent({
+    setup(_props, { expose }) {
+      expose({ detail: (_id: string, open: () => unknown) => open() });
+      return () => h('company-tools');
+    },
+  }),
 }));
 vi.mock('/@/components/business/design/row-settings.vue', () => ({
   default: defineComponent({ setup: () => () => h('row-settings') }),
@@ -312,12 +317,21 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
   default: defineComponent({
     name: 'RecordTable',
-    props: ['columns', 'dataSource', 'loading', 'query', 'customRow'],
-    setup(props, { slots }) {
+    props: ['columns', 'dataSource', 'loading', 'query', 'customRow', 'recordView'],
+    emits: ['queryChange'],
+    setup(props, { slots, expose, emit }) {
+      const owner = Symbol('record-table');
+      const hasQuery = ref(false);
+      const onHeaderScope = (visible?: object[]) => {
+        hasQuery.value = !!visible;
+        props.recordView?.(owner, visible);
+        emit('queryChange');
+      };
+      expose({ hasQuery, reset: () => onHeaderScope() });
       return () =>
         h(
           'div',
-          { 'data-record-table': true, 'data-row-count': String((props.dataSource ?? []).length) },
+          { 'data-record-table': true, 'data-row-count': String((props.dataSource ?? []).length), onHeaderScope },
           (props.dataSource ?? []).map((record: Record<string, unknown>, idx: number) => {
             const rowHandlers =
               typeof props.customRow === 'function'
@@ -363,7 +377,11 @@ const ANT_STUBS: Record<string, ReturnType<typeof defineComponent>> = {
     },
   }),
   'a-switch': defineComponent({ props: ['checked', 'disabled'], setup: (p) => () => h('a-switch', p) }),
-  'a-input': defineComponent({ props: ['value', 'disabled'], setup: (p) => () => h('a-input', p) }),
+  'a-input': defineComponent({
+    props: ['value', 'disabled'],
+    emits: ['update:value'],
+    setup: (p, { emit }) => () => h('a-input', { ...p, onType: (value: string) => emit('update:value', value) }),
+  }),
   'a-input-number': defineComponent({ props: ['value', 'disabled'], setup: (p) => () => h('a-input-number', p) }),
   'a-select': container('a-select'),
   'a-select-option': container('a-select-option'),
@@ -676,6 +694,115 @@ describe('生产流程主档表单 form.vue', () => {
 });
 
 describe('生产流程主页面 list.vue', () => {
+  it('勾选流程不抢节点区焦点，工具栏打开唯一勾选项，双击明确行，换选后不删除', async () => {
+    const second = { ...SAMPLE_WORKFLOW, id: '900719925474099502', name: '样板流程', version: 12 };
+    const third = { ...SAMPLE_WORKFLOW, id: '900719925474099503', name: '复单流程', version: 13 };
+    const items = [SAMPLE_WORKFLOW, second, third];
+    workflowApiMock.queryPage.mockResolvedValue({ data: { list: items, total: items.length } });
+    const lookup = async (id: string) => ({ data: items.find((item) => item.id === id) });
+    workflowApiMock.queryRows.mockImplementation(lookup);
+    workflowApiMock.queryDetail.mockImplementation(lookup);
+    const { app, root } = mountApp(ApsWorkflowList);
+    await settle();
+    await settle();
+    const table = () => all(root).find((n) => n.props['data-record-table'])!.props;
+    const select = async (...ids: string[]) => { table().rowSelection.onChange(ids); await settle(); };
+    await select(second.id, third.id);
+    expect(findButton(root, '详情')!.props.disabled).toBe(true);
+    await select(second.id);
+    expect(workflowApiMock.queryRows).toHaveBeenLastCalledWith(SAMPLE_WORKFLOW.id);
+    findButton(root, '删除')!.props.onClick();
+    const pending = modalConfirmMock.mock.calls.at(-1)![0];
+    await select(third.id);
+    await pending.onOk();
+    expect(workflowApiMock.remove).not.toHaveBeenCalled();
+    await select(second.id);
+    findButton(root, '详情')!.props.onClick();
+    await settle();
+    expect(workflowApiMock.queryDetail).toHaveBeenLastCalledWith(second.id);
+    expect(workflowApiMock.queryRows).toHaveBeenLastCalledWith(second.id);
+    all(root).find((n) => n.props['data-row-id'] === third.id)!.props.onDblclick({ detail: 2 });
+    await settle();
+    expect(workflowApiMock.queryDetail).toHaveBeenLastCalledWith(third.id);
+    app.unmount();
+  });
+
+  it('流程图只删除点击的节点，确认时切离流程图不提交', async () => {
+    const { app, root } = mountApp(ApsWorkflowList);
+    await settle();
+    await settle();
+    const show = async (tab: string) => {
+      all(root).find((n) => n.type === 'a-tabs')!.props.onTabChange(tab);
+      await settle();
+    };
+    const pane = (title: string) => all(root).find((n) => n.type === 'a-tab-pane' && n.props.tab === title)!;
+    const table = all(pane('节点列表')).find((n) => n.props['data-record-table'])!;
+    table.props.rowSelection.onChange([SAMPLE_ROWS[1].id]);
+    await show('graph');
+    findButton(pane('流程图'), '删除')!.props.onClick();
+    await show('rows');
+    await modalConfirmMock.mock.calls[0][0].onOk();
+    expect(workflowApiMock.deleteRows).not.toHaveBeenCalled();
+    await show('graph');
+    findButton(pane('流程图'), '删除')!.props.onClick();
+    await modalConfirmMock.mock.calls[1][0].onOk();
+    expect(workflowApiMock.deleteRows).toHaveBeenCalledWith(expect.objectContaining({ rowIds: [SAMPLE_ROWS[0].id] }));
+    app.unmount();
+  });
+
+  it('节点名称与表头叠加筛选只操作可见主节点，确认期间筛选变化或撤权会停止删除', async () => {
+    const { app, root } = mountApp(ApsWorkflowList);
+    await settle();
+    await settle();
+    const pane = all(root).find((n) => n.type === 'a-tab-pane' && n.props.tab === '节点列表')!;
+    const table = () => all(pane).find((n) => n.props['data-record-table'])!.props;
+    const filter = (value: string) => all(pane).find((n) => n.props.placeholder === '节点名称')!.props.onType(value);
+    const select = (...ids: string[]) => table().rowSelection.onChange(ids);
+    const remove = () => findButton(pane, '删除')!;
+    const [cut, sew, sub] = SAMPLE_ROWS;
+    all(pane).find((n) => n.props['data-row-id'] === cut.id)!.props.onClick({ detail: 1 });
+    await settle();
+    expect(remove().props.disabled).toBeFalsy();
+    filter('车缝');
+    await settle();
+    expect(table()['data-row-count']).toBe('1');
+    expect(remove().props.disabled).toBe(true);
+    filter('');
+    await settle();
+    select(sub.children![0].id);
+    await settle();
+    expect(remove().props.disabled).toBe(true);
+    select(cut.id, sew.id);
+    await settle();
+    remove().props.onClick();
+    expect(modalConfirmMock.mock.calls[0][0].title).toContain('2 个流程节点');
+    table().onHeaderScope([sew]);
+    await settle();
+    await modalConfirmMock.mock.calls[0][0].onOk();
+    expect(workflowApiMock.deleteRows).not.toHaveBeenCalled();
+    expect(remove().props.disabled).toBe(true);
+    filter('车缝');
+    await settle();
+    select(cut.id, sew.id);
+    await settle();
+    expect(findButton(pane, '上移')?.props.disabled).toBe(true);
+    remove().props.onClick();
+    expect(modalConfirmMock.mock.calls[1][0].content).toContain('车缝');
+    expect(modalConfirmMock.mock.calls[1][0].content).not.toContain('裁剪');
+    permState.administratorFlag = false;
+    await modalConfirmMock.mock.calls[1][0].onOk();
+    expect(workflowApiMock.deleteRows).not.toHaveBeenCalled();
+    permState.administratorFlag = true;
+    remove().props.onClick();
+    await modalConfirmMock.mock.calls[2][0].onOk();
+    await modalConfirmMock.mock.calls[2][0].onOk();
+    expect(workflowApiMock.deleteRows).toHaveBeenCalledOnce();
+    expect(workflowApiMock.deleteRows).toHaveBeenCalledWith({
+      workflowId: SAMPLE_WORKFLOW.id, version: SAMPLE_WORKFLOW.version, designRevision: 5, rowIds: [sew.id],
+    });
+    app.unmount();
+  });
+
   it('加载左侧主档并自动加载右侧明细、推算与子流程，支持生成默认推算取消保护与缺必填动态列补填弹窗', async () => {
     designSchemaRef.revision = 9;
     designSchemaRef.fields = [

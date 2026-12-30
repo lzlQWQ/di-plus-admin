@@ -59,8 +59,8 @@
               新建
             </a-button>
             <a-button
-              :disabled="leftLocked || !list.current"
-              @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()"
+              :disabled="leftLocked || !list.single"
+              @click="companyTools ? companyTools.detail(list.single?.id, () => handleOpenDetail()) : handleOpenDetail()"
             >
               <template #icon><EyeOutlined /></template>
               详情
@@ -298,10 +298,10 @@
                 :can-delete="false"
                 :can-sub-process="canView('children')"
                 :selected-row-id="selectedWorkflowRowId"
-                :highlight-row-ids="hasActiveRowFilter ? displayedRows.map((r) => r.workflowRowId) : undefined"
+                :highlight-row-ids="hasActiveRowFilter ? displayedRows.map((row: ApsPeriodRowVO) => row.workflowRowId) : undefined"
                 :disabled="rightBusy"
                 mode="period"
-                @select="(r) => (selectedWorkflowRowId = r.id)"
+                @select="selectedWorkflowRowId = $event.id"
                 @edit="handleGraphEdit"
                 @open-sub-process="handleOpenSubProcessFromGraph"
               />
@@ -567,6 +567,7 @@
   import { provideRowSheet, useRowColumns } from '/@/components/business/design/row-columns';
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import { useRecordAction } from '/@/components/business/record-action';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -616,9 +617,12 @@
 
   const canQuery = computed(() => userStore.hasPermission('aps:period:query'));
   const canCreate = computed(() => userStore.hasPermission('aps:period:add'));
-  const canDelete = computed(() => userStore.hasPermission('aps:period:delete'));
-  const canEnable = computed(() => userStore.hasPermission('aps:period:enable') && canEdit('disabledFlag'));
-  const canDisable = computed(() => userStore.hasPermission('aps:period:disable') && canEdit('disabledFlag'));
+  const deleteAllowed = () => userStore.hasPermission('aps:period:delete');
+  const canDelete = computed(deleteAllowed);
+  const enableAllowed = () => userStore.hasPermission('aps:period:enable') && canEdit('disabledFlag');
+  const canEnable = computed(enableAllowed);
+  const disableAllowed = () => userStore.hasPermission('aps:period:disable') && canEdit('disabledFlag');
+  const canDisable = computed(disableAllowed);
   const canExport = computed(() => userStore.hasPermission('aps:period:export') && canView('rows'));
   const canRowUpdate = computed(() => userStore.hasPermission('aps:period:rowUpdate') && canEdit('rows'));
   const canChildUpdate = computed(() => userStore.hasPermission('aps:period:childUpdate') && canEdit('children'));
@@ -770,13 +774,19 @@
 
   const list = useRecordList<ApsPeriodVO>(() => periods.value, {
     key: (row) => row.id,
+    disabled: () => leftLocked.value || leftFailed.value || !canQuery.value,
     beforeLeave: guardLeftReload,
-    open: (row) => handleOpenDetail(row.id),
+    open: (row) => canQuery.value ? formRef.value?.showModal(row.id) : undefined,
   });
 
-  const deleteTargets = computed(() => list.targets);
-  const canEnableCurrent = computed(() => Boolean(list.current && list.current.disabledFlag === 1));
-  const canDisableCurrent = computed(() => Boolean(list.current && list.current.disabledFlag === 0));
+  const deleteTargets = computed(() => leftFailed.value ? [] : list.targets);
+  const actions = useRecordAction({
+    targets: () => deleteTargets.value,
+    blocked: () => leftLocked.value || leftFailed.value || !userStore.hasPermission('aps:period:query'),
+    leave: guardLeftReload,
+  });
+  const canEnableCurrent = computed(() => list.single?.disabledFlag === 1);
+  const canDisableCurrent = computed(() => list.single?.disabledFlag === 0);
 
   watch(
     () => list.current?.id,
@@ -1229,11 +1239,9 @@
     void formRef.value?.showModal();
   }
 
-  function handleOpenDetail(id?: Id): void {
-    const targetId = id ?? list.current?.id;
-    if (targetId) {
-      void formRef.value?.showModal(targetId);
-    }
+  async function handleOpenDetail() {
+    if (!canQuery.value || !list.single || leftLocked.value) return;
+    await list.open(list.single);
   }
 
   function handleFormReload(savedId?: Id): void {
@@ -1241,30 +1249,34 @@
   }
 
   function handleToggleStatus(targetDisabledFlag: 0 | 1): void {
-    const target = list.current;
-    if (!target || leftLocked.value) return;
+    const action = actions.capture(() => targetDisabledFlag === 1
+      ? disableAllowed() && canDisableCurrent.value
+      : enableAllowed() && canEnableCurrent.value);
+    if (!action) return;
+    const { items: [target], session } = action;
+    const name = canView('name') && list.single?.name;
     const label = targetDisabledFlag === 1 ? '禁用' : '启用';
-    Modal.confirm({
-      title: `确认${label}生产周期「${target.name || ''}」？`,
+    action.confirm({
+      title: `确认${label}生产周期${name ? '「' + name + '」' : ''}？`,
       content:
         targetDisabledFlag === 1
           ? '禁用后，该周期仅可查看或恢复启用；新订单不能选它，已有订单的关联与计划保留不变。'
           : '恢复启用后，该周期可继续编辑并按权限供订单选用。',
       onOk: async () => {
+        const seq = pageSeq;
         leftOperating.value = true;
-        const session = captureSession();
         try {
           await apsPeriodApi.changeStatus({
             id: target.id,
             version: target.version,
-            currentDisabledFlag: target.disabledFlag ?? (targetDisabledFlag === 1 ? 0 : 1),
+            currentDisabledFlag: targetDisabledFlag === 1 ? 0 : 1,
             targetDisabledFlag,
           });
-          if (!isCurrentSession(session)) return;
+          if (seq !== pageSeq || !isCurrentSession(session)) return;
           message.success(`生产周期${label}成功`);
           await loadPage(target.id);
         } catch (error) {
-          if (isCurrentSession(session) && !isStaleSessionError(error)) {
+          if (seq === pageSeq && isCurrentSession(session) && !isStaleSessionError(error)) {
             reportWriteFailure(error, `${label}生产周期失败`);
           }
         } finally {
@@ -1275,24 +1287,25 @@
   }
 
   function handleDeletePeriods(): void {
-    const targets = deleteTargets.value;
-    if (!targets.length || leftLocked.value) return;
-    Modal.confirm({
+    const action = actions.capture(deleteAllowed);
+    if (!action) return;
+    const { items: targets, session } = action;
+    action.confirm({
       title: `确认删除所选的 ${targets.length} 条生产周期？`,
       content: '删除前系统会检查生产订单引用，存在有效或历史订单引用将阻止删除。',
       okType: 'danger',
       onOk: async () => {
+        const seq = pageSeq;
         leftOperating.value = true;
-        const session = captureSession();
         try {
           await apsPeriodApi.remove({
-            items: targets.map((item) => ({ id: item.id, version: item.version })),
+            items: targets,
           });
-          if (!isCurrentSession(session)) return;
+          if (seq !== pageSeq || !isCurrentSession(session)) return;
           message.success('生产周期删除成功');
           await loadPage();
         } catch (error) {
-          if (isCurrentSession(session) && !isStaleSessionError(error)) {
+          if (seq === pageSeq && isCurrentSession(session) && !isStaleSessionError(error)) {
             reportWriteFailure(error, '删除生产周期失败');
           }
         } finally {

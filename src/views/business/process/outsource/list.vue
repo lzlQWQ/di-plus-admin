@@ -71,7 +71,7 @@
                 </a-button>
               </a-space>
             </a-form-item>
-          <a-form-item class="query-form-item"><QuickFilter module="processOutsource" :value="extensionFilter" @apply="value => { extensionFilter = value; handleSearch(); }" /></a-form-item>
+          <a-form-item class="query-form-item"><QuickFilter module="processOutsource" :value="extensionFilter" @apply="extensionFilter = $event; handleSearch()" /></a-form-item>
         </a-row>
         </a-form>
 
@@ -82,11 +82,11 @@
                 <template #icon><PlusOutlined /></template>
                 新建
               </a-button>
-              <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()">
+              <a-button :disabled="locked || !list.single" @click="companyTools ? companyTools.detail(list.single?.id, () => handleOpenDetail()) : handleOpenDetail()">
                 <template #icon><EyeOutlined /></template>
                 详情
               </a-button>
-              <a-button v-if="canDelete" danger :disabled="locked || !actionTargets.length" @click="handleDelete">
+              <a-button v-if="canDelete" danger :disabled="locked || !canDeleteTargets" @click="handleDelete">
                 <template #icon><DeleteOutlined /></template>
                 删除
               </a-button>
@@ -192,7 +192,7 @@
   import { shallowRef as companyRef } from 'vue';
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-  import { Modal, message } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
   import {
     DeleteOutlined,
     ExportOutlined,
@@ -205,11 +205,11 @@
   import type {
     ProcessOutsourceQueryDTO,
     ProcessOutsourceSwitchField,
-    ProcessOutsourceTargetDTO,
     ProcessOutsourceVO,
   } from '/@/api/business/process/outsource/outsource-model';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import EnumTag from '/@/components/framework/enum-tag/index.vue';
+  import { useRecordAction } from '/@/components/business/record-action';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -259,8 +259,9 @@
 
   const canQuery = computed(() => userStore.hasPermission('process:outsource:query'));
   const canCreate = computed(() => userStore.hasPermission('process:outsource:create'));
-  const canUpdate = computed(() => userStore.hasPermission('process:outsource:update'));
-  const canDelete = computed(() => userStore.hasPermission('process:outsource:delete'));
+  const updateAllowed = () => userStore.hasPermission('process:outsource:update') && userStore.hasPermission('process:outsource:query');
+  const deleteAllowed = () => userStore.hasPermission('process:outsource:delete');
+  const canDelete = computed(deleteAllowed);
   const canExport = computed(() => userStore.hasPermission('process:outsource:export'));
 
   const query = reactive<ProcessOutsourceQueryDTO>({
@@ -341,7 +342,7 @@
 
   const list = useRecordList<ProcessOutsourceVO>(() => rows.value, {
     key: (row) => row.id,
-    disabled: () => locked.value,
+    disabled: () => locked.value || failed.value || !canQuery.value,
     isOpen: () => Boolean(formRef.value?.open),
     beforeLeave: async () => (formRef.value ? formRef.value.requestClose() : true),
     open: async (row) => {
@@ -366,13 +367,16 @@
     });
   }
 
-  const actionTargets = computed<ProcessOutsourceVO[]>(() => {
-    if (list.selected.length) return list.selected;
-    return list.current ? [list.current] : [];
+  const actionTargets = computed(() => failed.value ? [] : list.targets);
+  const canDeleteTargets = computed(() => actionTargets.value.length > 0 && !actionTargets.value.some((row) => switchingRowFieldMap.has(row.id)));
+  const actions = useRecordAction({
+    targets: () => actionTargets.value,
+    blocked: () => locked.value || failed.value || !userStore.hasPermission('process:outsource:query'),
+    leave: leaveEditor,
   });
 
   function isSwitchDisabled(row: ProcessOutsourceVO, field: ProcessOutsourceSwitchField): boolean {
-    if (!canUpdate.value || !canEdit(field) || locked.value) return true;
+    if (!updateAllowed() || !canEdit(field) || locked.value || failed.value) return true;
     if (field === 'isOutsourceCut' && query.outsourceType !== PROCESS_OUTSOURCE_TYPE_ENUM.OUTSOURCE.value) return true;
     return switchingRowFieldMap.has(row.id);
   }
@@ -386,7 +390,7 @@
   }
 
   async function handleInlineSwitch(row: ProcessOutsourceVO, field: ProcessOutsourceSwitchField, checked: boolean) {
-    if (isSwitchDisabled(row, field)) return;
+    if (isSwitchDisabled(row, field) || !rows.value.includes(row)) return;
     const prevValue = (row[field] ?? 0) as number;
     const nextValue = checked ? 1 : 0;
     const session = captureSession();
@@ -519,26 +523,25 @@
   }
 
   async function handleOpenDetail() {
-    if (!list.current || locked.value) return;
-    await list.open(list.current);
+    if (!canQuery.value || !list.single || locked.value) return;
+    await list.open(list.single);
   }
 
   function handleDelete() {
-    if (!canDelete.value || operating.value || !actionTargets.value.length) return;
-    const targets: ProcessOutsourceTargetDTO[] = actionTargets.value.map((row) => ({ id: row.id, version: row.version }));
+    const action = actions.capture(() => deleteAllowed() && canDeleteTargets.value);
+    if (!action) return;
+    const { items: targets, session } = action;
     const names = actionTargets.value
       .slice(0, 5)
-      .map((row) => row.name || row.code || '当前记录')
+      .map((row) => (canView('name') && row.name) || (canView('code') && row.code) || '当前记录')
       .join('、');
-    Modal.confirm({
+    action.confirm({
       title: `确认删除选中的 ${targets.length} 条外发工序？`,
       content: `${names}${targets.length > 5 ? ' 等' : ''}，若已被加工厂档案关联将拒绝删除。`,
       okText: '删除',
       okType: 'danger',
       cancelText: '取消',
       onOk: async () => {
-        if (!(await leaveEditor())) return;
-        const session = captureSession();
         operating.value = true;
         try {
           await processOutsourceApi.remove({ items: targets });

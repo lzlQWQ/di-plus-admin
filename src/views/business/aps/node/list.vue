@@ -38,12 +38,7 @@
           <QuickFilter
             module="apsNode"
             :value="extensionFilter"
-            @apply="
-              (value) => {
-                extensionFilter = value;
-                handleSearch();
-              }
-            "
+            @apply="extensionFilter = $event; handleSearch()"
           />
         </a-form-item>
       </a-row>
@@ -57,8 +52,8 @@
             新建
           </a-button>
           <a-button
-            :disabled="locked || !list.current"
-            @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()"
+            :disabled="locked || !list.single"
+            @click="companyTools ? companyTools.detail(list.single?.id, () => handleOpenDetail()) : handleOpenDetail()"
           >
             <template #icon><EyeOutlined /></template>
             详情
@@ -199,7 +194,7 @@
 
 <script setup lang="ts">
   import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
-  import { Modal, message } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
   import {
     ArrowDownOutlined,
     ArrowUpOutlined,
@@ -214,11 +209,11 @@
   import type {
     ApsNodeOrderDirection,
     ApsNodeQueryDTO,
-    ApsNodeTargetDTO,
     ApsNodeVO,
   } from '/@/api/business/aps/node/node-model';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import { useRecordAction } from '/@/components/business/record-action';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -336,8 +331,10 @@
 
   const canQuery = computed(() => userStore.hasPermission('aps:node:query'));
   const canCreate = computed(() => userStore.hasPermission('aps:node:add'));
-  const canDelete = computed(() => userStore.hasPermission('aps:node:delete'));
-  const canSort = computed(() => userStore.hasPermission('aps:node:sort') && canEdit('sortOrder'));
+  const deleteAllowed = () => userStore.hasPermission('aps:node:delete');
+  const canDelete = computed(deleteAllowed);
+  const sortAllowed = () => userStore.hasPermission('aps:node:sort') && canEdit('sortOrder');
+  const canSort = computed(sortAllowed);
   const canExport = computed(() => userStore.hasPermission('aps:node:export'));
 
   const query = reactive<ApsNodeQueryDTO>({
@@ -352,6 +349,7 @@
   const extensionFilter = ref<string>();
   const companyTools = shallowRef<InstanceType<typeof CompanyTools>>();
   const rows = shallowRef<ApsNodeVO[]>([]);
+  const loadedQuery = ref('');
   const total = ref(0);
   const loading = ref(false);
   const failed = ref(false);
@@ -372,7 +370,7 @@
 
   const list = useRecordList<ApsNodeVO>(() => rows.value, {
     key: (row) => row.id,
-    disabled: () => locked.value,
+    disabled: () => locked.value || failed.value || !canQuery.value,
     isOpen: () => Boolean(formRef.value?.open),
     beforeLeave: async () => (formRef.value ? formRef.value.requestClose() : true),
     open: async (row) => {
@@ -396,9 +394,11 @@
     columns.value = filtered.length ? filtered : allowedColumns.value.map((col) => ({ ...col }));
   }
 
-  const actionTargets = computed<ApsNodeVO[]>(() => {
-    if (list.selected.length) return list.selected;
-    return list.current ? [list.current] : [];
+  const actionTargets = computed(() => failed.value ? [] : list.targets);
+  const actions = useRecordAction({
+    targets: () => actionTargets.value,
+    blocked: () => locked.value || failed.value || !userStore.hasPermission('aps:node:query'),
+    leave: leaveEditor,
   });
 
   /** 仅在默认排序且未开启任何筛选条件时允许相邻上移/下移 */
@@ -412,14 +412,22 @@
     )
   );
 
-  const orderBlockedTip = computed(() => (isCustomFilterOrSortActive.value ? '仅在默认排序且未筛选状态下支持上移/下移' : ''));
+  const orderBlockedTip = computed(() => {
+    if (isCustomFilterOrSortActive.value) return '仅在默认排序且未筛选状态下支持上移/下移';
+    return failed.value || loadedQuery.value !== JSON.stringify(buildQueryParams()) ? '请先查询并核对当前节点' : '';
+  });
+
+  function orderPair(direction: ApsNodeOrderDirection) {
+    const target = list.single;
+    if (orderBlockedTip.value || !target) return [];
+    const index = rows.value.findIndex((row) => row.id === target.id);
+    if (index < 0) return [];
+    const adjacent = rows.value[index + (direction === 'UP' ? -1 : 1)];
+    return adjacent ? [target, adjacent] : [];
+  }
 
   function canMoveCurrent(direction: ApsNodeOrderDirection): boolean {
-    if (isCustomFilterOrSortActive.value || !list.current) return false;
-    const index = rows.value.findIndex((item) => item.id === list.current?.id);
-    if (index < 0) return false;
-    const adjacentIndex = direction === 'UP' ? index - 1 : index + 1;
-    return adjacentIndex >= 0 && adjacentIndex < rows.value.length;
+    return !failed.value && orderPair(direction).length === 2;
   }
 
   function formatYesNo(value: unknown): string {
@@ -454,10 +462,13 @@
     loading.value = true;
     failed.value = false;
     try {
-      const res = await apsNodeApi.queryPage(buildQueryParams());
+      const params = buildQueryParams();
+      const signature = JSON.stringify(params);
+      const res = await apsNodeApi.queryPage(params);
       if (!mounted || seq !== querySeq || !isCurrentSession(session)) return;
       rows.value = Array.isArray(res.data?.list) ? res.data.list : [];
       total.value = Number(res.data?.total ?? 0);
+      loadedQuery.value = signature;
       list.clear();
     } catch (error) {
       if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
@@ -506,20 +517,14 @@
   }
 
   async function handleOpenDetail() {
-    if (!list.current || locked.value) return;
-    await list.open(list.current);
+    if (!canQuery.value || !list.single || locked.value) return;
+    await list.open(list.single);
   }
 
   async function handleMoveOrder(direction: ApsNodeOrderDirection) {
-    if (!canSort.value || operating.value || !list.current || !canMoveCurrent(direction)) return;
-    if (!(await leaveEditor())) return;
-    const index = rows.value.findIndex((item) => item.id === list.current?.id);
-    const adjacentIndex = direction === 'UP' ? index - 1 : index + 1;
-    const target = rows.value[index];
-    const adjacent = rows.value[adjacentIndex];
-    if (!target || !adjacent) return;
-
-    const session = captureSession();
+    const action = actions.capture(sortAllowed, () => orderPair(direction));
+    if (!action || !(await action.prepare()) || !action.valid()) return;
+    const { items: [target, adjacent], session } = action;
     operating.value = true;
     try {
       await apsNodeApi.moveOrder({
@@ -542,21 +547,20 @@
   }
 
   function handleDelete() {
-    if (!canDelete.value || operating.value || !actionTargets.value.length) return;
-    const targets: ApsNodeTargetDTO[] = actionTargets.value.map((row) => ({ id: row.id, version: row.version }));
+    const action = actions.capture(deleteAllowed);
+    if (!action) return;
+    const { items: targets, session } = action;
     const names = actionTargets.value
       .slice(0, 5)
-      .map((row) => row.name || '当前记录')
+      .map((row) => (canView('name') && row.name) || '当前记录')
       .join('、');
-    Modal.confirm({
+    action.confirm({
       title: `确认删除选中的 ${targets.length} 条生产节点？`,
       content: `${names}${targets.length > 5 ? ' 等' : ''}，若已被加工厂、生产流程、生产周期或生产订单引用将拒绝删除。`,
       okText: '删除',
       okType: 'danger',
       cancelText: '取消',
       onOk: async () => {
-        if (!(await leaveEditor())) return;
-        const session = captureSession();
         operating.value = true;
         try {
           await apsNodeApi.remove({ items: targets });

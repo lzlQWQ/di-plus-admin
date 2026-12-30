@@ -38,7 +38,7 @@
             </a-button>
           </a-space>
         </a-form-item>
-      <a-form-item class="query-form-item"><QuickFilter module="processGroup" :value="extensionFilter" @apply="value => { extensionFilter = value; handleSearch(); }" /></a-form-item>
+      <a-form-item class="query-form-item"><QuickFilter module="processGroup" :value="extensionFilter" @apply="extensionFilter = $event; handleSearch()" /></a-form-item>
         </a-row>
     </a-form>
 
@@ -49,7 +49,7 @@
             <template #icon><PlusOutlined /></template>
             新建
           </a-button>
-          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()">
+          <a-button :disabled="locked || !list.single" @click="companyTools ? companyTools.detail(list.single?.id, () => handleOpenDetail()) : handleOpenDetail()">
             <template #icon><EyeOutlined /></template>
             详情
           </a-button>
@@ -144,7 +144,7 @@
   import { shallowRef as companyRef } from 'vue';
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
-  import { Modal, message } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
   import {
     ArrowDownOutlined,
     ArrowUpOutlined,
@@ -158,12 +158,12 @@
   import { processGroupApi } from '/@/api/business/process/group/group-api';
   import type {
     ProcessGroupQueryDTO,
-    ProcessGroupTargetDTO,
     ProcessGroupVO,
     ProcessOrderDirection,
   } from '/@/api/business/process/group/group-model';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import EnumTag from '/@/components/framework/enum-tag/index.vue';
+  import { useRecordAction } from '/@/components/business/record-action';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -220,8 +220,10 @@
 
   const canQuery = computed(() => userStore.hasPermission('process:group:query'));
   const canCreate = computed(() => userStore.hasPermission('process:group:create'));
-  const canDelete = computed(() => userStore.hasPermission('process:group:delete'));
-  const canSort = computed(() => userStore.hasPermission('process:group:sort') && canEdit('sortOrder'));
+  const deleteAllowed = () => userStore.hasPermission('process:group:delete');
+  const canDelete = computed(deleteAllowed);
+  const sortAllowed = () => userStore.hasPermission('process:group:sort') && canEdit('sortOrder');
+  const canSort = computed(sortAllowed);
   const canExport = computed(() => userStore.hasPermission('process:group:export'));
 
   const query = reactive<ProcessGroupQueryDTO>({
@@ -235,6 +237,7 @@
   });
 
   const rows = shallowRef<ProcessGroupVO[]>([]);
+  const loadedQuery = ref('');
   const total = ref(0);
   const loading = ref(false);
   const failed = ref(false);
@@ -255,7 +258,7 @@
 
   const list = useRecordList<ProcessGroupVO>(() => rows.value, {
     key: (row) => row.id,
-    disabled: () => locked.value,
+    disabled: () => locked.value || failed.value || !canQuery.value,
     isOpen: () => Boolean(formRef.value?.open),
     beforeLeave: async () => (formRef.value ? formRef.value.requestClose() : true),
     open: async (row) => {
@@ -280,20 +283,30 @@
     });
   }
 
-  const actionTargets = computed<ProcessGroupVO[]>(() => {
-    if (list.selected.length) return list.selected;
-    return list.current ? [list.current] : [];
+  const actionTargets = computed(() => failed.value ? [] : list.targets);
+  const actions = useRecordAction({
+    targets: () => actionTargets.value,
+    blocked: () => locked.value || failed.value || !userStore.hasPermission('process:group:query'),
+    leave: leaveEditor,
   });
 
-  const isCustomHeaderSortActive = computed(() => Boolean(query.headerSort?.field));
-  const orderBlockedTip = computed(() => (isCustomHeaderSortActive.value ? '表头自定义排序开启时不支持上移/下移' : ''));
+  const orderBlockedTip = computed(() => {
+    if (query.headerSort?.field || query.headerFilters?.length || query.code?.trim() || query.name?.trim() ||
+        query.type != null || extensionFilter.value) return '请先清除筛选和排序，再调整工序组顺序';
+    return failed.value || loadedQuery.value !== JSON.stringify(buildQueryParams()) ? '请先查询并核对当前工序组' : '';
+  });
+
+  function orderPair(direction: ProcessOrderDirection) {
+    const target = list.single;
+    if (orderBlockedTip.value || !target) return [];
+    const index = rows.value.findIndex((row) => row.id === target.id);
+    if (index < 0) return [];
+    const adjacent = rows.value[index + (direction === 'UP' ? -1 : 1)];
+    return adjacent ? [target, adjacent] : [];
+  }
 
   function canMoveCurrent(direction: ProcessOrderDirection): boolean {
-    if (isCustomHeaderSortActive.value || !list.current) return false;
-    const index = rows.value.findIndex((item) => item.id === list.current?.id);
-    if (index < 0) return false;
-    const adjacentIndex = direction === 'UP' ? index - 1 : index + 1;
-    return adjacentIndex >= 0 && adjacentIndex < rows.value.length;
+    return !failed.value && orderPair(direction).length === 2;
   }
 
   function formatYesNo(value: unknown): string {
@@ -325,10 +338,13 @@
     loading.value = true;
     failed.value = false;
     try {
-      const res = await processGroupApi.queryPage(buildQueryParams());
+      const params = buildQueryParams();
+      const signature = JSON.stringify(params);
+      const res = await processGroupApi.queryPage(params);
       if (!mounted || seq !== querySeq || !isCurrentSession(session)) return;
       rows.value = Array.isArray(res.data?.list) ? res.data.list : [];
       total.value = Number(res.data?.total ?? 0);
+      loadedQuery.value = signature;
       list.clear();
     } catch (error) {
       if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
@@ -380,25 +396,22 @@
   }
 
   async function handleOpenDetail() {
-    if (!list.current || locked.value) return;
-    await list.open(list.current);
+    if (!canQuery.value || !list.single || locked.value) return;
+    await list.open(list.single);
   }
 
   async function handleMoveOrder(direction: ProcessOrderDirection) {
-    if (!canSort.value || operating.value || !list.current || !canMoveCurrent(direction)) return;
-    if (!(await leaveEditor())) return;
-    const target = list.current;
-    const session = captureSession();
+    const action = actions.capture(sortAllowed, () => orderPair(direction));
+    if (!action || !(await action.prepare()) || !action.valid()) return;
+    const { items: [target, adjacent], session } = action;
     operating.value = true;
     try {
       await processGroupApi.moveOrder({
         id: target.id,
         version: target.version,
         direction,
-        code: query.code?.trim() || undefined,
-        name: query.name?.trim() || undefined,
-        type: query.type,
-        headerFilters: query.headerFilters,
+        adjacentId: adjacent.id,
+        adjacentVersion: adjacent.version,
       });
       if (!mounted || !isCurrentSession(session)) return;
       message.success(direction === 'UP' ? '已上移' : '已下移');
@@ -413,21 +426,20 @@
   }
 
   function handleDelete() {
-    if (!canDelete.value || operating.value || !actionTargets.value.length) return;
-    const targets: ProcessGroupTargetDTO[] = actionTargets.value.map((row) => ({ id: row.id, version: row.version }));
+    const action = actions.capture(deleteAllowed);
+    if (!action) return;
+    const { items: targets, session } = action;
     const names = actionTargets.value
       .slice(0, 5)
-      .map((row) => row.name || row.code || '当前记录')
+      .map((row) => (canView('name') && row.name) || (canView('code') && row.code) || '当前记录')
       .join('、');
-    Modal.confirm({
+    action.confirm({
       title: `确认删除选中的 ${targets.length} 条工序组档案？`,
       content: `${names}${targets.length > 5 ? ' 等' : ''}，若已被工序档案或外发工序引用将拒绝删除。`,
       okText: '删除',
       okType: 'danger',
       cancelText: '取消',
       onOk: async () => {
-        if (!(await leaveEditor())) return;
-        const session = captureSession();
         operating.value = true;
         try {
           await processGroupApi.remove({ items: targets });

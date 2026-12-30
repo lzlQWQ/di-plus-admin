@@ -55,7 +55,7 @@
             </a-form-item>
 
             <a-form-item class="query-form-item">
-              <a-space>
+              <a-space wrap>
                 <a-button type="primary" html-type="submit">
                   <template #icon><SearchOutlined /></template>
                   查询
@@ -64,10 +64,13 @@
                   <template #icon><ReloadOutlined /></template>
                   重置
                 </a-button>
+                <a-button v-if="partTable?.hasQuery" :disabled="locked" @click="partTable?.reset()">清除表头筛选和排序</a-button>
               </a-space>
             </a-form-item>
-          <a-form-item class="query-form-item"><QuickFilter module="processPart" :value="extensionFilter" @apply="value => { extensionFilter = value; handleSearch(); }" /></a-form-item>
-        </a-row>
+            <a-form-item class="query-form-item">
+              <QuickFilter module="processPart" :value="extensionFilter" @apply="extensionFilter = $event; handleSearch()" />
+            </a-form-item>
+          </a-row>
         </a-form>
 
         <a-card size="small" :bordered="false">
@@ -80,7 +83,7 @@
               <a-button v-if="canCreate && canEdit('parentId')" :disabled="locked || !list.single" @click="handleCreate(true)">
                 新增下级
               </a-button>
-              <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()">
+              <a-button :disabled="locked || !list.single" @click="companyTools ? companyTools.detail(list.single?.id, () => handleOpenDetail()) : handleOpenDetail()">
                 <template #icon><EyeOutlined /></template>
                 详情
               </a-button>
@@ -117,8 +120,8 @@
                 导出
               </a-button>
 
-          <CompanyTools :targets="list.targets" ref="companyTools" module="processPart" :columns="columns" :rows="treeRows" />
-        </div>
+              <CompanyTools :targets="actionTargets" ref="companyTools" module="processPart" :columns="columns" :rows="treeRows" />
+            </div>
 
             <div class="table-setting-block">
               <TableOperator
@@ -135,6 +138,7 @@
           <a-alert v-if="failed" type="error" show-icon message="部位档案列表加载失败，请刷新重试" style="margin-bottom: 12px" />
           <RecordTable
             v-else
+            ref="partTable"
             :columns="companyTools?.arranged ?? columns"
             :data-source="treeRows"
             :expanded-row-keys="manualExpandedKeys ?? allNodeIds"
@@ -145,6 +149,7 @@
             row-key="id"
             v-bind="list.table"
             :scroll="{ x: 'max-content' }"
+            @local-rows="localTree = $event"
             @expanded-rows-change="handleExpandedRowsChange"
           >
             <template #bodyCell="{ column, record }">
@@ -162,7 +167,7 @@
 
           <div v-if="!failed" class="query-table-page">
             <span class="record-count">已选 {{ list.selected.length }} 条</span>
-            <span>共 {{ flatRows.length }} 条</span>
+            <span>显示 {{ visibleRows.length }} 条，共 {{ flatRows.length }} 条</span>
           </div>
         </a-card>
       </div>
@@ -287,7 +292,7 @@
   import { shallowRef as companyRef } from 'vue';
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
-  import { Modal, message } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
   import {
     ArrowDownOutlined,
     ArrowUpOutlined,
@@ -308,11 +313,11 @@
   import type {
     ProcessPartImportDTO,
     ProcessPartQueryDTO,
-    ProcessPartTargetDTO,
     ProcessPartVO,
   } from '/@/api/business/process/part/part-model';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import EnumTag from '/@/components/framework/enum-tag/index.vue';
+  import { useRecordAction } from '/@/components/business/record-action';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
@@ -373,11 +378,16 @@
 
   const canQuery = computed(() => userStore.hasPermission('process:part:query'));
   const canCreate = computed(() => userStore.hasPermission('process:part:create'));
-  const canDelete = computed(() => userStore.hasPermission('process:part:delete'));
-  const canEnable = computed(() => userStore.hasPermission('process:part:enable') && canEdit('status'));
-  const canDisable = computed(() => userStore.hasPermission('process:part:disable') && canEdit('status'));
-  const canSort = computed(() => userStore.hasPermission('process:part:sort') && canEdit('sortOrder'));
-  const canMove = computed(() => userStore.hasPermission('process:part:move') && canEdit('parentId'));
+  const deleteAllowed = () => userStore.hasPermission('process:part:delete');
+  const canDelete = computed(deleteAllowed);
+  const enableAllowed = () => userStore.hasPermission('process:part:enable') && canEdit('status');
+  const canEnable = computed(enableAllowed);
+  const disableAllowed = () => userStore.hasPermission('process:part:disable') && canEdit('status');
+  const canDisable = computed(disableAllowed);
+  const sortAllowed = () => userStore.hasPermission('process:part:sort') && canEdit('sortOrder');
+  const canSort = computed(sortAllowed);
+  const moveAllowed = () => userStore.hasPermission('process:part:move') && canEdit('parentId');
+  const canMove = computed(moveAllowed);
   const canImport = computed(() => userStore.hasPermission('process:part:import'));
   const canExport = computed(() => userStore.hasPermission('process:part:export'));
   const canQueryOperation = computed(() => canQuery.value && userStore.hasPermission('process:operation:query') && canViewOp('partIds'));
@@ -434,6 +444,9 @@
   });
 
   const treeRows = shallowRef<ProcessPartVO[]>([]);
+  const partTable = ref<{ hasQuery: boolean; reset(): void }>();
+  const localTree = shallowRef<ProcessPartVO[]>([]);
+  const loadedFiltered = ref(false);
   const loading = ref(false);
   const failed = ref(false);
   const operating = ref(false);
@@ -456,12 +469,12 @@
   const busy = computed(() => loading.value || operating.value);
   const locked = computed(() => busy.value || exporting.value);
 
-  function flattenTree(nodes: ProcessPartVO[]): ProcessPartVO[] {
+  function flattenTree(nodes: ProcessPartVO[], open?: Set<string | number>): ProcessPartVO[] {
     const out: ProcessPartVO[] = [];
     const walk = (items: ProcessPartVO[]) => {
       for (const item of items) {
         out.push(item);
-        if (item.children?.length) walk(item.children);
+        if (item.children?.length && (!open || open.has(item.id))) walk(item.children);
       }
     };
     walk(nodes);
@@ -470,6 +483,12 @@
 
   const flatRows = computed(() => flattenTree(treeRows.value));
   const allNodeIds = computed(() => (expanded.value ? flatRows.value.map((r) => r.id) : []));
+  const visibleRows = computed(() => {
+    if (failed.value) return [];
+    const nodes = partTable.value?.hasQuery ? localTree.value : treeRows.value;
+    if (nodes === treeRows.value && !manualExpandedKeys.value && expanded.value) return flatRows.value;
+    return flattenTree(nodes, new Set(manualExpandedKeys.value ?? allNodeIds.value));
+  });
 
   const allowedColumns = computed(() => (userStore.permissionsReady ? ALL_PART_COLUMNS.filter((col) => col.visibleCheck()) : []));
   const columnSignature = computed(() => allowedColumns.value.map((col) => col.dataIndex).join(','));
@@ -481,13 +500,19 @@
 
   const list = useRecordList<ProcessPartVO>(() => treeRows.value, {
     key: (row) => row.id,
-    disabled: () => locked.value,
+    disabled: () => locked.value || failed.value || !canQuery.value,
     isOpen: () => Boolean(formRef.value?.open),
     beforeLeave: async () => (formRef.value ? formRef.value.requestClose() : true),
     open: async (row) => {
       if (!canQuery.value) return;
       await formRef.value?.showDetail(row.id);
     },
+  });
+
+  // 树表的本地查排结果仍包含收起的后代。只登记屏幕上可操作的键，确保全选和批量操作不带入隐藏行。
+  const expandedView = Symbol('part-expanded');
+  watch(visibleRows, (rows) => {
+    list.table.recordView(expandedView, rows.length === flatRows.value.length ? undefined : rows.map(({ id }) => ({ id })));
   });
 
   watch(
@@ -527,9 +552,11 @@
     return label ? `关联工序 - ${label}` : '关联工序';
   });
 
-  const actionTargets = computed<ProcessPartVO[]>(() => {
-    if (list.selected.length) return list.selected;
-    return list.current ? [list.current] : [];
+  const actionTargets = computed(() => failed.value ? [] : list.targets);
+  const actions = useRecordAction({
+    targets: () => actionTargets.value,
+    blocked: () => locked.value || failed.value || !userStore.hasPermission('process:part:query'),
+    leave: leaveEditor,
   });
 
   const canBatchEnable = computed(
@@ -543,8 +570,12 @@
       actionTargets.value.every((row) => row.status === undefined || row.status === null || row.status === PROCESS_ENABLE_STATUS_ENUM.ENABLED.value)
   );
 
-  const isFilteredView = computed(() => Boolean(query.code?.trim() || query.name?.trim() || query.remark?.trim() || query.status !== undefined));
-  const orderBlockedTip = computed(() => (isFilteredView.value ? '筛选视图下不支持同级上移/下移' : ''));
+  function hasFilters(params: ProcessPartQueryDTO, extra?: string) {
+    return Boolean(params.code?.trim() || params.name?.trim() || params.remark?.trim() || params.status != null || extra);
+  }
+  // 只清空输入框还没有重新查询时，表内仍可能缺少同级相邻项。
+  const isFilteredView = computed(() => loadedFiltered.value || hasFilters(query, extensionFilter.value) || partTable.value?.hasQuery);
+  const orderBlockedTip = computed(() => (isFilteredView.value ? '请先清除筛选和排序，再调整同级顺序' : ''));
 
   function findSiblings(nodes: ProcessPartVO[], targetId: Id): { siblings: ProcessPartVO[]; index: number } | null {
     for (let i = 0; i < nodes.length; i++) {
@@ -557,11 +588,17 @@
     return null;
   }
 
+  function orderPair(direction: ProcessOrderDirection) {
+    const target = list.single;
+    if (orderBlockedTip.value || !target) return [];
+    const found = findSiblings(treeRows.value, target.id);
+    if (!found) return [];
+    const adjacent = found.siblings[found.index + (direction === 'UP' ? -1 : 1)];
+    return adjacent ? [target, adjacent] : [];
+  }
+
   function canMoveCurrent(direction: ProcessOrderDirection): boolean {
-    if (isFilteredView.value || !list.current) return false;
-    const found = findSiblings(treeRows.value, list.current.id);
-    if (!found) return false;
-    return direction === 'UP' ? found.index > 0 : found.index < found.siblings.length - 1;
+    return !failed.value && orderPair(direction).length === 2;
   }
 
   interface MoveTreeOption {
@@ -625,10 +662,14 @@
     loading.value = true;
     failed.value = false;
     try {
-      const result = await processPartApi.queryTree(buildQueryParams());
-      const res={data:await filterTree('processPart',result.data ?? [],extensionFilter.value)};
+      const params = buildQueryParams();
+      const extra = extensionFilter.value;
+      const result = await processPartApi.queryTree(params);
       if (!mounted || seq !== treeSeq || !isCurrentSession(session)) return;
-      treeRows.value = Array.isArray(res.data) ? res.data : [];
+      const rows = await filterTree('processPart', result.data ?? [], extra);
+      if (!mounted || seq !== treeSeq || !isCurrentSession(session)) return;
+      loadedFiltered.value = hasFilters(params, extra);
+      treeRows.value = Array.isArray(rows) ? rows : [];
       list.clear();
     } catch (error) {
       if (!mounted || seq !== treeSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
@@ -709,8 +750,9 @@
   }
 
   async function handleReset() {
-    extensionFilter.value = undefined;
     if (!(await leaveEditor())) return;
+    partTable.value?.reset();
+    extensionFilter.value = undefined;
     query.code = undefined;
     query.name = undefined;
     query.status = undefined;
@@ -728,33 +770,37 @@
   }
 
   async function handleCreate(asChild: boolean) {
-    if (!canCreate.value || locked.value) return;
-    if (!(await leaveEditor())) return;
-    const parentId = asChild && list.single ? list.single.id : '0';
-    await formRef.value?.showCreate(query.partType, parentId);
+    const partType = query.partType;
+    const canAdd = () => userStore.hasPermission('process:part:create') && query.partType === partType;
+    if (!asChild) {
+      const session = captureSession();
+      if (canAdd() && !locked.value && await leaveEditor() && mounted && isCurrentSession(session) && canAdd() && !locked.value) {
+        await formRef.value?.showCreate(partType, '0');
+      }
+      return;
+    }
+    const action = actions.capture(() => canAdd() && canEdit('parentId') && !!list.single);
+    if (!action || !(await action.prepare()) || !action.valid()) return;
+    await formRef.value?.showCreate(partType, action.items[0].id);
   }
 
   async function handleOpenDetail() {
-    if (!list.current || locked.value) return;
-    await list.open(list.current);
-  }
-
-  function toTargets(items: ProcessPartVO[]): ProcessPartTargetDTO[] {
-    return items.map((row) => ({ id: row.id, version: row.version }));
+    if (!canQuery.value || !list.single || locked.value) return;
+    await list.open(list.single);
   }
 
   function handleChangeStatus(enable: boolean) {
-    const allowed = enable ? canEnable.value && canBatchEnable.value : canDisable.value && canBatchDisable.value;
-    if (!allowed || operating.value) return;
-    const targets = toTargets(actionTargets.value);
+    const action = actions.capture(() => enable
+      ? enableAllowed() && canBatchEnable.value
+      : disableAllowed() && canBatchDisable.value);
+    if (!action) return;
+    const { items: targets, session } = action;
     const actionText = enable ? '启用' : '停用';
-    Modal.confirm({
+    action.confirm({
       title: `确认${actionText}选中的 ${targets.length} 条部位档案？`,
       okText: actionText,
       cancelText: '取消',
       onOk: async () => {
-        if (!(await leaveEditor())) return;
-        const session = captureSession();
         operating.value = true;
         try {
           if (enable) await processPartApi.enable({ items: targets });
@@ -773,10 +819,9 @@
   }
 
   async function handleMoveOrder(direction: ProcessOrderDirection) {
-    if (!canSort.value || operating.value || !list.current || !canMoveCurrent(direction)) return;
-    if (!(await leaveEditor())) return;
-    const target = list.current;
-    const session = captureSession();
+    const action = actions.capture(sortAllowed, () => orderPair(direction));
+    if (!action || !(await action.prepare()) || !action.valid()) return;
+    const { items: [target], session } = action;
     operating.value = true;
     try {
       await processPartApi.moveOrder({ id: target.id, version: target.version, direction });
@@ -792,27 +837,36 @@
     }
   }
 
+  const moveSelection = shallowRef<ReturnType<typeof actions.capture>>();
+  watch(() => moveModalOpen.value && !operating.value && !moveSelection.value?.valid(), (stale) => {
+    if (stale) moveModalOpen.value = false;
+  });
+
   function openMoveModal() {
-    if (!canMove.value || !list.single || locked.value) return;
-    moveTargetParentId.value = list.single.parentId || '0';
+    const selection = actions.capture(() => moveAllowed() && !!list.single);
+    if (!selection) return;
+    moveSelection.value = selection;
+    moveTargetParentId.value = list.single?.parentId || '0';
     moveModalOpen.value = true;
   }
 
   async function handleConfirmMove() {
-    if (!list.single || moveTargetParentId.value === undefined || operating.value) return;
-    const target = list.single;
-    if ((target.parentId || '0') === moveTargetParentId.value) {
+    const action = moveSelection.value;
+    const targetId = moveTargetParentId.value;
+    if (!moveModalOpen.value || !action?.valid() || !targetId) return;
+    if ((list.single?.parentId || '0') === targetId) {
       message.warning('目标上级部位未发生变化');
       return;
     }
-    if (!(await leaveEditor())) return;
-    const session = captureSession();
+    if (!(await action.prepare()) || !action.valid() || !moveModalOpen.value ||
+        action !== moveSelection.value || targetId !== moveTargetParentId.value) return;
+    const { items: [target], session } = action;
     operating.value = true;
     try {
       await processPartApi.move({
         id: target.id,
         version: target.version,
-        targetParentId: moveTargetParentId.value,
+        targetParentId: targetId,
       });
       if (!mounted || !isCurrentSession(session)) return;
       message.success('部位已移动');
@@ -828,21 +882,20 @@
   }
 
   function handleDelete() {
-    if (!canDelete.value || operating.value || !actionTargets.value.length) return;
-    const targets = toTargets(actionTargets.value);
+    const action = actions.capture(deleteAllowed);
+    if (!action) return;
+    const { items: targets, session } = action;
     const names = actionTargets.value
       .slice(0, 5)
-      .map((row) => row.name || row.code || '当前记录')
+      .map((row) => (canView('name') && row.name) || (canView('code') && row.code) || '当前记录')
       .join('、');
-    Modal.confirm({
+    action.confirm({
       title: `确认删除选中的 ${targets.length} 条部位档案？`,
       content: `${names}${targets.length > 5 ? ' 等' : ''}，存在子部位或已被工序档案关联时将拒绝删除。`,
       okText: '删除',
       okType: 'danger',
       cancelText: '取消',
       onOk: async () => {
-        if (!(await leaveEditor())) return;
-        const session = captureSession();
         operating.value = true;
         try {
           await processPartApi.remove({ items: targets });

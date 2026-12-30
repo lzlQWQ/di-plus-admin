@@ -774,6 +774,57 @@ describe('生产周期主档表单（ApsPeriodForm）', () => {
 });
 
 describe('生产周期主页面（ApsPeriodList）与共用流程图 mode="period"', () => {
+  it('按唯一勾选项的状态启用，换选和撤权后旧确认失效，右侧明细只跟随定位', async () => {
+    const first = samplePeriod();
+    const second = { ...samplePeriod(1), id: '900719925474099802', name: '补单周期', version: 16 };
+    const third = { ...samplePeriod(), id: '900719925474099803', name: '首单周期', version: 7 };
+    const items = [first, second, third];
+    const lookup = async (id: string) => ({ data: items.find((item) => item.id === id) });
+    periodApiMock.queryPage.mockResolvedValue({ data: { list: items, total: items.length } });
+    periodApiMock.queryRows.mockImplementation(lookup);
+    periodApiMock.queryDetail.mockImplementation(lookup);
+    periodApiMock.changeStatus.mockResolvedValue({ data: undefined });
+    modalConfirmMock.mockReset();
+    const { host, unmount } = mountComponent(ApsPeriodList);
+    await settle();
+    await settle();
+    const table = () => findOne(host, (n) => n.type === 'record-table')!;
+    const select = async (...ids: string[]) => { table().props.rowSelection.onChange(ids); await settle(); };
+    const button = (text: string) => findOne(host, (n) => n.type === 'button' && content(n).trim() === text)!.props;
+    const pending = () => modalConfirmMock.mock.calls.at(-1)![0];
+    await select(first.id, second.id);
+    for (const label of ['详情', '启用', '禁用']) expect(button(label).disabled).toBe(true);
+    await select(second.id);
+    expect(periodApiMock.queryRows).toHaveBeenLastCalledWith(first.id);
+    expect(button('禁用').disabled).toBe(true);
+    expect(button('启用').disabled).toBe(false);
+    button('启用').onClick();
+    expect(pending().title).toContain(second.name);
+    permState.permissions.delete('aps:period:enable');
+    await pending().onOk();
+    permState.permissions.add('aps:period:enable');
+    button('启用').onClick();
+    await select(third.id);
+    await pending().onOk();
+    expect(periodApiMock.changeStatus).not.toHaveBeenCalled();
+    await select(second.id);
+    button('启用').onClick();
+    await pending().onOk();
+    expect(periodApiMock.changeStatus).toHaveBeenCalledWith({
+      id: second.id, version: second.version, currentDisabledFlag: 1, targetDisabledFlag: 0,
+    });
+    await settle();
+    await select(second.id);
+    button('详情').onClick();
+    await settle();
+    expect(periodApiMock.queryDetail).toHaveBeenLastCalledWith(second.id);
+    expect(periodApiMock.queryRows).toHaveBeenLastCalledWith(second.id);
+    all(table()).filter((n) => n.type === 'tr')[2].props.onDblclick({ detail: 2 });
+    await settle();
+    expect(periodApiMock.queryDetail).toHaveBeenLastCalledWith(third.id);
+    unmount();
+  });
+
   it('展示高精度目标产能（0.0000 -> 0、123.4500 -> 123.45）、相差天数、子流程实时汇总（并行 6 / 串行 10）与禁用操作', async () => {
     const period = samplePeriod(0);
     periodApiMock.queryPage.mockResolvedValue({ data: { list: [period], total: 1 } });

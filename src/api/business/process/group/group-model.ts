@@ -79,10 +79,8 @@ export interface ProcessGroupOrderMoveDTO {
   id: Id;
   version: number;
   direction: ProcessOrderDirection;
-  code?: string;
-  name?: string;
-  type?: number;
-  headerFilters?: Array<{ field: string; value: string }>;
+  adjacentId: Id;
+  adjacentVersion: number;
 }
 
 /** 工序组档案批量删除请求体 */

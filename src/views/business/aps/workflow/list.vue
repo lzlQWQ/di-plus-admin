@@ -51,8 +51,8 @@
               新建
             </a-button>
             <a-button
-              :disabled="leftLocked || !list.current"
-              @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()"
+              :disabled="leftLocked || !list.single"
+              @click="companyTools ? companyTools.detail(list.single?.id, () => handleOpenDetail()) : handleOpenDetail()"
             >
               <template #icon><EyeOutlined /></template>
               详情
@@ -199,7 +199,7 @@
                     <template #icon><ArrowDownOutlined /></template>
                     下移
                   </a-button>
-                  <a-button v-if="canRowDelete" danger :disabled="rightBusy || !rowActionTargets.length" @click="handleDeleteRows()">
+                  <a-button v-if="canRowDelete" danger :disabled="rightBusy || !nodeList.targets.length" @click="handleDeleteRows()">
                     <template #icon><DeleteOutlined /></template>
                     删除
                   </a-button>
@@ -220,14 +220,15 @@
               </div>
 
               <RecordTable
+                ref="nodeTable"
                 :columns="rowTableColumns"
                 :data-source="displayedRows"
                 :pagination="false"
                 size="small"
                 bordered
                 row-key="id"
-                :row-selection="{ selectedRowKeys: selectedRowKeys, onChange: onRowSelectionChange }"
-                :custom-row="customDetailRow"
+                v-bind="nodeList.table"
+                @query-change="clearNodeSelection"
                 :scroll="{ x: 'max-content' }"
               >
                 <template #bodyCell="{ column, record }">
@@ -267,6 +268,10 @@
                   </template>
                 </template>
               </RecordTable>
+              <div v-if="displayedRows.length" class="query-table-page">
+                <span>已选 {{ nodeList.selected.length }} 条</span>
+                <a-button v-if="nodeTable?.hasQuery" type="link" size="small" @click="resetNodeTable">清除表头筛选与排序</a-button>
+              </div>
             </a-tab-pane>
 
             <!-- 页签 2：共用流程图 -->
@@ -278,14 +283,14 @@
                 :can-edit="canRowUpdate"
                 :can-delete="canRowDelete"
                 :can-sub-process="canView('children')"
-                :selected-row-id="selectedRowId"
-                :highlight-row-ids="hasActiveRowFilter ? displayedRows.map((r) => r.id) : undefined"
+                :selected-row-id="selectedGraphId"
+                :highlight-row-ids="hasActiveRowFilter ? displayedRows.map((row: ApsWorkflowRowVO) => row.id) : undefined"
                 :disabled="rightBusy"
                 mode="workflow"
-                @select="(r) => (selectedRowId = r.id)"
+                @select="selectedGraphId = $event.id"
                 @add="openRowModal()"
-                @edit="(r) => openRowModal(r as ApsWorkflowRowVO)"
-                @delete="(r) => handleDeleteRows([r as ApsWorkflowRowVO])"
+                @edit="openRowModal($event as ApsWorkflowRowVO)"
+                @delete="handleDeleteRows([$event as ApsWorkflowRowVO])"
                 @open-sub-process="handleOpenSubProcessFromGraph"
               />
             </a-tab-pane>
@@ -755,7 +760,7 @@
                   :item="item"
                   :value="entry.rowExtensions[item.field.code]"
                   :disabled="rightSaving"
-                  @update:value="(val) => (entry.rowExtensions[item.field.code] = val ?? [])"
+                  @update:value="entry.rowExtensions[item.field.code] = $event ?? []"
                 />
               </a-form-item>
             </a-col>
@@ -776,7 +781,7 @@
                   :item="item"
                   :value="entry.rowExtensions[item.field.code]"
                   :disabled="rightSaving"
-                  @update:value="(val) => (entry.rowExtensions[item.field.code] = val ?? [])"
+                  @update:value="entry.rowExtensions[item.field.code] = $event ?? []"
                 />
               </a-form-item>
             </a-col>
@@ -833,6 +838,7 @@
   import { provideRowSheet, useRowColumns } from '/@/components/business/design/row-columns';
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import { useRecordAction } from '/@/components/business/record-action';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -880,11 +886,14 @@
 
   const canQuery = computed(() => userStore.hasPermission('aps:workflow:query'));
   const canCreate = computed(() => userStore.hasPermission('aps:workflow:add'));
-  const canDelete = computed(() => userStore.hasPermission('aps:workflow:delete'));
+  const deleteAllowed = () => userStore.hasPermission('aps:workflow:delete');
+  const canDelete = computed(deleteAllowed);
   const canExport = computed(() => userStore.hasPermission('aps:workflow:export') && canView('rows'));
   const canRowAdd = computed(() => userStore.hasPermission('aps:workflow:rowAdd') && canEditGroup('rows'));
   const canRowUpdate = computed(() => userStore.hasPermission('aps:workflow:rowUpdate') && canEditGroup('rows'));
-  const canRowDelete = computed(() => userStore.hasPermission('aps:workflow:rowDelete') && canEditGroup('rows'));
+  const rowDeleteAllowed = () => userStore.hasPermission('aps:workflow:query') && userStore.hasPermission('aps:workflow:rowDelete')
+    && canView('rows') && canEditGroup('rows');
+  const canRowDelete = computed(rowDeleteAllowed);
   const canRowSort = computed(() => userStore.hasPermission('aps:workflow:rowSort') && canEditGroup('rows') && canEditRow('sortOrder'));
   const canChildAdd = computed(() => userStore.hasPermission('aps:workflow:childAdd') && canEditGroup('children'));
   const canChildUpdate = computed(() => userStore.hasPermission('aps:workflow:childUpdate') && canEditGroup('children'));
@@ -971,8 +980,8 @@
   // ==================== 右侧明细、推算与子流程状态 ====================
   const allRows = ref<ApsWorkflowRowVO[]>([]);
   const baselineRows = ref<ApsWorkflowRowVO[]>([]);
-  const selectedRowKeys = ref<Id[]>([]);
-  const selectedRowId = ref<Id>();
+  const nodeTable = ref<{ hasQuery: boolean; reset(): void }>();
+  const selectedGraphId = ref<Id>();
   const rowFilter = reactive<{ nodeId?: Id; nodeName?: string }>({ nodeId: undefined, nodeName: undefined });
 
   interface CalcDraftTerm {
@@ -1129,11 +1138,17 @@
 
   const list = useRecordList<ApsWorkflowVO>(() => workflows.value, {
     key: (row) => row.id,
+    disabled: () => leftLocked.value || leftFailed.value || !canQuery.value,
     beforeLeave: () => guardLeftLeave(),
-    open: (row) => handleOpenDetail(row.id),
+    open: (row) => canQuery.value ? formRef.value?.showModal(row.id) : undefined,
   });
 
-  const deleteTargets = computed(() => list.targets);
+  const deleteTargets = computed(() => leftFailed.value ? [] : list.targets);
+  const actions = useRecordAction({
+    targets: () => deleteTargets.value,
+    blocked: () => leftLocked.value || leftFailed.value || !userStore.hasPermission('aps:workflow:query'),
+    leave: guardLeftLeave,
+  });
 
   watch(
     () => list.current?.id,
@@ -1173,27 +1188,31 @@
     });
   });
 
-  const selectedRow = computed(() => {
-    if (selectedRowKeys.value.length === 1) {
-      return allRows.value.find((r) => r.id === selectedRowKeys.value[0]);
-    }
-    return selectedRowId.value ? allRows.value.find((r) => r.id === selectedRowId.value) : undefined;
+  // 业务条件先缩小范围，通用表格再叠加表头查排。流程图仍按整份草稿独立操作。
+  const nodeList = useRecordList<ApsWorkflowRowVO>(() => displayedRows.value, {
+    key: (row) => row.id,
+    disabled: () => rightBusy.value || activeTab.value !== 'rows',
+    open: (row) => {
+      if (canRowUpdate.value && !rightBusy.value) openRowModal(row);
+    },
   });
-
-  const rowActionTargets = computed(() => {
-    if (selectedRowKeys.value.length) {
-      const set = new Set(selectedRowKeys.value);
-      return allRows.value.filter((r) => set.has(r.id));
-    }
-    return selectedRow.value ? [selectedRow.value] : [];
-  });
+  const selectedRow = computed(() => nodeList.single);
+  function clearNodeSelection() {
+    nodeList.clear();
+    nodeList.locate(undefined);
+  }
+  function resetNodeTable() {
+    clearNodeSelection();
+    nodeTable.value?.reset();
+  }
+  watch(rowFilter, clearNodeSelection, { flush: 'sync' });
 
   const rowOrderBlockedTip = computed(() =>
-    hasActiveRowFilter.value ? '筛选状态下禁止上下移，请先清空筛选' : ''
+    hasActiveRowFilter.value || nodeTable.value?.hasQuery ? '清除节点筛选和排序后可调整顺序' : ''
   );
 
   function canMoveSelectedRow(dir: ApsWorkflowOrderDirection): boolean {
-    if (hasActiveRowFilter.value || !selectedRow.value) return false;
+    if (rowOrderBlockedTip.value || !selectedRow.value) return false;
     const idx = allRows.value.findIndex((r) => r.id === selectedRow.value?.id);
     if (idx < 0) return false;
     return dir === 'UP' ? idx > 0 : idx < allRows.value.length - 1;
@@ -1329,11 +1348,9 @@
     void formRef.value?.showModal();
   }
 
-  function handleOpenDetail(id?: Id): void {
-    const targetId = id ?? list.current?.id;
-    if (targetId) {
-      void formRef.value?.showModal(targetId);
-    }
+  async function handleOpenDetail() {
+    if (!canQuery.value || !list.single || leftLocked.value) return;
+    await list.open(list.single);
   }
 
   function handleFormReload(savedId?: Id): void {
@@ -1341,24 +1358,25 @@
   }
 
   function handleDeleteWorkflow(): void {
-    const targets = deleteTargets.value;
-    if (!targets.length || leftLocked.value) return;
-    Modal.confirm({
+    const action = actions.capture(deleteAllowed);
+    if (!action) return;
+    const { items: targets, session } = action;
+    action.confirm({
       title: `确认删除所选的 ${targets.length} 条生产流程？`,
       content: '删除前系统会检查关联的周期和订单记录，存在引用将阻止删除。',
       okType: 'danger',
       onOk: async () => {
+        const seq = pageSeq;
         leftOperating.value = true;
-        const session = captureSession();
         try {
           await apsWorkflowApi.remove({
-            items: targets.map((item) => ({ id: item.id, version: item.version })),
+            items: targets,
           });
-          if (!isCurrentSession(session)) return;
+          if (seq !== pageSeq || !isCurrentSession(session)) return;
           message.success('生产流程删除成功');
           await loadPage();
         } catch (error) {
-          if (isCurrentSession(session) && !isStaleSessionError(error)) {
+          if (seq === pageSeq && isCurrentSession(session) && !isStaleSessionError(error)) {
             reportWriteFailure(error, '删除生产流程失败');
           }
         } finally {
@@ -1374,8 +1392,8 @@
     const session = captureSession();
     rightLoading.value = true;
     rightFailed.value = false;
-    selectedRowKeys.value = [];
-    selectedRowId.value = undefined;
+    clearNodeSelection();
+    selectedGraphId.value = undefined;
     try {
       const [rowRes, calcRes] = await Promise.all([
         apsWorkflowApi.queryRows(workflowId),
@@ -1383,8 +1401,10 @@
       ]);
       if (seq !== rightSeq || !isCurrentSession(session)) return;
       activeWorkflow.value = rowRes.data;
-      allRows.value = cloneRows(rowRes.data?.rows ?? []);
-      baselineRows.value = cloneRows(rowRes.data?.rows ?? []);
+      // 子流程的工序由独立页签维护，不能作为主流程表格的树形子行参与勾选和删除。
+      const parentRows = (rowRes.data?.rows ?? []).map((row) => ({ ...row, children: undefined }));
+      allRows.value = cloneRows(parentRows);
+      baselineRows.value = cloneRows(parentRows);
 
       // 同步左侧列表中对应行的版本号
       const idx = workflows.value.findIndex((w) => w.id === workflowId);
@@ -1462,7 +1482,7 @@
   }
 
   function syncChildDraftFromParent(): void {
-    const parent = allRows.value.find((r) => r.id === selectedSubParentId.value);
+    const parent = activeWorkflow.value?.rows?.find((r) => r.id === selectedSubParentId.value);
     const children = parent?.children ?? [];
     baselineChildren.value = JSON.parse(JSON.stringify(children));
     childDrafts.value = children.map((c) => ({
@@ -1744,7 +1764,7 @@
   }
 
   async function handleMoveRow(direction: ApsWorkflowOrderDirection): Promise<void> {
-    if (!activeWorkflow.value || !selectedRow.value || rightSaving.value || hasActiveRowFilter.value) return;
+    if (!activeWorkflow.value || !selectedRow.value || rightBusy.value || !canRowSort.value || !canMoveSelectedRow(direction)) return;
     const idx = allRows.value.findIndex((r) => r.id === selectedRow.value?.id);
     const adjIdx = direction === 'UP' ? idx - 1 : idx + 1;
     if (idx < 0 || adjIdx < 0 || adjIdx >= allRows.value.length) return;
@@ -1771,23 +1791,41 @@
   }
 
   function handleDeleteRows(explicitTargets?: ApsWorkflowRowVO[]): void {
-    const targets = explicitTargets ?? rowActionTargets.value;
-    if (!activeWorkflow.value || !targets.length || rightSaving.value) return;
+    const targets = explicitTargets ?? nodeList.targets;
+    if (!activeWorkflow.value || !targets.length || rightBusy.value || !rowDeleteAllowed()) return;
     const workflowId = activeWorkflow.value.id;
     const version = activeWorkflow.value.version;
+    const designRevision = design.schema.value?.revision;
+    const rowIds = targets.map((row) => row.id);
+    const request = rightSeq;
+    const session = captureSession();
+    const names = canViewRow('nodeId') ? targets.slice(0, 5).map((row) => row.nodeName).filter(Boolean).join('、') : '';
+    const draft = () => rowExtDirty.value ? JSON.stringify(allRows.value.map((row) => row.rowExtensions)) : '';
+    const changed = draft();
+    let submitted = false;
     Modal.confirm({
       title: `确认删除所选的 ${targets.length} 个流程节点？`,
-      content: '删除不会连带删除周期或推算设置；若节点已被引用则会被拦截。',
+      content: [names && names + (targets.length > 5 ? ' 等。' : '。'), changed && '未保存的动态列修改会被丢弃。', '已被引用的节点无法删除。'].filter(Boolean).join(''),
       okType: 'danger',
       onOk: async () => {
+        if (submitted || !isCurrentSession(session) || rightBusy.value) return;
+        submitted = true;
+        const current = explicitTargets ? allRows.value : nodeList.targets;
+        const available = new Set(current.map((row) => row.id));
+        if (request !== rightSeq || activeWorkflow.value?.id !== workflowId || activeWorkflow.value.version !== version ||
+            design.schema.value?.revision !== designRevision || !rowDeleteAllowed() ||
+            draft() !== changed || activeTab.value !== (explicitTargets ? 'graph' : 'rows') ||
+            (!explicitTargets && current.length !== rowIds.length) || rowIds.some((id) => !available.has(id))) {
+          message.warning('流程或所选节点已变化，请重新选择后删除');
+          return;
+        }
         rightSaving.value = true;
-        const session = captureSession();
         try {
           await apsWorkflowApi.deleteRows({
             workflowId,
             version,
-            designRevision: design.schema.value?.revision,
-            rowIds: targets.map((t) => t.id),
+            designRevision,
+            rowIds,
           });
           if (!isCurrentSession(session)) return;
           message.success('流程节点删除成功');
@@ -1826,23 +1864,7 @@
   function handleRowReset(): void {
     rowFilter.nodeId = undefined;
     rowFilter.nodeName = undefined;
-  }
-
-  function onRowSelectionChange(keys: Array<string | number>): void {
-    selectedRowKeys.value = keys.map(String);
-  }
-
-  function customDetailRow(record: ApsWorkflowRowVO) {
-    return {
-      onClick: () => {
-        selectedRowId.value = record.id;
-      },
-      onDblclick: () => {
-        if (canRowUpdate.value && !rightBusy.value) {
-          openRowModal(record);
-        }
-      },
-    };
+    resetNodeTable();
   }
 
   async function handleTabChange(nextKey: string): Promise<void> {
@@ -1862,6 +1884,7 @@
         syncChildDraftFromParent();
       }
     }
+    if (target === 'graph' && activeTab.value === 'rows') selectedGraphId.value = selectedRow.value?.id;
     activeTab.value = target;
   }
 

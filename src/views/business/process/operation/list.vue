@@ -83,7 +83,7 @@
                 </a-button>
               </a-space>
             </a-form-item>
-          <a-form-item class="query-form-item"><QuickFilter module="processOperation" :value="extensionFilter" @apply="value => { extensionFilter = value; handleSearch(); }" /></a-form-item>
+          <a-form-item class="query-form-item"><QuickFilter module="processOperation" :value="extensionFilter" @apply="extensionFilter = $event; handleSearch()" /></a-form-item>
         </a-row>
         </a-form>
 
@@ -94,7 +94,7 @@
                 <template #icon><PlusOutlined /></template>
                 新建
               </a-button>
-              <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()">
+              <a-button :disabled="locked || !list.single" @click="companyTools ? companyTools.detail(list.single?.id, () => handleOpenDetail()) : handleOpenDetail()">
                 <template #icon><EyeOutlined /></template>
                 详情
               </a-button>
@@ -133,9 +133,17 @@
                 v-if="canGeneratePre"
                 :disabled="locked || !canRunGeneratePre"
                 :title="generatePreBlockedTip"
-                @click="handleGeneratePre"
+                @click="handleGeneratePre('selected')"
               >
-                前置工序生成
+                生成所选前置工序
+              </a-button>
+              <a-button
+                v-if="canGeneratePre && query.categoryId"
+                :disabled="locked || !canGenerateCategory"
+                :title="categoryPreTip"
+                @click="handleGeneratePre('category')"
+              >
+                整类生成前置工序
               </a-button>
               <a-button v-if="canDelete" danger :disabled="locked || !canBatchDelete" @click="handleDelete">
                 <template #icon><DeleteOutlined /></template>
@@ -249,7 +257,7 @@
 
     <a-modal
       v-model:open="moveModalOpen"
-      title="批量移动工序分类"
+      :title="'批量移动工序分类（' + (moveSelection?.items.length || 0) + ' 条）'"
       :mask-closable="false"
       :closable="!operating"
       @cancel="moveModalOpen = false"
@@ -290,7 +298,7 @@
   import { shallowRef as companyRef } from 'vue';
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
-  import { Modal, message } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
   import {
     ArrowDownOutlined,
     ArrowUpOutlined,
@@ -319,6 +327,7 @@
   } from '/@/api/business/process/operation/operation-model';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import EnumTag from '/@/components/framework/enum-tag/index.vue';
+  import { useRecordAction } from '/@/components/business/record-action';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
@@ -390,14 +399,24 @@
   const canQueryCategory = computed(() => userStore.hasPermission('process:category:query'));
   const canQueryGroup = computed(() => userStore.hasPermission('process:group:query'));
   const canCreate = computed(() => userStore.hasPermission('process:operation:create'));
-  const canDelete = computed(() => userStore.hasPermission('process:operation:delete'));
-  const canEnable = computed(() => userStore.hasPermission('process:operation:enable') && canEdit('status'));
-  const canDisable = computed(() => userStore.hasPermission('process:operation:disable') && canEdit('status'));
-  const canAudit = computed(() => userStore.hasPermission('process:operation:audit'));
-  const canUnaudit = computed(() => userStore.hasPermission('process:operation:unaudit'));
-  const canSort = computed(() => userStore.hasPermission('process:operation:sort') && canEdit('sortOrder'));
-  const canMove = computed(() => userStore.hasPermission('process:operation:move') && canEdit('categoryId'));
-  const canGeneratePre = computed(() => userStore.hasPermission('process:operation:generatePre') && canEdit('preOperationId'));
+  const deleteAllowed = () => userStore.hasPermission('process:operation:delete');
+  const canDelete = computed(deleteAllowed);
+  const enableAllowed = () => userStore.hasPermission('process:operation:enable') && canEdit('status');
+  const canEnable = computed(enableAllowed);
+  const disableAllowed = () => userStore.hasPermission('process:operation:disable') && canEdit('status');
+  const canDisable = computed(disableAllowed);
+  const auditAllowed = () => userStore.hasPermission('process:operation:audit');
+  const canAudit = computed(auditAllowed);
+  const unauditAllowed = () => userStore.hasPermission('process:operation:unaudit');
+  const canUnaudit = computed(unauditAllowed);
+  const sortAllowed = () => userStore.hasPermission('process:operation:sort') && canEdit('sortOrder');
+  const canSort = computed(sortAllowed);
+  const moveAllowed = () => userStore.hasPermission('process:operation:move') && canEdit('categoryId') &&
+    userStore.hasPermission('process:category:query') && (userStore.canViewField('processCategory', 'code') || userStore.canViewField('processCategory', 'name'));
+  const canMove = computed(moveAllowed);
+  const generatePreAllowed = () => userStore.hasPermission('process:operation:query')
+    && userStore.hasPermission('process:operation:generatePre') && canEdit('preOperationId');
+  const canGeneratePre = computed(generatePreAllowed);
   const canImport = computed(() => userStore.hasPermission('process:operation:import'));
   const canExport = computed(() => userStore.hasPermission('process:operation:export'));
 
@@ -487,6 +506,7 @@
 
   const rows = shallowRef<ProcessOperationVO[]>([]);
   const total = ref(0);
+  const loadedQuery = ref('');
   const loading = ref(false);
   const failed = ref(false);
   const operating = ref(false);
@@ -517,7 +537,7 @@
 
   const list = useRecordList<ProcessOperationVO>(() => rows.value, {
     key: (row) => row.id,
-    disabled: () => locked.value,
+    disabled: () => locked.value || failed.value || !canQuery.value,
     isOpen: () => Boolean(formRef.value?.open),
     beforeLeave: async () => (formRef.value ? formRef.value.requestClose() : true),
     open: async (row) => {
@@ -542,9 +562,11 @@
     });
   }
 
-  const actionTargets = computed<ProcessOperationVO[]>(() => {
-    if (list.selected.length) return list.selected;
-    return list.current ? [list.current] : [];
+  const actionTargets = computed(() => failed.value ? [] : list.targets);
+  const actions = useRecordAction({
+    targets: () => actionTargets.value,
+    blocked: () => locked.value || failed.value || !userStore.hasPermission('process:operation:query'),
+    leave: leaveEditor,
   });
 
   const isRowChecked = (row: ProcessOperationVO) => row.checkState === PROCESS_CHECK_STATE_ENUM.CHECKED.value;
@@ -573,39 +595,52 @@
   const canBatchMove = computed(() => actionTargets.value.length > 0 && actionTargets.value.every((row) => !isRowChecked(row)));
 
   const isCustomHeaderSortActive = computed(() => Boolean(query.headerSort?.field));
-  const isStrictCategoryDefaultOrder = computed(() => Boolean(query.categoryId) && !query.includeChildren && !isCustomHeaderSortActive.value);
+  const filteredCategory = computed(() => Boolean(query.groupIds?.length || query.code?.trim() || query.name?.trim() ||
+    query.status != null || query.checkState != null || query.headerFilters?.length || extensionFilter.value));
 
   const orderBlockedTip = computed(() => {
     if (!query.categoryId) return '请先选择具体工序分类';
     if (query.includeChildren) return '包含子分类视图下不支持上移/下移';
-    if (isCustomHeaderSortActive.value) return '表头自定义排序开启时不支持上移/下移';
+    if (isCustomHeaderSortActive.value || filteredCategory.value) return '请先清除筛选和排序，再调整工序顺序';
+    if (failed.value || loadedQuery.value !== JSON.stringify(buildQueryParams())) return '请先查询并核对当前工序';
+    return '';
+  });
+
+  const preScopeTip = computed(() => {
+    if (!query.categoryId) return '请先选择具体工序分类';
+    if (query.includeChildren) return '包含子分类视图下不支持生成前置工序';
+    if (isCustomHeaderSortActive.value) return '请先恢复默认排序后再生成前置工序';
+    if (failed.value || loadedQuery.value !== JSON.stringify(buildQueryParams())) return '请先查询并核对当前工序';
     return '';
   });
 
   const generatePreBlockedTip = computed(() => {
-    if (!query.categoryId) return '请先选择具体工序分类';
-    if (query.includeChildren) return '包含子分类视图下不支持生成前置工序';
-    if (isCustomHeaderSortActive.value) return '请先恢复默认排序后再生成前置工序';
-    return '';
+    if (preScopeTip.value) return preScopeTip.value;
+    if (list.selected.length < 2) return '请先勾选至少两条未审核工序';
+    if (list.selected.length > 200) return '按勾选生成一次最多支持 200 条工序';
+    return list.selected.some(isRowChecked) ? '请取消勾选已审核的工序' : '';
   });
+  const canRunGeneratePre = computed(() => !generatePreBlockedTip.value);
+  const categoryPreTip = computed(() => {
+    if (preScopeTip.value) return preScopeTip.value;
+    if (list.selected.length) return '请先取消勾选，或使用生成所选前置工序';
+    if (filteredCategory.value) return '请先清空其他筛选并查询完整分类';
+    if (total.value < 2 || !rows.value.length) return '当前分类至少要有两条工序';
+    return rows.value.some(isRowChecked) ? '当前分类含有已审核的工序' : '';
+  });
+  const canGenerateCategory = computed(() => !categoryPreTip.value);
 
-  const canRunGeneratePre = computed(() => {
-    if (!isStrictCategoryDefaultOrder.value) return false;
-    if (list.selected.length > 0) {
-      return list.selected.length >= 2 && list.selected.every((row) => !isRowChecked(row));
-    }
-    return rows.value.length > 0 && rows.value.every((row) => !isRowChecked(row));
-  });
+  function orderPair(direction: ProcessOrderDirection) {
+    const target = list.single;
+    if (orderBlockedTip.value || !target) return [];
+    const index = rows.value.findIndex((row) => row.id === target.id);
+    if (index < 0) return [];
+    const adjacent = rows.value[index + (direction === 'UP' ? -1 : 1)];
+    return adjacent && !isRowChecked(target) && !isRowChecked(adjacent) ? [target, adjacent] : [];
+  }
 
   function canMoveCurrent(direction: ProcessOrderDirection): boolean {
-    if (!isStrictCategoryDefaultOrder.value || !list.current) return false;
-    const index = rows.value.findIndex((item) => item.id === list.current?.id);
-    if (index < 0) return false;
-    const adjacentIndex = direction === 'UP' ? index - 1 : index + 1;
-    if (adjacentIndex < 0 || adjacentIndex >= rows.value.length) return false;
-    const cur = rows.value[index];
-    const adj = rows.value[adjacentIndex];
-    return !isRowChecked(cur) && !isRowChecked(adj);
+    return !failed.value && orderPair(direction).length === 2;
   }
 
   interface MoveTreeOption {
@@ -672,10 +707,13 @@
     loading.value = true;
     failed.value = false;
     try {
-      const res = await processOperationApi.queryPage(buildQueryParams());
+      const params = buildQueryParams();
+      const signature = JSON.stringify(params);
+      const res = await processOperationApi.queryPage(params);
       if (!mounted || seq !== querySeq || !isCurrentSession(session)) return;
       rows.value = Array.isArray(res.data?.list) ? res.data.list : [];
       total.value = Number(res.data?.total ?? 0);
+      loadedQuery.value = signature;
       list.clear();
     } catch (error) {
       if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
@@ -742,28 +780,28 @@
   }
 
   async function handleOpenDetail() {
-    if (!list.current || locked.value) return;
-    await list.open(list.current);
+    if (!canQuery.value || !list.single || locked.value) return;
+    await list.open(list.single);
   }
 
   async function handleCopy() {
-    if (!canCreate.value || locked.value || !list.single) return;
-    if (!(await leaveEditor())) return;
-    await formRef.value?.showCopy(list.single.id);
+    const action = actions.capture(() => userStore.hasPermission('process:operation:create') && !!list.single);
+    if (!action || !(await action.prepare()) || !action.valid()) return;
+    await formRef.value?.showCopy(action.items[0].id);
   }
 
   function handleChangeStatus(enable: boolean) {
-    const allowed = enable ? canEnable.value && canBatchEnable.value : canDisable.value && canBatchDisable.value;
-    if (!allowed || operating.value) return;
-    const targets = toTargets(actionTargets.value);
+    const action = actions.capture(() => enable
+      ? enableAllowed() && canBatchEnable.value
+      : disableAllowed() && canBatchDisable.value);
+    if (!action) return;
+    const { items: targets, session } = action;
     const actionText = enable ? '启用' : '停用';
-    Modal.confirm({
+    action.confirm({
       title: `确认${actionText}选中的 ${targets.length} 条工序档案？`,
       okText: actionText,
       cancelText: '取消',
       onOk: async () => {
-        if (!(await leaveEditor())) return;
-        const session = captureSession();
         operating.value = true;
         try {
           if (enable) await processOperationApi.enable({ items: targets });
@@ -782,18 +820,18 @@
   }
 
   function handleAudit(approve: boolean) {
-    const allowed = approve ? canAudit.value && canBatchAudit.value : canUnaudit.value && canBatchUnaudit.value;
-    if (!allowed || operating.value) return;
-    const targets = toTargets(actionTargets.value);
+    const action = actions.capture(() => approve
+      ? auditAllowed() && canBatchAudit.value
+      : unauditAllowed() && canBatchUnaudit.value);
+    if (!action) return;
+    const { items: targets, session } = action;
     const actionText = approve ? '审核' : '撤销审核';
-    Modal.confirm({
+    action.confirm({
       title: `确认${actionText}选中的 ${targets.length} 条工序档案？`,
       content: approve ? '审核通过后将锁定编辑、删除、调序与移动分类。' : '撤销审核后可恢复编辑与删除操作。',
       okText: actionText,
       cancelText: '取消',
       onOk: async () => {
-        if (!(await leaveEditor())) return;
-        const session = captureSession();
         operating.value = true;
         try {
           if (approve) await processOperationApi.audit({ items: targets });
@@ -812,18 +850,17 @@
   }
 
   async function handleMoveOrder(direction: ProcessOrderDirection) {
-    if (!canSort.value || operating.value || !list.current || !query.categoryId || !canMoveCurrent(direction)) return;
-    if (!(await leaveEditor())) return;
-    const index = rows.value.findIndex((item) => item.id === list.current?.id);
-    const current = rows.value[index];
-    const adjacent = rows.value[direction === 'UP' ? index - 1 : index + 1];
-    const session = captureSession();
+    const categoryId = query.categoryId;
+    if (!categoryId) return;
+    const action = actions.capture(() => sortAllowed() && categoryId === query.categoryId, () => orderPair(direction));
+    if (!action || !(await action.prepare()) || !action.valid()) return;
+    const { items: [current, adjacent], session } = action;
     operating.value = true;
     try {
       await processOperationApi.moveOrder({
         id: current.id,
         version: current.version,
-        categoryId: query.categoryId,
+        categoryId,
         direction,
         adjacentId: adjacent.id,
         adjacentVersion: adjacent.version,
@@ -840,22 +877,31 @@
     }
   }
 
+  const moveSelection = shallowRef<ReturnType<typeof actions.capture>>();
+  watch(() => moveModalOpen.value && !operating.value && !moveSelection.value?.valid(), (stale) => {
+    if (stale) moveModalOpen.value = false;
+  });
+
   function openMoveModal() {
-    if (!canMove.value || !canBatchMove.value || locked.value) return;
+    const selection = actions.capture(() => moveAllowed() && canBatchMove.value);
+    if (!selection) return;
+    moveSelection.value = selection;
     moveTargetCategoryId.value = undefined;
     moveModalOpen.value = true;
   }
 
   async function handleConfirmMoveCategory() {
-    if (!moveTargetCategoryId.value || operating.value || !actionTargets.value.length) return;
-    if (!(await leaveEditor())) return;
-    const targets = toTargets(actionTargets.value);
-    const session = captureSession();
+    const action = moveSelection.value;
+    const targetId = moveTargetCategoryId.value;
+    if (!moveModalOpen.value || !action?.valid() || !targetId) return;
+    if (!(await action.prepare()) || !action.valid() || !moveModalOpen.value ||
+        action !== moveSelection.value || targetId !== moveTargetCategoryId.value) return;
+    const { items: targets, session } = action;
     operating.value = true;
     try {
       await processOperationApi.moveCategory({
         items: targets,
-        targetCategoryId: moveTargetCategoryId.value,
+        targetCategoryId: targetId,
       });
       if (!mounted || !isCurrentSession(session)) return;
       message.success(`已移动 ${targets.length} 条工序档案`);
@@ -869,24 +915,69 @@
     }
   }
 
-  function handleGeneratePre() {
-    if (!canGeneratePre.value || !canRunGeneratePre.value || !query.categoryId || operating.value) return;
-    const selectedTargets = list.selected.length ? toTargets(list.selected) : undefined;
-    const scopeLabel = selectedTargets ? `选中的 ${selectedTargets.length} 条工序` : '当前分类全部工序';
-    Modal.confirm({
+  function handleGeneratePre(scope: 'selected' | 'category') {
+    const categoryId = query.categoryId;
+    const category = scope === 'category';
+    if (!categoryId) return;
+    const count = total.value;
+    const seq = querySeq;
+    const read = () => category ? rows.value : list.selected;
+    const allowed = () => querySeq === seq && categoryId === query.categoryId && count === total.value &&
+      userStore.hasPermission('process:operation:query') && generatePreAllowed() &&
+      (category ? canGenerateCategory.value : canRunGeneratePre.value);
+    const action = actions.capture(allowed, read);
+    if (!action) return;
+    const { items: targets, session } = action;
+    const names = read().slice(0, 4)
+      .map((row) => (canView('name') && row.name) || (canView('code') && row.code)).filter(Boolean).join('、');
+    const categoryName = canView('categoryId') && userStore.canViewField('processCategory', 'name') && rows.value[0]?.categoryName;
+    const scopeLabel = category
+      ? `${categoryName ? '「' + categoryName + '」' : '当前分类'}全部 ${count} 条工序（含其他页）`
+      : `勾选的 ${targets.length} 条工序`;
+    action.confirm({
       title: `确认为${scopeLabel}生成前置工序？`,
-      content: '将按默认排序顺序依次将上一条设为下一条的前置工序（首条置空）。存在已审核工序时将整批拒绝。',
-      okText: '生成',
+      content: [names && names + ((category ? count : targets.length) > 4 ? ' 等。' : '。'),
+        '按默认排序覆盖前置关系，清空首条前置工序，其余各取上一条。存在已审核工序时整批取消。'].filter(Boolean).join(''),
+      okText: category ? '确认整类生成' : '生成所选',
+      okType: category ? 'danger' : 'primary',
       cancelText: '取消',
       onOk: async () => {
-        if (!(await leaveEditor())) return;
-        const session = captureSession();
         operating.value = true;
         try {
-          await processOperationApi.generatePre({
-            categoryId: query.categoryId!,
-            items: selectedTargets,
-          });
+          let items: ProcessOperationTargetDTO[] | undefined = targets;
+          if (category) {
+            // 200 是写接口的明细上限。复读沿用用户的有效分页配置，不能把批量上限当作每页条数。
+            const params = buildQueryParams();
+            const perRow = count <= 200;
+            if (!Number.isSafeInteger(params.pageSize) || params.pageSize < 1) return;
+            const fresh: ProcessOperationVO[] = [];
+            const pages = perRow ? Math.ceil(count / params.pageSize) : 1;
+            for (let index = 0; index < pages; index++) {
+              const pageNum = perRow ? index + 1 : params.pageNum;
+              const { data } = await processOperationApi.queryPage({ ...params, pageNum });
+              if (!mounted || !isCurrentSession(session)) return;
+              const current = read();
+              if (!allowed() || current.length !== targets.length ||
+                  targets.some((row, i) => row.id !== current[i].id || row.version !== current[i].version) ||
+                  Number(data?.total) !== count || !data?.list?.length) {
+                message.warning('分类工序已变化，请刷新后重新核对');
+                return;
+              }
+              fresh.push(...data.list);
+            }
+            const latest = new Map(fresh.map((row) => [row.id, row.version]));
+            if (latest.size !== fresh.length || (perRow && latest.size !== count) ||
+                targets.some((row) => latest.get(row.id) !== row.version)) {
+              message.warning('分类工序已变化，请刷新后重新核对');
+              return;
+            }
+            if (fresh.some(isRowChecked)) {
+              message.warning('分类含有已审核的工序，未生成前置关系');
+              return;
+            }
+            items = perRow ? toTargets(fresh) : undefined;
+          }
+          await processOperationApi.generatePre({ categoryId, items });
           if (!mounted || !isCurrentSession(session)) return;
           message.success('前置工序已生成');
           await queryPage();
@@ -901,21 +992,20 @@
   }
 
   function handleDelete() {
-    if (!canDelete.value || !canBatchDelete.value || operating.value) return;
-    const targets = toTargets(actionTargets.value);
+    const action = actions.capture(() => deleteAllowed() && canBatchDelete.value);
+    if (!action) return;
+    const { items: targets, session } = action;
     const names = actionTargets.value
       .slice(0, 5)
-      .map((row) => row.name || row.code || '当前记录')
+      .map((row) => (canView('name') && row.name) || (canView('code') && row.code) || '当前记录')
       .join('、');
-    Modal.confirm({
+    action.confirm({
       title: `确认删除选中的 ${targets.length} 条工序档案？`,
       content: `${names}${targets.length > 5 ? ' 等' : ''}，若已审核或被前置工序/部位默认工序/外发工序引用将拒绝删除。`,
       okText: '删除',
       okType: 'danger',
       cancelText: '取消',
       onOk: async () => {
-        if (!(await leaveEditor())) return;
-        const session = captureSession();
         operating.value = true;
         try {
           await processOperationApi.remove({ items: targets });
