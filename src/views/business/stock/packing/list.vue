@@ -32,7 +32,7 @@
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-if="canAdd" type="primary" :disabled="blocked" @click="editor?.open()"><PlusOutlined />新建计划</a-button>
+          <a-button v-if="canAdd" type="primary" :disabled="blocked" :loading="creating" @click="create"><PlusOutlined />新建计划</a-button>
           <a-button :disabled="blocked || !list.single" @click="list.open(list.single)">详情</a-button>
           <a-button v-if="canBundle('combine')" :disabled="blocked || !eligible('combine')" @click="bundleForm?.open('combine', list.selected)">
             跨计划合箱过账
@@ -134,7 +134,17 @@
   const rows = ref<Plan[]>([]);
   const total = ref(0);
   const loading = ref(false);
-  const blocked = computed(() => loading.value || !!editor.value?.visible || !!bundleForm.value?.visible);
+  const creating = ref(false);
+  const blocked = computed(() => loading.value || creating.value || !!editor.value?.busy || !!editor.value?.visible || !!bundleForm.value?.visible);
+  async function create() {
+    if (blocked.value || !canAdd.value) return;
+    creating.value = true;
+    try {
+      await editor.value?.open();
+    } finally {
+      creating.value = false;
+    }
+  }
   const list = useRecordList<Plan>(() => rows.value, { disabled: () => blocked.value, open: (row) => editor.value?.open(row.id) });
   const sourceName = (row: Plan) => (row.kind ? sources[row.kind] : '');
   const canBundle = (action: BundleAction) =>

@@ -1,6 +1,8 @@
 import type { Id } from '/@/types/id';
 import type { Values } from '/@/components/business/design/page-design';
 import type { operations } from '/@/constants/business/stock/packing/packing-const';
+import type { DocumentRow } from '/@/api/business/stock/stock-api';
+import { displayDecimal } from '/@/lib/decimal';
 
 export type PackingAction = keyof typeof operations;
 export type PackingKind = 'sale' | 'selfin' | 'otherin';
@@ -32,6 +34,24 @@ export type Plan = {
 };
 export type Label = { code: string; text: string; detail?: string };
 export type BundleAction = 'combine' | 'uncombine';
+
+/** 只核对所选单据已获准展示的明细。整单权限、数量及版本仍以服务端锁定结果为准。 */
+export function packingSourceIssue(selected: DocumentRow, detail: DocumentRow) {
+  if (!selected.id || selected.id !== detail.id || selected.version == null || selected.version !== detail.version ||
+      !['DRAFT', 'APPROVED'].includes(detail.status ?? '')) return '来源单据已变化，请重新检索。';
+  if (!detail.lines?.length) return '未取得可用明细，请核对来源单据和明细查看权限。';
+  const unit = detail.lines[0].unit;
+  let total = 0n;
+  for (const [index, line] of detail.lines.entries()) {
+    if (!line.skuId) return `第 ${index + 1} 行未取得品牌与子款规格，请核对来源单的成品规格及查看权限。`;
+    if (!line.unit || line.unit !== unit) return '请核对计量单位及查看权限，只能选择所有明细单位相同的单据。';
+    const quantity = displayDecimal(line.quantity);
+    if (!/^[1-9]\d*$/.test(quantity)) return `第 ${index + 1} 行未取得有效件数，请核对来源数量是否为正整数及查看权限。`;
+    total += BigInt(quantity);
+    if (total > 5000n) return '单次装箱最多 5000 件，请选择其他单据。';
+  }
+  return '';
+}
 
 export function bundleEligible(plans: Plan[], action: BundleAction) {
   if (plans.length < 2 || plans.length > 20 || new Set(plans.map((item) => item.id)).size !== plans.length) return false;

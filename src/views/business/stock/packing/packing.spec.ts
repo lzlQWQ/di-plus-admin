@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { bundleEligible, packingLabels, scanList, type Plan } from '/@/api/business/stock/packing/packing-model';
+import { bundleEligible, packingLabels, packingSourceIssue, scanList, type Plan } from '/@/api/business/stock/packing/packing-model';
 
 describe('成品装箱与稽查', () => {
+  it('选择来源时复核版本、可见规格、同单位和精确的整件数量', () => {
+    const selected = { id: '9007199254740998', version: 0, status: 'DRAFT' };
+    const line = { skuId: '9007199254740999', quantity: '2500.0000000000', unit: '件' };
+    const doc = { ...selected, lines: [line, line] };
+    expect(packingSourceIssue(selected, doc)).toBe('');
+    expect(packingSourceIssue(selected, { ...doc, version: 1 })).toContain('已变化');
+    expect(packingSourceIssue(selected, { ...doc, status: 'POSTED' })).toContain('已变化');
+    expect(packingSourceIssue(selected, { ...doc, lines: [] })).toContain('明细');
+    expect(packingSourceIssue(selected, { ...doc, lines: [line, { ...line, skuId: undefined }] })).toContain('第 2 行');
+    expect(packingSourceIssue(selected, { ...doc, lines: [line, { ...line, unit: '箱' }] })).toContain('单位相同');
+    expect(packingSourceIssue(selected, { ...doc, lines: [{ ...line, quantity: '2.0000000001' }] })).toContain('正整数');
+    expect(packingSourceIssue(selected, { ...doc, lines: [...doc.lines, line] })).toContain('5000');
+  });
+
   const plan: Plan = {
     id: '100',
     version: 7,

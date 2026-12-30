@@ -5,16 +5,20 @@
     :initial-dock-width="920"
     :busy="busy"
     :dirty="dirty"
-    :save-changes="editable ? save : undefined"
+    :save-changes="editable && !sourceBlocked && !uncertain ? save : undefined"
     :tracking-ready="extra.ready.value"
     @close="close"
   >
     <div class="workbench">
       <RecordSection title="装箱计划">
-        <template #meta
-          ><a-tag v-if="plan?.status">{{ stages[plan.status] }}</a-tag></template
-        >
-        <a-form layout="vertical" class="plan">
+        <template #meta>
+          <a-tag v-if="plan?.status">{{ stages[plan.status] }}</a-tag>
+          <span v-if="collapsed && plan && view('documentNumber')">{{ plan.documentNumber }}</span>
+          <a-button v-if="plan" type="link" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
+            {{ collapsed ? '展开计划' : '收起计划' }}
+          </a-button>
+        </template>
+        <a-form v-show="!collapsed" layout="vertical" class="plan">
           <template v-if="!plan">
             <a-form-item label="来源类别" required>
               <a-select v-model:value="kind" :options="sourceKinds" :disabled="busy" placeholder="选择成品单据类型" @change="resetSource" />
@@ -39,6 +43,8 @@
                   >{{ row.number }} · {{ states[row.status!] }} {{ row.warehouseName }}</a-radio
                 >
               </a-radio-group>
+              <p v-if="checking" role="status"><a-spin size="small" /> 正在核对来源明细…</p>
+              <a-alert v-else-if="sourceIssue" type="warning" show-icon :message="sourceIssue" />
               <a-pagination
                 v-if="sourceTotal > PAGE_SIZE"
                 size="small"
@@ -62,7 +68,7 @@
             ><a-input v-model:value="mark" :disabled="!writeMark || busy" :maxlength="200" allow-clear
           /></a-form-item>
         </a-form>
-        <InlineFields :disabled="!editable || busy" :unsaved="dirty" />
+        <div v-show="!collapsed"><InlineFields :disabled="!editable || busy" :unsaved="dirty" /></div>
         <template v-if="!plan && writeBoxes">
           <RowSettings group="boxes" :disabled="busy || dirty" />
           <div v-if="rows.fields('boxes').length">新箱默认值（本次生成的每箱均适用）</div>
@@ -202,7 +208,7 @@
     <template #footer="{ close: leave }">
       <a-space wrap>
         <a-button :disabled="busy" @click="leave">{{ editable ? '取消' : '关闭' }}</a-button>
-        <a-button v-if="editable" type="primary" :disabled="uncertain || (!!plan && !dirty)" :loading="busy" @click="save">{{
+        <a-button v-if="editable" type="primary" :disabled="uncertain || sourceBlocked || (!!plan && !dirty)" :loading="busy" @click="save">{{
           plan ? '保存' : '生成装箱计划'
         }}</a-button>
         <a-button v-for="name in planActions" :key="name" :disabled="blocked" :danger="name === 'reverse' || name === 'cancel'" @click="run(name)">{{
@@ -235,6 +241,7 @@
   import { message, Modal, QRCode } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { decimalInput, displayDecimal } from '/@/lib/decimal';
+  import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -252,6 +259,7 @@
   import { packingApi } from '/@/api/business/stock/packing/packing-api';
   import {
     packingLabels,
+    packingSourceIssue,
     scanList,
     type Plan,
     type PackingAction,
@@ -267,6 +275,9 @@
   const view = (field: string) => user.canViewField('stockPacking', field);
   const permit = (action: string) => user.hasPermission('stock:packing:' + action);
   const visible = ref(false),
+    collapsed = ref(false),
+    checking = ref(false),
+    sourceIssue = ref(''),
     busy = ref(false),
     uncertain = ref(false),
     finding = ref(false),
@@ -319,6 +330,7 @@
         : !!sourceId.value || !!capacity.value || !!boxDefaults.value.rowExtensions)
   );
   const blocked = computed(() => busy.value || dirty.value || uncertain.value);
+  const sourceBlocked = computed(() => !plan.value && (checking.value || !!sourceIssue.value));
   const current = computed(() => plan.value?.boxes?.find((b) => b.boxCode === boxCode.value));
   const pieceAccess = computed(() => ['pieces', 'pieceCode', 'quantity', 'stopped', 'packed', 'boxStatus'].every(view));
   const canSeal = computed(
@@ -370,6 +382,25 @@
     sourceId.value = undefined;
   }
   watch(keyword, resetSource);
+  watch(sourceId, async (id) => {
+    const token = ++request;
+    const doc = options.value.find((row) => row.id === id);
+    checking.value = false;
+    sourceIssue.value = '';
+    if (!id || !doc || !kind.value || plan.value) return;
+    const session = captureSession();
+    checking.value = true;
+    try {
+      const { data } = await stockApi(kind.value).detail(id);
+      if (token === request && isCurrentSession(session)) sourceIssue.value = packingSourceIssue(doc, data);
+    } catch (error) {
+      if (token !== request || !isCurrentSession(session)) return;
+      sourceIssue.value = '未能核对来源明细，请重新检索并选择单据。';
+      errorReporter.captureError(error);
+    } finally {
+      if (token === request) checking.value = false;
+    }
+  }, { flush: 'sync' });
   function clearScans() {
     boxDefaults.value = {};
     weight.value = undefined;
@@ -386,6 +417,7 @@
   }
   function close() {
     seq++;
+    collapsed.value = false;
     visible.value = false;
     busy.value = false;
     uncertain.value = false;
@@ -416,6 +448,8 @@
       sourcePage.value = page;
       sourceTotal.value = data.total;
       found.value = true;
+    } catch (error) {
+      if (token === request) errorReporter.captureError(error);
     } finally {
       if (token === request) finding.value = false;
     }
@@ -442,6 +476,8 @@
       if (id) await detail(id, token);
       else await extra.load();
       if (seq === token) visible.value = true;
+    } catch (error) {
+      if (seq === token) errorReporter.captureError(error);
     } finally {
       if (seq === token) busy.value = false;
     }
@@ -495,11 +531,11 @@
         uncertain.value = true;
         emit('reloadList');
       }
-      throw error;
+      if (token === seq) errorReporter.captureError(error);
     }
   }
   async function save() {
-    if (!editable.value || busy.value || uncertain.value) return;
+    if (!editable.value || busy.value || uncertain.value || sourceBlocked.value) return;
     busy.value = true;
     try {
       if (!extra.validate()) return;
@@ -571,7 +607,7 @@
       busy.value = false;
     }
   }
-  defineExpose({ open, visible });
+  defineExpose({ open, visible, busy });
 </script>
 <style scoped>
   .workbench {
