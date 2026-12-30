@@ -24,7 +24,7 @@
         </div>
       </div>
       <a-alert v-if="failed" message="送货期间读取失败，请核对当前权限或刷新重试" type="error" show-icon />
-      <a-descriptions v-if="status" bordered size="small" :column="{ xs: 1, sm: 2, lg: 4 }">
+      <a-descriptions v-if="status" bordered size="small" :column="{ xs: 1, sm: 2, lg: 4 }" class="delivery-period">
         <a-descriptions-item label="送货月份">{{ status.month }}</a-descriptions-item>
         <a-descriptions-item v-if="view('closed')" label="状态">{{ status.closed ? '已月结' : '未月结' }}</a-descriptions-item>
         <a-descriptions-item v-if="view('closed')" label="已结至">{{ status.latest || '尚未月结' }}</a-descriptions-item>
@@ -75,7 +75,7 @@
     if (row.closed) return can('reopen') && row.latest !== row.month ? '只能反结最后已结月' : '';
     if (!can('close')) return '';
     if (row.latest) return '下一结账月 ' + dayjs(row.latest + '-01').add(1, 'month').format('YYYY-MM');
-    return emptyFirstMonth(row) ? '本月无有效送货单，不能首次月结' : '首次月结请选择最早有有效送货单的月份';
+    return emptyFirstMonth(row) ? '本月无有效送货单，不能首次月结' : '首次月结请从首张有效送货单所在月开始';
   });
   let generation = 0;
   let dialog: ReturnType<typeof Modal.confirm> | undefined;
@@ -157,3 +157,9 @@
   }, { immediate: true });
   onBeforeUnmount(invalidate);
 </script>
+
+<style scoped>
+  .delivery-period {
+    margin-bottom: 12px;
+  }
+</style>
