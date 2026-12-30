@@ -69,6 +69,7 @@ describe('供应商评估待办', () => {
   });
   it('批量只接收二至一百条待评，对混选行保留服务端逐行检查', () => {
     expect(batchIssue([task])).toBeTruthy();
+    expect(batchIssue([first, reviewing])).toContain('未在审的周期复评');
     expect(batchIssue([task, first, reviewing])).toBe('');
     expect(batchIssue([task, { ...first, status: 'KEPT' }])).toBeTruthy();
     expect(batchIssue(Array.from({ length: 101 }, (_, i) => ({ ...task, id: 'task' + i })))).toContain('100');

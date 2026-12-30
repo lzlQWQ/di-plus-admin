@@ -101,6 +101,7 @@ export function batchIssue(rows: ReviewTask[]) {
   if (rows.length < 2) return '请勾选至少两条待评任务';
   if (rows.length > 100) return '每次最多保持 100 条';
   if (rows.some((row) => row.status !== 'PENDING')) return '请仅勾选待评任务';
+  if (rows.every((row) => row.kind === 'FIRST' || row.inApproval)) return '首次评分或审批中的任务均不能保持，请选择未在审的周期复评任务';
   return '';
 }
 

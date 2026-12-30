@@ -18,7 +18,7 @@
         :type="succeeded === results.length ? 'success' : 'warning'"
         show-icon
         :message="`已保持 ${succeeded} 条，未确认成功 ${results.length - succeeded} 条`"
-        description="请核对逐行结果。未成功的任务请刷新后重新核实。"
+        :description="succeeded === results.length ? undefined : '请核对逐行结果，未确认成功的任务请刷新后重新核实。'"
       />
       <RecordTable
         row-key="id"
@@ -76,8 +76,14 @@
       </RecordSection>
       <RecordSection v-if="editable" child title="保持原评分" hint="仅确认对应中心沿用上次获批评分，不提交评分审批。两个中心完成后才标记已评估。">
         <a-form layout="vertical" :disabled="busy" @submit.prevent>
-          <a-form-item label="保持依据" required data-change-field="reason">
-            <a-textarea v-model:value="reason" :maxlength="500" :rows="3" show-count placeholder="请说明沿用原评分的依据" />
+          <a-form-item
+            label="保持依据"
+            required
+            data-change-field="reason"
+            :validate-status="reasonError ? 'error' : undefined"
+            :help="reasonError"
+          >
+            <a-textarea ref="reasonInput" v-model:value="reason" :maxlength="500" :rows="3" show-count placeholder="请说明沿用原评分的依据" />
           </a-form-item>
         </a-form>
       </RecordSection>
@@ -132,6 +138,9 @@
   const results = ref<ReturnType<typeof keepResults>>([]);
   const succeeded = computed(() => results.value.filter((row) => row.success).length);
   const reason = ref('');
+  const reasonInput = shallowRef<{ focus?: () => void }>();
+  const attempted = ref(false);
+  const reasonError = computed(() => (attempted.value && (!reason.value.trim() || reason.value.length > 500) ? '请填写 1 至 500 字的保持依据' : undefined));
   const extra = useInlineFields(resource);
   const batch = computed(() => tasks.value.length > 1);
   const current = computed(() => (!batch.value ? tasks.value[0] : undefined));
@@ -157,14 +166,15 @@
   const dirty = computed(() => open.value && !results.value.length && (!!reason.value || (!batch.value && extra.dirty.value)));
   const visible = computed(() => fields.filter((key) => view(key) && (key !== 'reason' || !editable.value)));
   const identityColumns = computed(() =>
-    fields
-      .filter((key) => view(key) && ['archiveName', 'categoryPath', 'center', 'kind', 'inApproval', 'scoreVersion', 'periodStart'].includes(key))
+    (['center', 'archiveName', 'categoryPath', 'kind', 'inApproval', 'scoreVersion', 'periodStart'] as const)
+      .filter((key) => view(key))
       .map((dataIndex) => ({ dataIndex, title: labels[dataIndex], width: ['categoryPath', 'archiveName'].includes(dataIndex) ? 200 : 125 }))
   );
   const resultColumns = computed(() => [
     { dataIndex: 'success', title: '结果', width: 118 },
+    ...identityColumns.value.filter((column) => ['center', 'archiveName'].includes(column.dataIndex)),
     { dataIndex: 'message', title: '说明', width: 250 },
-    ...identityColumns.value.filter((column) => !['kind', 'inApproval'].includes(column.dataIndex)),
+    ...identityColumns.value.filter((column) => ['categoryPath', 'scoreVersion', 'periodStart'].includes(column.dataIndex)),
   ]);
 
   let active = true;
@@ -178,6 +188,7 @@
     if (busy.value || !can('query') || !selection.length || (selection.length > 1 && (!keep(true) || batchIssue(selection)))) return;
     session = captureSession();
     tasks.value = [];
+    attempted.value = false;
     reason.value = '';
     results.value = [];
     open.value = true;
@@ -211,12 +222,13 @@
   }
   async function save() {
     if (busy.value || !editable.value || !valid()) return;
+    attempted.value = true;
+    if (reasonError.value) {
+      reasonInput.value?.focus?.();
+      return;
+    }
     saving.value = true;
     try {
-      if (!reason.value.trim() || reason.value.length > 500) {
-        message.warning('请填写 1 至 500 字的保持依据');
-        return;
-      }
       if (!batch.value && !extra.validate()) return;
       const items = tasks.value.map((row) => keepItem(row, reason.value));
       const { data } = batch.value ? await reviewApi.batchKeep(items) : await reviewApi.keep(extra.attach(items[0]));

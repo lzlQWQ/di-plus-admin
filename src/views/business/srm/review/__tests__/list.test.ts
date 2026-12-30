@@ -264,10 +264,17 @@ describe('评估任务交互', () => {
     await settle();
     await click(root, '批量保持原评分（2）');
     expect(find('alert').message).toContain('有 1 条首次评分或在审任务');
+    const panel = all(root).find((el) => el.type === 'panel')!;
+    const columnKeys = () => all(panel).find((el) => el.type === 'table')!.props.columns.map((column: { dataIndex: string }) => column.dataIndex);
+    const reasonField = () => all(panel).find((el) => el.type === 'form-item' && el.props.label === '保持依据')!.props;
+    expect(columnKeys().slice(0, 2)).toEqual(['center', 'archiveName']);
     await click(root, '确认保持 2 条');
     expect(mocks.batch).not.toHaveBeenCalled();
+    expect(reasonField().help).toBe('请填写 1 至 500 字的保持依据');
+    expect(mocks.warning).not.toHaveBeenCalled();
     find('textarea')['onUpdate:value'](' 保持依据 ');
     await settle();
+    expect(reasonField().help).toBeUndefined();
     mocks.batch.mockResolvedValue({
       data: [
         { id: first.id, success: false, message: '首次评分' },
@@ -282,6 +289,7 @@ describe('评估任务交互', () => {
       { id: first.id, version: 3, reason: '保持依据' },
     ]);
     expect(find('alert').message).toBe('已保持 1 条，未确认成功 1 条');
+    expect(columnKeys().slice(0, 3)).toEqual(['success', 'center', 'archiveName']);
     expect(mocks.page).toHaveBeenCalledTimes(2);
   });
   it('详情可按原任务和中心发起评估，已有保持依据时不能跳转', async () => {
