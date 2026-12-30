@@ -511,7 +511,8 @@
         :footer="null"
         destroy-on-close
       >
-        <ConversionList pick-for-item @pick="applyConversion" />
+        <ConversionList pick-for-item @pick="previewConversion" />
+        <ConversionChange v-if="!busy" ref="replacement" :current="draft" @apply="applyConversion" />
       </a-modal>
       <ReportTable v-if="open && !loading && original.id && tab === '选商记录' && historyVisible" :key="original.id"
         embedded :params="historyParams" />
@@ -573,6 +574,7 @@
   import ItemPicker from '/@/components/business/order/item-picker.vue';
   import { computed, defineAsyncComponent, ref, watch } from 'vue';
   import type { MaterialConversionVO } from '/@/api/business/material/conversion/conversion-model';
+  import ConversionChange from '../conversion/components/conversion-change.vue';
   import type { MaterialElement } from '/@/api/business/material/item/item-model';
   import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
   import DictSelect from '/@/components/support/dict-select/index.vue';
@@ -695,16 +697,28 @@
   watch([canPickConversion, () => original.value.id], () => {
     pickingConversion.value = false;
   });
-  function applyConversion({ purchaseUnitId, processUnitId }: Pick<MaterialConversionVO, 'purchaseUnitId' | 'processUnitId'>) {
-    if (!canPickConversion.value || !pickingConversion.value || busy.value) return;
+  type UnitPair = Pick<MaterialConversionVO, 'purchaseUnitId' | 'processUnitId'>;
+  const replacement = ref<InstanceType<typeof ConversionChange>>();
+  function checkConversion({ purchaseUnitId, processUnitId }: UnitPair) {
+    if (!canPickConversion.value || !pickingConversion.value || busy.value) return false;
     const active = dict.getDictData(MATERIAL_UNIT).filter((unit) => !unit.disabledFlag && !unit.dictDisabledFlag);
     if (!purchaseUnitId || !processUnitId || ![purchaseUnitId, processUnitId].every((id) => active.some((unit) => unit.id === id))) {
-      return message.warning('计量单位已失效或停用，请刷新后重新选择');
-    }
-    if (view('units') && draft.value.units?.some((unit) => unit.unitId === purchaseUnitId || unit.unitId === processUnitId)) {
-      return message.warning('采购或工艺单位与已有辅助单位重复，请先核对辅助单位');
+      message.warning('计量单位已失效或停用，请刷新后重新选择');
+      return false;
     }
     // 工艺单位已经参与档案的多单位换算，不能再写一行相同辅助单位。
+    if (view('units') && draft.value.units?.some((unit) => unit.unitId === purchaseUnitId || unit.unitId === processUnitId)) {
+      message.warning('采购或工艺单位与已有辅助单位重复，请先核对辅助单位');
+      return false;
+    }
+    return true;
+  }
+  function previewConversion(pair: UnitPair) {
+    if (checkConversion(pair)) replacement.value?.propose(pair);
+  }
+  function applyConversion(change: UnitPair) {
+    const { purchaseUnitId = draft.value.purchaseUnitId, processUnitId = draft.value.processUnitId } = change;
+    if (!checkConversion({ purchaseUnitId, processUnitId })) return;
     Object.assign(draft.value, { purchaseUnitId, processUnitId });
     pickingConversion.value = false;
   }

@@ -1,209 +1,148 @@
 <template>
-  <a-card v-if="view('locations')" v-show="tab === '货位'" size="small" data-section="货位" title="货位">
-    <template #extra>
-      <a-button data-design-button="添加货位" v-if="mayAdd" size="small" :disabled="busy" @click="addLocation">添加货位</a-button>
-    </template>
-    <div v-if="!locations?.length" class="empty">暂无货位</div>
-    <div v-for="(row, index) in locations" :key="row.id ?? index" class="detail-line">
-      <div class="number">{{ index + 1 }}</div>
-      <div class="inputs">
-        <label v-if="showSpec && (specNames.length || row.specName)">
-          <span>规格</span>
-          <a-select :value="row.specName || undefined" :options="specNames" placeholder="选择规格" allow-clear
-            :disabled="busy || !editColumn('locationSpecName')" @update:value="patchLocation(index, { specName: $event ?? '' })" />
-        </label>
-        <label v-if="showColor && (colors?.length || row.colorCode)">
-          <span>色号</span>
-          <a-select :value="row.colorCode || undefined" :options="colorOptions" placeholder="选择色号" allow-clear
-            :disabled="busy || !editColumn('locationColorCode')" @update:value="patchLocation(index, { colorCode: $event ?? '' })" />
-        </label>
-        <div>
-          <div>库位</div>
-          {{ [row.warehouseName, row.locationName].filter(Boolean).join(' / ') || '待选择' }}
+  <MaterialGrid
+    v-if="view('locations')"
+    ref="locationGrid"
+    v-model="locations"
+    group="locations"
+    title="货位"
+    add-label="添加货位"
+    :table-id="tables.locations"
+    :fields="locationFields"
+    :active="tab === '货位'"
+    :editable="writable('locations')"
+    :can-add="mayAdd"
+    :may-remove="mayRemove"
+    :new-row="blankLocation"
+    :busy="busy"
+    @visible="syncLocations"
+  >
+    <template #default="{ row, line, column, label, patch }">
+      <a-select
+        v-if="column.dataIndex === 'specName' || column.dataIndex === 'colorCode'"
+        :value="row[column.dataIndex] || undefined"
+        :aria-label="label"
+        :data-material-field="column.dataIndex"
+        :options="column.options"
+        :placeholder="column.dataIndex === 'specName' ? '选择规格' : '选择色号'"
+        allow-clear
+        show-search
+        :disabled="busy || !editColumn(column.permission)"
+        @update:value="editColumn(column.permission) && patch(line, { [column.dataIndex]: $event ?? '' })"
+      />
+      <template v-else-if="column.dataIndex === 'warehouseName'">
+        <a-select
+          v-if="picking === line"
+          :value="warehouse"
+          :options="warehouses"
+          :loading="loadingWarehouses"
+          :disabled="busy || !editColumn('locationId')"
+          :aria-label="label"
+          show-search
+          option-filter-prop="label"
+          placeholder="选择仓库"
+          @change="chooseWarehouse(line, $event)"
+        />
+        <span v-else class="location-name">{{ row.warehouseName || '—' }}</span>
+      </template>
+      <div v-else-if="column.dataIndex === 'locationName'" class="location-cell">
+        <template v-if="picking === line">
+          <a-select
+            :value="undefined"
+            :disabled="!warehouse || busy || !editColumn('locationId')"
+            :loading="fetching"
+            :options="options"
+            :aria-label="label"
+            show-search
+            option-filter-prop="label"
+            placeholder="选择启用库位"
+            @change="chooseLocation(line, $event)"
+          />
+          <a-button @click="stopPicking">取消</a-button>
+        </template>
+        <template v-else>
+          <span class="location-name">{{ row.locationName || '待选择' }}</span>
           <a-tag v-if="row.enabled === false">停用</a-tag>
-          <a-button v-if="editColumn('locationId')" type="link" size="small" :disabled="busy" @click="pick(index)">
+          <a-button v-if="editColumn('locationId')" data-material-field="locationName" type="link" size="small" :disabled="busy" @click="pick(line)">
             {{ row.locationId ? '改选' : '选择库位' }}
           </a-button>
-        </div>
+        </template>
       </div>
-      <a-button data-design-button="货位·移除" v-if="mayRemove(row)" type="link" danger :disabled="busy" @click="removeLocation(index)">移除</a-button>
-      <div v-if="picking === index && editColumn('locationId')" class="location-picker">
-        <a-select :value="warehouse" :options="warehouses" show-search option-filter-prop="label" placeholder="选择仓库" @change="chooseWarehouse" />
-        <a-select :value="undefined" :disabled="!warehouse" :loading="fetching" :options="options" show-search option-filter-prop="label"
-          placeholder="选择启用库位" @change="chooseLocation" />
-        <a-button @click="stopPicking">取消</a-button>
-      </div>
-    </div>
-  </a-card>
-  <a-card v-if="view('composition')" size="small" v-show="tab === '成分明细'" data-section="成分明细" title="成分明细">
-    <template #extra
-      ><a-space wrap :size="8"><RowSettings group="elements" /><a-button data-design-button="添加成分" v-if="writable('composition')" size="small" :disabled="busy || (elements?.length ?? 0) >= 100" @click="add('elements')"
-        >添加成分</a-button
-      ></a-space></template
-    >
-    <div v-if="!elements?.length" class="empty">暂无成分明细</div>
-    <div v-for="(row, index) in elements" :key="index" class="detail-line">
-      <div class="number">{{ index + 1 }}</div>
-      <div class="inputs">
-        <label
-          ><span>层次</span
-          ><a-input
-            :value="row.levelName"
-            :maxlength="60"
-            :disabled="busy || !writable('composition')"
-            @update:value="patch('elements', index, 'levelName', $event)"
-        /></label>
-        <label
-          ><span>成分名称</span
-          ><a-input
-            :value="row.name"
-            :maxlength="80"
-            :disabled="busy || !writable('composition')"
-            @update:value="patch('elements', index, 'name', $event)"
-        /></label>
-        <label
-          ><span>英文名称</span
-          ><a-input
-            :value="row.nameEn"
-            :maxlength="140"
-            :disabled="busy || !writable('composition')"
-            @update:value="patch('elements', index, 'nameEn', $event)"
-        /></label>
-        <label
-          ><span>占比（%）</span
-          ><a-input-number
-            :formatter="decimalInput"
-            :value="row.ratio"
-            :precision="2"
-            :min="0.01"
-            :max="100"
-            :disabled="busy || !writable('composition')"
-            @update:value="patch('elements', index, 'ratio', $event)"
-        /></label>
-        <label
-          ><span>备注</span
-          ><a-input
-            :value="row.remark"
-            :maxlength="300"
-            :disabled="busy || !writable('composition')"
-            @update:value="patch('elements', index, 'remark', $event)"
-        /></label>
-      </div>
-      <a-space v-if="writable('composition')" :size="8" wrap>
-        <a-button data-design-button="成分明细·上移" size="small" :disabled="busy || index === 0" @click="move('elements', index, -1)">上移</a-button>
-        <a-button data-design-button="成分明细·下移" size="small" :disabled="busy || index + 1 === elements?.length" @click="move('elements', index, 1)">下移</a-button>
-        <a-button data-design-button="成分明细·移除" size="small" danger :disabled="busy" @click="move('elements', index, 0)">移除</a-button>
-      </a-space>
-      <RowFields group="elements" :row="row" :editable="!busy && writable('composition')" />
-    </div>
-    <a-space wrap
-      ><a-tag v-for="[level, sum] in totals" :key="level" :color="sum === 10000 ? 'green' : 'orange'"
-        >{{ level || '未填层次' }} · {{ sum / 100 }}%</a-tag
-      ><span class="empty">每层合计须为 100%，保存后更新成分摘要</span></a-space
-    ></a-card
+    </template>
+  </MaterialGrid>
+  <MaterialGrid
+    v-for="entry in visibleGroups"
+    :key="entry.group"
+    :ref="(grid: unknown) => register(entry.group, grid)"
+    v-model="models[entry.group].value"
+    :group="entry.group"
+    :title="entry.title"
+    :add-label="entry.addLabel"
+    :table-id="tables[entry.group]"
+    :fields="entry.fields"
+    :active="tab === entry.title"
+    :editable="writable(entry.permission)"
+    :new-row="entry.group === 'elements' ? newElement : undefined"
+    :busy="busy"
+    reorder
   >
-  <a-card v-if="view('attributes')" size="small" v-show="tab === '扩展属性'" data-section="扩展属性" title="扩展属性">
-    <template #extra
-      ><a-space wrap :size="8"><RowSettings group="attributes" /><a-button data-design-button="添加属性" v-if="writable('attributes')" size="small" :disabled="busy || (attributes?.length ?? 0) >= 100" @click="add('attributes')"
-        >添加属性</a-button
-      ></a-space></template
-    >
-    <div v-if="!attributes?.length" class="empty">暂无扩展属性</div>
-    <div v-for="(row, index) in attributes" :key="index" class="detail-line">
-      <div class="number">{{ index + 1 }}</div>
-      <div class="inputs">
-        <label
-          ><span>属性名称</span
-          ><a-input
-            :value="row.name"
-            :maxlength="80"
-            :disabled="busy || !writable('attributes')"
-            @update:value="patch('attributes', index, 'name', $event)"
-        /></label>
-        <label
-          ><span>属性值</span
-          ><a-input
-            :value="row.valueText"
-            :maxlength="500"
-            :disabled="busy || !writable('attributes')"
-            @update:value="patch('attributes', index, 'valueText', $event)"
-        /></label>
-      </div>
-      <a-space v-if="writable('attributes')" :size="8" wrap>
-        <a-button data-design-button="扩展属性·上移" size="small" :disabled="busy || index === 0" @click="move('attributes', index, -1)">上移</a-button>
-        <a-button data-design-button="扩展属性·下移" size="small" :disabled="busy || index + 1 === attributes?.length" @click="move('attributes', index, 1)">下移</a-button>
-        <a-button data-design-button="扩展属性·移除" size="small" danger :disabled="busy" @click="move('attributes', index, 0)">移除</a-button>
-      </a-space>
-      <RowFields group="attributes" :row="row" :editable="!busy && writable('attributes')" />
-    </div>
-  </a-card>
-  <a-card v-if="view('risks')" size="small" v-show="tab === '风险评估'" data-section="风险评估" title="风险评估">
-    <template #extra
-      ><a-space wrap :size="8"><RowSettings group="risks" /><a-button data-design-button="添加风险" v-if="writable('risks')" size="small" :disabled="busy || (risks?.length ?? 0) >= 100" @click="add('risks')"
-        >添加风险</a-button
-      ></a-space></template
-    >
-    <div v-if="!risks?.length" class="empty">暂无风险评估</div>
-    <div v-for="(row, index) in risks" :key="index" class="detail-line">
-      <div class="number">{{ index + 1 }}</div>
-      <div class="inputs">
-        <label
-          ><span>风险类型</span
-          ><a-input
-            :value="row.riskType"
-            :maxlength="80"
-            :disabled="busy || !writable('risks')"
-            @update:value="patch('risks', index, 'riskType', $event)"
-        /></label>
-        <label
-          ><span>风险内容</span
-          ><a-input
-            :value="row.content"
-            :maxlength="500"
-            :disabled="busy || !writable('risks')"
-            @update:value="patch('risks', index, 'content', $event)"
-        /></label>
-        <label
-          ><span>应对方案</span
-          ><a-input
-            :value="row.advice"
-            :maxlength="500"
-            :disabled="busy || !writable('risks')"
-            @update:value="patch('risks', index, 'advice', $event)"
-        /></label>
-        <label
-          ><span>备注</span
-          ><a-input
-            :value="row.remark"
-            :maxlength="300"
-            :disabled="busy || !writable('risks')"
-            @update:value="patch('risks', index, 'remark', $event)"
-        /></label>
-      </div>
-      <a-space v-if="writable('risks')" :size="8" wrap>
-        <a-button data-design-button="风险评估·上移" size="small" :disabled="busy || index === 0" @click="move('risks', index, -1)">上移</a-button>
-        <a-button data-design-button="风险评估·下移" size="small" :disabled="busy || index + 1 === risks?.length" @click="move('risks', index, 1)">下移</a-button>
-        <a-button data-design-button="风险评估·移除" size="small" danger :disabled="busy" @click="move('risks', index, 0)">移除</a-button>
-      </a-space>
-      <RowFields group="risks" :row="row" :editable="!busy && writable('risks')" />
-    </div>
-  </a-card>
+    <template #default="{ row, line, label, column, patch }">
+      <DecimalNumber
+        v-if="column.dataIndex === 'ratio'"
+        :value="row.ratio"
+        :aria-label="label"
+        data-material-field="ratio"
+        :min="0.01"
+        :max="100"
+        :precision="2"
+        :disabled="busy || !writable(entry.permission)"
+        @update:value="patch(line, { ratio: $event })"
+      />
+      <a-textarea
+        v-else-if="column.maxlength >= 300"
+        :data-material-field="column.dataIndex"
+        :aria-label="label"
+        :value="row[column.dataIndex] ?? undefined"
+        :maxlength="column.maxlength"
+        :auto-size="{ minRows: 1, maxRows: 4 }"
+        :disabled="busy || !writable(entry.permission)"
+        @update:value="patch(line, { [column.dataIndex]: $event })"
+      />
+      <a-input
+        v-else
+        :data-material-field="column.dataIndex"
+        :aria-label="label"
+        :value="row[column.dataIndex] ?? undefined"
+        :maxlength="column.maxlength"
+        :disabled="busy || !writable(entry.permission)"
+        @update:value="patch(line, { [column.dataIndex]: $event })"
+      />
+    </template>
+    <template v-if="entry.group === 'elements'" #footer>
+      <span class="hint">整单分层合计</span>
+      <a-tag v-for="[level, sum] in totals" :key="level" :color="sum.equals(100) ? 'green' : 'orange'">
+        {{ level || '未填层次' }} · {{ sum.toFixed() }}%
+      </a-tag>
+      <span class="hint">每层合计须为 100%，保存后更新成分摘要</span>
+    </template>
+  </MaterialGrid>
 </template>
 <script setup lang="ts">
-  import RowSettings from '/@/components/business/design/row-settings.vue';
-  import RowFields from '/@/components/business/design/row-fields.vue';
-
+  import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+  import Decimal from 'decimal.js';
+  import { message } from 'ant-design-vue';
   import { PAGE_SIZE } from '/@/constants/common-const';
-  import { decimalInput } from '/@/lib/decimal';
-  import { computed, ref, watch, onBeforeUnmount } from 'vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useUserStore } from '/@/store/modules/system/user';
   import { warehouseApi } from '/@/api/business/basic/warehouse/warehouse-api';
   import { locationApi } from '/@/api/business/basic/location/location-api';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import type { Id } from '/@/types/id';
-  import { message } from 'ant-design-vue';
   import type { MaterialElement, MaterialAttribute, MaterialRisk, MaterialSpec, MaterialLocationView } from '/@/api/business/material/item/item-model';
+  import DecimalNumber from '/@/components/framework/decimal-number.vue';
+  import { detailHeader } from '/@/components/business/design/detail-page';
+  import MaterialGrid from '/@/views/business/material/item/components/material-grid.vue';
+
   type Group = 'elements' | 'attributes' | 'risks';
   type Permission = 'locations' | 'composition' | 'attributes' | 'risks';
   const emit = defineEmits<{ switch: [tab: string] }>();
@@ -213,10 +152,58 @@
   const risks = defineModel<MaterialRisk[]>('risks');
   const models = { elements, attributes, risks };
   const locations = defineModel<MaterialLocationView[]>('locations');
+  const tables = computed(() => props.resource === 'materialAccessory' ? TABLE_ID_CONST.ACCESSORY_DETAILS : TABLE_ID_CONST.FABRIC_DETAILS);
+  type Grid = InstanceType<typeof MaterialGrid>;
+  const locationGrid = ref<Grid>();
+  const grids = new Map<Group, Grid>();
+  function register(group: Group, grid: unknown) {
+    if (grid) grids.set(group, grid as Grid);
+    else grids.delete(group);
+  }
+
+  const groups = [
+    {
+      group: 'elements', title: '成分明细', permission: 'composition', addLabel: '添加成分',
+      fields: [
+        { dataIndex: 'levelName', title: '层次 *', maxlength: 60, width: 146 },
+        { dataIndex: 'name', title: '成分名称 *', maxlength: 80, width: 184 },
+        { dataIndex: 'ratio', title: '占比（%） *', width: 162, align: 'right', ...detailHeader(true, (row: MaterialElement) => row.ratio) },
+        { dataIndex: 'nameEn', title: '英文名称', maxlength: 140, width: 204 },
+        { dataIndex: 'remark', title: '备注', maxlength: 300, width: 240 },
+      ],
+    },
+    {
+      group: 'attributes', title: '扩展属性', permission: 'attributes', addLabel: '添加属性',
+      fields: [
+        { dataIndex: 'name', title: '属性名称 *', maxlength: 80, width: 208 },
+        { dataIndex: 'valueText', title: '属性值 *', maxlength: 500, width: 384 },
+      ],
+    },
+    {
+      group: 'risks', title: '风险评估', permission: 'risks', addLabel: '添加风险',
+      fields: [
+        { dataIndex: 'riskType', title: '风险类型 *', maxlength: 80, width: 166 },
+        { dataIndex: 'content', title: '风险内容 *', maxlength: 500, width: 276 },
+        { dataIndex: 'advice', title: '应对方案', maxlength: 500, width: 260 },
+        { dataIndex: 'remark', title: '备注', maxlength: 300, width: 208 },
+      ],
+    },
+  ] as const;
+  const visibleGroups = computed(() => groups.filter(group => props.view(group.permission)));
+  const newElement = () => ({ levelName: elements.value?.at(-1)?.levelName || '面层' });
+  const totals = computed(() => {
+    const sums = new Map<string, Decimal>();
+    for (const row of elements.value ?? []) {
+      const name = row.levelName?.trim() ?? '';
+      sums.set(name, (sums.get(name) ?? new Decimal(0)).plus(row.ratio || 0));
+    }
+    return sums;
+  });
+
   const user = useUserStore();
   const showSpec = computed(() => user.canViewField(props.resource, 'specifications') && user.canViewField(props.resource, 'locationSpecName'));
   const showColor = computed(() => user.canViewField(props.resource, 'colors') && user.canViewField(props.resource, 'locationColorCode'));
-  const editColumn = (key: string) => props.writable('locations') && user.canViewField(props.resource, key) && user.canEditField(props.resource, key);
+  const editColumn = (key: string) => props.view('locations') && props.writable('locations') && user.canViewField(props.resource, key) && user.canEditField(props.resource, key);
   const specNames = computed(() => props.specs?.flatMap(({ name }) => name?.trim() ? [{ value: name.trim() }] : []) ?? []);
   const colorOptions = computed(() => props.colors?.map((value) => ({ value })));
   const mayAdd = computed(() => editColumn('locationId') &&
@@ -225,39 +212,48 @@
   const mayRemove = (row: MaterialLocationView) => !row.id || (editColumn('locationId')
     && (row.specName === '' || (showSpec.value && editColumn('locationSpecName')))
     && (row.colorCode === '' || (showColor.value && editColumn('locationColorCode'))));
+  const blankLocation = () => ({ specName: '', colorCode: '' });
+  const locationFields = computed(() => [
+    ...(showSpec.value && (specNames.value.length || locations.value?.some(row => row.specName))
+      ? [{ dataIndex: 'specName', title: '规格', width: 198, permission: 'locationSpecName', options: specNames.value, configurable: false }] : []),
+    ...(showColor.value && (props.colors?.length || locations.value?.some(row => row.colorCode))
+      ? [{ dataIndex: 'colorCode', title: '色号', width: 168, permission: 'locationColorCode', options: colorOptions.value, configurable: false }] : []),
+    { dataIndex: 'warehouseName', title: '仓库', width: 222, configurable: false },
+    { dataIndex: 'locationName', title: '库位 *', width: 292, headerValue: (row: MaterialLocationView) =>
+      [row.locationName || '待选择', row.enabled === false ? '停用' : ''].join(' ').trim() },
+  ]);
   type Option = { value: Id; label: string };
   const session = captureSession();
-  const picking = ref<number>();
+  const picking = ref<string>();
   const warehouses = ref<Option[]>([]);
   const options = ref<Option[]>([]);
   const warehouse = ref<Id>();
+  const loadingWarehouses = ref(false);
   const fetching = ref(false);
   let generation = 0;
-  const current = (request: number) => request === generation && isCurrentSession(session) && props.view('locations') && editColumn('locationId');
+  let shown: string[] = [];
+  function syncLocations(keys: string[]) {
+    shown = keys;
+    if (picking.value && !shown.includes(picking.value)) stopPicking();
+  }
+  const current = (request: number) => request === generation && isCurrentSession(session) && props.tab === '货位' &&
+    !!picking.value && shown.includes(picking.value) && !props.busy && editColumn('locationId');
   function stopPicking() {
     generation++;
     picking.value = undefined;
     warehouse.value = undefined;
     warehouses.value = [];
     options.value = [];
+    loadingWarehouses.value = false;
     fetching.value = false;
   }
-  watch(() => [props.tab, props.view('locations'), editColumn('locationId')], stopPicking);
+  watch([() => props.tab, () => props.busy, () => editColumn('locationId')], stopPicking);
   onBeforeUnmount(stopPicking);
-  function patchLocation(index: number, value: MaterialLocationView) {
-    locations.value = locations.value?.map((row, i) => i === index ? { ...row, ...value } : row);
-  }
-  function addLocation() {
+  async function pick(key: string) {
+    if (!shown.includes(key) || props.busy || !editColumn('locationId') || !isCurrentSession(session)) return;
     stopPicking();
-    locations.value = [...(locations.value ?? []), { specName: '', colorCode: '' }];
-  }
-  function removeLocation(index: number) {
-    stopPicking();
-    locations.value = locations.value?.filter((_, i) => i !== index);
-  }
-  async function pick(index: number) {
-    stopPicking();
-    picking.value = index;
+    picking.value = key;
+    loadingWarehouses.value = true;
     const request = generation;
     try {
       const { data } = await warehouseApi.queryTree({ purpose: 'material' });
@@ -268,9 +264,12 @@
       });
     } catch (error) {
       if (current(request) && !isStaleSessionError(error)) errorReporter.captureError(error);
+    } finally {
+      if (request === generation) loadingWarehouses.value = false;
     }
   }
-  async function chooseWarehouse(id: Id) {
+  async function chooseWarehouse(key: string, id: Id) {
+    if (picking.value !== key || !current(generation) || !warehouses.value.some(item => item.value === id)) return;
     const request = ++generation;
     warehouse.value = id;
     options.value = [];
@@ -290,106 +289,93 @@
       if (request === generation) fetching.value = false;
     }
   }
-  function chooseLocation(id: Id) {
+  function chooseLocation(key: string, id: Id) {
     const selected = options.value.find((entry) => entry.value === id);
-    if (picking.value === undefined || !selected || !current(generation)) return;
-    patchLocation(picking.value, { locationId: id, locationName: selected.label, enabled: true, warehouseId: warehouse.value,
-      warehouseName: warehouses.value.find((entry) => entry.value === warehouse.value)?.label });
+    if (key !== picking.value || !selected || !current(generation)) return;
+    locationGrid.value?.patch(key, {
+      locationId: id, locationName: selected.label, enabled: true, warehouseId: warehouse.value,
+      warehouseName: warehouses.value.find((entry) => entry.value === warehouse.value)?.label,
+    });
     stopPicking();
   }
-  const totals = computed(() => {
-    const sums = new Map<string, number>();
-    for (const row of elements.value ?? []) {
-      const name = row.levelName?.trim() ?? '';
-      sums.set(name, (sums.get(name) ?? 0) + Math.round(Number(row.ratio ?? 0) * 100));
-    }
-    return sums;
-  });
-  function add(group: Group) {
-    const rows = models[group];
-    const next = group === 'elements' ? { levelName: elements.value?.at(-1)?.levelName || '面层' } : {};
-    rows.value = [...(rows.value ?? []), next];
-  }
-  // 整行替换，保留打开档案时的快照用于差异提交。
-  function patch(group: Group, index: number, field: string, value: unknown) {
-    const rows = models[group];
-    rows.value = rows.value?.map((row, i) => (i === index ? { ...row, [field]: value } : row));
-  }
-  function move(group: Group, index: number, step: number) {
-    const rows = models[group];
-    const next = [...(rows.value ?? [])];
-    const [row] = next.splice(index, 1);
-    if (step) next.splice(index + step, 0, row);
-    rows.value = next;
+
+  // 保存仍检查整份草稿。命中被过滤的行时清除查排，定位到首次出错的原行。
+  function invalid(group: Group | 'locations', index: number, field: string, text: string) {
+    const title = groups.find(item => item.group === group)?.title ?? '货位';
+    emit('switch', title);
+    message.warning(title + '第 ' + (index + 1) + ' 行，' + text);
+    void nextTick(() => (group === 'locations' ? locationGrid.value : grids.get(group))?.reveal(index, field));
+    return false;
   }
   function validate() {
-    let problem = '';
-    let target = '成分明细';
     const editable = (key: Permission) => props.view(key) && props.writable(key);
-    if (editable('composition') && elements.value?.some((row) => !row.levelName?.trim() || !row.name?.trim() || !(Number(row.ratio) > 0)))
-      problem = '请填写成分层次、名称和占比';
-    else if (editable('composition') && [...totals.value.values()].some((sum) => sum !== 10000)) problem = '每层成分占比合计须为 100%';
-    else if (editable('attributes') && attributes.value?.some((row) => !row.name?.trim() || !row.valueText?.trim())) {
-      target = '扩展属性';
-      problem = '请填写属性名称和属性值';
-    } else if (editable('risks') && risks.value?.some((row) => !row.riskType?.trim() || !row.content?.trim())) {
-      target = '风险评估';
-      problem = '请填写风险类型和风险内容';
+    if (editable('composition')) {
+      for (const [i, row] of (elements.value ?? []).entries()) {
+        if (!row.levelName?.trim()) return invalid('elements', i, 'levelName', '请填写层次');
+        if (!row.name?.trim()) return invalid('elements', i, 'name', '请填写成分名称');
+        if (!new Decimal(row.ratio || 0).gt(0)) return invalid('elements', i, 'ratio', '请填写有效占比');
+      }
+      for (const [level, sum] of totals.value) {
+        if (!sum.equals(100)) {
+          const index = elements.value?.findIndex(row => row.levelName?.trim() === level) ?? 0;
+          return invalid('elements', index, 'ratio', '每层成分占比合计须为 100%');
+        }
+      }
     }
-    if (!problem && editable('locations')) {
-      target = '货位';
+    if (editable('attributes')) {
+      const seen = new Map<string, number>();
+      for (const [i, row] of (attributes.value ?? []).entries()) {
+        const name = row.name?.trim();
+        if (!name) return invalid('attributes', i, 'name', '请填写属性名称');
+        if (seen.has(name)) return invalid('attributes', i, 'name', '属性名称与第 ' + seen.get(name) + ' 行重复');
+        seen.set(name, i + 1);
+        if (!row.valueText?.trim()) return invalid('attributes', i, 'valueText', '请填写属性值');
+      }
+    }
+    if (editable('risks')) {
+      for (const [i, row] of (risks.value ?? []).entries()) {
+        if (!row.riskType?.trim()) return invalid('risks', i, 'riskType', '请填写风险类型');
+        if (!row.content?.trim()) return invalid('risks', i, 'content', '请填写风险内容');
+      }
+    }
+    if (editable('locations')) {
       const seen = new Set<string>();
-      for (const row of locations.value ?? []) {
+      for (const [i, row] of (locations.value ?? []).entries()) {
         const key = JSON.stringify([row.specName || '', row.colorCode || '']);
-        if (!row.locationId) problem = '请为每行选择库位';
-        else if (showSpec.value && (specNames.value.length ? !specNames.value.some((s) => s.value === row.specName) : row.specName)) problem = '请按当前规格调整货位';
-        else if (showColor.value && (props.colors?.length ? !props.colors.includes(row.colorCode ?? '') : row.colorCode)) problem = '请按当前色号调整货位';
-        else if (showSpec.value && showColor.value && seen.has(key)) problem = '相同规格和色号只能指定一个货位';
-        if (problem) break;
+        if (editColumn('locationId') && !row.locationId) return invalid('locations', i, 'locationName', '请选择库位');
+        if (showSpec.value && editColumn('locationSpecName') && (specNames.value.length ? !specNames.value.some(s => s.value === row.specName) : row.specName)) {
+          return invalid('locations', i, 'specName', '请按当前规格调整货位');
+        }
+        if (showColor.value && editColumn('locationColorCode') && (props.colors?.length ? !props.colors.includes(row.colorCode ?? '') : row.colorCode)) {
+          return invalid('locations', i, 'colorCode', '请按当前色号调整货位');
+        }
+        if (showSpec.value && showColor.value && (editColumn('locationSpecName') || editColumn('locationColorCode')) && seen.has(key)) {
+          return invalid('locations', i, editColumn('locationSpecName') ? 'specName' : 'colorCode', '相同规格和色号只能指定一个货位');
+        }
         seen.add(key);
       }
     }
-    if (problem) {
-      emit('switch', target);
-      message.warning(problem);
-    }
-    return !problem;
+    return true;
   }
   defineExpose({ validate });
 </script>
-<style scoped lang="less">
-  .detail-line {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-    align-items: center;
-    padding: 8px 0;
-    border-bottom: 1px solid var(--ant-color-split, var(--di-line));
-    margin-bottom: 8px;
-  }
-  .number,
-  .empty,
-  label span {
-    color: var(--ant-color-text-secondary, var(--di-secondary));
+<style scoped>
+  .hint {
+    color: var(--di-secondary);
     font-size: 13px;
   }
-  .inputs {
-    display: grid;
-    flex: 1 1 420px;
-    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
-    gap: 10px;
+  .location-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
-  .inputs label {
+  .location-cell :deep(.ant-select),
+  .location-name {
     min-width: 0;
+    flex: 1;
   }
-  .location-picker {
-    flex-basis: 100%;
-    display: grid;
-    grid-template-columns: 1fr 1fr auto;
-    gap: 10px;
-  }
-  .inputs :deep(.ant-select),
-  .inputs :deep(.ant-input-number) {
-    width: 100%;
+  .location-name {
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 </style>

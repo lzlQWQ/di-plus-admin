@@ -158,6 +158,13 @@
         </a-timeline>
       </a-card>
     </a-spin>
+    <ConversionChange
+      v-if="open && !busy && !loading && writable('byWeight') && writable('purchaseQty') && writable('processQty')"
+      :key="canUsePreset ? 'preset' : 'formula'"
+      ref="replacement"
+      :current="draft"
+      @apply="applyChange"
+    />
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
         <a-button :disabled="busy" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
@@ -188,6 +195,8 @@
   import { presets } from '/@/constants/business/material/conversion/conversion-const';
   import { MATERIAL_UNIT } from '/@/constants/support/dict-const';
   import { materialConversionApi } from '/@/api/business/material/conversion/conversion-api';
+  import type { MaterialConversionInput } from '/@/api/business/material/conversion/conversion-model';
+  import ConversionChange from './components/conversion-change.vue';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import DictLabel from '/@/components/support/dict-label/index.vue';
@@ -251,17 +260,28 @@
 
   function switchFormula(weight: boolean) {
     if (!writable('byWeight') || busy.value) return;
-    if (weight && (!writable('purchaseQty') || !writable('processQty')) && original.value.id) {
+    const hasQuantity = draft.value.purchaseQty != null || draft.value.processQty != null;
+    if (weight && (!writable('purchaseQty') || !writable('processQty')) && (original.value.id || hasQuantity)) {
       message.warning('切换公式需要两端数量的修改权限');
       return;
     }
-    draft.value.byWeight = weight;
-    if (weight) {
-      draft.value.purchaseQty = undefined;
-      draft.value.processQty = undefined;
+    if (weight && hasQuantity) {
+      replacement.value?.propose({ byWeight: true, purchaseQty: undefined, processQty: undefined });
+      return;
     }
+    draft.value.byWeight = weight;
   }
   const dict = useDictStore();
+  const replacement = ref<InstanceType<typeof ConversionChange>>();
+  function applyChange(change: MaterialConversionInput) {
+    if (!open.value || loading.value || busy.value || !writable('byWeight')) return;
+    if ((Object.keys(change) as (keyof MaterialConversionInput)[]).some((key) => !writable(key))) return;
+    const active = dict.getDictData(MATERIAL_UNIT).filter((unit) => !unit.disabledFlag && !unit.dictDisabledFlag);
+    if ([change.purchaseUnitId, change.processUnitId].some((id) => id && !active.some((unit) => unit.id === id))) {
+      return message.warning('计量单位已失效或停用，请重新选择');
+    }
+    Object.assign(draft.value, change);
+  }
   const needsWidth = computed(() => {
     const endpoints = [original.value.purchaseUnitId, original.value.processUnitId];
     return !dict.getDictData(MATERIAL_UNIT).some((unit) =>
@@ -292,7 +312,7 @@
     const purchaseUnitId = unit(preset.purchase);
     const processUnitId = unit(preset.process);
     if (!purchaseUnitId || !processUnitId) return message.warning('请先在计量单位字典中核对同名或停用选项');
-    Object.assign(draft.value, {
+    replacement.value?.propose({
       name: preset.label,
       purchaseUnitId,
       processUnitId,
