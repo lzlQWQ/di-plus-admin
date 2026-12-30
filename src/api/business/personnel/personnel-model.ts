@@ -34,6 +34,7 @@ export interface PersonnelRow {
   remark?: string;
   people?: number;
   hours?: string;
+  inheritHours?: boolean;
   specialty?: string;
   production?: boolean;
   outsourced?: boolean;
@@ -44,4 +45,25 @@ export interface PersonnelRow {
   extraHours?: string;
   targetQty?: number;
   personHours?: string;
+}
+
+/** 所选班组的日人力预览区间，首尾均含。 */
+export interface CapacityPeriod {
+  teamId: Id;
+  startDate: string;
+  endDate: string;
+}
+
+/** 预览实际保存值。只在继承预览时读取班组标准。 */
+export type CapacitySource = Required<
+  Pick<PersonnelRow, 'id' | 'version' | 'workDate' | 'people' | 'hours' | 'inheritHours' | 'extraPeople' | 'extraHours' | 'personHours'>
+> & {
+  teamVersion: number;
+  teamHours?: string;
+};
+
+export interface CapacityApply {
+  teamId: Id;
+  teamVersion: number;
+  days: Pick<CapacitySource, 'id' | 'version'>[];
 }
