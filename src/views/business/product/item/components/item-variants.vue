@@ -8,11 +8,11 @@
     </template>
     <div v-if="edit('colors') || draft.colors.length" class="variant-tools" :class="{ compact }">
       <template v-if="edit('colors')">
-        <div v-if="user.hasPermission('product:color:query')" class="color-picker">
+        <div v-if="canPickColors" class="color-picker">
           <CommonSelect v-model:value="colorIds" type="productColor" multiple width="100%" placeholder="已审核的启用颜色" />
           <a-button data-design-button="带入颜色" :loading="pending" :disabled="!colorIds.length" @click="addColors">带入颜色</a-button>
         </div>
-        <a-button data-design-button="添加款色" type="primary" @click="draft.colors.push({ code: '', name: '', sortOrder: draft.colors.length + 1 })">添加款色</a-button>
+        <a-button data-design-button="添加款色" type="primary" @click="addBlankColor">添加款色</a-button>
         <a-button data-design-button="款色·移除所选" danger :disabled="!canRemoveColors" @click="removeColor"
           >移除所选</a-button
         >
@@ -21,7 +21,7 @@
         {{ expanded && expanded === colorList.single ? '收起' : '译名与配色' }}
       </a-button>
       <a-button data-design-button="发送所选款色" data-design-key="明细·colors" v-if="design.callable('明细·colors') || design.designing.value && design.schema.value?.appearance.flows?.['明细·colors']" :disabled="!colorList.targets.length || design.designing.value" :loading="design.busy.value" @click="sendRows('colors',colorList.targets)">发送所选款色</a-button>
-      <a-button data-design-button="查看款色" v-if="draft.colors.length" :disabled="!colorList.current" @click="colorList.open()">查看款色</a-button>
+      <a-button data-design-button="查看款色" v-if="draft.colors.length" :disabled="!colorList.single" @click="colorList.single && colorList.open(colorList.single)">查看款色</a-button>
       <a-button v-if="colorTable?.hasQuery" @click="colorTable.reset()">重置筛选</a-button>
     </div>
     <p v-if="!readonly && !edit('colors')" class="denied">【无修改权限】</p>
@@ -104,19 +104,19 @@
       <template v-if="edit('sizes')">
         <a-button data-design-button="带入组内尺码"
           v-if="user.hasPermission('product:sizeGroup:query') && view('sizeGroupId')"
-          :disabled="!draft.sizeGroupId"
-          :loading="pending"
+          :disabled="!draft.sizeGroupId || pending"
+          :title="draft.sizeGroupId ? '浏览并选择要带入的尺码' : '请先选择尺码组'"
           class="size-picker"
-          @click="addSizes"
+          @click="browsingSizes = true"
           >带入组内尺码</a-button
         >
-        <a-button data-design-button="添加款码" type="primary" @click="draft.sizes.push({ code: '', name: '', sortOrder: draft.sizes.length + 1 })">添加款码</a-button>
+        <a-button data-design-button="添加款码" type="primary" @click="addBlankSize">添加款码</a-button>
         <a-button data-design-button="款码·移除所选" danger :disabled="!canRemoveSizes" @click="removeSize"
           >移除所选</a-button
         >
       </template>
       <a-button data-design-button="发送所选款码" data-design-key="明细·sizes" v-if="design.callable('明细·sizes') || design.designing.value && design.schema.value?.appearance.flows?.['明细·sizes']" :disabled="!sizeList.targets.length || design.designing.value" :loading="design.busy.value" @click="sendRows('sizes',sizeList.targets)">发送所选款码</a-button>
-      <a-button data-design-button="查看款码" v-if="draft.sizes.length" :disabled="!sizeList.current" @click="sizeList.open()">查看款码</a-button>
+      <a-button data-design-button="查看款码" v-if="draft.sizes.length" :disabled="!sizeList.single" @click="sizeList.single && sizeList.open(sizeList.single)">查看款码</a-button>
       <a-button v-if="sizeTable?.hasQuery" @click="sizeTable.reset()">重置筛选</a-button>
     </div>
     <p v-if="!readonly && !edit('sizes')" class="denied">【无修改权限】</p>
@@ -208,6 +208,13 @@
     </div>
     <a-empty v-else description="暂无款码" />
   </a-card>
+  <SizeGroupBrowser
+    v-if="browsingSizes"
+    :draft="draft"
+    :readonly="!edit('sizes')"
+    @cancel="browsingSizes = false"
+    @add="appendSizes"
+  />
 </template>
 <script setup lang="ts">
   import RowSettings from '/@/components/business/design/row-settings.vue';
@@ -221,12 +228,12 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
-  import { useRecordList } from '/@/components/framework/record-list';
-  import { ref, computed, shallowRef, watch, type Ref } from 'vue';
+  import { useRecordList, type RecordTableHandle } from '/@/components/framework/record-list';
+  import { ref, computed, shallowRef, watch, nextTick, onBeforeUnmount, type Ref } from 'vue';
   import { message } from 'ant-design-vue';
   import type { Draft, Item, ItemColor } from '/@/api/business/product/item/item-model';
   import { productColorApi } from '/@/api/business/product/color/color-api';
-  import { productSizeApi } from '/@/api/business/product/size-group/size-group-api';
+  import SizeGroupBrowser from './size-group-browser.vue';
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import CommonSelect from '/@/components/system/common-select/index.vue';
@@ -236,9 +243,8 @@
   import { errorReporter } from '/@/lib/error-reporter';
 
   const emit = defineEmits<{ pending: [busy: boolean]; expand: [group: 'sizes' | 'colors'] }>();
-  type TableControls = { readonly hasQuery: boolean; reset: () => void };
-  const sizeTable = ref<TableControls>();
-  const colorTable = ref<TableControls>();
+  const sizeTable = ref<RecordTableHandle>();
+  const colorTable = ref<RecordTableHandle>();
   import {useDesign} from '/@/components/business/design/page-design';
   const design=useDesign();
   function sendRows(section:string,rows:readonly {id?:string}[]){
@@ -256,18 +262,23 @@
   }
   const visibleColors = shallowRef<Draft['colors']>([]);
   const visibleSizes = shallowRef<Draft['sizes']>([]);
-  const colorList = useRecordList(() => visibleColors.value, { key: rowKey });
-  const sizeList = useRecordList(() => visibleSizes.value, { key: rowKey });
+  // 源记录跟随草稿。RecordTable 的可见行只用于收窄选区，卸载空表后不能继续操作旧行。
+  const colorList = useRecordList(() => draft.value.colors, { key: rowKey });
+  const sizeList = useRecordList(() => draft.value.sizes, { key: rowKey });
   function removeColor() {
     const targets = colorList.targets;
-    if (!edit('colors') || targets.some((row) => linked(row.id, 'color'))) return;
+    if (!edit('colors') || !canRemoveColors.value) return;
     draft.value.colors = draft.value.colors.filter((row) => !targets.includes(row));
+    colorList.clear();
+    colorList.locate(undefined);
     expanded.value = undefined;
   }
   function removeSize() {
     const targets = sizeList.targets;
-    if (!edit('sizes') || targets.some((row) => linked(row.id, 'size'))) return;
+    if (!edit('sizes') || !canRemoveSizes.value) return;
     draft.value.sizes = draft.value.sizes.filter((row) => !targets.includes(row));
+    sizeList.clear();
+    sizeList.locate(undefined);
   }
   // 按明细主键对照原值，筛选、排序后仍标记同一单元格。
   function variantColumns(group: 'colors' | 'sizes') {
@@ -346,7 +357,7 @@
   ]);
   const user = useUserStore();
   const view = (key: string, resource = 'productItem') => user.canViewField(resource, key);
-  const edit = (key: string, resource = 'productItem') => !props.readonly && user.canEditField(resource, key);
+  const edit = (key: string, resource = 'productItem') => !props.readonly && view(key, resource) && user.canEditField(resource, key);
   const status = (key: string, resource: string) => edit(key) && edit('disabledFlag', resource) && user.hasPermission('product:item:status');
   const linked = (id: string | undefined, type: 'color' | 'size') =>
     !!id && draft.value.skus?.some((s) => (type === 'color' ? s.itemColorId : s.itemSizeId) === id);
@@ -380,35 +391,56 @@
     row[key] = file;
     row[key === 'imageFile' ? 'imageFileId' : 'garmentFileId'] = file?.id;
   }
+  const canPickColors = computed(() => view('colors') && edit('colors') && user.hasPermission('product:color:query') &&
+    view('name', 'productColor') && view('code', 'productColor'));
+  let mounted = true;
+  onBeforeUnmount(() => { mounted = false; });
+  function appendColors(rows: ItemColor[], manual: boolean) {
+    if (!edit('colors') || !rows.length) return;
+    const start = draft.value.colors.length;
+    colorTable.value?.reset();
+    colorList.clear();
+    colorList.locate(undefined);
+    draft.value.colors.push(...rows);
+    const id = rowKey(draft.value.colors[start]);
+    void nextTick(() => colorTable.value?.focusRow(id, undefined, manual));
+  }
+  function addBlankColor() {
+    appendColors([{ code: '', name: '', sortOrder: draft.value.colors.length + 1 }], true);
+  }
   async function addColors() {
-    if (!edit('colors') || pending.value || !user.hasPermission('product:color:query')) return;
+    if (!canPickColors.value || pending.value || !colorIds.value.length) return;
     const session = captureSession();
     const target = draft.value;
-    const ids = new Set(colorIds.value);
+    const ids = [...colorIds.value];
     pending.value = true;
     try {
       const { data } = await productColorApi.queryList({ garmentOnly: true, approvedFlag: true, disabledFlag: false });
-      if (!isCurrentSession(session) || target !== draft.value) return;
-      const selected = data.filter((c) => ids.has(c.id));
-      if (selected.length !== ids.size || selected.some((c) => !c.code || !c.name)) return message.warning('所选颜色不可用或无权查看色号、色名');
-      if (selected.some((c) => target.colors.some((r) => r.colorId === c.id || r.code.trim() === c.code)))
+      if (!mounted || !isCurrentSession(session) || target !== draft.value || !canPickColors.value ||
+          colorIds.value.length !== ids.length || !colorIds.value.every((id, i) => ids[i] === id)) return;
+      // 以用户所选顺序为准，候选列表的查询顺序不能改变款色的排序。
+      const options = new Map(data.map((color) => [color.id, color]));
+      const selected = ids.flatMap((id) => options.get(id) ?? []);
+      if (selected.length !== ids.length || selected.some((c) => !c.code?.trim() || !c.name?.trim()))
+        return message.warning('所选颜色不可用或无权查看色号、色名');
+      if (new Set(selected.map((c) => c.code!.trim())).size !== selected.length ||
+          selected.some((c) => target.colors.some((r) => r.colorId === c.id || r.code.trim() === c.code!.trim())))
         return message.warning('存在相同色号，未覆盖已有款色');
-      for (const c of selected) {
-        target.colors.push({
-          colorId: c.id,
-          code: c.code!,
-          name: c.name!,
-          sortOrder: target.colors.length + 1,
-          nameEn: c.nameEn ?? undefined,
-          nameTw: c.nameTw ?? undefined,
-          nameVi: c.nameVi ?? undefined,
-          nameJa: c.nameJa ?? undefined,
-          customerColorCode: c.customerColorCode ?? undefined,
-          customerColorName: c.customerColorName ?? undefined,
-          imageFileId: c.imageFileId ?? undefined,
-          imageFile: c.imageFile ?? undefined,
-        });
-      }
+      const readable = (key: string) => view(key, 'productColor');
+      appendColors(selected.map((c, index) => ({
+        colorId: c.id,
+        code: c.code!,
+        name: c.name!,
+        sortOrder: target.colors.length + index + 1,
+        nameEn: readable('nameEn') ? c.nameEn ?? undefined : undefined,
+        nameTw: readable('nameTw') ? c.nameTw ?? undefined : undefined,
+        nameVi: readable('nameVi') ? c.nameVi ?? undefined : undefined,
+        nameJa: readable('nameJa') ? c.nameJa ?? undefined : undefined,
+        customerColorCode: readable('customerColorCode') ? c.customerColorCode ?? undefined : undefined,
+        customerColorName: readable('customerColorName') ? c.customerColorName ?? undefined : undefined,
+        imageFileId: readable('imageFileId') ? c.imageFileId ?? undefined : undefined,
+        imageFile: readable('imageFileId') ? c.imageFile ?? undefined : undefined,
+      })), false);
       design.queue('详情·带入颜色');
       colorIds.value = [];
     } catch (error) {
@@ -417,36 +449,24 @@
       pending.value = false;
     }
   }
-  async function addSizes() {
-    const target = draft.value;
-    const groupId = target.sizeGroupId;
-    if (!groupId || !view('sizeGroupId') || !edit('sizes') || pending.value || !user.hasPermission('product:sizeGroup:query')) return;
-    const session = captureSession();
-    pending.value = true;
-    try {
-      const { data } = await productSizeApi.queryList({ groupId, disabledFlag: false });
-      if (!isCurrentSession(session) || target !== draft.value || groupId !== target.sizeGroupId) return;
-      const added = data.filter((s) => !target.sizes.some((row) => row.sizeId === s.id));
-      if (!added.length) return message.info('该组没有可新增的启用尺码');
-      if (added.some((s) => !s.code || !s.name)) return message.warning('请先取得尺码编码和名称的查看权限');
-      if (added.some((s) => target.sizes.some((row) => row.code.trim() === s.code))) return message.warning('已有同编码款码，请核对后再带入');
-      for (const s of added)
-        target.sizes.push({
-          sizeId: s.id,
-          code: s.code!,
-          name: s.name!,
-          sizeSpec: s.sizeSpec ?? undefined,
-          customerCode: edit('customerCode', 'productItemSize') && view('customerCode', 'productSize') ? s.customerCode ?? undefined : undefined,
-          customerProductName: edit('customerProductName', 'productItemSize') && view('customerProductName', 'productSize') ? s.customerProductName ?? undefined : undefined,
-          cupModel: s.cupModel ?? undefined,
-          sortOrder: s.sortOrder ?? target.sizes.length + 1,
-        });
-      design.queue('详情·带入组内尺码');
-    } catch (error) {
-      if (isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
-    } finally {
-      pending.value = false;
-    }
+  const browsingSizes = ref(false);
+  function addBlankSize() {
+    if (!edit('sizes')) return;
+    appendSizes([{ code: '', name: '', sortOrder: draft.value.sizes.length + 1 }], false);
+  }
+  function appendSizes(rows: Draft['sizes'], fromGroup = true) {
+    if (!edit('sizes') || !rows.length) return;
+    if (fromGroup && (!browsingSizes.value || !draft.value.sizeGroupId || !view('sizeGroupId') ||
+      !user.hasPermission('product:sizeGroup:query'))) return;
+    browsingSizes.value = false;
+    sizeTable.value?.reset();
+    sizeList.clear();
+    sizeList.locate(undefined);
+    const start = draft.value.sizes.length;
+    draft.value.sizes.push(...rows);
+    if (fromGroup) design.queue('详情·带入组内尺码');
+    const id = rowKey(draft.value.sizes[start]);
+    void nextTick(() => sizeTable.value?.focusRow(id, undefined, !fromGroup));
   }
 </script>
 <style scoped>

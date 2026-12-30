@@ -38,10 +38,9 @@
                 <span v-else>—</span>
               </template>
               <template v-else-if="key === 'sizeGroupId'">
-                <CommonSelect
+                <SwitchSizeGroup
                   v-if="user.hasPermission('product:sizeGroup:query')"
-                  v-model:value="draft.sizeGroupId"
-                  type="productSizeGroup"
+                  v-model="draft"
                   :disabled="locked(key)"
                 />
                 <span v-else>—</span>
@@ -75,7 +74,7 @@
               <template v-else-if="isDict(key)">
                 <DictSelect
                   :value="draft[key]"
-                  :options="choices.filter((row) => row.field === key)"
+                  :options="choices.filter((row: ProductOption) => row.field === key)"
                   :loading="loading"
                   :allow-add="canAdd(key)"
                   :option-name="fieldNames[key]"
@@ -192,6 +191,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
 
   import { itemGroups } from './item-sections';
+  import SwitchSizeGroup from './switch-size-group.vue';
   const props = defineProps<{ readonly: boolean; section: string }>();
   const draft = defineModel<Draft>({ required: true });
   import { useDictStore } from '/@/store/modules/system/dict';

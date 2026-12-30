@@ -3,8 +3,9 @@ import { all, container, node, renderer, settle } from '/@/test-utils/renderer';
 import { draftOf } from '/@/api/business/product/item/item-model';
 import Fields from '../components/item-fields.vue';
 
-const env = vi.hoisted(() => ({ options: vi.fn(), error: vi.fn(), session: 1 }));
+const env = vi.hoisted(() => ({ options: vi.fn(), queryList: vi.fn(), error: vi.fn(), session: 1 }));
 vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: env }));
+vi.mock('/@/api/business/product/size-group/size-group-api', () => ({ productSizeApi: { queryList: env.queryList } }));
 vi.mock('/@/api/business/product/standard/standard-api', () => ({ productStandardApi: {} }));
 vi.mock('/@/api/business/product/category/category-api', () => ({ productCategoryApi: {} }));
 vi.mock('/@/api/business/product/style/style-api', () => ({ productStyleApi: {} }));
@@ -54,6 +55,7 @@ it('空白款号或仅有无权字段时不预取，展开期间重复事件只�
   try {
     await settle();
     expect(env.options).not.toHaveBeenCalled();
+    expect(env.queryList).not.toHaveBeenCalled();
     vm.dict().onOpen();
     vm.dict().onOpen();
     await settle();
