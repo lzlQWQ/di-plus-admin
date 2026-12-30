@@ -30,6 +30,13 @@ describe('Webhook 业务动作订阅', () => {
       { value: resource, label: '供应商 · 新建申请 · POST /openapi/srm/example' },
     ]);
   });
+  it('已办动作只合并重复的模块名，保留不同子模块及检索路径', () => {
+    const group = '外部已办记录·款号档案';
+    const key = 'PUT /openapi/external-record/productItem';
+    const label = (scope: string) => operationChoices([{ ...op, group, key, title: scope + ' · 更正外部已办记录' }])[0].label;
+    expect(label('款号档案')).toBe(group + ' · 更正外部已办记录 · ' + key);
+    expect(label('款号档案分类')).toBe(group + ' · 款号档案分类 · 更正外部已办记录 · ' + key);
+  });
   it('缺少绑定权或动作不匹配时只允许停用，不限制普通按钮配置', () => {
     const row = { id: '10', version: 1, resource, disabled: true };
     expect(canToggle(row, { ...op, bind: false })).toBe(false);

@@ -36,7 +36,7 @@
             </a-form-item>
           </div>
           <div v-if="operation" class="operation">
-            <strong>{{ operation.group }} · {{ operation.title }}</strong>
+            <strong>{{ operationTitle(operation) }}</strong>
             <code>{{ operation.key }}</code>
           </div>
           <p>启用后，有发送权限的用户在管理端成功执行该动作就会触发通知，无需发布页面。接收方可凭独立授权回查业务详情。</p>
@@ -51,7 +51,7 @@
               :value="resource"
               @change="switchResource"
           /></a-form-item>
-          <a-form-item v-if="see('category')" name="category" label="分类" required :help="hint('category')">
+          <a-form-item v-if="see('category')" name="category" label="分类" :required="can('category')" :help="hint('category')">
             <a-auto-complete
               v-model:value="category"
               :disabled="!can('category')"
@@ -60,13 +60,13 @@
               :filter-option="match"
             />
           </a-form-item>
-          <a-form-item v-if="see('name')" name="name" label="配置名称" required :help="hint('name')"
+          <a-form-item v-if="see('name')" name="name" label="配置名称" :required="can('name')" :help="hint('name')"
             ><a-input v-model:value="name" :disabled="!can('name')" placeholder="例如 同步款号到商品中心" :maxlength="64"
           /></a-form-item>
         </div>
         <a-tabs v-model:active-key="tab">
           <a-tab-pane key="request" tab="请求设置">
-            <a-form-item v-if="see('address')" name="address" label="接收地址" required :help="hint('address')">
+            <a-form-item v-if="see('address')" name="address" label="接收地址" :required="!current && can('address')" :help="hint('address')">
               <a-input
                 v-model:value="address"
                 addon-before="POST"
@@ -160,7 +160,7 @@
 </template>
 <script setup lang="ts">
   import { modules, type Module } from '/@/components/business/design/modules';
-  import { computed, ref, shallowRef, watch } from 'vue';
+  import { computed, reactive, ref, shallowRef, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -175,6 +175,7 @@
     example,
     template,
     operationChoices,
+    operationTitle,
     isOperation,
     sampleId,
     hookPayload,
@@ -252,17 +253,10 @@
     resource: '业务模块或动作',
     allowOpen: '允许开放应用主动通知',
   };
-  const draft = computed<HookDraft>(() => ({
-    name: name.value,
-    category: category.value,
-    address: address.value,
-    headers: headers.value,
-    mapping: mapping.value,
-    resource: resource.value,
-    allowOpen: allowOpen.value,
-  }));
+  // 表单项在 change 当次同步校验，保持同一个 model 才能读到刚写入的值。
+  const draft: HookDraft = reactive({ name, category, address, headers, mapping, resource, allowOpen });
   const baseline = shallowRef<HookDraft>();
-  const payload = computed(() => hookPayload(draft.value, current.value ? baseline.value : undefined, current.value?.version ?? 0, can));
+  const payload = computed(() => hookPayload(draft, current.value ? baseline.value : undefined, current.value?.version ?? 0, can));
   const unchanged = computed(() => Object.keys(payload.value).every((key) => key === 'resource' || key === 'version'));
   let seq = 0;
   function clear() {
@@ -344,7 +338,7 @@
       headers.value = detail?.headers?.map((key) => ({ key, value: '' })) ?? [];
       mapping.value = subscription.value ? [] : detail?.mapping ?? template(opts.sources);
       allowOpen.value = detail?.allowOpen === true;
-      baseline.value = JSON.parse(JSON.stringify(draft.value));
+      baseline.value = JSON.parse(JSON.stringify(draft));
     } catch {
       if (request === seq) clear();
     } finally {

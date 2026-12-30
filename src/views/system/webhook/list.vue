@@ -58,7 +58,7 @@
           <template #bodyCell="{ column, record }">
             <template v-if="column.key === 'archive'">
               <span v-if="operations.has(record.resource)" class="operation">
-                {{ operations.get(record.resource)?.group }} · {{ operations.get(record.resource)?.title }}
+                {{ operationTitle(operations.get(record.resource)) }}
                 <small>{{ operations.get(record.resource)?.key }}</small>
               </span>
               <template v-else>{{ displayField(record, 'resource') }}</template>
@@ -87,7 +87,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { modules } from '/@/components/business/design/modules';
-  import { archives, hooksApi, canToggle, operationLabel, isOperation, type HookOperation, type Hook, type Options } from './hooks';
+  import { archives, hooksApi, canToggle, operationLabel, operationTitle, isOperation, type HookOperation, type Hook, type Options } from './hooks';
   import DeliveryLog from './delivery-log.vue';
   import HookForm from './form.vue';
   const user = useUserStore(),

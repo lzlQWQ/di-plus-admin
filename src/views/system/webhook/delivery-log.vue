@@ -11,11 +11,13 @@
         <div class="summary">
           <div>
             <a-tag :color="color(item.result)">{{ describe(item.result) }}</a-tag
-            ><strong>{{ item.category }} / {{ item.name }}</strong> · {{ action(item) }} · {{ item.count }} 条
+            ><strong>{{ item.category }} / {{ item.name }}</strong> · {{ item.count }} 条
           </div>
-          <small
-            >{{ item.time }} <a-typography-text copyable>{{ item.requestId }}</a-typography-text></small
-          >
+          <div>{{ action(item) }}</div>
+          <small class="delivery-meta">
+            <time>{{ item.time }}</time>
+            <a-typography-text copyable>{{ item.requestId }}</a-typography-text>
+          </small>
         </div>
       </a-list-item>
     </template>
@@ -105,5 +107,11 @@
     min-width: 0;
     overflow-wrap: anywhere;
     line-height: 1.9;
+  }
+  .delivery-meta {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    column-gap: 12px;
   }
 </style>

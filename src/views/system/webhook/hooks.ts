@@ -18,7 +18,12 @@ export type Source = { path: string; label: string; type: string };
 export type Mapping = { key: string; kind: string; path?: string; value?: string; children?: Mapping[] };
 export type HookOperation = { resource: string; key: string; group: string; title: string; bind: boolean };
 export const isOperation = (resource: string) => resource.startsWith('operation.');
-export const operationLabel = (op: HookOperation) => [op.group, op.title, op.key].join(' · ');
+export function operationTitle(op: HookOperation | undefined) {
+  if (!op) return '业务动作不可用';
+  const prefix = op.group.split('·').at(-1)?.trim() + ' · ';
+  return [op.group, op.title.startsWith(prefix) ? op.title.slice(prefix.length) : op.title].join(' · ');
+}
+export const operationLabel = (op: HookOperation) => [operationTitle(op), op.key].join(' · ');
 export function operationChoices(rows: HookOperation[], group?: string) {
   return rows.filter((op) => op.bind && (!group || group === op.group)).map((op) => ({ value: op.resource, label: operationLabel(op) }));
 }
