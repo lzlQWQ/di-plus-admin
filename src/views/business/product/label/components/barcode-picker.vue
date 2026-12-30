@@ -14,9 +14,13 @@
         </a-form-item>
       </a-row>
     </a-form>
-    <p>只显示启用且条码已审核的规格。已选规格会自动跳过。</p>
     <RecordTable row-key="id" :columns="columns" :data-source="rows" :loading="busy" :pagination="false" :query="query" @query-change="search"
       :table-id="TABLE_ID_CONST.BUSINESS.PRODUCT_LABEL_PICKER" size="small" :scroll="{x:'max-content',y:'42vh'}" bordered>
+      <template #action><span>只显示已启用且条码已审核的规格。已选规格会自动跳过。</span></template>
+      <template #emptyText>
+        <span v-if="failed">条码读取失败，请重新查询</span>
+        <span v-else-if="!busy">{{ filtered ? '未找到匹配的已审核条码，请调整查询条件' : '暂无可选条码，请在条码管理中启用规格并审核条码' }}</span>
+      </template>
       <template #bodyCell="{column,record}">
         <a-button v-if="column.dataIndex==='choose'" size="small" :disabled="busy || chosen(record)" @click="choose([record])">
           {{ chosen(record)?'已选':'选入' }}
@@ -57,9 +61,9 @@
   const view=(key:typeof keys[number])=>source.view(key)&&user.canViewField('productLabelLine',key);
   const columns=computed(()=>[
     ...keys.filter(view).map(dataIndex=>({title:labels[dataIndex],dataIndex,width:dataIndex==='barcode'?205:125,headerQuery:true})),
-    {title:'操作',dataIndex:'choose',width:86,headerQuery:false},
+    {title:'操作',dataIndex:'choose',width:86,headerQuery:false,fixed:'right' as const},
   ]);
-  const open=ref(false), busy=ref(false), total=ref(0);
+  const open=ref(false), busy=ref(false), total=ref(0), failed=ref(false), filtered=ref(false);
   const query=ref<SkuQuery>({pageNum:1,pageSize:PAGE_SIZE});
   const rows=shallowRef<SkuRecord[]>([]);
   let epoch=0;
@@ -76,12 +80,13 @@
   async function page(n:number,size:number) {
     query.value.pageNum=n;query.value.pageSize=size;
     const session=captureSession(),token=++epoch;
-    busy.value=true;rows.value=[];total.value=0;
+    busy.value=true;rows.value=[];total.value=0;failed.value=false;
+    filtered.value=!!(query.value.itemCode || query.value.barcode || query.value.headerFilters?.length);
     try {
       const {data}=await productBarcodeApi.page({...query.value,disabledFlag:false,barcodeApprovedFlag:true});
       if(token!==epoch||!isCurrentSession(session))return;
       rows.value=data.list;total.value=data.total;
-    }catch(e){if(token===epoch&&isCurrentSession(session))errorReporter.captureError(e);}
+    }catch(e){if(token===epoch&&isCurrentSession(session)){failed.value=true;errorReporter.captureError(e);}}
     finally{if(token===epoch)busy.value=false;}
   }
   function search(){void page(1,query.value.pageSize);}

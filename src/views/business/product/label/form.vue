@@ -11,7 +11,7 @@
           <span v-if="view('printed') && original.approved">{{ original.printed?'本次审核后已模拟':'待首次模拟' }}</span>
         </a-space>
         <a-form layout="vertical" :model="draft" :disabled="busy" class="master">
-          <a-form-item v-if="view('date')" label="制单日期" required>
+          <a-form-item v-if="view('date')" label="制单日期" :required="write('date')">
             <a-date-picker v-model:value="draft.date" value-format="YYYY-MM-DD" :allow-clear="false" :disabled="!write('date')" />
           </a-form-item>
           <a-form-item v-if="view('remark')" label="备注">
@@ -24,19 +24,19 @@
           <div v-for="(entry,index) in original.history" :key="index">{{ entry.time }} · {{ entry.operation }}</div>
         </details>
         <template v-if="view('lines')">
-          <a-space wrap>
-            <strong>{{ preview?'标签预览':'打印明细' }}</strong>
-            <span v-if="lineView('quantity')">{{ visibleLines.length }} 行，共 {{ total }} 张</span>
-            <a-button v-if="canPick" :disabled="busy || draft.lines.length>=100" type="primary" @click="picker?.showModal()">选择条码</a-button>
-            <template v-if="write('lines') && draft.lines.some(quantityEditable)">
-              <a-input-number v-model:value="batch" :min="0" :max="99999" :precision="0" aria-label="统一张数" />
-              <a-button :disabled="busy || batch == null" @click="fill">统一设量</a-button>
-            </template>
-            <RowSettings v-if="!preview" group="lines" :disabled="busy || dirty" />
-            <a-input v-if="translate" v-model:value="notes" placeholder="服饰备注（可选）" :maxlength="100" allow-clear @change="translations={}" />
-          </a-space>
           <RecordTable :key="preview?'preview':'lines'" :table-id="preview?TABLE_ID_CONST.BUSINESS.PRODUCT_LABEL_PREVIEW:TABLE_ID_CONST.BUSINESS.PRODUCT_LABEL_LINES"
             :columns="columns" :data-source="visibleLines" :row-key="rowKey" size="small" bordered :scroll="{x:'max-content',y:'42vh'}" :pagination="false">
+            <template #action>
+              <strong>{{ preview?'标签预览':'打印明细' }}</strong>
+              <span v-if="lineView('quantity')">{{ visibleLines.length }} 行，共 {{ total }} 张</span>
+              <a-button v-if="canPick" :disabled="busy || draft.lines.length>=100" type="primary" @click="picker?.showModal()">选择条码</a-button>
+              <template v-if="write('lines') && draft.lines.some(quantityEditable)">
+                <a-input-number v-model:value="batch" :min="0" :max="99999" :precision="0" aria-label="统一张数" />
+                <a-button :disabled="busy || batch == null" @click="fill">统一设量</a-button>
+              </template>
+              <RowSettings v-if="!preview" group="lines" :disabled="busy || dirty" />
+              <a-input v-if="translate" v-model:value="notes" placeholder="服饰备注（可选）" :maxlength="100" allow-clear @change="translations={}" />
+            </template>
             <template #bodyCell="{column,record,text}">
               <RowCell v-if="column.dynamic" :item="column.dynamic" group="lines" :rows="[record]" :editable="!busy && write('lines')" />
               <a-input-number v-else-if="column.dataIndex==='quantity' && quantityEditable(record)" v-model:value="record.quantity"
