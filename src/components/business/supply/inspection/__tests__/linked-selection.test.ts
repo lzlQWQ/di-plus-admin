@@ -113,9 +113,16 @@ it('追溯等待时禁止重复查询，切换来源后忽略上轮迟到响应'
   let finish!: (result: unknown) => void;
   api.read.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; })).mockResolvedValueOnce({ data: [inspection] });
   const refresh = all(root).find((item) => item.type === 'button' && content(item) === '刷新关联')!;
+  const status = all(root).find((item) => item.props.role === 'status')!;
+  expect(status.props['aria-live']).toBe('polite');
+  expect(content(status)).toBe('');
+  expect(refresh.props['aria-label']).toBe('刷新关联');
   const first = refresh.props.onClick();
   await settle();
   expect(refresh.props.disabled).toBe(true);
+  expect(refresh.props['aria-busy']).toBe(true);
+  expect(refresh.props['aria-label']).toBe(content(refresh));
+  expect(content(status)).toBe('正在查询关联记录…');
   expect(content(refresh)).toContain('正在查询关联记录');
   await refresh.props.onClick();
   expect(api.read).toHaveBeenCalledTimes(2);
@@ -124,6 +131,9 @@ it('追溯等待时禁止重复查询，切换来源后忽略上轮迟到响应'
   expect(api.read).toHaveBeenLastCalledWith('7');
   finish({ data: [self, inbound] });
   await first;
+  expect(refresh.props['aria-busy']).toBe(false);
+  expect(refresh.props['aria-label']).toBe('刷新关联');
+  expect(content(status)).toBe('');
   expect(table().dataSource).toEqual([inspection]);
 });
 

@@ -5,10 +5,11 @@
       <a-button v-for="target in targets" :key="target.kind" :disabled="busy || loading" @click="open(target)">
         {{ target.title }}
       </a-button>
-      <a-button :loading="loading" :disabled="busy || loading" @click="refresh">
-        <span role="status">{{ loading ? '正在查询关联记录…' : '刷新关联' }}</span>
+      <a-button :loading="loading" :disabled="busy || loading" :aria-label="refreshText" :aria-busy="loading" @click="refresh">
+        {{ refreshText }}
       </a-button>
     </a-space>
+    <span class="loading-status" role="status" aria-live="polite">{{ loading ? refreshText : '' }}</span>
     <a-alert v-if="failed" type="error" show-icon :message="failed" />
     <RecordTable
       :table-id="TABLE_ID_CONST.EMBEDDED.INSPECTION_LINKS"
@@ -63,6 +64,7 @@
   const user = useUserStore();
   const rows = ref<InspectionLink[]>([]);
   const loading = ref(false);
+  const refreshText = computed(() => loading.value ? '正在查询关联记录…' : '刷新关联');
   const failed = ref('');
   const busy = ref(false);
   const activeKind = ref('');
@@ -229,5 +231,13 @@
     gap: 12px;
     min-width: 0;
     grid-template-columns: minmax(0, 1fr);
+  }
+  .loading-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    white-space: nowrap;
+    clip-path: inset(50%);
   }
 </style>
