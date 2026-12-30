@@ -14,7 +14,7 @@
   >
     <a-spin :spinning="busy">
       <a-alert v-if="failed" type="error" message="读取失败，请检查档案、仓库和装箱来源授权" />
-      <a-form v-else-if="ready" layout="vertical" :model="draft" :disabled="busy || stale">
+      <a-form v-else-if="ready" layout="vertical" :model="sheet" :disabled="busy || stale">
         <a-card size="small" :bordered="false">
           <template #title>
             <a-space wrap>
@@ -36,7 +36,7 @@
               </a-form-item>
             </a-col>
             <a-col v-if="view('name')" :xs="24" :md="12">
-              <a-form-item label="托盘名称" name="name" required>
+              <a-form-item label="托盘名称" name="name" :required="edit('name') && !loadingBox">
                 <a-input v-model:value="sheet.name" :maxlength="100" :disabled="!edit('name') || loadingBox" />
               </a-form-item>
             </a-col>
