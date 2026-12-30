@@ -2,6 +2,8 @@
   <a-button v-if="allowed" type="link" size="small" :disabled="false" @click.stop="showModal" @dblclick.stop>查看证据</a-button>
   <RecordPanel v-if="allowed" :open="open" :title="title" :dirty="false" @close="close">
     <div v-if="identity" class="identity">{{ identity }}</div>
+    <ReferenceValues v-if="open && relationId" source="srmRelation" label="供货组合" :id="relationId"
+      :enabled="allowed && user.canViewField('srmScore', 'relationId')" inline />
     <a-form class="query-form" :disabled="loading" @submit.prevent="query">
       <a-row class="query-form-row">
         <a-form-item class="query-form-item" label="统计区间">
@@ -43,6 +45,7 @@
               :show-fullscreen="false"
               :refresh="refresh"
               @update:model-value="setColumns"
+              @columns-state="referenceSettingsChanged"
             />
           </div>
         </div>
@@ -55,7 +58,7 @@
             bordered
             row-key="id"
             :data-source="current.rows"
-            :columns="columns"
+            :columns="personalListColumns"
             :pagination="false"
             :local-page="page"
             :scroll="{ x: 'max-content' }"
@@ -113,10 +116,13 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import dayjs from 'dayjs';
   import type { Id } from '/@/types/id';
   import { useUserStore } from '/@/store/modules/system/user';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useEvidenceColumns } from './references';
   import { captureSession, isCurrentSession, getSessionGeneration } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import { evidenceApi } from '/@/api/business/srm/evidence/evidence-api';
@@ -187,6 +193,14 @@
   const page = reactive({ current: 1, pageSize: PAGE_SIZE });
   const total = ref(0);
   const pageRows = shallowRef<EvidenceRow[]>([]);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => [...columns.value, ...sourceColumns.value],
+  );
+  const sourceColumns = useEvidenceColumns(
+    () => current.value?.rows ?? [],
+    () => allowed.value && open.value && !loading.value && !problem.value && ['rows', 'source', 'sourceNo'].every(view) &&
+      referenceVisible('sourceNo')
+  );
   const list = useRecordList(() => pageRows.value);
   function changePage(n: number, size: number) {
     page.current = page.pageSize === size ? n : 1;

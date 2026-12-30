@@ -41,6 +41,7 @@
             :model-value="columns"
             :table-id="TABLE_ID_CONST.SRM.BID"
             :refresh="refresh"
+            @columns-state="referenceSettingsChanged"
             @update:model-value="updateColumns"
           />
         </div>
@@ -67,7 +68,7 @@
       <RecordTable
         v-else
         v-bind="list.table"
-        :columns="tools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :loading="loading"
         :query="query"
@@ -105,16 +106,18 @@
         />
       </div>
     </a-card>
-    <BidForm ref="editor" :reference-only="!enabled" :navigation="list.navigation" @reload-list="load" />
+    <BidForm ref="editor" :reference-only="!enabled" :navigation="list.navigation" @reload-list="saved" />
   </div>
   <a-result v-else status="403" title="没有内部询价查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
   import { SearchOutlined, ReloadOutlined, PlusOutlined, EyeOutlined } from '@ant-design/icons-vue';
   import { bidApi } from '/@/api/business/srm/bid/bid-api';
   import { selectionApi } from '/@/api/business/srm/selection/selection-api';
   import { bidAccess, type BidVO, type BidQuery } from '/@/api/business/srm/bid/bid-model';
+  import { useSrmReference } from '/@/components/business/srm/references';
   import { labels, SRM_BID_STATUS_ENUM } from '/@/constants/business/srm/bid/bid-const';
   import { useUserStore } from '/@/store/modules/system/user';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -178,6 +181,15 @@
   const allowed = computed(() => granted.value.filter((key) => key !== 'urgent' || reminder.value));
   const signature = computed(() => allowed.value.join(','));
   const columns = ref<{ title: string; dataIndex: string; width: number }[]>([]);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => tools.value, () => [...(tools.value?.arranged ?? columns.value), ...sampleColumns.value],
+  );
+  const sampleColumns = useSrmReference<BidVO>({
+    source: 'sampleOrder', slot: 'sample', label: '样品订单', rows: () => rows.value, id: (row) => row.sampleId,
+    refreshKey: () => rows.value,
+    enabled: () => enabled.value && !failed.value && !loading.value && view('sampleId') &&
+      referenceVisible('sampleNo'),
+  });
   const statusText = (row: BidVO) => (row.status ? SRM_BID_STATUS_ENUM[row.status]?.desc : '—');
   function updateColumns(next: typeof columns.value) {
     columns.value = permittedColumns(next, (c) => allowed.value.includes(c.dataIndex));
@@ -245,13 +257,16 @@
     reminderFailed.value = due.status === 'rejected' || typeof due.value.data !== 'boolean';
     checked = !statusFailed.value && !reminderFailed.value;
   }
-  async function load() {
+  function saved(id?: string) {
+    return list.refreshAfterSave(() => load(true), id);
+  }
+  async function load(retain = false) {
     const seq = ++token,
       session = captureSession();
     if (!can('query')) return;
     loading.value = true;
     failed.value = false;
-    list.clear();
+    if (!retain) list.clear();
     try {
       if (!checked || query.value.urgent) await checkSwitches(seq, session);
       if (seq !== token || !isCurrentSession(session)) return;

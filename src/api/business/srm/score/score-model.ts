@@ -37,6 +37,7 @@ export interface ScoreItem {
 }
 interface Result {
   id: Id;
+  archiveId?: Id;
   relationId: Id;
   archiveName?: string;
   categoryName?: string;
@@ -49,7 +50,6 @@ interface Result {
   items?: ScoreItem[];
 }
 export interface Score extends Result {
-  archiveId?: Id;
   categoryId?: Id;
   primaryFlag?: boolean;
   ownerName?: string;

@@ -4,9 +4,9 @@
     :open="isOpen"
     :title="title"
     :busy="busy"
-    :navigation="doc ? navigation : undefined"
+    :navigation="doc && !blocked ? navigation : undefined"
     :draft="tracked"
-    :dirty="doc ? false : undefined"
+    :dirty="doc || blocked ? false : undefined"
     :tracking-ready="!loading && ready"
     :change-labels="labels"
     :save-changes="canSave ? save : undefined"
@@ -14,7 +14,7 @@
   >
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
-      <div v-if="isOpen && ready" class="sections">
+      <div v-if="isOpen && ready && (doc || !blocked)" class="sections">
         <RecordSection class="block" :class="{ folded: doc && collapsed }" title="询价需求">
           <template #meta>
             <a-tag v-if="view('status') && doc?.status">{{ SRM_BID_STATUS_ENUM[doc.status]?.desc }}</a-tag>
@@ -29,10 +29,18 @@
               collapsed ? '展开需求' : '收起需求'
             }}</a-button>
           </template>
+          <ReferenceValues
+            v-if="doc?.sampleId && view('sampleId')" source="sampleOrder" label="样品订单" :id="doc.sampleId"
+            :enabled="!loading && view('sampleId')" inline
+          />
           <div v-show="!collapsed">
             <a-form v-if="!doc" layout="vertical" :model="draft" class="grid" :disabled="busy">
               <a-form-item v-if="view('sampleId')" label="样品订单" name="sampleId" required class="wide">
                 <a-button :disabled="!create('sampleId') || busy" @click="samplePicker = true">{{ sampleLabel || '选择已审核的样品订单' }}</a-button>
+                <ReferenceValues
+                  v-if="draft.sampleId" source="sampleOrder" label="样品订单" :id="draft.sampleId"
+                  :enabled="!loading && view('sampleId')" inline
+                />
               </a-form-item>
               <a-form-item v-if="view('designerId')" name="designerId" label="设计师" required>
                 <CommonSelect v-if="create('designerId')" v-model:value="draft.designerId" type="user" :disabled="busy" />
@@ -103,9 +111,9 @@
             <strong aria-live="polite">{{ selectedLabel }}</strong>
             <a-form layout="vertical" :model="entry" :disabled="busy || !canSave" class="grid">
               <a-form-item v-if="view('categoryId')" name="categoryId" data-demand-field="categoryId" label="供货分类" required class="wide">
-                <CategorySelect v-if="create('categoryId')" :value="entry.categoryId" :disabled="busy || !canSave" @change="pickCategory" />
+                <CategorySelect v-if="entry && create('categoryId')" :value="entry.categoryId" hide-selected :disabled="busy || !canSave" @change="pickCategory" />
               </a-form-item>
-              <template v-if="entry.kind === 'EMBROIDERY' && editableKind('EMBROIDERY')">
+              <template v-if="entry?.kind === 'EMBROIDERY' && editableKind('EMBROIDERY')">
                 <a-form-item name="part" data-demand-field="part" label="绣花部位" required
                   ><a-input v-model:value.trim="entry.part" :maxlength="128"
                 /></a-form-item>
@@ -129,7 +137,7 @@
                   </a-form-item-rest>
                 </a-form-item>
               </template>
-              <template v-else-if="entry.kind === 'METAL' && editableKind('METAL')">
+              <template v-else-if="entry?.kind === 'METAL' && editableKind('METAL')">
                 <a-form-item name="spec" data-demand-field="spec" label="规格" required
                   ><a-input v-model:value.trim="entry.spec" :maxlength="128"
                 /></a-form-item>
@@ -140,7 +148,7 @@
                   ><a-input v-model:value.trim="entry.mold" :maxlength="128"
                 /></a-form-item>
               </template>
-              <template v-else-if="entry.kind === 'TRIM' && editableKind('TRIM')">
+              <template v-else-if="entry?.kind === 'TRIM' && editableKind('TRIM')">
                 <a-form-item name="width" data-demand-field="width" label="宽度" required
                   ><DecimalNumber v-model:value="entry.width" :controls="false" :min="0"
                 /></a-form-item>
@@ -161,6 +169,7 @@
           :line="line"
           :line-label="selectedLabel"
           :disabled="busy || !!blocked || !extra.ready.value || !!extra.problem.value"
+          :refresh-document="reload"
           @reload="reload"
           @blocked="uncertain"
         />
@@ -168,7 +177,7 @@
     </a-spin>
     <template #footer>
       <a-space wrap
-        ><a-button :disabled="busy" @click="requestClose">{{ doc ? '关闭' : '取消' }}</a-button>
+        ><a-button :disabled="busy" @click="requestClose">{{ doc || blocked ? '关闭' : '取消' }}</a-button>
         <a-button v-if="canSave" type="primary" :loading="saving" :disabled="busy" @click="save">保存</a-button>
         <HookRows v-if="doc && !referenceOnly" :id="doc.id" :disabled="busy || !!blocked" />
       </a-space>
@@ -178,6 +187,7 @@
 </template>
 <script setup lang="ts">
   import { ref, shallowRef, computed, nextTick, onBeforeUnmount, watch } from 'vue';
+  import { readSaved, useSaveReceipt } from '../retained';
   import dayjs from 'dayjs';
   import { message } from 'ant-design-vue';
   import { bidApi } from '/@/api/business/srm/bid/bid-api';
@@ -205,6 +215,7 @@
   } from '/@/constants/business/srm/bid/bid-const';
   import type { Id } from '/@/types/id';
   import { useUserStore } from '/@/store/modules/system/user';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { compareNumber } from '/@/lib/decimal';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -229,7 +240,7 @@
   import DemandGrid from '/@/views/business/srm/bid/components/demand-grid.vue';
 
   const props = defineProps<{ navigation?: RecordNavigation; referenceOnly?: boolean }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore();
   const { view, can, create, missingCreation, editableKind, initialLine } = bidAccess(user);
   const panel = shallowRef<InstanceType<typeof RecordPanel>>();
@@ -252,10 +263,11 @@
     blocked = ref(''),
     selected = ref('');
   const busy = computed(() => loading.value || saving.value || uploading.value);
+  const { capture } = useSaveReceipt(panel, blocked);
   const canSave = computed(() => !props.referenceOnly && isOpen.value && ready.value && !doc.value && !blocked.value && can('add'));
   const tracked = computed(() => (doc.value ? {} : { ...draft.value, extensions: extra.patch.value }));
   const title = computed(() =>
-    doc.value ? ['内部询价', view('bidNo') && doc.value.bidNo].filter(Boolean).join(' · ') : loading.value ? '内部询价' : '新建询价需求'
+    doc.value ? ['内部询价', view('bidNo') && doc.value.bidNo].filter(Boolean).join(' · ') : loading.value || blocked.value ? '内部询价' : '新建询价需求'
   );
   const hiddenKinds = computed(() => Object.keys(processFields).filter((k) => !editableKind(k as Kind)));
   const headKeys = [
@@ -347,8 +359,10 @@
   function removeLine() {
     if (!canSave.value || busy.value || !create('lines') || !entry.value || draft.value.lines.length < 2) return;
     const index = draft.value.lines.indexOf(entry.value);
+    if (index < 0) return;
+    const next = grid.value?.neighborBeforeRemoval() ?? '';
     draft.value.lines.splice(index, 1);
-    selected.value = (draft.value.lines[index] ?? draft.value.lines[index - 1]).key;
+    selected.value = next;
   }
   let token = 0,
     session = captureSession();
@@ -398,11 +412,48 @@
       if (seq === token) loading.value = false;
     }
   }
-  function reload() {
-    const id = doc.value?.id,
-      focus = selected.value;
-    emit('reloadList');
-    if (id) void showModal(id, focus);
+  // 新单没有服务器行键。只在可见需求唯一匹配时延续选中行，不能用页面序号推测主键。
+  function matchLine(record: BidVO, source: Demand) {
+    if (!source.kind || !view('lines')) return;
+    const keys = [...requiredLine, ...processFields[source.kind]];
+    if (!keys.every(view)) return;
+    const matches = record.lines?.filter((line) => keys.every((key) => {
+      const from = Reflect.get(source, key);
+      const to = key === 'artworkId' ? line.artworkId ?? line.artwork?.id : Reflect.get(line, key);
+      if (key === 'quantity' || key === 'width') return compareNumber(from, to) === 0;
+      return typeof from === 'string' && typeof to === 'string' ? from.trim() === to.trim() : from === to;
+    }));
+    if (matches?.length === 1) return matches[0].id;
+  }
+  const active = (seq: number) => seq === token && isOpen.value && isCurrentSession(session);
+  async function refreshDocument(seq: number, id: Id, source?: Demand) {
+    if (!active(seq) || !can('query')) return false;
+    const previous = doc.value;
+    const record = await readSaved(id, bidApi.detail, previous?.version);
+    if (!record || !active(seq) || !can('query') || (previous && record.version === previous.version)) return false;
+    await extra.load(record.id, record.version, false, record, false, true);
+    if (!active(seq) || !can('query') || !extra.ready.value || extra.problem.value) return false;
+    const focus = source ? matchLine(record, source) : selected.value;
+    selected.value = initialLine(record, focus) ?? '';
+    doc.value = record;
+    draft.value = { lines: [] };
+    await nextTick();
+    if (!active(seq)) return false;
+    if (!workflow.value?.editing) grid.value?.retainSelection?.();
+    return true;
+  }
+  async function reload() {
+    const seq = token;
+    const id = doc.value?.id;
+    if (!id || busy.value || blocked.value || !active(seq)) return false;
+    const retain = capture(() => active(seq));
+    saving.value = true;
+    try {
+      emit('reloadList', id);
+      return await retain(() => refreshDocument(seq, id), '操作已完成');
+    } finally {
+      if (seq === token) saving.value = false;
+    }
   }
   function uncertain(warning: string) {
     blocked.value = warning;
@@ -441,11 +492,13 @@
         rowFields.patch('lines', row, undefined, detail);
       }
       if (seq !== token || !canSave.value || !isCurrentSession(session)) return;
-      await bidApi.add(extra.attach(data), extra.design.actionConfig());
-      if (seq !== token || !isCurrentSession(session)) return;
+      const retain = capture(() => active(seq));
+      const source = entry.value;
+      const id = (await bidApi.add(extra.attach(data), extra.design.actionConfig()))?.data;
+      if (!active(seq)) return false;
       message.success('询价需求已保存');
-      invalidate();
-      emit('reloadList');
+      emit('reloadList', id);
+      return await retain(() => refreshDocument(seq, id, source));
     } catch (error) {
       if (seq !== token || !isCurrentSession(session)) return;
       errorReporter.captureError(error);
@@ -456,7 +509,11 @@
       if (seq === token) saving.value = false;
     }
   }
-  watch([() => user.fieldPermissions, () => props.referenceOnly], invalidate);
+  // 代录后行状态可能不再匹配当前筛选，先让用户查看报价回执，关闭子窗后再调整选中行。
+  watch(() => workflow.value?.editing, (editing, before) => {
+    if (before && !editing && !busy.value && !blocked.value && doc.value) grid.value?.retainSelection?.();
+  }, { flush: 'post' });
+  watch([() => user.fieldPermissions, () => user.permissionVersion, () => user.loginStamp, () => props.referenceOnly], invalidate);
   onBeforeUnmount(invalidate);
   defineExpose({ showModal, isOpen, requestClose, invalidate });
 </script>

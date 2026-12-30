@@ -8,11 +8,12 @@
     :tracking-ready="!loading"
     :change-labels="{ ...ruleLabels, extensions: '动态字段', reason: '操作依据' }"
     :save-changes="editable ? save : undefined"
-    :navigation="creating ? undefined : navigation"
+    :navigation="creating || warning ? undefined : navigation"
     @close="close"
   >
-    <template #sections><ArchiveTabBar v-if="!loading" v-model="tab" :tabs="tabs" /></template>
-    <a-spin :spinning="loading">
+    <template #sections><ArchiveTabBar v-if="!loading && !warning" v-model="tab" :tabs="tabs" /></template>
+    <a-alert v-if="warning" type="warning" show-icon :message="warning" />
+    <a-spin v-else :spinning="loading">
       <div v-if="open && !loading" class="rule-sections">
         <template v-if="tab === '规则版本'">
           <RecordSection title="适用范围" hint="依次匹配主分类、工厂角色、公司通用规则。已保存版本只能复制修订。">
@@ -146,9 +147,10 @@
           </RecordSection>
           <RecordSection v-if="view('samples') && result?.samples" title="组合差异抽样">
             <RecordTable
+              @column-visibility="sampleAnchors.changed"
               :table-id="TABLE_ID_CONST.SRM.RULES_SAMPLES"
               row-key="relationId"
-              :columns="sampleColumns"
+              :columns="[...sampleColumns, ...relationColumns]"
               :data-source="result.samples"
               bordered
               size="small"
@@ -161,7 +163,7 @@
     </a-spin>
     <template #footer>
       <a-space wrap>
-        <a-button :disabled="busy" @click="requestClose">{{ creating ? '取消' : '关闭' }}</a-button>
+        <a-button :disabled="busy" @click="requestClose">{{ editable ? '取消' : '关闭' }}</a-button>
         <a-button v-if="editable" :loading="saving" :disabled="loading || !extra.ready.value || !!extra.problem.value" type="primary" @click="save"
           >保存</a-button
         >
@@ -178,7 +180,9 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+  import { readSaved, useSaveReceipt } from '../retained';
   import { Modal, message } from 'ant-design-vue';
   import { rulesApi } from '/@/api/business/srm/rules/rules-api';
   import {
@@ -213,6 +217,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { useSrmReference } from '/@/components/business/srm/references';
   import type { Id } from '/@/types/id';
 
   type Action = 'trial' | 'publish' | 'rerun';
@@ -221,6 +226,7 @@
   const user = useUserStore();
   const extra = useInlineFields('srmRules');
   const panel = shallowRef<InstanceType<typeof RecordPanel>>();
+  const { warning, capture } = useSaveReceipt(panel);
   const open = ref(false),
     loading = ref(false),
     saving = ref(false),
@@ -239,10 +245,10 @@
   const missing = computed(() =>
     missingRuleFields((resource, key) => user.canViewField(resource, key) && user.canEditField(resource + 'Create', key))
   );
-  const editable = computed(() => !props.readonly && creating.value && can('create') && can('query') && !missing.value.length);
+  const editable = computed(() => !warning.value && !props.readonly && creating.value && can('create') && can('query') && !missing.value.length);
   const tracked = computed(() => (creating.value ? { ...draft.value, extensions: extra.patch.value } : { reason: reason.value }));
   const weightKeys = ['devWeight', 'supplyWeight', 'minCoverage'] as const;
-  const title = computed(() => (creating.value ? '新建评分规则版本' : (view('name') && current.value?.name) || '评分规则详情'));
+  const title = computed(() => (warning.value ? '评分规则' : creating.value ? '新建评分规则版本' : (view('name') && current.value?.name) || '评分规则详情'));
   const itemColumns = computed(() =>
     Object.entries(itemLabels)
       .filter(([key]) => itemView(key))
@@ -261,6 +267,13 @@
   const showGrades = computed(() => !!gradeColumns.value.length);
   const itemKey = (item: RuleItem) => item.code ?? draft.value.items?.indexOf(item);
   const gradeKey = (grade: RuleGrade) => grade.grade ?? draft.value.grades?.indexOf(grade);
+  const sampleAnchors = useReferenceAnchors();
+  const relationColumns = useSrmReference<NonNullable<RuleVO['samples']>[number]>({
+    source: 'srmRelation', slot: 'sampleRelation', label: '当前供货组合', view: 'detail',
+    rows: () => result.value?.samples ?? [], id: (row) => row.relationId,
+    enabled: () => open.value && !loading.value && !creating.value && !props.readonly && tab.value === operations &&
+      can('query') && view('samples') && !!result.value?.samples && sampleAnchors.visible('oldGrade', 'newGrade', 'reason'),
+  });
   const sampleColumns = [
     { title: '原等级', dataIndex: 'oldGrade', width: 112 },
     { title: '新等级', dataIndex: 'newGrade', width: 112 },
@@ -282,6 +295,7 @@
     }));
   });
   function canRun(action: Action) {
+    if (warning.value) return false;
     if (!current.value || props.readonly || creating.value || !can('query') || !can(action) || !user.canEditField('srmRules', 'reason')) return false;
     return action === 'trial' || (view('status') && current.value.status === (action === 'publish' ? 'DRAFT' : 'ACTIVE'));
   }
@@ -346,13 +360,14 @@
   function close() {
     sequence++;
     open.value = loading.value = false;
+    warning.value = '';
     current.value = result.value = undefined;
     draft.value = {};
     reason.value = '';
     scores.value = {};
   }
   onBeforeUnmount(close);
-  watch(() => user.fieldPermissionMap, close);
+  watch([() => user.fieldPermissionMap, () => user.permissionVersion, () => user.loginStamp], close);
   const requestClose = async () => !open.value || ((await panel.value?.requestClose()) ?? false);
   async function showModal(id?: Id, mode: 'detail' | 'create' | 'trial' = 'detail') {
     if (busy.value || !can('query') || !(await requestClose())) return;
@@ -392,10 +407,24 @@
   function failWrite(error: unknown) {
     const { code } = readSaveFailure(error);
     if (code == null || code === 30004 || code === 30038) {
-      close();
+      warning.value = code == null || code === 30004 ? '未能确认保存结果，请关闭后从列表核对。' : '资料或权限已变化，请关闭后从列表重新打开。';
       emit('reloadList');
     }
     errorReporter.captureError(error);
+  }
+  async function refreshVersion(ticket: number, id: Id, outcome?: RuleVO) {
+    if (!active(ticket)) return false;
+    const detail = await readSaved(id, rulesApi.detail, current.value?.version);
+    if (!detail || !active(ticket) || (current.value && current.value.version === detail.version)) return false;
+    await extra.load(id, detail.version, false, detail, false, true);
+    if (!active(ticket) || !extra.ready.value || extra.problem.value) return false;
+    current.value = detail;
+    draft.value = rulePayload(detail);
+    creating.value = false;
+    reason.value = '';
+    result.value = outcome;
+    if (!tabs.value.includes(tab.value)) tab.value = '规则版本';
+    return true;
   }
   async function save() {
     if (busy.value || !editable.value || !open.value || !active(sequence)) return;
@@ -414,11 +443,12 @@
         return;
       }
       if (!active(ticket) || !editable.value) return;
-      await rulesApi.create(extra.attach(body), { sessionSnapshot: session });
-      if (!active(ticket)) return;
+      const retain = capture(() => ticket === sequence && isCurrentSession(session) && open.value);
+      const id = (await rulesApi.create(extra.attach(body), { sessionSnapshot: session }))?.data;
+      if (ticket !== sequence || !isCurrentSession(session)) return false;
       message.success('新版本已保存，请试算后再发布');
-      close();
-      emit('reloadList');
+      emit('reloadList', id);
+      return await retain(() => refreshVersion(ticket, id));
     } catch (error) {
       if (active(ticket)) failWrite(error);
     } finally {
@@ -455,19 +485,22 @@
         if (!confirmed) return;
       }
       if (!active(ticket) || !canRun(action) || current.value !== row) return;
+      const retain = capture(() => ticket === sequence && isCurrentSession(session) && open.value);
       const { data } = await rulesApi[action](
         { id: row.id, version: row.version, reason: note, ...(Object.keys(values).length ? { scores: values } : {}) },
         { sessionSnapshot: session }
       );
-      if (!active(ticket)) return;
+      if (ticket !== sequence || !isCurrentSession(session)) return;
       if (action === 'trial') {
+        if (!active(ticket)) return;
         result.value = data;
         await nextTick();
         panel.value?.resetChanges();
       } else {
-        message.success(action === 'publish' ? '版本已发布' : '重算完成');
-        close();
-        emit('reloadList');
+        const label = action === 'publish' ? '版本已发布' : '重算完成';
+        message.success(label);
+        emit('reloadList', row.id);
+        await retain(() => refreshVersion(ticket, row.id, data), label);
       }
     } catch (error) {
       if (!active(ticket)) return;

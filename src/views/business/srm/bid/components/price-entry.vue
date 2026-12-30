@@ -19,6 +19,10 @@
           show-name
           @pick="pick"
         />
+        <ReferenceValues
+          v-if="draft.materialId" :source="accessory ? 'materialAccessory' : 'materialItem'" :label="accessory ? '辅料' : '面料'"
+          :id="draft.materialId" :enabled="material(accessory) && access.view('materialId')" inline
+        />
       </a-form-item>
       <a-form-item v-if="access.view('spec')" label="规格" name="spec" required :validate-trigger="[]">
         <a-input v-model:value.trim="draft.spec" :maxlength="128" :disabled="!write('spec')" />
@@ -48,6 +52,7 @@
   import type { Id } from '/@/types/id';
   import { useUserStore } from '/@/store/modules/system/user';
   import ItemPicker from '/@/components/business/order/item-picker.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
@@ -58,7 +63,7 @@
     access.material(accessory) && user.canViewField(accessory ? 'materialAccessory' : 'materialItem', 'categoryId');
   const extra = useInlineFields('materialPricing');
   const draft = ref<PriceEntry>({});
-  const dirty = computed(() => Object.keys(draft.value).length > 0 || extra.dirty.value);
+  const dirty = computed(() => Object.values(draft.value).some((value) => value != null && value !== '') || extra.dirty.value);
   const tracked = computed(() => ({ ...draft.value, extensions: extra.patch.value }));
   const materialLabel = ref('');
   const accessory = ref(!material());
@@ -97,7 +102,7 @@
     return extra.attach({ ...row, taxIncluded: props.included });
   }
   onMounted(() => extra.load());
-  defineExpose({ payload, tracked });
+  defineExpose({ payload, tracked, dirty });
 </script>
 <style scoped>
   .price {

@@ -47,6 +47,7 @@
             :table-id="TABLE_ID_CONST.SRM.SCORE_APPLICATION"
             :refresh="reload"
             :show-fullscreen="!mine"
+            @columns-state="referenceSettingsChanged"
             @update:model-value="setColumns"
           />
         </div>
@@ -56,7 +57,7 @@
         v-else
         v-bind="list.table"
         row-key="id"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :pagination="false"
         size="small"
@@ -98,9 +99,11 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { useEvaluationReferences } from '/@/components/business/srm/references';
   import { scoreApi } from '/@/api/business/srm/score/score-api';
   import type { Application, ScoreQuery } from '/@/api/business/srm/score/score-model';
   import { SRM_SCORE_CENTER_ENUM as centers, SRM_SCORE_STATUS_ENUM as statuses } from '/@/constants/business/srm/score/score-const';
@@ -138,6 +141,15 @@
     failed = ref(false);
   const form = shallowRef<InstanceType<typeof ScoreForm>>(),
     company = shallowRef<InstanceType<typeof CompanyTools>>();
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => [...(company.value?.arranged ?? columns.value), ...linkedColumns.value],
+  );
+  const linkedColumns = useEvaluationReferences<Application>({
+    mode: 'application', rows: () => rows.value,
+    enabled: () => canQuery.value && !failed.value && !loading.value,
+    // 申请列表只显示供货分类路径，不另设供货组合和评分规则的主键列。
+    field: (key) => view(key) && referenceVisible(key === 'relationId' || key === 'ruleId' ? 'categoryName' : 'archiveName'),
+  });
   const busy = computed(() => loading.value || !!form.value?.busy);
   const requestClose = () => form.value?.requestClose() ?? true;
   const list = useRecordList(() => rows.value, {
@@ -206,10 +218,10 @@
       if (key === seq) loading.value = false;
     }
   }
-  function changed() {
+  function changed(id?: string) {
     emit('changed');
     emit('reloadList');
-    void load();
+    void list.refreshAfterSave(load, id);
   }
   async function page(pageNum: number, pageSize: number) {
     if (!(await requestClose())) return;

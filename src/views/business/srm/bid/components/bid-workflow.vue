@@ -49,9 +49,10 @@
       </div>
       <p v-if="guide" class="guide" role="status">{{ guide }}</p>
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         :key="tab"
         :table-id="tableIds[tab]"
-        :columns="columns"
+        :columns="workflowColumns"
         :data-source="rows"
         :custom-row="list.customRow"
         :pagination="false"
@@ -96,23 +97,38 @@
     <RecordPanel
       ref="dialog"
       :open="!!action"
-      :title="caption"
+      :title="submitted ? receiptTitle : caption"
       :dialog-width="comparisonColumns.length > 2 ? 900 : 720"
-      :busy="submitting || uploading"
+      :busy="submitting || uploading || !!discardPrice"
       :tracking-ready="!!action"
       :draft="tracked"
       :change-labels="action === 'quote' ? entryLabels : labels"
-      :save-changes="submit"
+      :save-changes="submitted ? undefined : submit"
       :save-label="caption"
       @close="cancel"
     >
-      <a-form v-if="action" layout="vertical" :model="draft" :disabled="submitting || disabled" class="entry">
+      <template v-if="submitted">
+        <a-alert v-if="receiptWarning" type="warning" show-icon :message="receiptWarning" />
+        <template v-else-if="receipt">
+          <a-descriptions size="small" bordered :column="{ xs: 1, sm: 2 }">
+            <a-descriptions-item v-for="key in receiptKeys" :key="key" :label="key === 'proof' ? labels.proofId : labels[key]">
+              <FilePreview v-if="key === 'proof' && receiptFile" :file-list="[receiptFile]" :content-reader="fileReader(receiptFile)" />
+              <template v-else>{{ cell(receipt, key) }}</template>
+            </a-descriptions-item>
+          </a-descriptions>
+          <div v-if="receiptColumns.length" class="wide">{{ referenceText(receiptColumns, receipt) }}</div>
+          <RowFields v-if="action === 'quote'" group="quotes" :row="receipt" :editable="false" />
+        </template>
+        <a-spin v-else tip="正在读取已保存的明细" />
+      </template>
+      <a-form v-else-if="action" layout="vertical" :model="draft" :disabled="submitting || disabled" class="entry">
         <div v-if="['close', 'void'].includes(action)" class="wide">
           <a-alert type="warning" show-icon message="此操作作用于整张询价单，提交前请核对全部需求行。" />
         </div>
         <div v-else class="wide">
           <p v-if="action === 'assign' && view('archiveId')">分配给 {{ supplierName }}</p>
           <p v-if="(action === 'quote' || action === 'withdraw') && view('archiveId')">供方 · {{ assignment?.archiveName }}</p>
+          <p v-if="actionParty && actionPartyColumns.length">{{ referenceText(actionPartyColumns, actionParty) }}</p>
           <p v-if="action === 'withdraw'">撤回后，该供方本轮报价失效，本轮不能再次分配给该供方。</p>
           <p v-if="action === 'reopen'">开发中心副总监审批通过后开启新一轮询价。原有效报价保留，直到新报价替代。</p>
           <p v-if="action === 'award'">{{ awardRoute }}</p>
@@ -137,7 +153,8 @@
               bordered
             >
               <template #bodyCell="{ column, record }">
-                <template v-if="column.dataIndex === 'field'">{{ record.field === 'proof' ? labels.proofId : labels[record.field] }}</template>
+                <template v-if="record.reference">{{ column.dataIndex === 'field' ? record.reference.title : record.reference.companyDisplay(column.quote) }}</template>
+                <template v-else-if="column.dataIndex === 'field'">{{ record.field === 'proof' ? labels.proofId : labels[record.field] }}</template>
                 <FilePreview
                   v-else-if="record.field === 'proof' && column.quote.proof"
                   :key="column.quote.proof.id"
@@ -206,17 +223,28 @@
         <a-form-item v-if="action === 'reopen'" name="deadline" label="新一轮报价截止时间" required
           ><a-date-picker v-model:value="draft.deadline" show-time value-format="YYYY-MM-DD HH:mm:ss"
         /></a-form-item>
-        <a-form-item v-if="action === 'approve'" name="approved" label="审批结论" required
-          ><BooleanSelect v-model:value="draft.approved" true-label="通过" false-label="驳回" :disabled="submitting"
-        /></a-form-item>
+        <a-form-item v-if="action === 'approve'" name="approved" label="审批结论" required>
+          <EnumSelect
+            :key="discardPrice ? 'checking' : 'editing'"
+            :options="decisions"
+            :value="draft.approved == null ? undefined : draft.approved ? 1 : 0"
+            :disabled-option="disabledDecisions"
+            :disabled="submitting || disabled || !!discardPrice"
+            @update:value="selectDecision"
+          />
+          <span v-if="!mayApprove" class="denied">无法通过，请核对有效报价与比价字段查看权限</span>
+          <span v-else-if="!write('reason')" class="denied">无审批意见填写权限，不能驳回</span>
+        </a-form-item>
         <a-form-item v-if="offerDraft" name="autoDraft" class="wide">
-          <a-checkbox v-model:checked="generateDraft" @change="draft.confirmed = undefined">审批通过时一并生成采购价草稿</a-checkbox>
+          <a-checkbox :checked="generateDraft" @update:checked="chooseApproval(true, $event === true)">审批通过时一并生成采购价草稿</a-checkbox>
           <p v-if="generateDraft">生成草稿失败时，审批也不会生效。</p>
         </a-form-item>
         <template v-if="action === 'transfer' || autoTransfer">
-          <a-form-item v-if="cooperation" class="wide" name="cooperationId" label="同工厂的外协加工单" required
-            ><a-button @click="processPicker = true">{{ processLabel || '选择已审核加工单' }}</a-button></a-form-item
-          >
+          <a-form-item v-if="cooperation" class="wide" name="cooperationId" label="同工厂的外协加工单" required>
+            <a-button @click="processPicker = true">{{ processLabel || '选择已审核加工单' }}</a-button>
+            <ReferenceValues v-if="draft.cooperationId" source="cooperationProcess" label="外协加工单"
+              :id="draft.cooperationId" :enabled="cooperationAllowed && view('cooperationId')" inline />
+          </a-form-item>
           <PriceEntry
             v-else-if="priceAllowed && targetQuote?.taxIncluded != null"
             ref="price"
@@ -247,11 +275,20 @@
       </a-form>
       <template #footer
         ><a-space wrap
-          ><a-button :disabled="submitting || uploading" @click="dialog?.requestClose()">取消</a-button
-          ><a-button type="primary" :loading="submitting" :disabled="disabled || uploading" @click="submit">确认{{ caption }}</a-button></a-space
+          ><a-button :disabled="submitting || uploading || !!discardPrice" @click="dialog?.requestClose()">{{ submitted ? '关闭' : '取消' }}</a-button
+          ><a-button v-if="!submitted" type="primary" :loading="submitting" :disabled="disabled || uploading || !!discardPrice" @click="submit">确认{{ caption }}</a-button></a-space
         ></template
       >
     </RecordPanel>
+    <a-modal v-if="discardPrice" :open="true" title="放弃已填写的采购价草稿？" :mask-closable="false" @cancel="discardPrice = undefined">
+      切换后将清空本次转价内容，保留审批意见。审批结论仍需单独提交。
+      <template #footer>
+        <a-space wrap>
+          <a-button @click="discardPrice = undefined">继续编辑</a-button>
+          <a-button type="primary" danger @click="discardAndSwitch">放弃并切换</a-button>
+        </a-space>
+      </template>
+    </a-modal>
     <DocumentPicker
       v-if="processPicker && cooperationAllowed"
       process
@@ -263,7 +300,8 @@
   </RecordSection>
 </template>
 <script setup lang="ts">
-  import { ref, shallowRef, computed, watch, onBeforeUnmount } from 'vue';
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { ref, shallowRef, computed, nextTick, watch, onBeforeUnmount } from 'vue';
   import dayjs from 'dayjs';
   import { message } from 'ant-design-vue';
   import { bidApi, createBidFileReader } from '/@/api/business/srm/bid/bid-api';
@@ -289,6 +327,8 @@
   import type { Id } from '/@/types/id';
   import { canSelect, type SupplierChoice, stateLabel, gradeLabel } from '/@/api/business/srm/selection/selection-model';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { referenceText, usePartyReferences, useSrmReference } from '/@/components/business/srm/references';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -299,6 +339,7 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import FilePreview from '/@/components/support/file-preview/index.vue';
@@ -316,8 +357,9 @@
   import SourceDetail from '/@/views/business/srm/evidence/components/source-detail.vue';
   import ScoreEvidence from '/@/views/business/srm/evidence/form.vue';
   import PriceEntry from '/@/views/business/srm/bid/components/price-entry.vue';
+  import { useSaveReceipt } from '../../retained';
 
-  const props = defineProps<{ doc: BidVO; line?: BidLine; lineLabel?: string; disabled: boolean; referenceOnly?: boolean }>();
+  const props = defineProps<{ doc: BidVO; line?: BidLine; lineLabel?: string; disabled: boolean; referenceOnly?: boolean; refreshDocument?: () => Promise<boolean> }>();
   const fileReader = computed(() => createBidFileReader(props.doc.id));
   const emit = defineEmits<{ reload: []; blocked: [message: string] }>();
   const user = useUserStore();
@@ -325,6 +367,8 @@
     pricing = pricingAccess(user);
   const rowFields = useRowColumns();
   const dialog = shallowRef<InstanceType<typeof RecordPanel>>();
+  const { capture, warning: receiptWarning } = useSaveReceipt(dialog);
+  const submitted = shallowRef<{ id?: Id }>();
   const picker = shallowRef<InstanceType<typeof SupplierPicker>>();
   const price = shallowRef<InstanceType<typeof PriceEntry>>();
   const numberKeys = ['price', 'quantity', 'taxFee', 'moldFee'] as const;
@@ -345,6 +389,7 @@
   const action = ref<Action>();
   const draft = ref<Partial<Operation>>({});
   const generateDraft = ref(false);
+  const discardPrice = shallowRef<{ entry: InstanceType<typeof PriceEntry>; approved?: boolean }>();
   const tracked = computed(() => ({ ...draft.value, autoDraft: generateDraft.value, ...price.value?.tracked }));
   const submitting = ref(false),
     uploading = ref(false),
@@ -369,6 +414,17 @@
   // 服务端按追加顺序返回。倒排本行副本，让本次待审申请和最新决定优先可见。
   const events = computed(() => (view('events') ? props.doc.events?.filter((e) => !e.lineId || e.lineId === props.line?.id).reverse() ?? [] : []));
   const findQuote = (id?: Id) => (id ? quotes.value.find((q) => q.id === id) : undefined);
+  // 分配、报价及申请只返回子记录主键。按需求行和类别从最新整单取回，避免把别行同名供方当作当前结果。
+  const receiptGroup = computed<Tab>(() => action.value === 'quote' ? 'quotes' : action.value === 'assign' ? 'assignments' : 'events');
+  const receiptTitle = computed(() => action.value === 'quote' ? '报价详情' : action.value === 'assign' ? '分配记录' : '申请记录');
+  const receipt = computed(() => {
+    const id = submitted.value?.id;
+    if (!id || !props.line || !view('lineId')) return;
+    const group = receiptGroup.value;
+    const records = group === 'quotes' ? quotes.value : group === 'assignments' ? assignments.value : events.value;
+    return records.find((item) => item.id === id && item.lineId === props.line?.id);
+  });
+  const receiptFile = computed(() => action.value === 'quote' && view('proof') ? findQuote(submitted.value?.id)?.proof : undefined);
   const winner = computed(() => (comparable() && view('awardId') ? findQuote(props.line?.awardId) : undefined));
   const lowest = computed(() => (comparable() && view('lowestQuoteId') ? findQuote(props.line?.lowestQuoteId) : undefined));
   const pending = computed(() =>
@@ -389,6 +445,49 @@
     if (list.current && !visible.some((r) => r.id === list.current?.id)) list.locate(undefined);
   }
   const assignment = computed(() => (tab.value === 'assignments' ? assignments.value.find((a) => a.id === list.current?.id) : undefined));
+  const actionParty = computed(() => {
+    if (submitted.value) return undefined;
+    if (action.value === 'assign' && draft.value.archiveId) return { archiveId: draft.value.archiveId };
+    if (action.value === 'quote' || action.value === 'withdraw') return assignment.value;
+    return undefined;
+  });
+  const actionPartyColumns = usePartyReferences<{ archiveId?: Id }>({
+    rows: () => actionParty.value ? [actionParty.value] : [], id: (row) => row.archiveId, view: 'detail',
+    enabled: () => !!actionParty.value && view('assignments') && view('archiveId'),
+  });
+
+  // 列表、办理回读与横向比价独立取当前关联。动态值不参与选商戳、最低价、定标或试算。
+  const rowAnchors = useReferenceAnchors();
+  function useWorkflowReferences(
+    items: () => Row[], group: () => Tab, visible: () => boolean, shown: (key: string) => boolean = () => true
+  ) {
+    const available = () => visible() && view(group()) && (group() === 'events' || view('lineId'));
+    const parties = usePartyReferences<Row>({
+      rows: items, view: 'detail', id: (row) => 'archiveId' in row ? row.archiveId : undefined,
+      enabled: () => available() && group() !== 'events' && view('archiveId') && shown('archiveName'), current: true,
+    });
+    function linked(source: string, key: 'currencyId' | 'relationId' | 'pricingId' | 'cooperationId', label: string, area: Tab) {
+      return useSrmReference<Row>({
+        source, slot: key, label, rows: items, view: 'detail',
+        enabled: () => available() && group() === area && view(key) &&
+          shown(key === 'currencyId' ? 'currencyName' : key === 'relationId' ? 'archiveName' : 'action'),
+        id: (row) => {
+          const value = Reflect.get(row, key);
+          return typeof value === 'string' ? value : undefined;
+        },
+      });
+    }
+    const relation = linked('srmRelation', 'relationId', '当前供货组合', 'quotes');
+    const currency = linked('basicCurrency', 'currencyId', '币种', 'quotes');
+    const price = linked('materialPricing', 'pricingId', '采购价', 'events');
+    const process = linked('cooperationProcess', 'cooperationId', '外协加工单', 'events');
+    return computed(() => [...parties.value, ...relation.value, ...currency.value, ...price.value, ...process.value]);
+  }
+  const related = useWorkflowReferences(
+    () => rows.value, () => tab.value, () => tabs.value.includes(tab.value), rowAnchors.visible
+  );
+  const receiptColumns = useWorkflowReferences(() => receipt.value ? [receipt.value] : [], () => receiptGroup.value,
+    () => !!submitted.value && !receiptWarning.value && !!receipt.value);
   const availableAssignment = computed(
     () =>
       assignment.value?.withdrawn === false &&
@@ -444,8 +543,12 @@
     { title: '报价项目', dataIndex: 'field', width: 150, fixed: 'left', headerQuery: false },
     ...comparisonColumns.value.map(({ title, quote }) => ({ title, quote, dataIndex: quote.id, width: 220, headerQuery: false })),
   ]);
-  const comparisonKeys = computed(() =>
-    [
+  const compareReferences = useWorkflowReferences(
+    () => comparisonColumns.value.map(({ quote }) => quote), () => 'quotes',
+    () => !submitted.value && comparable() && comparisonColumns.value.length > 0
+  );
+  const comparisonKeys = computed(() => [
+    ...[
       'archiveName',
       'total',
       'currencyName',
@@ -467,15 +570,25 @@
       'state',
     ]
       .filter((k) => view(k) && comparisonColumns.value.some(({ quote }) => Reflect.get(quote, k) != null && Reflect.get(quote, k) !== ''))
-      .map((field) => ({ field }))
-  );
+      .map((field) => ({ field })),
+    ...compareReferences.value.map((reference) => ({ field: reference.key, reference })),
+  ]);
   const reasonLabel = computed(() =>
     action.value === 'award' && mustExplain.value ? '定标理由（非最低价、受限或不可比）' : action.value === 'approve' ? '审批意见' : '原因说明'
   );
   const targetQuote = computed(() => (action.value === 'approve' ? proposal.value : winner.value));
+  // 通过定标、换标才会执行服务端 validateAward。驳回只核原审批范围与意见填写权。
+  const decisions = [{ value: 1, desc: '通过' }, { value: 0, desc: '驳回' }];
+  const mayApprove = computed(() => pending.value?.action === 'REOPEN' || (
+    ['AWARD', 'CHANGE'].includes(pending.value?.action ?? '') &&
+    ['current', 'assignments', 'delta', 'difference', 'lowestQuoteId'].every(view) &&
+    findQuote(pending.value?.quoteId)?.current === true
+  ));
+  const disabledDecisions = computed(() => [1, 0].filter((v) => v ? !mayApprove.value : !write('reason')));
   const priceAllowed = computed(
     () =>
       targetQuote.value?.canTransferPricing === true &&
+      view('current') && targetQuote.value.current === true &&
       view('pricingId') &&
       ((pricing.material() && user.canViewField('materialItem', 'categoryId')) ||
         (pricing.material(true) && user.canViewField('materialAccessory', 'categoryId'))) &&
@@ -488,6 +601,7 @@
   const offerDraft = computed(
     () =>
       action.value === 'approve' &&
+      allowed('approve') && mayApprove.value &&
       draft.value.approved === true &&
       view('autoDraft') &&
       props.doc.autoDraft === true &&
@@ -499,8 +613,38 @@
       priceAllowed.value
   );
   const autoTransfer = computed(() => offerDraft.value && generateDraft.value);
+  function selectDecision(value: string | number | undefined) {
+    if (value !== undefined && value !== 1 && value !== 0) return;
+    chooseApproval(value === undefined ? undefined : value === 1, value === 1 && generateDraft.value);
+  }
+  function chooseApproval(approved: boolean | undefined, generate: boolean) {
+    if (!active || !isCurrentSession(session) || props.disabled || submitting.value || discardPrice.value ||
+      action.value !== 'approve' || !allowed('approve') || (generate && !offerDraft.value)) return;
+    if (approved !== undefined && disabledDecisions.value.includes(approved ? 1 : 0)) return;
+    if (draft.value.approved === approved && generateDraft.value === generate) return;
+    if (autoTransfer.value && !generate && price.value?.dirty) {
+      discardPrice.value = { entry: price.value, approved };
+      return;
+    }
+    applyChoice(approved, generate);
+  }
+  function applyChoice(approved: boolean | undefined, generate: boolean) {
+    draft.value.approved = approved;
+    generateDraft.value = generate;
+    draft.value.confirmed = undefined;
+  }
+  function discardAndSwitch() {
+    const choice = discardPrice.value;
+    discardPrice.value = undefined;
+    if (!choice || !active || !isCurrentSession(session) || props.disabled || submitting.value ||
+      !autoTransfer.value || price.value !== choice.entry || (choice.approved === false && !write('reason'))) return;
+    applyChoice(choice.approved, false);
+  }
   watch(offerDraft, (open) => {
     if (!open) {
+      // 转价资格失效时，不能把已选择的联合审批悄悄改成普通通过。
+      if (generateDraft.value && action.value === 'approve') draft.value.approved = undefined;
+      discardPrice.value = undefined;
       generateDraft.value = false;
       if (action.value === 'approve') draft.value.confirmed = undefined;
     }
@@ -583,10 +727,12 @@
         return (
           !!pending.value &&
           view('action') &&
+          view('reason') &&
+          (mayApprove.value || write('reason')) &&
           write('approved') &&
           (pending.value.action === 'REOPEN'
-            ? view('deadline') && view('reason')
-            : comparable() && view('quoteId') && !!findQuote(pending.value.quoteId))
+            ? view('deadline')
+            : ['AWARD', 'CHANGE'].includes(pending.value.action ?? '') && comparable() && view('quoteId') && !!findQuote(pending.value.quoteId))
         );
       case 'transfer':
         return comparable() && write('confirmed') && !!winner.value && view('categoryId');
@@ -600,6 +746,8 @@
   const guide = computed(() => {
     if (tab.value === 'quotes' && !comparable()) return '仅显示本人可见报价，不提供跨供方比较。';
     if (props.referenceOnly) return '';
+    if (tab.value === 'events' && pending.value && can('approve') && !allowed('approve'))
+      return '当前无法办理，请核对申请原因、结论和关联资料权限。';
     if (tab.value === 'assignments') {
       if (expired.value && allowed('reopen')) return '本轮报价已截止。如需继续报价，请申请重报。';
       if (!rows.value.length && allowed('assign')) return '先分配供方，再选择分配记录办理报价。';
@@ -647,6 +795,8 @@
     events: ['action', 'reason', 'applicantName', 'approverName', 'createTime', 'quoteId', 'oldQuoteId', 'deadline', 'createByName'],
   };
   const decimalKeys = new Set<string>([...numberKeys, 'total', 'delta']);
+  const receiptKeys = computed(() => fields[receiptGroup.value].filter((key) => view(key) && !['current', 'delta', 'difference'].includes(key) &&
+    (comparable() || !['quoteId', 'oldQuoteId'].includes(key))));
   const columns = computed(() => {
     const compare = comparable();
     const base = fields[tab.value]
@@ -666,6 +816,7 @@
       }));
     return tab.value === 'quotes' ? [...base, ...rowFields.columns('quotes')] : base;
   });
+  const workflowColumns = computed(() => [...columns.value, ...related.value]);
   function cell(row: Row, key: string) {
     if (!view(key)) return '—';
     const value = Reflect.get(row, key);
@@ -722,6 +873,9 @@
     action.value = op;
   }
   function cancel() {
+    discardPrice.value = undefined;
+    submitted.value = undefined;
+    receiptWarning.value = '';
     action.value = undefined;
     generateDraft.value = false;
     draft.value = {};
@@ -752,7 +906,8 @@
   }
   async function submit() {
     const op = action.value;
-    if (!op || props.disabled || submitting.value || uploading.value || !isCurrentSession(session)) return;
+    if (!op || submitted.value || props.disabled || submitting.value || uploading.value || discardPrice.value || !isCurrentSession(session)) return;
+    const creates = ['assign', 'quote', 'award', 'change', 'reopen'].includes(op);
     submitting.value = true;
     let sending = false;
     try {
@@ -796,6 +951,7 @@
           break;
         case 'approve':
           if (row.approved == null) return message.warning('请选择审批结论');
+          if (disabledDecisions.value.includes(row.approved ? 1 : 0)) return message.warning('当前审批结论不可用，请重新核对报价和权限');
           body.requestId = pending.value?.id;
           body.approved = row.approved;
           if (generateDraft.value) {
@@ -821,9 +977,22 @@
       }
       if (!isCurrentSession(session) || !active || !allowed(op)) return;
       sending = true;
-      await bidApi[op](body);
+      const retain = capture(() => active && action.value === op && isCurrentSession(session));
+      const result = await bidApi[op](body);
       if (!active || !isCurrentSession(session)) return;
       message.success(caption.value + '成功');
+      if (creates) {
+        submitted.value = { id: result?.data };
+        draft.value = {};
+        return await retain(async () => {
+          if (!props.refreshDocument) {
+            emit('reload');
+            return false;
+          }
+          const refreshed = await props.refreshDocument();
+          return refreshed && !!receipt.value && receiptKeys.value.length > 0 && props.doc.id === body.id && props.doc.version !== body.version;
+        }, caption.value + '已完成');
+      }
       cancel();
       emit('reload');
     } catch (error) {
@@ -831,8 +1000,16 @@
       errorReporter.captureError(error);
       const { code } = readSaveFailure(error);
       if (sending && (!code || code === 30004 || [30002, 30005, 30038].includes(code))) {
-        cancel();
-        emit('blocked', !code || code === 30004 ? '请求结果未知，请关闭窗口并刷新核对后再操作' : '数据或权限已变化，请关闭后重新查询');
+        const notice = !code || code === 30004 ? '请求结果未知，请关闭窗口并刷新核对后再操作' : '数据或权限已变化，请关闭后重新查询';
+        if (creates) {
+          submitted.value = {};
+          draft.value = {};
+          receiptWarning.value = notice;
+          await nextTick();
+          if (active && isCurrentSession(session)) dialog.value?.resetChanges?.();
+        } else cancel();
+        emit('blocked', notice);
+        return false;
       }
     } finally {
       submitting.value = false;

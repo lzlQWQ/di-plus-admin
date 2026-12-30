@@ -3,7 +3,7 @@
     ref="panel"
     :open="isOpen"
     :title="title"
-    :navigation="navigation"
+    :navigation="blocked ? undefined : navigation"
     :tracking-ready="!loading"
     :busy="busy || confirming"
     :draft="draft"
@@ -13,8 +13,8 @@
     @close="close"
   >
     <a-skeleton v-if="loading" active />
+    <a-alert v-else-if="blocked" type="warning" show-icon :message="blocked" />
     <div v-else-if="record" ref="sheet" class="score-sheet">
-      <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
       <a-card size="small" :bordered="false">
         <a-collapse v-model:active-key="expanded" ghost>
           <a-collapse-panel key="info">
@@ -26,6 +26,9 @@
                 <a-tag v-if="application && view('status') && application.status">{{ statuses[application.status]?.desc }}</a-tag>
               </a-space>
             </template>
+            <div v-if="linkedColumns.length" class="facts">
+              <span v-for="column in linkedColumns" :key="column.key">{{ column.title }} <b>{{ column.companyDisplay(record) }}</b></span>
+            </div>
             <div class="facts">
               <span v-for="field in facts" :key="field.key"
                 >{{ field.label }} <b>{{ field.text }}</b></span
@@ -184,6 +187,7 @@
                   </a-space>
                 </template>
                 <p v-if="view('categoryName')">{{ entry.categoryName }}</p>
+                <p v-if="historyColumns.length">{{ referenceText(historyColumns, entry) }}</p>
                 <p v-if="view('gradeReason')">{{ entry.gradeReason }}</p>
                 <ScoreBreakdown :row="entry" />
                 <a-space wrap>
@@ -218,8 +222,8 @@
     </div>
     <template #footer>
       <a-space wrap>
-        <a-button :disabled="busy || confirming" @click="requestClose">取消</a-button>
-        <a-button v-if="canRestart" type="primary" :disabled="busy" @click="restart">按最新档案重新评分</a-button>
+        <a-button :disabled="busy || confirming" @click="requestClose">{{ blocked || (!center && !canAct) ? '关闭' : '取消' }}</a-button>
+        <a-button v-if="canRestart && !blocked" type="primary" :disabled="busy" @click="restart">按最新档案重新评分</a-button>
         <template v-if="canSubmit">
           <a-button :loading="previewing" :disabled="busy" @click="calculate">试算</a-button>
           <a-button type="primary" :disabled="busy || !preview" :title="preview ? '' : '请先试算并核对预计等级'" :loading="saving" @click="submit"
@@ -267,6 +271,7 @@
   import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { referenceText, useEvaluationReferences } from '/@/components/business/srm/references';
   import type { Id } from '/@/types/id';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
@@ -301,6 +306,7 @@
   import { scoreHintFor } from '/@/views/business/srm/score/score-hint';
   import ScoreBreakdown from '/@/views/business/srm/score/components/score-breakdown.vue';
   import ScoreEvidence from '/@/views/business/srm/evidence/form.vue';
+  import { readSaved, useSaveReceipt } from '../retained';
   const RuleForm = defineAsyncComponent(() => import('/@/views/business/srm/rules/form.vue'));
   const props = defineProps<{ navigation?: RecordNavigation; supplyBlocked?: boolean }>();
   const emit = defineEmits(['reloadList']);
@@ -337,12 +343,23 @@
     blocked = ref(''),
     validated = ref(false);
   type Action = Decision | 'WITHDRAWN' | 'REASSIGN';
+  const { capture } = useSaveReceipt(panel, blocked);
   const decision = ref<Action>(),
     confirmed = ref(false);
   const tab = ref('result'),
     expanded = ref(['info']);
   const estimate = computed(() => preview.value ?? application.value);
   const record = computed(() => result.value ?? application.value);
+  const showReferences = () => isOpen.value && !blocked.value && !loading.value && can('query');
+  const linkedColumns = useEvaluationReferences<Score | Application>({
+    rows: () => record.value ? [record.value] : [], view: 'detail',
+    mode: () => application.value ? 'application' : 'score', field: view,
+    enabled: () => showReferences() && !!record.value && expanded.value.includes('info'),
+  });
+  const historyColumns = useEvaluationReferences<Score>({
+    rows: () => history.value ?? [], view: 'detail', mode: 'score', field: view,
+    enabled: () => showReferences() && !!result.value && can('history') && tab.value === 'history' && !historyLoading.value && !historyError.value,
+  });
   const sheet = shallowRef<HTMLElement>();
   const restartStatus = computed(() => {
     const status = view('status') ? application.value?.status : undefined;
@@ -479,6 +496,7 @@
     { deep: true, flush: 'sync' }
   );
   let generation = 0;
+  let openedSession = captureSession();
   const requestClose = () => panel.value?.requestClose() ?? true;
   function close() {
     ++generation;
@@ -494,6 +512,7 @@
     if (!id || busy.value || !can('query') || (isOpen.value && !(await requestClose()))) return;
     const key = ++generation,
       session = captureSession();
+    openedSession = session;
     isOpen.value = loading.value = true;
     const active = () => key === generation && isCurrentSession(session) && can('query');
     try {
@@ -508,10 +527,7 @@
         const { data } = await scoreApi.application(id);
         if (!active()) return;
         if (data.id !== id) throw new Error('申请已变化，请重新查询');
-        application.value = data;
-        tab.value = 'score';
-        lines.value = view('items') ? data.items ?? [] : [];
-        await extra.load(data.id, data.version, false, data, false);
+        await fillApplication(data);
       }
     } catch (e) {
       if (!active()) return;
@@ -523,6 +539,16 @@
   }
   const showModal = (relationId: Id, target?: Center) => open(relationId, 'score', target);
   const showApplication = (id: Id) => open(id, 'application');
+  async function fillApplication(data: Application, keepDesigner = false) {
+    center.value = decision.value = undefined;
+    opinion.value = remark.value = '';
+    preview.value = result.value = undefined;
+    confirmed.value = validated.value = false;
+    application.value = data;
+    tab.value = 'score';
+    lines.value = view('items') ? data.items ?? [] : [];
+    await extra.load(data.id, data.version, false, data, false, keepDesigner);
+  }
   async function restart() {
     const row = application.value;
     if (!canRestart.value || !row?.relationId || !row.center || busy.value) return;
@@ -662,16 +688,17 @@
   }
   async function submit() {
     if (!preview.value || !canSubmit.value || busy.value) return;
-    await save('submit');
+    return save('submit');
   }
   async function decide() {
     if (!decision.value || busy.value || !mayDecide(decision.value) || (needsCheck.value && !confirmed.value)) return;
     await save(decision.value);
   }
   async function save(action: Action | 'submit') {
+    if (!isOpen.value || !can('query') || !isCurrentSession(openedSession)) return false;
     saving.value = true;
     const key = generation,
-      session = captureSession();
+      session = openedSession;
     let sent = false;
     try {
       let success = '';
@@ -679,9 +706,21 @@
         const input = payload();
         if (!input || !preview.value) return;
         const mine = preview.value.canApprove && can('approve') && view('status');
+        const active = () => key === generation && isOpen.value && isCurrentSession(session);
+        const retain = capture(active);
         sent = true;
-        await scoreApi.submit(input);
-        success = mine ? '评分已提交，可在分类评分的「待我审批」继续办理' : '评分已提交审批';
+        const id = (await scoreApi.submit(input))?.data;
+        if (!active()) return false;
+        message.success(mine ? '评分已提交，可在分类评分的「待我审批」继续办理' : '评分已提交审批');
+        emit('reloadList', id);
+        return await retain(async () => {
+          if (!can('query')) return false;
+          const data = await readSaved(id, scoreApi.application);
+          if (!data || !active() || !can('query') || (data.relationId && data.relationId !== input.relationId) ||
+              (data.center && data.center !== input.center)) return false;
+          await fillApplication(data, true);
+          return active() && can('query') && extra.ready.value && !extra.problem.value;
+        }, '评分已提交');
       } else {
         const row = application.value;
         if (!row || !opinion.value.trim() || !mayDecide(action)) return;
@@ -719,7 +758,7 @@
       if (key === generation) saving.value = false;
     }
   }
-  watch(() => [user.permissionVersion, user.fieldPermissionMap], close);
+  watch(() => [user.loginStamp, user.permissionsReady, user.permissionVersion, user.fieldPermissionMap], close);
   onBeforeUnmount(close);
   defineExpose({ showModal, showApplication, requestClose, isOpen, busy, dirty });
 </script>

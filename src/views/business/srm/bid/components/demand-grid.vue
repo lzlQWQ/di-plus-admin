@@ -1,10 +1,11 @@
 <template>
   <div ref="host" class="demand-grid variant" :inert="busy || undefined" data-change-field="lines">
     <RecordTable
+      @column-visibility="rowAnchors.changed"
       ref="detailTable"
       aria-label="询价需求明细"
       :table-id="TABLE_ID_CONST.BUSINESS.SRM_BID_DEMAND"
-      :columns="columns"
+      :columns="[...columns, ...categoryColumns, ...pricingColumns, ...processColumns]"
       :data-source="rows"
       :local-page="localPage"
       :custom-row="customRow"
@@ -98,9 +99,11 @@
   </div>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, nextTick, onMounted, shallowRef, toRef } from 'vue';
   import { createBidFileReader } from '/@/api/business/srm/bid/bid-api';
   import { bidAccess, type BidLine, type Kind } from '/@/api/business/srm/bid/bid-model';
+  import { useSrmReference } from '/@/components/business/srm/references';
   import { labels, lineStates, processFields, SRM_BID_KIND_ENUM } from '/@/constants/business/srm/bid/bid-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -121,6 +124,19 @@
   const selected = defineModel<string>('selected', { required: true });
   const emit = defineEmits<{ kind: [key: string, kind?: Kind]; editDetail: [field: string] }>();
   const { view, create } = bidAccess(useUserStore());
+  const rowAnchors = useReferenceAnchors();
+  const categoryColumns = useSrmReference<Row>({
+    source: 'srmDirectory', slot: 'category', label: '供货分类', view: 'detail',
+    rows: () => props.rows, id: (row) => row.categoryId, enabled: () => view('lines') && view('categoryId') && rowAnchors.visible('categoryName'),
+  });
+  const pricingColumns = useSrmReference<Row>({
+    source: 'materialPricing', slot: 'pricing', label: '采购价', view: 'detail', rows: () => props.rows,
+    id: (row) => row.pricingId, enabled: () => !!props.docId && view('lines') && view('pricingId') && rowAnchors.ready.value,
+  });
+  const processColumns = useSrmReference<Row>({
+    source: 'cooperationProcess', slot: 'process', label: '外协加工单', view: 'detail', rows: () => props.rows,
+    id: (row) => row.cooperationId, enabled: () => !!props.docId && view('lines') && view('cooperationId') && rowAnchors.ready.value,
+  });
   const rowFields = useRowColumns();
   const fileReader = computed(() => createBidFileReader(props.docId));
   const host = shallowRef<HTMLElement>();
@@ -242,13 +258,27 @@
     revealPage(index);
     void scrollCurrent(field);
   }
+  function retainSelection() {
+    // 保存回读保留当前查询与排序。若原行不再匹配，使用当前结果页内的第一行。
+    editing.value = undefined;
+    const rows = matched.value;
+    const index = rows.findIndex((row) => row.key === selected.value);
+    if (index >= 0) page.value = Math.floor(index / size.value) + 1;
+    else selected.value = rows[(page.value - 1) * size.value]?.key ?? rows[0]?.key ?? '';
+  }
+  // 删除前按表格当前筛选、排序取相邻行。唯一命中被删时暂不展示其他行的明细。
+  function neighborBeforeRemoval() {
+    const rows = matched.value;
+    const index = rows.findIndex((row) => row.key === selected.value);
+    return index < 0 ? '' : rows[index + 1]?.key ?? rows[index - 1]?.key ?? '';
+  }
   // 首次打开可能定位到第二页的待审行。首屏渲染前先确定对应分页。
   const initial = (numbers.value.get(selected.value) ?? 1) - 1;
   revealPage(initial);
   onMounted(() => {
     if (initial > 0) void scrollCurrent();
   });
-  defineExpose({ reveal, hold, release });
+  defineExpose({ reveal, hold, release, retainSelection, neighborBeforeRemoval });
 </script>
 <style scoped>
   .demand-grid {

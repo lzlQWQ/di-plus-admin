@@ -117,6 +117,7 @@ export interface BidEvent extends Audit {
   approverName?: string;
   requestId?: Id;
   pricingId?: Id;
+  cooperationId?: Id;
   canApprove?: boolean;
 }
 export interface BidVO extends Header, Audit {

@@ -5,20 +5,29 @@
     <a-descriptions v-else-if="fields.length" :column="{ xs: 1, sm: 2 }" bordered size="small">
       <a-descriptions-item v-for="field in fields" :key="field.label" :label="field.label">
         <span class="source-value">{{ field.value }}</span>
+        <ReferenceValues v-if="field.link?.id" :source="field.link.source" :label="field.link.label" :id="field.link.id"
+          :enabled="mayReference && field.link.allowed()" inline />
       </a-descriptions-item>
     </a-descriptions>
     <span v-else>暂无可查看的原单资料</span>
+    <ReferenceValues
+      v-if="!failed && !loading && fields.length && row.sourceId && evidenceSource(row.sourceKind)"
+      :source="evidenceSource(row.sourceKind)" :id="row.sourceId" label="当前原单"
+      :enabled="mayReference"
+    />
   </RecordSection>
 </template>
 
 <script setup lang="ts">
-  import { ref, shallowRef, watch } from 'vue';
+  import { computed, ref, shallowRef, watch } from 'vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import { displayDecimal } from '/@/lib/decimal';
   import type { EvidenceRow } from '/@/api/business/srm/evidence/evidence-model';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { evidenceSource } from '../references';
   import { orderApi, labels as orderLabels, workflow } from '/@/api/business/order/order-api';
   import { sourceAllowed } from '/@/api/business/progress/progress-model';
   import { materialPricingApi } from '/@/api/business/material/pricing/pricing-api';
@@ -35,8 +44,11 @@
   const user = useUserStore();
   const loading = ref(false);
   const failed = ref(false);
-  type Field = { label: string; value: string };
+  type FieldLink = { source: string; label: string; id?: string | null; allowed: () => boolean };
+  type Field = { label: string; value: string; link?: FieldLink };
   const fields = shallowRef<Field[]>([]);
+  const mayReference = computed(() => user.permissionsReady && user.hasPermission('srm:evidence:query') &&
+    ['rows', 'source', 'sourceNo'].every((key) => user.canViewField('srmEvidence', key)));
 
   // 只允许已接入的原单类型。定位原单及明细均用主键，不从单号、名称或查询结果顺序猜测。
   async function read(row: EvidenceRow) {
@@ -50,9 +62,9 @@
       !['rows', 'source', 'sourceNo'].every((key) => user.canViewField('srmEvidence', key))
     )
       return result;
-    function add(label: string, value: unknown, decimal = false) {
+    function add(label: string, value: unknown, decimal = false, link?: FieldLink) {
       if ((typeof value === 'string' && value) || typeof value === 'number') {
-        result.push({ label, value: decimal ? displayDecimal(value) : String(value) });
+        result.push({ label, value: decimal ? displayDecimal(value) : String(value), link });
       }
     }
     if (kind === 'FABRIC_PURCHASE' || kind === 'ACCESSORY_PURCHASE') {
@@ -65,6 +77,7 @@
       for (const key of ['orderNo', 'status', 'orderDate', 'deliveryDate'] as const) {
         if (user.canViewField(resource, key)) add(orderLabels[key], key === 'status' ? workflow(resource).statusNames[data.status || ''] : data[key]);
       }
+      const materialField = user.canViewField(resource + 'Line', 'itemName') && line.itemName ? 'itemName' : 'itemCode';
       for (const key of [
         'itemCode',
         'itemName',
@@ -77,7 +90,12 @@
         'stockInQty',
         'returnedQty',
       ] as const) {
-        if (user.canViewField(resource + 'Line', key)) add(orderLabels[key], line[key], key === 'quantity' || key.endsWith('Qty'));
+        if (user.canViewField(resource + 'Line', key)) {
+          add(orderLabels[key], line[key], key === 'quantity' || key.endsWith('Qty'), key === materialField ? {
+            source: accessory ? 'materialAccessory' : 'materialItem', label: '当前物料', id: line.itemId,
+            allowed: () => sourceAllowed(user, accessory) && user.canViewField(resource + 'Line', key),
+          } : undefined);
+        }
       }
     } else if (kind === 'MATERIAL_PRICING') {
       const rights = pricingAccess(user);
@@ -98,8 +116,12 @@
         'fixedLoss',
         'lossRate',
       ] as const) {
-        if (rights.view(key))
-          add(pricingColumns[key], key === 'status' && data.status ? pricingStates[data.status] : data[key], decimalKeys.includes(key));
+        if (rights.view(key)) {
+          add(pricingColumns[key], key === 'status' && data.status ? pricingStates[data.status] : data[key], decimalKeys.includes(key),
+            key === 'currencyName' ? {
+              source: 'basicCurrency', label: '币种', id: data.currencyId, allowed: () => rights.view('currencyId'),
+            } : undefined);
+        }
       }
     } else if (kind === 'FabricQuality' || kind === 'AccessoryQuality' || kind === 'Quality') {
       const access = kind === 'Quality' ? undefined : inspectionAccess(kind);
@@ -148,7 +170,9 @@
           add(titles[key], key === 'status' ? financeStates[data[key]] : key === 'settled' ? settlementLabel(data[key]) : data[key]);
       }
       if (view('currencyId') && data.currencyName) {
-        add(titles.currencyId, data.currencyName);
+        add(titles.currencyId, data.currencyName, false, {
+          source: 'basicCurrency', label: '币种', id: data.currencyId, allowed: () => view('currencyId'),
+        });
         if (view('totalAmount')) add(titles.totalAmount, data.totalAmount, true);
         if (view('balance')) add(titles.balance, data.balance, true);
       }
@@ -157,7 +181,8 @@
   }
 
   watch(
-    [() => props.row, () => user.permissionsReady, () => user.permissionVersion],
+    [() => props.row, () => props.row.sourceKind, () => props.row.sourceId, () => props.row.id,
+      () => user.permissionsReady, () => user.permissionVersion, () => user.fieldPermissionMap],
     async ([row], _, cleanup) => {
       let active = true;
       cleanup(() => {

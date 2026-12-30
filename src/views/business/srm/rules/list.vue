@@ -83,7 +83,7 @@
         />
       </div>
     </a-card>
-    <RuleForm ref="form" :navigation="list.navigation" @reload-list="reload" />
+    <RuleForm ref="form" :navigation="list.navigation" @reload-list="saved" />
   </div>
   <a-result v-else status="403" title="没有评分规则查询权限" />
 </template>
@@ -181,6 +181,9 @@
     const row = list.single;
     if (!row || locked.value || !can('trial') || !canReason.value) return;
     if (await form.value?.showModal(row.id, 'trial')) list.locate(row.id);
+  }
+  function saved(id?: RuleVO['id']) {
+    return list.refreshAfterSave(reload, id);
   }
   async function reload() {
     if (!can('query')) return;

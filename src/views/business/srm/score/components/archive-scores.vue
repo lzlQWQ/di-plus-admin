@@ -64,6 +64,7 @@
             :refresh="reload"
             :show-fullscreen="!archiveId"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -72,7 +73,7 @@
         v-else
         v-bind="list.table"
         row-key="id"
-        :columns="columns"
+        :columns="personalListColumns"
         :query="query"
         :data-source="rows"
         :loading="loading"
@@ -128,10 +129,12 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { useRouter } from 'vue-router';
   import { SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { useEvaluationReferences } from '/@/components/business/srm/references';
   import type { Id } from '/@/types/id';
   import { scoreApi } from '/@/api/business/srm/score/score-api';
   import type { Center, Score, ScoreQuery } from '/@/api/business/srm/score/score-model';
@@ -186,6 +189,19 @@
     relation = shallowRef<InstanceType<typeof RelationForm>>(),
     rules = shallowRef<InstanceType<typeof RuleForm>>();
   const busy = computed(() => loading.value || !!form.value?.busy || !!relation.value?.saving || !!rules.value?.busy);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => undefined, () => [...columns.value, ...linkedColumns.value], () => false,
+  );
+  const linkedColumns = useEvaluationReferences<Score>({
+    mode: 'score', rows: () => rows.value, type: () => props.archiveType,
+    enabled: () => canQuery.value && !failed.value && !loading.value,
+    field: (key) => {
+      if (!view(key)) return false;
+      if (key === 'archiveId' || key === 'archiveName') return referenceVisible('archiveName');
+      if (key === 'applicationId') return referenceVisible('effectiveGrade', 'gradeSource');
+      return referenceVisible('categoryName');
+    },
+  });
   async function requestClose() {
     if (rules.value?.open && !(await rules.value.requestClose())) return false;
     if (relation.value?.open && !(await relation.value.requestClose())) return false;
@@ -296,7 +312,7 @@
   }
   function changed() {
     emit('changed');
-    void load();
+    void list.refreshAfterSave(load);
   }
   async function page(pageNum: number, pageSize: number) {
     if (!(await requestClose())) return;

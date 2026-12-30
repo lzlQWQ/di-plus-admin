@@ -16,10 +16,11 @@
     </a-form>
     <a-alert v-if="failed" type="error" message="来源加载失败，请重新查询" show-icon />
     <RecordTable
+      @column-visibility="rowAnchors.changed"
       v-else
       :table-id="process ? TABLE_ID_CONST.SRM.BID_COOPERATION : TABLE_ID_CONST.SRM.BID_SAMPLE"
       :query="query"
-      :columns="columns"
+      :columns="[...columns, ...sourceColumns, ...styleColumns, ...factoryColumns, ...processColumns]"
       :data-source="rows"
       :loading="loading"
       :pagination="false"
@@ -53,8 +54,10 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { ref, computed, watch, onBeforeUnmount, onMounted } from 'vue';
   import { sampleApi, type DocumentRow } from '/@/api/business/sample/sample-api';
+  import { useSrmReference } from '/@/components/business/srm/references';
   import { cooperationApi, canView } from '/@/api/business/cooperation/cooperation-api';
   import { bidAccess } from '/@/api/business/srm/bid/bid-model';
   import type { Id } from '/@/types/id';
@@ -105,6 +108,27 @@
     failed = ref(false),
     total = ref(0);
   const list = useRecordList(() => rows.value, { open: choose, disabled: () => loading.value });
+  const available = () => allowed.value && !failed.value && !loading.value;
+  const rowAnchors = useReferenceAnchors();
+  const sourceColumns = useSrmReference<DocumentRow>({
+    source: () => props.process ? 'cooperationProcess' : 'sampleOrder', slot: 'document', label: props.process ? '外协加工单' : '样品订单',
+    rows: () => rows.value, id: (row) => row.id, enabled: () => available() && rowAnchors.visible('number'),
+  });
+  const styleColumns = useSrmReference<DocumentRow>({
+    source: 'productItem', slot: 'style', label: '款号', rows: () => rows.value,
+    id: (row) => typeof row.styleId === 'string' ? row.styleId : undefined,
+    enabled: () => available() && !props.process && view('styleName') && rowAnchors.visible('styleName'),
+  });
+  const factoryColumns = useSrmReference<DocumentRow>({
+    source: 'partnerFactory', slot: 'factory', label: '加工厂', rows: () => rows.value,
+    id: (row) => row.factoryId === props.factoryId ? props.factoryId : undefined,
+    enabled: () => available() && !!props.process && canView('process', 'factoryId') && rowAnchors.visible('factoryName'),
+  });
+  const processColumns = useSrmReference<DocumentRow>({
+    source: 'processOutsource', slot: 'process', label: '外协工序', rows: () => rows.value,
+    id: (row) => typeof row.processId === 'string' ? row.processId : undefined,
+    enabled: () => available() && !!props.process && canView('process', 'processId') && rowAnchors.visible('processName'),
+  });
   let seq = 0;
   const session = captureSession();
   function choose(row?: DocumentRow) {
