@@ -15,7 +15,7 @@ const api = vi.hoisted(() => ({ queryDetail: vi.fn(), queryPage: vi.fn(), update
 const denied = reactive(new Set<string>());
 vi.mock('/@/api/business/material/item/item-api', () => ({ materialItemApi: api, materialAccessoryApi: api }));
 vi.mock('/@/lib/axios', () => ({}));
-vi.mock('ant-design-vue', () => ({ message: { success: vi.fn(), info: vi.fn() }, theme: { useToken: () => ({ token: { value: {} } }) }, Modal: {} }));
+vi.mock('ant-design-vue', () => ({ message: { success: vi.fn(), info: vi.fn(), warning: vi.fn() }, theme: { useToken: () => ({ token: { value: {} } }) }, Modal: {} }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true, isStaleSessionError: () => false }));
 vi.mock('/@/store/modules/system/user', () => ({
@@ -64,6 +64,28 @@ describe.each(['materialItem', 'materialAccessory'] as const)('%s 业务关联',
     form.formRef.value = { validateFields: vi.fn().mockResolvedValue({}) } as unknown as FormInstance;
     return form;
   }
+  it('复制多色档案后保留新档，颜色明细带回新行键，再次编辑不得提交原档行键', async () => {
+    const form = editor();
+    const colors = [{ code: '001', name: '湖蓝' }, { code: '002', name: '浅蓝' }];
+    await form.showModal(undefined, { colors: colors.map((color, i) => ({ ...color, id: String(i + 10) })) }, false, false, true);
+    const copy = { id: '900719925474099601', version: 1, colors: colors.map((color, i) => ({ ...color, id: String(i + 90) })) };
+    api.create.mockResolvedValueOnce({ data: copy.id });
+    api.queryDetail.mockResolvedValueOnce({ data: copy });
+    await form.save();
+    expect(api.create).toHaveBeenCalledWith({ colors }, { params: { pageActions: JSON.stringify({ buttons: [], copy: true }) } });
+    expect(form.open.value).toBe(true);
+    expect(form.dirty.value).toBe(false);
+    expect(form.draft.value.colors).toEqual(copy.colors);
+    form.draft.value.colors![1].name = '天蓝';
+    const updated = { ...copy, version: 4, colors: [copy.colors[0], { ...copy.colors[1], name: '天蓝' }] };
+    api.queryDetail.mockResolvedValueOnce({ data: updated });
+    await form.save();
+    expect(api.update).toHaveBeenCalledWith({ id: copy.id, version: 1, colors: updated.colors });
+    expect(api.create).toHaveBeenCalledOnce();
+    expect(form.draft.value.version).toBe(4);
+    expect(form.dirty.value).toBe(false);
+  });
+
   it('系统发放的编码可按编辑授权改为手填，保留前导零和原版本', async () => {
     api.queryDetail.mockResolvedValue({ data: { ...row, code: 'MI2612290000001234', autoCode: true } });
     const form = editor();
@@ -110,10 +132,19 @@ describe.each(['materialItem', 'materialAccessory'] as const)('%s 业务关联',
     expect(form.draft.value.customerNames).toEqual(linked.customerNames);
     expect(form.writable('bindItemId')).toBe(true);
     form.draft.value.voucherSubjectId = '6';
+    const copied = { ...linked, id: '900719925474099391', version: 0, voucherSubjectId: undefined, voucherSubjectName: undefined };
+    api.create.mockResolvedValueOnce({ data: copied.id });
+    api.queryDetail.mockResolvedValueOnce({ data: copied });
     await form.save();
     expect(api.create).toHaveBeenCalledWith({
       bindItemId: links.bindItemId, customerIds: links.customerIds, clothingCategoryId: links.clothingCategoryId,
     });
+    expect(api.queryDetail).toHaveBeenCalledWith(copied.id);
+    expect(form.open.value).toBe(true);
+    expect(form.original.value.id).toBe(copied.id);
+    expect(form.draft.value.id).toBe(copied.id);
+    expect(form.dirty.value).toBe(false);
+    expect(form.writable('bindItemId')).toBe(false);
     api.queryDetail.mockResolvedValue({ data: linked });
     await form.showModal(linked);
     expect(form.writable('bindItemId')).toBe(false);
@@ -213,9 +244,23 @@ describe.each(['materialItem', 'materialAccessory'] as const)('%s 货位', (reso
     design.values.value.ext_number = ['0.00000011'];
     design.values.value.ext_read = ['不可提交'];
     expect(form.onlyExtensions.value).toBe(false);
+    const created = { id: '900719925474099392', version: 3, extensions: { ext_number: ['0.00000011'] } };
+    api.create.mockResolvedValueOnce({ data: created.id });
+    api.queryDetail.mockResolvedValueOnce({ data: created });
     await form.save();
     expect(validate).toHaveBeenCalledOnce();
     expect(api.create).toHaveBeenCalledWith({ extensions: { ext_number: ['0.00000011'] } });
+    expect(api.queryDetail).toHaveBeenCalledWith(created.id);
+    expect(form.open.value).toBe(true);
+    expect(form.draft.value).toMatchObject(created);
+    expect(form.dirty.value).toBe(false);
+    design.values.value.ext_number = ['0.00000012'];
+    api.queryDetail.mockResolvedValueOnce({ data: { ...created, version: 6, extensions: { ext_number: ['0.00000012'] } } });
+    await form.save();
+    expect(api.create).toHaveBeenCalledOnce();
+    expect(api.update).toHaveBeenCalledWith({ id: created.id, version: 3, extensions: { ext_number: ['0.00000012'] } });
+    expect(form.draft.value.version).toBe(6);
+    expect(form.dirty.value).toBe(false);
   });
 
   it('保存回显的停用行仅携带行键与可编辑列，复制不带原货位', async () => {

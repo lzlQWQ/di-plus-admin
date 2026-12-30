@@ -25,6 +25,18 @@ vi.mock('ant-design-vue', () => ({ message: mock }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/components/business/partner/reference-select.vue', () => ({ default: { render: () => null } }));
+vi.mock('/@/components/business/design/reference-values.vue', () => ({ default: container('reference') }));
+vi.mock('/@/components/business/design/reference-fields', async () => {
+  const { computed } = await import('vue');
+  return {
+    useReferenceFields: (config: { source: string; enabled: () => boolean; id: (row: object) => string }) => ({
+      columns: computed(() => config.enabled() ? [{
+        dataIndex: config.source, title: config.source,
+        companyDisplay: (row: object) => '参考值-' + config.id(row),
+      }] : []),
+    }),
+  };
+});
 vi.mock('/@/components/business/srm/supplier-picker.vue', () => ({ default: { render: () => null } }));
 vi.mock('/@/views/business/material/item/list.vue', async () => ({
   default: (await import('/@/test-utils/renderer')).container('material-list'),
@@ -87,6 +99,8 @@ function supplier(library = false) {
       h(MaterialSupplier, {
         ref: el,
         library,
+        active: true,
+        showCategory: true,
         editable: true,
         disabled: false,
         accessory: false,
@@ -111,6 +125,19 @@ function supplier(library = false) {
 }
 
 describe('面辅料选商', () => {
+  it('已选供应商和可供分类读取各自的档案键，不把物料分类 ID 或供应商原名当成档案', async () => {
+    const { root, state } = supplier();
+    await settle();
+    const details = () => all(root).find((el) => el.type === 'reference');
+    expect(details()?.props).toMatchObject({ source: 'partnerSupplier', id: archiveId, enabled: true });
+    expect(content(root)).toContain('参考值-12');
+    denied.add('srm:directory:query');
+    await settle();
+    expect(content(root)).not.toContain('参考值-12');
+    state.id = null;
+    await settle();
+    expect(details()).toBeUndefined();
+  });
   it('供方停用或类型不符只阻断新建，已有物料保持自身授权，撤销查询权后不挂载列表', async () => {
     const root = node('root');
     const props = reactive({ archiveId, supplierType: 3, blockCreate: true });
@@ -205,6 +232,37 @@ describe('面辅料选商', () => {
     expect(content(root)).not.toContain('转手填');
     expect(all(root).some((n) => n.type === 'a-input')).toBe(false);
     expect(mock.candidates).not.toHaveBeenCalled();
+  });
+  it('多个供货分类共用物料节点时，回读用真实分类主键，映射失效不误选首项', async () => {
+    mock.directory.mockResolvedValue({ data: [
+      { id: '12', mainName: '面料', firstName: '纱类', name: '网纱', enabled: true, materialCategoryIds: ['3'] },
+      { id: '13', mainName: '面料', firstName: '绒类', name: '针织绒布', enabled: true, materialCategoryIds: ['3'] },
+    ] });
+    mock.materials.mockResolvedValue({ data: [{ id: '3', name: '共用节点' }] });
+    const root = node('root');
+    const existingCategoryId = ref('12');
+    const onChange = vi.fn();
+    const app = renderer.createApp({
+      render: () => h(SupplyCategory, {
+        mainName: '面料', editable: true, disabled: false, value: '3',
+        existingCategoryId: existingCategoryId.value, 'onUpdate:value': onChange,
+      }),
+    });
+    app.component('a-select', container('select'));
+    app.component('a-button', container('a-button'));
+    app.provide(vue.ssrContextKey, { modules: new Set() });
+    app.mount(root);
+    cleanups.push(() => app.unmount());
+    await settle();
+    const selected = () => all(root).filter((n) => n.type === 'select').map((n) => n.props.value);
+    expect(selected()).toEqual(['纱类', '12']);
+    existingCategoryId.value = '13';
+    await settle();
+    expect(selected()).toEqual(['绒类', '13']);
+    existingCategoryId.value = '14';
+    await settle();
+    expect(selected()).toEqual([undefined, undefined]);
+    expect(onChange).not.toHaveBeenCalled();
   });
   it('从供方建档只显示本类型可供的映射，多节点必须显式选择', async () => {
     mock.directory.mockResolvedValue({

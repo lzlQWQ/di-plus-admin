@@ -1,9 +1,12 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { reactive } from 'vue';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import type { Order } from '/@/api/business/order/order-api';
 import type { PricingSource } from '/@/api/business/material/pricing/pricing-model';
 import PricingImportBrowser from '../components/pricing-import-browser.vue';
 import { orderIssue, selectedPrices, sourceLines } from '../components/pricing-import';
+vi.mock('/@/components/business/design/reference-fields', () => import('./reference-fixture'));
+const hidden = reactive(new Set<string>());
 
 const mock = vi.hoisted(() => ({
   page: vi.fn(),
@@ -25,7 +28,7 @@ vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
     hasPermission: () => mock.authorized,
-    canViewField: () => true,
+    canViewField: (resource: string, key: string) => !hidden.has(resource + '.' + key),
     canEditField: () => true,
   }),
 }));
@@ -33,7 +36,9 @@ vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurren
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: mock }));
 vi.mock('ant-design-vue', () => ({ message: mock, theme: { useToken: () => ({ token: { value: {} } }) } }));
 vi.mock('@ant-design/icons-vue', () => ({ ReloadOutlined: () => null, SearchOutlined: () => null }));
-vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('grid') }));
+vi.mock('/@/components/framework/record-list/record-table.vue', async () => ({
+  default: (await import('/@/test-utils/reference-layout')).recordTable('grid'),
+}));
 vi.mock('/@/components/framework/enum-select/index.vue', () => ({ default: container('enum') }));
 vi.mock('/@/components/business/partner/reference-select.vue', () => ({ default: container('supplier') }));
 
@@ -57,15 +62,16 @@ const detail: Order = {
 };
 
 beforeEach(() => {
+  hidden.clear();
   vi.resetAllMocks();
   mock.authorized = mock.current = true;
   mock.page.mockResolvedValue({ data: { list: [head], total: 1 } });
   mock.detail.mockResolvedValue({ data: detail });
 });
 
-async function mount() {
+async function mount(kind: PricingSource = 'FABRIC_PURCHASE') {
   const onSaved = vi.fn();
-  const app = renderer.createApp(PricingImportBrowser, { sources: [{ value: 'FABRIC_PURCHASE', label: '面料采购单' }], onSaved });
+  const app = renderer.createApp(PricingImportBrowser, { sources: [{ value: kind, label: kind }], onSaved });
   for (const tag of [
     'modal',
     'form',
@@ -102,6 +108,53 @@ async function mount() {
   return { app, root, onSaved, props, button, rows, selection, pick, openLines };
 }
 
+it.each([
+  ['FABRIC_PURCHASE', 'fabricPurchase', 'materialItem'],
+  ['ACCESSORY_PURCHASE', 'accessoryPurchase', 'materialAccessory'],
+  ['FABRIC_REQUISITION', 'fabricRequisition', 'materialItem'],
+  ['ACCESSORY_REQUISITION', 'accessoryRequisition', 'materialAccessory'],
+] as const)('%s 引价按单头与物料真实主键展示，撤回供应商权限后移除对应扩展', async (kind, source, material) => {
+  const { app, props, rows, openLines } = await mount(kind);
+  const column = (key: string) => props('grid').columns.find((c: { dataIndex: string }) => c.dataIndex === 'reference-' + key);
+  try {
+    expect(column('order').headerQuery).toBe('resize');
+    expect(column('order').companyDisplay(rows()[0])).toBe(source + '/' + head.id);
+    expect(column('supplier').companyDisplay(rows()[0])).toBe('partnerSupplier/001');
+    await openLines();
+    expect(column('order').companyDisplay(rows()[1])).toBe(source + '/' + head.id);
+    expect(column(material).headerValue(rows()[1])).toBe(material + '/20');
+    expect(column('currency').companyDisplay(rows()[1])).toBe('basicCurrency/01');
+    hidden.add('partnerSupplier.name');
+    await settle();
+    expect(column('supplier')).toBeUndefined();
+  } finally {
+    app.unmount();
+  }
+});
+
+it('生产订单 BOM 按真实面辅料类别分列，不推断未知类别或把客户当作原单供应商', async () => {
+  const productionBom = [true, false, undefined].map((accessoryFlag, i) => ({
+    id: String(100 + i), materialId: '20', materialName: '同名物料', accessoryFlag, price: '7', unitName: '米',
+  }));
+  mock.detail.mockResolvedValue({ data: { ...head, productionBom } });
+  const { app, props, rows, openLines } = await mount('PRODUCTION_ORDER');
+  const column = (key: string) => props('grid').columns.find((c: { dataIndex: string }) => c.dataIndex === 'reference-' + key);
+  try {
+    expect(column('supplier')).toBeUndefined();
+    await openLines();
+    expect(column('order').companyDisplay(rows()[1])).toBe('productionOrder/' + head.id);
+    expect(column('supplier')).toBeUndefined();
+    expect(rows().map(column('materialItem').companyDisplay)).toEqual(['—', 'materialItem/20', '—']);
+    expect(rows().map(column('materialAccessory').companyDisplay)).toEqual(['materialAccessory/20', '—', '—']);
+    hidden.add('productionOrderBom.accessoryFlag');
+    await settle();
+    expect(column('materialItem')).toBeUndefined();
+    expect(column('materialAccessory')).toBeUndefined();
+  } finally {
+    app.unmount();
+  }
+});
+
 it('先选原单再勾明细，核价后必须明确确认，单价和未选行均不提交', async () => {
   const { app, root, props, rows, selection, pick, openLines, button, onSaved } = await mount();
   try {
@@ -135,6 +188,14 @@ it('先选原单再勾明细，核价后必须明确确认，单价和未选行�
     await Promise.all([submit(), submit()]);
     expect(mock.importPrices).toHaveBeenCalledExactlyOnceWith(input);
     expect(onSaved).toHaveBeenCalledOnce();
+    await settle();
+    expect(content(root)).toContain('已新增 1 条报价草稿');
+    expect(content(root)).not.toContain('确认生成');
+    expect(rows()).toHaveLength(1);
+    await submit();
+    expect(mock.importPrices).toHaveBeenCalledTimes(1);
+    await click(root, '返回勾选');
+    expect(content(root)).toContain('核对报价');
   } finally {
     app.unmount();
   }

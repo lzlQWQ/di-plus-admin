@@ -4,12 +4,8 @@
  * @author lzl
  * @since 2026-12-24
  */
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
-import * as VueRuntime from 'vue';
-import { defineComponent, h, ssrContextKey } from 'vue';
+import { defineComponent, h } from 'vue';
+import { CompanyTools, TableOperator } from '/@/test-utils/reference-layout';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import {
@@ -48,6 +44,7 @@ const { permState, controlApiMock, modalConfirmMock, messageMock } = vi.hoisted(
     readonlyFields: new Set<string>(),
   },
   controlApiMock: {
+    categories: vi.fn(),
     querySupplierPage: vi.fn(),
     queryPage: vi.fn(),
     saveBatch: vi.fn(),
@@ -119,10 +116,12 @@ vi.mock('../../../../../api/business/material/overage-control/overage-control-ap
 vi.mock('../../../../../components/framework/record-panel/changes', () => ({
   confirmChanges: vi.fn().mockResolvedValue('discard'),
 }));
+vi.mock('/@/components/framework/record-panel/scroll', () => ({ captureScroll: () => async () => {} }));
 
-vi.mock('../../../../../components/support/table-operator/index.vue', () => ({
-  default: defineComponent({ name: 'TableOperatorStub', setup: () => () => h('table-operator') }),
-}));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: TableOperator }));
+vi.mock('/@/components/business/design/company-tools.vue', () => ({ __esModule: true, default: CompanyTools }));
+vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: container('filter') }));
+vi.mock('/@/components/business/design/matrix-settings.vue', () => ({ default: container('matrix-settings') }));
 
 vi.mock('../../../../../components/framework/enum-tag/index.vue', () => ({
   default: defineComponent({
@@ -155,15 +154,31 @@ vi.mock('/@/api/business/material/item/item-api', () => ({
   materialAccessoryApi: { queryPage: vi.fn() },
 }));
 
-vi.mock('../components/category-picker-modal.vue', () => ({
-  default: defineComponent({
-    name: 'CategoryPickerStub',
-    setup: (_, { expose }) => {
-      expose({ openModal: vi.fn() });
-      return () => h('category-picker');
-    },
-  }),
-}));
+vi.mock('/@/api/business/material/category/category-api', () => ({ materialCategoryApi: { queryList: controlApiMock.categories } }));
+const references = vi.hoisted(() => ({ enabled: false }));
+vi.mock('/@/components/business/design/reference-fields', async () => {
+  const { computed } = await import('vue');
+  return {
+    useReferenceFields: <Row,>(options: {
+      source: string | (() => string);
+      slot: string;
+      rows: () => readonly Row[];
+      id: (row: Row) => string | undefined;
+      enabled: () => boolean;
+    }) => ({
+      columns: computed(() => {
+        if (!references.enabled || !options.enabled()) return [];
+        const source = typeof options.source === 'string' ? options.source : options.source();
+        const ids = new Set(options.rows().map(options.id));
+        const key = 'ref_' + options.slot;
+        return [{ key, dataIndex: key, title: '当前档案', reference: true, companyDisplay(row: Row) {
+          const id = options.id(row);
+          return id && ids.has(id) ? source + '@' + id : '—';
+        } }];
+      }),
+    }),
+  };
+});
 
 vi.mock('../../../../../components/framework/record-list/record-table.vue', () => ({
   default: defineComponent({
@@ -181,8 +196,9 @@ vi.mock('../../../../../components/framework/record-list/record-table.vue', () =
               (props.columns || []).map((column: any) =>
                 h(
                   'table-cell',
-                  { 'data-col': column.dataIndex },
-                  slots.bodyCell ? slots.bodyCell({ column, record, index: idx }) : String(record[column.dataIndex] ?? '')
+                  { 'data-col': column.dataIndex, query: column.headerQuery },
+                  column.companyDisplay ? column.companyDisplay(record) :
+                    slots.bodyCell ? slots.bodyCell({ column, record, index: idx }) : String(record[column.dataIndex] ?? '')
                 )
               )
             )
@@ -196,35 +212,19 @@ import OverageControlList from '../list.vue';
 import MaterialPicker from '../components/material-picker-modal.vue';
 import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
 
-const testDir = dirname(fileURLToPath(import.meta.url));
-function ensureClientRender(component: Record<string, any>, relativeVuePath: string) {
-  if (!component.render && component.ssrRender) {
-    const filename = resolve(testDir, relativeVuePath);
-    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
-    const { bindings } = compileScript(descriptor, { id: relativeVuePath });
-    const compiled = compileTemplate({
-      source: descriptor.template!.content,
-      filename,
-      id: relativeVuePath,
-      ssr: false,
-      compilerOptions: { mode: 'function', bindingMetadata: bindings },
-    });
-    component.render = new Function('Vue', compiled.code)(VueRuntime);
-  }
-  return component;
-}
-
-ensureClientRender(OverageControlList as Record<string, any>, '../list.vue');
-ensureClientRender(MaterialPicker as Record<string, any>, '../components/material-picker-modal.vue');
-
 function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
   app.component('a-modal', defineComponent({
     props: ['open'],
     setup: (props, { slots }) => () => props.open ? h('modal', {}, [...slots.default!(), ...slots.footer!()]) : null,
   }));
-  for (const name of ['a-card', 'a-form', 'a-row', 'a-form-item', 'a-space', 'a-tag', 'a-empty', 'a-result', 'a-alert', 'a-pagination']) {
+  for (const name of ['a-card', 'a-form', 'a-row', 'a-form-item', 'a-space', 'a-tag', 'a-empty', 'a-result', 'a-alert', 'a-pagination', 'a-spin', 'a-input-search']) {
     app.component(name, container(name));
   }
+  app.component('a-tree', defineComponent({
+    props: ['treeData'],
+    setup: (props, { slots }) => () =>
+      h('tree', {}, props.treeData.flatMap((dataRef: object) => slots.title?.({ dataRef }) ?? [])),
+  }));
   app.component(
     'a-button',
     defineComponent({
@@ -502,6 +502,9 @@ describe('物料超数控制页面维度切换、受限物料行保护与按钮�
 
   beforeEach(() => {
     vi.clearAllMocks();
+    references.enabled = false;
+    permState.hiddenFields.clear();
+    permState.readonlyFields.clear();
     controlApiMock.querySupplierPage.mockResolvedValue({
       data: { list: [{ id: '9001', code: 'SUP01', name: '华纺供应商', status: 1 }], total: 1 },
     });
@@ -515,11 +518,125 @@ describe('物料超数控制页面维度切换、受限物料行保护与按钮�
   function mountPage() {
     const root = node('root');
     const app = renderer.createApp({ render: () => h(OverageControlList) });
-    app.provide(ssrContextKey, { modules: new Set() });
     registerAntStubs(app);
     app.mount(root);
     return { root, unmount: () => app.unmount() };
   }
+
+  it('按真实外键和明确品类显示当前档案，受限、兜底和未区分行不关联，也不写入控制矩阵', async () => {
+    references.enabled = true;
+    const base = { ...sampleRules[0], materialReadonly: false };
+    const list = [
+      { ...base, id: '311', materialId: '900719925474099123', accessoryFlag: 0 },
+      { ...base, id: '312', materialId: '316', accessoryFlag: 1 },
+      { ...base, id: '313', materialId: '317', accessoryFlag: 1, materialReadonly: true },
+      { ...base, id: '314', materialId: '318', accessoryFlag: null },
+      { ...base, id: '315', materialId: OVERAGE_NONE_ID, accessoryFlag: 0 },
+    ];
+    controlApiMock.queryPage.mockResolvedValueOnce({ data: { list, total: list.length } });
+    const { root, unmount } = mountPage();
+    try {
+      await vi.dynamicImportSettled();
+      await settle();
+      const projection = (slot: string) => all(root).filter((n) => n.props['data-col'] === 'ref_' + slot).map(content);
+      expect(projection('controlSupplier')).toEqual(['partnerSupplier@9001']);
+      expect(projection('controlFabric')).toEqual(['materialItem@900719925474099123', '—', '—', '—', '—']);
+      expect(projection('controlAccessory')).toEqual(['—', 'materialAccessory@316', '—', '—', '—']);
+      expect(projection('controlCategory')).toEqual([]);
+      expect(all(root).filter((n) => n.props['data-col']?.startsWith('ref_')).every((n) => n.props.query === 'resize')).toBe(true);
+      const matrix = all(root).find((n) => n.type === 'record-table' && n.props.selection)!;
+      expect(JSON.stringify(matrix.props.rows)).not.toContain('ref_');
+      expect(controlApiMock.saveBatch).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+    }
+  });
+
+  it('目标供应商字段隐藏、面料无来源查看权时不显示相应引用列，辅料授权独立', async () => {
+    references.enabled = true;
+    for (const key of ['materialControl.providerId', 'materialItem.code', 'materialItem.name']) permState.hiddenFields.add(key);
+    const { root, unmount } = mountPage();
+    try {
+      await vi.dynamicImportSettled();
+      await settle();
+      const tables = all(root).filter((n) => n.type === 'record-table');
+      expect(tables[0].props.columns).not.toContain('ref_controlSupplier');
+      expect(tables[1].props.columns).not.toContain('ref_controlFabric');
+      expect(tables[1].props.columns).toContain('ref_controlAccessory');
+    } finally {
+      unmount();
+    }
+  });
+
+  it('包装与超数控制复用选料时分别校验所在页面、明细和物料授权', async () => {
+    references.enabled = true;
+    vi.mocked(materialItemApi.queryPage).mockResolvedValue({ data: { list: [{ id: '6001', code: 'M' }], total: 1 } } as any);
+    vi.mocked(materialAccessoryApi.queryPage).mockResolvedValue({ data: { list: [{ id: '6002', code: 'F' }], total: 1 } } as any);
+    async function check(packaging: boolean, visible: boolean) {
+      const root = node('root');
+      const app = renderer.createApp(MaterialPicker, packaging ? { referenceContext: 'salesPackaging' } : {});
+      registerAntStubs(app);
+      const picker = app.mount(root) as InstanceType<typeof MaterialPicker>;
+      try {
+        picker.openModal();
+        await settle();
+        expect(content(root).includes('materialItem@6001')).toBe(visible);
+        expect(content(root).includes('materialAccessory@6002')).toBe(permState.hiddenFields.has('materialItem.disabledFlag'));
+      } finally {
+        app.unmount();
+      }
+    }
+    try {
+      await check(true, false);
+      permState.permissions.delete('material:control:query');
+      permState.permissions.add('sales:packaging:query');
+      await check(true, true);
+      await check(false, false);
+      for (const key of ['salesPackaging.lines', 'salesPackaging.materialId', 'materialItem.disabledFlag']) {
+        permState.hiddenFields.add(key);
+        await check(true, false);
+        permState.hiddenFields.delete(key);
+      }
+    } finally {
+      permState.permissions.add('material:control:query');
+      permState.permissions.delete('sales:packaging:query');
+    }
+  });
+
+  it('物料候选按面辅料切换，分类树使用节点主键，添加后规则仍从实际分类键读取', async () => {
+    references.enabled = true;
+    vi.mocked(materialItemApi.queryPage).mockResolvedValue({ data: { list: [{ id: '6001', code: 'M' }], total: 1 } } as any);
+    vi.mocked(materialAccessoryApi.queryPage).mockResolvedValue({ data: { list: [{ id: '6002', code: 'F' }], total: 1 } } as any);
+    controlApiMock.categories.mockResolvedValue({ data: [{ id: '6010', name: '混纺', kindId: '6030', disabledFlag: false }] });
+    const { root, unmount } = mountPage();
+    try {
+      await vi.dynamicImportSettled();
+      await settle();
+      await click(root, '新增');
+      await settle();
+      const modal = () => all(root).find((n) => n.type === 'modal')!;
+      expect(content(modal())).toContain('materialItem@6001');
+      all(modal()).find((n) => n.type === 'radio-group')!.props.onPick('accessory');
+      await settle();
+      expect(content(modal())).toContain('materialAccessory@6002');
+      expect(content(modal())).not.toContain('6001');
+      await click(modal(), '取消');
+      controlApiMock.queryPage.mockResolvedValueOnce({ data: { list: [], total: 0 } });
+      all(root).filter((n) => n.type === 'radio-group')[1].props.onPick(MATERIAL_OVERAGE_MATE_TYPE_ENUM.BY_CATEGORY.value);
+      await settle();
+      await click(root, '新增');
+      await settle();
+      expect(content(modal())).toContain('materialCategory@6010');
+      all(modal()).find((n) => n.type === 'tree')!.props.onCheck(['6010']);
+      await settle();
+      await click(modal(), '确定添加（1）');
+      const link = all(root).find((n) => n.props['data-col'] === 'ref_controlCategory')!;
+      expect(content(link)).toBe('materialCategory@6010');
+      expect(content(root)).not.toContain('materialCategory@6030');
+    } finally {
+      unmount();
+    }
+  });
 
   it('供应商表头跨页查询，切换供应商重载规则，重置保留每页条数', async () => {
     const { root, unmount } = mountPage();
@@ -654,9 +771,13 @@ describe('物料超数控制页面维度切换、受限物料行保护与按钮�
       .map((cell) => cell.children.find((c) => c.type === 'input'))
       .filter((input): input is NonNullable<typeof input> => Boolean(input));
     expect(remarkInputs).toHaveLength(2);
+    const table = () => all(root).find((n) => n.type === 'record-table' && n.props.selection)!.props;
+    table().selection.onChange(['401', '402']);
     remarkInputs[0].props.onInput('仅改备注成功');
     await settle();
-
+    controlApiMock.queryPage.mockResolvedValueOnce({
+      data: { list: [{ id: '401', version: 2, checkState: 0, remark: '仅改备注成功' }], total: 1 },
+    });
     await click(root, '保存');
     expect(messageMock.warning).not.toHaveBeenCalled();
     expect(controlApiMock.saveBatch).toHaveBeenCalledTimes(1);
@@ -666,6 +787,9 @@ describe('物料超数控制页面维度切换、受限物料行保护与按钮�
       providerId: '9001',
       rows: [{ id: '401', version: 2, remark: '仅改备注成功' }],
     });
+    expect(table().selection.selectedRowKeys).toEqual(['401']);
+    expect(table().rows[0]).toMatchObject({ id: '401', remark: '仅改备注成功' });
+    expect(all(root).find((n) => n.type === 'button' && content(n).trim() === '保存')!.props.disabled).toBe(true);
     unmount();
   });
 });

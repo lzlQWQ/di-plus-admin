@@ -45,6 +45,18 @@ vi.mock('/@/components/support/dict-select/index.vue', () => ({ default: contain
 vi.mock('/@/components/support/dict-label/index.vue', () => ({ default: container('dict-label') }));
 vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: container('settings') }));
 vi.mock('/@/components/business/design/field-input.vue', () => ({ default: container('dynamic') }));
+vi.mock('/@/components/business/design/reference-fields', async () => {
+  const { computed } = await import('vue');
+  return {
+    useReferenceFields: (config: { source: string; enabled: () => boolean; id: (row: object) => string }) => ({
+      columns: computed(() => config.enabled() ? [{
+        dataIndex: 'ref_' + config.source, title: '当前档案', width: 150,
+        companyDisplay: (row: object) => config.id(row) || '—',
+        headerValue: (row: object) => config.id(row) || '—',
+      }] : []),
+    }),
+  };
+});
 
 const table = defineComponent({
   inheritAttrs: false,
@@ -162,6 +174,19 @@ async function mount(tab: string, accessory = false) {
 }
 
 describe.each([false, true])('面辅料整表，辅料入口 %s', accessory => {
+  it('货位明细只读关联实际库位及对应仓库，缺少外键不借用行号，撤权后移除', async () => {
+    const { data, cell, rows } = await mount('货位', accessory);
+    expect(content(cell(0, 'ref_basicLocation'))).toBe('44');
+    expect(content(cell(0, 'ref_basicWarehouse'))).toBe('—');
+    Object.assign(data.locations![0], { locationId: '77', warehouseId: '11' });
+    await settle();
+    expect(content(cell(0, 'ref_basicLocation'))).toBe('77');
+    expect(content(cell(0, 'ref_basicWarehouse'))).toBe('11');
+    expect(JSON.stringify(data.locations)).not.toContain('ref_');
+    allowed.hidden.add((accessory ? 'materialAccessory' : 'materialItem') + '.locationId');
+    await settle();
+    expect(rows()[0].children.some((n) => n.props.field?.startsWith('ref_'))).toBe(false);
+  });
   it('规格整表识别字符串主键，按实际价格排序后，写入、默认、移除命中原行', async () => {
     const { data, root, rows, control, button, sort, update, filter } = await mount('规格明细', accessory);
     expect(rows().map(row => row.props.line)).toEqual([idA, idB]);

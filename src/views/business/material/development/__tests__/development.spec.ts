@@ -36,11 +36,41 @@ describe('面料开发单', () => {
     const closed = { ...row, status: 'CLOSED' } as const;
     expect(access().allow('approve', row)).toBe(true);
     expect(access().allow('revoke', approved)).toBe(true);
+    expect(access().allow('revoke', { ...approved, revokeAllowed: false })).toBe(false);
     expect(access().allow('close', approved)).toBe(true);
     expect(access().allow('reopen', closed)).toBe(true);
     expect(access().allow('revoke', closed)).toBe(false);
     expect(access(['material:development:revoke']).allow('revoke', approved)).toBe(false);
     expect(access(['materialDevelopment.status']).allow('approve', row)).toBe(false);
+  });
+  it('临时建档、选料、分行办理与正式入档分别授权，普通手工单仍可使用', () => {
+    expect(access(['material:development:temporaryEdit']).canManageTemporary()).toBe(false);
+    expect(access(['material:development:add', 'material:development:temporary']).canManageTemporary()).toBe(true);
+    expect(access(['materialDevelopment.temporaryCode']).canManageTemporary()).toBe(false);
+    expect(access(['materialItem.colors']).canReview('COLOR')).toBe(false);
+    expect(access(['edit.materialItem.colors']).canReview('COLOR')).toBe(true);
+    expect(access().canCreateTemporary()).toBe(true);
+    for (const key of ['material:development:temporary', 'material:category:query', 'edit.materialItem.purchaseUnitId', 'support:dict:query', 'materialCategory.kindId']) {
+      expect(access([key]).canCreateTemporary()).toBe(false);
+      expect(access([key]).canChooseTemporary()).toBe(true);
+    }
+    for (const key of ['support:dict:query', 'materialCategory.kindId']) {
+      expect(access([key]).canManageTemporary()).toBe(true);
+      expect(access([key]).temporaryView('categoryId')).toBe(false);
+      expect(access([key]).categoryView()).toBe(true);
+      expect(access([key]).canReview('QUALITY')).toBe(true);
+    }
+    expect(access(['materialCategory.kindId']).temporaryView('purchaseUnitId')).toBe(true);
+    expect(access(['support:dict:query']).temporaryView('processUnitId')).toBe(false);
+    for (const key of ['material:development:add', 'edit.materialDevelopmentCreate.lines', 'materialItem.name', 'materialDevelopment.temporaryCode'])
+      expect(access([key]).canChooseTemporary()).toBe(false);
+    expect(access(['materialDevelopment.lines']).write('name', {})).toBe(true);
+    expect(access(['material:item:add']).canDecide('archive', row)).toBe(false);
+    expect(access(['material:development:archive']).canDecide('lineApprove', row)).toBe(true);
+    expect(access(['edit.materialItem.code']).canDecide('archive', row)).toBe(true);
+    expect(access(['materialItem.code']).canDecide('archive', row)).toBe(false);
+    expect(access(['materialItem.costPrice']).canReview('PRICE')).toBe(false);
+    expect(access(['materialItem.costPrice']).canReview('QUALITY')).toBe(true);
   });
   it('只发送可写差异，显式清空关联档案时保留空值语义', () => {
     const draft = { ...row, materialId: undefined, name: '受限', number: '伪单号', status: 'APPROVED' } as const;

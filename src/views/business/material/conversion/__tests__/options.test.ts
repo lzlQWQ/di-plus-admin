@@ -10,8 +10,12 @@ vi.mock('/@/api/business/material/item/item-api', () => ({ materialItemApi: api,
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true, isStaleSessionError: () => false }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: container('number') }));
+vi.mock('/@/components/business/design/reference-values.vue', () => ({ default: container('reference') }));
 vi.mock('/@/components/support/dict-select/index.vue', () => ({ default: container('unit') }));
-vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => ({ hasPermission: () => true, canViewField: () => true }) }));
+const denied = ref('');
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({ hasPermission: (permission: string) => denied.value !== permission, canViewField: () => true }),
+}));
 vi.mock('/@/store/modules/system/dict', () => ({
   useDictStore: () => ({ getDictData: () => [{ id: '80', dataLabel: '公斤' }, { id: '110', dataLabel: '码' }] }),
 }));
@@ -31,6 +35,7 @@ it('入库按真实来源和原档案版本换算，换源后不能将旧响应�
     await click(root, '换算数量');
     expect(api.inboundSource).toHaveBeenCalledWith('130', undefined);
     expect(api.queryDetail).toHaveBeenCalledWith('9001');
+    expect(form('reference')).toMatchObject({ source: 'materialItem', id: '9001' });
     form('number')['onUpdate:value']('10');
     form('select')['onUpdate:value']('NET_YARD');
     api.calculate.mockResolvedValueOnce({ data: '3.91885714' });
@@ -47,11 +52,42 @@ it('入库按真实来源和原档案版本换算，换源后不能将旧响应�
     const request = form('modal').onOk();
     source.value = '140';
     await settle();
+    expect(all(root).some((el) => el.type === 'reference')).toBe(false);
     resolve({ data: '4.31074286' });
     await request;
     expect(apply).toHaveBeenCalledOnce();
   } finally {
     app.unmount();
+  }
+});
+
+it('库存按辅料实际主键展示，返回错行、无权和权限回收均不显示引用', async () => {
+  const stock = { materialType: 'accessory' as const, materialId: '90071992547409939', unit: '公斤' };
+  const app = renderer.createApp(Quantity, { stock, disabled: false });
+  for (const tag of ['button', 'modal', 'space', 'select']) app.component('a-' + tag, container(tag));
+  const root = node('root');
+  const reference = () => all(root).find((el) => el.type === 'reference')?.props;
+  const units = { purchaseUnitId: '80', processUnitId: '110' };
+  api.queryDetail.mockClear()
+    .mockResolvedValueOnce({ data: { ...units, id: '90071992547409938' } })
+    .mockResolvedValueOnce({ data: { ...units, id: stock.materialId } });
+  try {
+    denied.value = 'material:accessory:query';
+    app.mount(root);
+    await click(root, '换算数量');
+    expect(api.queryDetail).not.toHaveBeenCalled();
+    expect(reference()).toBeUndefined();
+    denied.value = '';
+    await click(root, '换算数量');
+    expect(reference()).toBeUndefined();
+    await click(root, '换算数量');
+    expect(reference()).toMatchObject({ source: 'materialAccessory', id: stock.materialId });
+    denied.value = 'material:accessory:query';
+    await settle();
+    expect(reference()).toBeUndefined();
+  } finally {
+    app.unmount();
+    denied.value = '';
   }
 });
 
