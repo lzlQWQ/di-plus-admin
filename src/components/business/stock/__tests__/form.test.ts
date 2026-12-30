@@ -67,7 +67,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
         return h(
           'table',
           attrs,
-          visible.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column })))
+          [slots.action?.(), ...visible.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column })))]
         );
       },
   }),

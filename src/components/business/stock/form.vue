@@ -130,8 +130,82 @@
         </template>
 
         <template v-else-if="view('lines') && tab === 'lines'">
-          <div class="table-btn-block">
-            <div class="table-operate-block">
+          <div v-if="canScanStock()" class="scanner">
+            <a-space wrap>
+              <a-checkbox v-if="kind === 'transfer' && canReadFrame()" v-model:checked="scanFrame" :disabled="busy || !!scanner.trim()">按框码</a-checkbox>
+              <a-checkbox v-model:checked="multiScan" :disabled="busy || !!scanner.trim()">批量扫码</a-checkbox>
+              <a-textarea
+                v-if="multiScan"
+                v-model:value="scanner"
+                aria-label="批量扫码"
+                :auto-size="{ minRows: 2, maxRows: 4 }"
+                :placeholder="byFrame ? '每行一个框码，最多 50 框' : '每行一个入库条码，最多 500 个'"
+                :disabled="busy || !warehouse"
+                allow-clear
+              />
+              <a-input
+                v-else
+                v-model:value="scanner"
+                allow-clear
+                :disabled="busy || !warehouse"
+                :aria-label="byFrame ? '辅料框码' : '入库条码'"
+                :placeholder="kind === 'otherout' ? '扫描辅料框码' : !warehouse ? '请先选择调出仓' : byFrame ? '扫描框码后回车' : '扫描入库条码后回车'"
+                @paste="pasteStockCodes"
+                @press-enter="appendScans"
+              />
+              <a-button
+                :data-design-button="kind === 'transfer' ? '扫码调拨' : '整框取批'"
+                data-design-trigger="saved"
+                :disabled="busy || !scanner.trim() || !warehouse"
+                @click="appendScans"
+              >{{ kind === 'transfer' ? '扫码调拨' : '整框取批' }}</a-button>
+            </a-space>
+            <p v-if="multiScan || kind === 'otherout'" class="summary">
+              {{ kind === 'transfer' ? '按可用量带入，可逐行改量。' : '按框内当前实存带入出库明细，保存后预占。' }}
+              <template v-if="multiScan">可连续扫码或粘贴一列。任一行无效，整批不带入。</template>
+            </p>
+          </div>
+          <a-space v-if="kind === 'transfer' && editable && checkedRows.length && bulkKeys.length" class="scanner" wrap>
+            <a-input v-for="key in bulkKeys" :key="key" v-model:value="bulkTransfer[key]" :placeholder="names[key]" :aria-label="names[key]"
+              :disabled="busy" style="width: 132px" allow-clear />
+            <a-button data-design-button="批量换色规" data-design-trigger="saved" :disabled="busy" @click="applyTransfer">
+              应用到已选 {{ checkedRows.length }} 行
+            </a-button>
+          </a-space>
+          <a-checkbox v-if="kind === 'frame' && can('generate') && write('barcode') && mayAppend"
+            v-model:checked="generateCodes" class="scanner" :disabled="busy">保存时为新增行的空白唯一码批量发码</a-checkbox>
+          <a-space v-if="(kind === 'roll' || kind === 'frame') && mayAppend && write('barcode') && checkedRows.length === 1" class="scanner" wrap>
+            <strong>{{ kind === 'frame' ? '连续录码' : '连续录卷' }}</strong>
+            <span v-if="view('lotId')">{{ checkedRows[0].lotName }}</span>
+            <a-input
+              v-model:value="scanner"
+              allow-clear
+              :placeholder="kind === 'frame' ? '扫描唯一码后回车' : '扫码后回车，同批加卷'"
+              :aria-label="kind === 'frame' ? '连续扫码登记辅料' : '连续扫码录卷'"
+              :disabled="busy"
+              @press-enter="scan"
+              @paste="pasteToScanner"
+            />
+            <span class="summary">{{ kind === 'frame' ? '优先填当前空码，其余自动新增。数量请逐行核对。' : '优先填当前空卷号，其余自动新增。数量请逐卷核对。' }}</span>
+          </a-space>
+          <p v-if="hint" class="hint">{{ hint }}</p>
+          <RecordTable
+            :table-id="TABLE_ID_CONST.STOCK_LINES[kind]"
+            :row-key="rowKey"
+            :columns="columns"
+            ref="detailTable"
+            :data-source="lines"
+            :local-page="localPage"
+            @local-rows="syncRows"
+            @query-change="queryChanged"
+            :pagination="false"
+            :row-selection="write('lines') ? { selectedRowKeys: checked, preserveSelectedRowKeys: true, onChange: select } : undefined"
+            :scroll="{ x: 'max-content', y: collapsed ? 'max(260px,calc(100dvh - 350px))' : 'max(260px,calc(100dvh - 510px))' }"
+            size="small"
+            bordered
+            data-change-field="lines"
+          >
+            <template #action>
               <a-select
                 v-if="salesOptions.length && write('salesLineId')"
                 v-model:value="activeSalesId"
@@ -207,88 +281,9 @@
                 >移除所选</a-button
               >
               <RowSettings group="lines" :disabled="busy || dirty" />
-            </div>
-            <div class="table-setting-block">
               <span v-if="!hasPages && checkedRows.length">已选 {{ checkedRows.length }} 行</span>
-
               <span v-if="config.stocktake && view('difference') && lines.length">盘盈 {{ gains }} 行 · 盘亏 {{ losses }} 行</span>
-            </div>
-          </div>
-          <div v-if="canScanStock()" class="scanner">
-            <a-space wrap>
-              <a-checkbox v-if="kind === 'transfer' && canReadFrame()" v-model:checked="scanFrame" :disabled="busy || !!scanner.trim()">按框码</a-checkbox>
-              <a-checkbox v-model:checked="multiScan" :disabled="busy || !!scanner.trim()">批量扫码</a-checkbox>
-              <a-textarea
-                v-if="multiScan"
-                v-model:value="scanner"
-                aria-label="批量扫码"
-                :auto-size="{ minRows: 2, maxRows: 4 }"
-                :placeholder="byFrame ? '每行一个框码，最多 50 框' : '每行一个入库条码，最多 500 个'"
-                :disabled="busy || !warehouse"
-                allow-clear
-              />
-              <a-input
-                v-else
-                v-model:value="scanner"
-                allow-clear
-                :disabled="busy || !warehouse"
-                :aria-label="byFrame ? '辅料框码' : '入库条码'"
-                :placeholder="kind === 'otherout' ? '扫描辅料框码' : !warehouse ? '请先选择调出仓' : byFrame ? '扫描框码后回车' : '扫描入库条码后回车'"
-                @paste="pasteStockCodes"
-                @press-enter="appendScans"
-              />
-              <a-button
-                :data-design-button="kind === 'transfer' ? '扫码调拨' : '整框取批'"
-                data-design-trigger="saved"
-                :disabled="busy || !scanner.trim() || !warehouse"
-                @click="appendScans"
-              >{{ kind === 'transfer' ? '扫码调拨' : '整框取批' }}</a-button>
-            </a-space>
-            <p v-if="multiScan || kind === 'otherout'" class="summary">
-              {{ kind === 'transfer' ? '按可用量带入，可逐行改量。' : '按框内当前实存带入出库明细，保存后预占。' }}
-              <template v-if="multiScan">可连续扫码或粘贴一列。任一行无效，整批不带入。</template>
-            </p>
-          </div>
-          <a-space v-if="kind === 'transfer' && editable && checkedRows.length && bulkKeys.length" class="scanner" wrap>
-            <a-input v-for="key in bulkKeys" :key="key" v-model:value="bulkTransfer[key]" :placeholder="names[key]" :aria-label="names[key]"
-              :disabled="busy" style="width: 132px" allow-clear />
-            <a-button data-design-button="批量换色规" data-design-trigger="saved" :disabled="busy" @click="applyTransfer">
-              应用到已选 {{ checkedRows.length }} 行
-            </a-button>
-          </a-space>
-          <a-checkbox v-if="kind === 'frame' && can('generate') && write('barcode') && mayAppend"
-            v-model:checked="generateCodes" :disabled="busy">保存时为新增行的空白唯一码批量发码</a-checkbox>
-          <a-space v-if="(kind === 'roll' || kind === 'frame') && mayAppend && write('barcode') && checkedRows.length === 1" class="scanner" wrap>
-            <strong>{{ kind === 'frame' ? '连续录码' : '连续录卷' }}</strong>
-            <span v-if="view('lotId')">{{ checkedRows[0].lotName }}</span>
-            <a-input
-              v-model:value="scanner"
-              allow-clear
-              :placeholder="kind === 'frame' ? '扫描唯一码后回车' : '扫码后回车，同批加卷'"
-              :aria-label="kind === 'frame' ? '连续扫码登记辅料' : '连续扫码录卷'"
-              :disabled="busy"
-              @press-enter="scan"
-              @paste="pasteToScanner"
-            />
-            <span class="summary">{{ kind === 'frame' ? '优先填当前空码，其余自动新增。数量请逐行核对。' : '优先填当前空卷号，其余自动新增。数量请逐卷核对。' }}</span>
-          </a-space>
-          <p v-if="hint" class="hint">{{ hint }}</p>
-          <RecordTable
-            :table-id="TABLE_ID_CONST.STOCK_LINES[kind]"
-            :row-key="rowKey"
-            :columns="columns"
-            ref="detailTable"
-            :data-source="lines"
-            :local-page="localPage"
-            @local-rows="syncRows"
-            @query-change="queryChanged"
-            :pagination="false"
-            :row-selection="write('lines') ? { selectedRowKeys: checked, preserveSelectedRowKeys: true, onChange: select } : undefined"
-            :scroll="{ x: 'max-content', y: collapsed ? 'max(260px,calc(100dvh - 350px))' : 'max(260px,calc(100dvh - 510px))' }"
-            size="small"
-            bordered
-            data-change-field="lines"
-          >
+            </template>
             <template #bodyCell="{ record, column, index }">
               <span v-if="column.dataIndex === 'idx'">{{ offset + index + 1 }}</span>
 
@@ -852,8 +847,10 @@
   function columnWidth(key: string) {
     if (key === 'unit') return 74;
     if (key === 'product' || key === 'materialBarcode') return 200;
-    if (key === 'lotId') return 142;
+    // 原厂入库等长批号需要完整展示，短批号仍为相邻的配码和数量留出空间。
+    if (key === 'lotId') return lines.value.some((row) => typeof row.lotName === 'string' && row.lotName.length > 15) ? 206 : 142;
     if (key === 'progressId' || key === 'sourceLineId') return 180;
+    if (key === 'barcode' && kind === 'frame') return editable.value ? 216 : 194;
     if (key === 'barcode') return editable.value ? 162 : 144;
     if (key.endsWith('Id') || key === 'batch' || key === 'lineRemark') return 198;
     return editable.value ? 130 : 114;
@@ -1858,23 +1855,18 @@
   .work :deep(.ant-tabs-nav) {
     margin: 0 0 14px;
   }
-  .table-btn-block,
-  .table-operate-block,
-  .table-setting-block,
+  @supports (scrollbar-gutter: stable) {
+    .work :deep(.ant-table-body) {
+      scrollbar-gutter: stable;
+      overflow-y: auto !important;
+    }
+  }
   .stock-actions {
     display: flex;
     gap: 8px;
     align-items: center;
     flex-wrap: wrap;
-  }
-  .table-btn-block,
-  .stock-actions {
     justify-content: space-between;
-  }
-  .table-btn-block {
-    margin-bottom: 15px;
-  }
-  .stock-actions {
     width: 100%;
     min-height: 36px;
     padding-block: 2px;
@@ -1882,8 +1874,7 @@
       min-width: 0;
     }
   }
-  .summary strong,
-  .table-setting-block strong {
+  .summary strong {
     color: var(--di-text);
   }
   .stock-sheet :deep(.archive-summary) {
@@ -1892,9 +1883,6 @@
   @container (max-width:540px) {
     .header-grid {
       grid-template-columns: repeat(auto-fit, minmax(min(168px, 100%), 1fr));
-    }
-    .table-btn-block .table-setting-block {
-      margin-left: 0;
     }
   }
   .item-label {
