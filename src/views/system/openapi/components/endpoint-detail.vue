@@ -29,7 +29,7 @@
     </a-tabs>
     <div class="pane" :key="tab">
       <template v-if="tab === 'request'">
-        <p>使用 HTTPS，替换占位符及示例业务值。每次调用请生成新的 X-Request-Id。</p>
+        <p>按服务地址选择 HTTP 或 HTTPS，替换占位符及示例业务值。每次调用请生成新的 X-Request-Id。</p>
         <DocCode :value="operation['x-request-example']" />
       </template>
       <template v-else-if="tab === 'success'">
