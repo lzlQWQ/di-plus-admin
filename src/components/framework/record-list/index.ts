@@ -1,4 +1,4 @@
-import { computed, getCurrentInstance, getCurrentScope, onDeactivated, onScopeDispose, ref, shallowReactive, shallowRef, watch } from 'vue';
+import { computed, getCurrentInstance, getCurrentScope, nextTick, onDeactivated, onScopeDispose, ref, shallowReactive, shallowRef, watch } from 'vue';
 import { Modal, message, theme } from 'ant-design-vue';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
 import { provideHeaderFilters } from './header-filters';
@@ -8,6 +8,7 @@ export interface RecordTableHandle {
   readonly hasQuery: boolean;
   readonly allColumnsHidden: boolean;
   reset(): void;
+  captureScroll?(): () => Promise<void>;
   focusRow(key: Key, field?: string, focus?: boolean): Promise<boolean>;
 }
 export type RecordView = (owner: symbol, items?: readonly object[]) => void;
@@ -35,6 +36,7 @@ interface Options<T> {
 
 export interface RecordNavigation {
   position?: string;
+  recordKey?: Key;
   previous?: () => void;
   next?: () => void;
 }
@@ -163,8 +165,30 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
     return rows.value.filter((row) => keys.has(key(row)));
   });
   const targets = computed(() => (selected.value.length ? selected.value : current.value ? [current.value] : []));
-  function clear() {
+  let saveSequence = 0;
+  let interaction = 0;
+  function clearChecks() {
     if (checked.value.length) checked.value = [];
+  }
+  function clear() {
+    interaction++;
+    clearChecks();
+  }
+  // 只在保存回填时按主键恢复。普通查询、换页与权限变化沿用清除勾选的规则。
+  async function refreshAfterSave<R>(refresh: () => R, id?: Key | null): Promise<Awaited<R>> {
+    const seq = ++saveSequence;
+    const session = captureSession();
+    const selectedKeys = [...checked.value];
+    const activeKey = id ?? currentKey.value;
+    const before = interaction;
+    const result = await refresh();
+    await nextTick();
+    // 请求期间切换账号、主动点选其他行或后一轮保存已经开始，均不能由旧请求夺回操作目标。
+    if (seq !== saveSequence || before !== interaction || !isCurrentSession(session) || result === false) return result;
+    const allowed = new Set(rows.value.map(key));
+    checked.value = selectedKeys.filter((k) => allowed.has(k));
+    currentKey.value = activeKey != null && allowed.has(activeKey) ? activeKey : undefined;
+    return result;
   }
   function visibleSelection(keys: Key[]) {
     if (!keys.length || !views.size) return keys;
@@ -175,7 +199,7 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
   // 换页或重新加载数据仍旧清空，返回了同键的新版本也不沿用勾选。
   watch([sourceRows, orders], ([next, scope], [old, before]) => {
     if (next === old || !checked.value.length) return;
-    if (scope === before) return clear();
+    if (scope === before) return clearChecks();
     const previous = new Set(old);
     const retained = new Set(next.filter((row) => previous.has(row)).map(key));
     checked.value = checked.value.filter((id) => retained.has(id));
@@ -199,8 +223,12 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
     pending = undefined;
     opening.value = undefined;
   }
-  if (getCurrentScope()) onScopeDispose(clearOpening);
-  if (getCurrentInstance()) onDeactivated(clearOpening);
+  function stopPending() {
+    saveSequence++;
+    clearOpening();
+  }
+  if (getCurrentScope()) onScopeDispose(stopPending);
+  if (getCurrentInstance()) onDeactivated(stopPending);
   async function openTarget(target: T, id: Key) {
     if (!options.open) {
       preview.value = true;
@@ -245,6 +273,7 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
     // 旧表体事件可能晚于筛选、收起节点或隐藏列。不可见的行也不能触发离开当前编辑器。
     if (!target) return;
     if (isCurrent(row) && !explicit) return;
+    interaction++;
     const show = explicit || isOpen();
     if (show && pending && opening.value === targetKey) return;
     if (options.beforeLeave && (show || !isCurrent(row))) {
@@ -272,7 +301,7 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
           }
         : undefined;
     };
-    return { position: index < 0 ? undefined : `${index + 1} / ${rows.value.length}`, previous: neighbor(-1), next: neighbor(1) };
+    return { position: index < 0 ? undefined : `${index + 1} / ${rows.value.length}`, recordKey: currentKey.value, previous: neighbor(-1), next: neighbor(1) };
   });
   function customRow(row: T, index = 0) {
     const active = isCurrent(row);
@@ -314,7 +343,10 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
     checkStrictly: true,
     getCheckboxProps: (row: T) => ({ disabled: disabled() || key(row) == null }),
     onChange(keys: Key[]) {
-      if (!disabled()) checked.value = visibleSelection(keys.filter((id) => id != null));
+      if (!disabled()) {
+        interaction++;
+        checked.value = visibleSelection(keys.filter((id) => id != null));
+      }
     },
   }));
   return shallowReactive({
@@ -343,9 +375,11 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
       preview.value = false;
     },
     locate(id: Key | undefined) {
+      interaction++;
       currentKey.value = id;
     },
     customRow,
+    refreshAfterSave,
     clear,
     open,
   });

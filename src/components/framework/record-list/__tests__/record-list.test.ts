@@ -18,6 +18,43 @@ describe('统一记录交互', () => {
   const first = { id: '2135266565061345281', name: '甲' };
   const second = { id: '2135266565061345282', name: '乙' };
   const click = { detail: 1 } as MouseEvent;
+  it('保存刷新沿用仍可见主键，替换为最新行并定位已保存记录，普通刷新继续清除勾选', async () => {
+    const rows = shallowRef([first, second]);
+    const list = useRecordList(() => rows.value);
+    list.locate(first.id);
+    list.table.rowSelection.onChange([first.id, second.id]);
+    const fresh = { ...second, name: '乙改' };
+    const saved = { id: '2135266565061345283', name: '丙' };
+    await list.refreshAfterSave(async () => {
+      rows.value = [fresh, saved];
+    }, saved.id);
+    expect(list.selected).toEqual([fresh]);
+    expect(list.selected[0]).toBe(fresh);
+    expect(list.current).toBe(saved);
+    rows.value = [{ ...fresh }];
+    await nextTick();
+    expect(list.selected).toHaveLength(0);
+    expect(list.current).toBeUndefined();
+  });
+  it('保存后刷新时保留当前过滤，不夺回已经切换的选择', async () => {
+    const rows = shallowRef([first, second]);
+    const list = useRecordList(() => rows.value);
+    list.locate(first.id);
+    list.table.rowSelection.onChange([first.id, second.id]);
+    await list.refreshAfterSave(() => {
+      rows.value = [{ ...first }, { ...second }];
+      list.table.recordView(Symbol(), [second]);
+    }, first.id);
+    expect(list.current).toBeUndefined();
+    expect(list.selected.map((row) => row.id)).toEqual([second.id]);
+    await list.refreshAfterSave(async () => {
+      await nextTick();
+      list.locate(second.id);
+      list.table.rowSelection.onChange([]);
+    }, first.id);
+    expect(list.current?.id).toBe(second.id);
+    expect(list.selected).toHaveLength(0);
+  });
   it('双击后立即标记正在打开，重复点击只请求一次，失败后可重新打开', async () => {
     vi.useFakeTimers();
     const hide = vi.fn();

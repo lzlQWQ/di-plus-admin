@@ -1,6 +1,7 @@
 <script lang="ts">
   import { computed, defineAsyncComponent, defineComponent, getCurrentInstance, h, nextTick, onScopeDispose, reactive, ref, resolveComponent, shallowRef, watch, type PropType } from 'vue';
   import { focusTableRow } from './row-focus';
+  import { captureScroll } from '../record-panel/scroll';
   import { useLocalEdit } from './local-edit';
   import type { RecordView } from './index';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
@@ -218,6 +219,7 @@
       expose({
         hasQuery,
         allColumnsHidden,
+        captureScroll: () => captureScroll(tableRef.value?.$el),
         async focusRow(key: string | number, field?: string, focus = true) {
           await nextTick();
           return !allColumnsHidden.value && focusTableRow(tableRef.value?.$el, key, field, focus);

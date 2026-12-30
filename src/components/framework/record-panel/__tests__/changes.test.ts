@@ -478,6 +478,51 @@ describe('未保存变更', () => {
     expect(saveChanges).not.toHaveBeenCalled();
   });
 
+  it('普通保存确认回填后留在原窗，明确选择保存并退出才触发一次关闭', async () => {
+    const saveChanges = vi.fn(async () => {
+      await nextTick();
+      form.panelRef.value!.resetChanges();
+    });
+    const form = mountRecordPanel({ draft: { name: '原值' }, saveChanges });
+    await nextTick();
+    form.draft.name = '第一次';
+    await saveChanges();
+    expect(form.open.value).toBe(true);
+    expect(form.panelRef.value!.dirty).toBe(false);
+    form.draft.name = '第二次';
+    await nextTick();
+    modal.confirm.mockImplementationOnce(({ afterClose }) => ({ destroy: afterClose }));
+    const leaving = form.panelRef.value!.requestClose();
+    await nextTick();
+    modal.confirm.mock.lastCall![0].footer.children[2].props.onClick();
+    expect(await leaving).toBe(true);
+    expect(saveChanges).toHaveBeenCalledTimes(2);
+    expect(form.open.value).toBe(false);
+    expect(form.closed).toHaveBeenCalledOnce();
+  });
+
+  it('保存并退出遇到未通过校验或回读异常仍保留现场', async () => {
+    const saveChanges = vi.fn(async () => undefined as boolean | undefined);
+    const form = mountRecordPanel({ draft: { name: '原值' }, saveChanges });
+    await nextTick();
+    form.draft.name = '待确认';
+    for (const failedRead of [false, true]) {
+      modal.confirm.mockImplementationOnce(({ afterClose }) => ({ destroy: afterClose }));
+      if (failedRead) {
+        saveChanges.mockImplementationOnce(async () => {
+          form.panelRef.value!.resetChanges();
+          return false;
+        });
+      }
+      const leaving = form.panelRef.value!.requestClose();
+      await nextTick();
+      modal.confirm.mock.lastCall![0].footer.children[2].props.onClick();
+      expect(await leaving).toBe(false);
+      expect(form.open.value).toBe(true);
+      expect(form.closed).not.toHaveBeenCalled();
+    }
+  });
+
   it('RecordPanel 草稿还原后自动清除脏状态，关闭时直接退出不弹窗', async () => {
     const { open, draft, panelRef, closed } = mountRecordPanel({
       draft: { name: '经典款' },

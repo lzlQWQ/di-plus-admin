@@ -6,6 +6,7 @@
       :class="{ docked: resizable, workspace: !!pageHost, centered }"
       v-bind="$attrs"
       class="record-panel"
+      @scroll.capture="rememberScroll"
       role="dialog"
       :aria-busy="busy || undefined"
       :aria-modal="full || centered"
@@ -114,6 +115,7 @@
   import { theme } from 'ant-design-vue';
   import { ArrowLeftOutlined, CloseOutlined, DownOutlined, UpOutlined, FullscreenExitOutlined, FullscreenOutlined } from '@ant-design/icons-vue';
   import { snapshot, changedKeys, confirmChanges, markChanges } from './changes';
+  import { captureScroll as captureOffsets } from './scroll';
   import { type RecordNavigation } from '../record-list';
   import { MIN_WIDTH, MOBILE, canDock, panelWidth, resizeIntent } from './width';
   import { restoreLeadingTabs } from './tab-viewport';
@@ -146,9 +148,31 @@
   const { token } = theme.useToken();
   const root = ref<HTMLElement>();
   const body = ref<HTMLElement>();
+  const scrolled = new Set<HTMLElement>();
+  let scrollGeneration = 0;
+  function rememberScroll(event: Event) {
+    const el = event.target;
+    if (!(el instanceof HTMLElement)) return;
+    if (el.scrollTop || el.scrollLeft) scrolled.add(el);
+    else scrolled.delete(el);
+  }
+  function captureScroll() {
+    const generation = ++scrollGeneration;
+    const node = root.value;
+    for (const el of scrolled) if (!node?.contains(el)) scrolled.delete(el);
+    const restore = captureOffsets(node, scrolled);
+    return async () => {
+      await nextTick();
+      if (generation === scrollGeneration && root.value === node && visible.value) await restore();
+    };
+  }
   watch(
-    () => props.navigation?.position,
-    () => {
+    () => props.navigation?.recordKey ?? props.navigation?.position,
+    (now, prior) => {
+      // 保存会变更排序、页内总数或从新建进入已建记录。只有从一条切到另一条才回到正文起点。
+      if (prior == null || now == null) return;
+      scrollGeneration++;
+      scrolled.clear();
       if (props.page || props.dialogWidth || props.initialDockWidth) body.value?.scrollTo(0, 0);
     }
   );
@@ -224,10 +248,12 @@
         if (decision === 'stay' || node !== root.value || props.busy || props.confirmLoading) return false;
         if (decision === 'save') {
           if (!props.saveChanges) return false;
-          await props.saveChanges();
+          const result = await props.saveChanges();
           await nextTick();
-          // 业务表单只有确认成功才会自行关闭。校验不通过或保存失败时保留原窗口。
-          return !visible.value;
+          if (!visible.value) return true;
+          // 仅此处是用户明确选择“保存并退出”。普通保存留在原记录，失败或回填中绝不离开。
+          if (result === false || node !== root.value || stack[stack.length - 1] !== node || !props.trackingReady
+              || hasChanges.value || props.busy || props.confirmLoading) return false;
         }
       } finally {
         asking.value = false;
@@ -240,7 +266,7 @@
     await nextTick();
     return !visible.value;
   }
-  defineExpose({ requestClose, resetChanges, dirty: hasChanges });
+  defineExpose({ requestClose, resetChanges, captureScroll, dirty: hasChanges });
   const intent = ref<ReturnType<typeof resizeIntent>>('resize');
   const splitter = ref<HTMLElement>();
   const dragging = ref(false);
@@ -346,6 +372,8 @@
   let element: HTMLElement | undefined;
   function detach() {
     if (!element) return;
+    scrollGeneration++;
+    scrolled.clear();
     cancelDrag();
     const index = stack.indexOf(element);
     if (index >= 0) stack.splice(index, 1);
