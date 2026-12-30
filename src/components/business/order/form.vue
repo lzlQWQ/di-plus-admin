@@ -3606,6 +3606,7 @@
     padding-inline: 6px;
     border-radius: 4px;
     line-height: 22px;
+    min-block-size: 22px;
     font-weight: 500;
     text-align: center;
     vertical-align: middle;
