@@ -102,7 +102,8 @@
       </a-tabs>
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <ReportNote v-if="view === 'DETAIL'" :notes="notes" :row="list.single" :save="saveNote" :disabled="busy" @saved="refresh" />
+          <ReportNote v-if="view === 'DETAIL'" :notes="notes" :row="list.single" :save="saveNote" :disabled="busy"
+            :refresh-after-save="refreshNote" @saved="refresh" />
           <a-button v-if="allowOpen" :disabled="busy || !canOpen(list.single)" @click="list.open(list.single)">
             {{ hasDocument ? '查看原单' : '查看台账' }}
           </a-button>
@@ -119,7 +120,14 @@
           <span class="hint">{{ hint }}</span>
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="columnKey" :table-id="tableIds[view]" :model-value="columns" :refresh="refresh" @update:model-value="setColumns" />
+          <TableOperator
+            :key="columnKey"
+            :table-id="tableIds[view]"
+            :model-value="settings"
+            :refresh="refresh"
+            @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="failed" message="往来报表加载失败，请重新查询" type="error" show-icon />
@@ -133,7 +141,7 @@
         :query="paging"
         size="small"
         bordered
-        :columns="columns"
+        :columns="displayColumns"
         :data-source="rows"
         :pagination="false"
         :scroll="{ x: 'max-content' }"
@@ -195,6 +203,8 @@
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import SourceFilter from '/@/components/business/design/source-filter.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import { usePartyFields, usePartyTable } from '/@/components/business/partner/party-fields';
   import ReportNote from '/@/components/business/report-note/index.vue';
   import { useReportNote, type NoteValue } from '/@/components/business/report-note/notes';
   import FinanceForm from '/@/components/business/finance/form.vue';
@@ -240,6 +250,15 @@
   async function saveNote(value: NoteValue) {
     if (!list.single || busy.value || view.value !== 'DETAIL') throw new Error('请重新选择往来流水');
     await ledgerApi.saveNote({ id: list.single.id, ...value });
+  }
+  async function refreshNote() {
+    if (busy.value || !list.single || view.value !== 'DETAIL') throw new Error('请重新选择往来流水');
+    const key = rowKey(list.single);
+    await list.refreshAfterSave(() => load(key, true), key);
+    await nextTick();
+    if (failed.value || view.value !== 'DETAIL' || !list.single || rowKey(list.single) !== key) {
+      throw new Error('该流水已不在当前查询结果中');
+    }
   }
   const epoch = ref(0),
     loading = ref(false),
@@ -339,7 +358,38 @@
   watch(columnKey, () => setColumns(base.value), { immediate: true });
   const rows = ref<LedgerRow[]>([]),
     total = ref(0);
+  const {
+    settings, columns: displayColumns, visible: referenceVisible, changed: referenceSettingsChanged,
+  } = usePartyTable<LedgerRow, TableColumn>(
+    () => columns.value, () => columns.value, () => ({
+      partnerName: parties.value,
+      number: documentFields.flatMap(({ enabled, fields }) =>
+        enabled() && !fields.loading.value && !fields.failed.value ? fields.columns.value : []
+      ),
+    })
+  );
+  const parties = usePartyFields(
+    () => rows.value,
+    (type): boolean => !loading.value && !failed.value && rights.allowed(view.value) && ['partnerId', 'partnerType', 'partnerName'].every(rights.field) &&
+      referenceVisible('partnerName') &&
+      sources.value.some((meta) => rights.forView(view.value, meta.kind) && meta.payable === (type !== 'CUSTOMER')),
+    (row) => (!row.kind || rights.forView(view.value, row.kind)) &&
+      (row.payable == null || row.payable === (row.partnerType !== 'CUSTOMER'))
+  );
   const hasDocument = computed(() => ['DETAIL', 'OPEN', 'DOCUMENT'].includes(view.value));
+  // 明细已选单据类型时沿用原有可筛选扩展列。混合原单按类型分批，只用可下钻的单头主键。
+  const documentFields = sourceMeta.map((meta) => {
+    const documents = computed(() => rows.value.filter((row) => row.kind === meta.kind && row.documentId && row.number));
+    const enabled = (): boolean => !source.value && !failed.value && hasDocument.value && rights.allowed(view.value) &&
+      rights.detail(meta.kind) && rights.forView(view.value, meta.kind) &&
+      !loading.value && referenceVisible('number') && documents.value.length > 0;
+    const fields = useReferenceFields<LedgerRow>({
+      source: meta.resource, label: meta.title, slot: 'ledgerDocument', enabled,
+      rows: () => documents.value,
+      id: (row) => row.kind === meta.kind && row.number ? row.documentId : undefined,
+    });
+    return { enabled, fields };
+  });
   const linkKey = computed(() => (hasDocument.value ? 'number' : 'partnerName'));
   const allowOpen = computed(
     () => view.value !== 'SEASON' && rights.allowed('DETAIL') && (hasDocument.value ? rights.field('kind') && rights.field('number') : rights.field('partnerId'))
@@ -464,11 +514,11 @@
     if (!busy.value) void load();
   }
   let generation = 0;
-  async function load(locate?: string) {
+  async function load(locate?: string, keepRows = false) {
     const key = ++generation,
       session = captureSession();
     const current = () => key === generation && isCurrentSession(session) && rights.allowed(view.value);
-    clearRows();
+    if (!keepRows) clearRows();
     loading.value = false;
     if (!applied.value || !sources.value.length) return;
     const query = requestFor(
@@ -487,15 +537,16 @@
       const last = Math.max(1, Math.ceil(data.total / query.pageSize));
       if (query.pageNum > last) {
         paging.pageNum = last;
-        await load();
+        await load(locate, keepRows);
         return;
       }
       rows.value = data.list;
       total.value = Number(data.total);
       applied.value = query;
-      if (locate) list.locate(locate);
+      if (locate && !keepRows) list.locate(locate);
     } catch {
       if (!current()) return;
+      if (keepRows) clearRows();
       failed.value = true;
       errorReporter.captureError(new Error('往来报表查询失败'));
     } finally {

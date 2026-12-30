@@ -28,6 +28,10 @@
     <a-checkbox v-else-if="result" v-model:checked="confirmed" aria-label="确认报价币种" :disabled="!currencyName">
       运价未标币种。我已核对原报价，确认币种为{{ currencyName || '单据币种（请先重新选择）' }}。
     </a-checkbox>
+    <template v-if="result && active()">
+      <ReferenceValues v-if="result.id" source="basicFreight" label="分段运价" :id="result.id" :enabled="allowed" />
+      <ReferenceValues v-if="result.currencyId" source="basicCurrency" label="报价币种" :id="result.currencyId" :enabled="allowed" />
+    </template>
     <p>仅带入试算金额，不换算币种。保存前请补充科目。</p>
     <template #footer>
       <a-space wrap>
@@ -42,6 +46,7 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { displayDecimal } from '/@/lib/decimal';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { freightAmount } from '/@/api/business/basic/freight/freight-model';
   import { message } from 'ant-design-vue';
   import type { Id } from '/@/types/id';
@@ -83,7 +88,7 @@
   );
   const visible = ref(false);
   const pending = ref(false);
-  const result = ref<{ price: string; amount: string; currencyName?: string }>();
+  const result = ref<{ id?: Id; price: string; amount: string; currencyId?: Id; currencyName?: string }>();
   const confirmed = ref(false);
   const canApply = computed(() => !!result.value && !pending.value && !!(result.value.currencyName || (confirmed.value && props.currencyName)));
   const draft = ref<Partial<BasicFreightMatch>>({});
@@ -131,7 +136,10 @@
       if (data.currencyId && (data.currencyId !== currencyId || !data.currencyName)) return message.warning('请核对报价币种与单据币种');
       const amount = freightAmount(data.price, qty);
       if (numberIssue(amount, 'amount', false)) return message.warning('运费超出可录入的金额范围');
-      result.value = { price: data.price, amount, currencyName: data.currencyId ? data.currencyName ?? undefined : undefined };
+      result.value = {
+        id: data.id, price: data.price, amount, currencyId: data.currencyId ?? undefined,
+        currencyName: data.currencyId ? data.currencyName ?? undefined : undefined,
+      };
     } catch (error) {
       if (ticket === epoch && active()) errorReporter.captureError(error);
     } finally {

@@ -13,6 +13,7 @@ export interface SettlementRow {
   delta?: string;
   payment?: string;
   consumption?: string;
+  readonly consumptionId?: Id;
 }
 
 export interface Settlement {

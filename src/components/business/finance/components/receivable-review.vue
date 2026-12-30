@@ -75,10 +75,17 @@
         <span>每期各建一张预收单。草稿也占用额度，作废或冲销后释放。</span>
       </div>
       <div class="table-setting-block">
-        <TableOperator v-model="columns" :table-id="TABLE_ID_CONST.BUSINESS.FINANCE_ADVANCE_POOL" :refresh="load" :show-fullscreen="false" />
+        <TableOperator
+          :model-value="settings"
+          :table-id="TABLE_ID_CONST.BUSINESS.FINANCE_ADVANCE_POOL"
+          :refresh="load"
+          :show-fullscreen="false"
+          @update:model-value="columns = $event"
+          @columns-state="referenceSettingsChanged"
+        />
       </div>
     </div>
-    <RecordTable row-key="id" :row-selection="selection" :data-source="rows" :columns="columns" :loading="loading" :pagination="false" :scroll="{ x: 1030, y: 360 }" bordered size="small">
+    <RecordTable row-key="id" :row-selection="selection" :data-source="rows" :columns="displayColumns" :loading="loading" :pagination="false" :scroll="{ x: 'max-content', y: 360 }" bordered size="small">
       <template #bodyCell="{ column, text }">
         <template v-if="['totalAmount', 'reservedAmount', 'remainingAmount'].includes(column.dataIndex)">{{ displayDecimal(text) }}</template>
         <a-tag v-else-if="column.dataIndex === 'closed'" :color="text ? 'default' : 'blue'">{{ text ? '已关闭' : '待预收' }}</a-tag>
@@ -107,6 +114,8 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import { canReadParty, usePartyTable } from '/@/components/business/partner/party-fields';
 
   const props = defineProps<{ kind: Kind; targets: FinanceDocument[]; blocked: boolean }>();
   const emit = defineEmits<{ reloadList: []; generate: [row: AdvanceSource] }>();
@@ -199,6 +208,22 @@
     { title: '可预收', dataIndex: 'remainingAmount', width: 130, align: 'right' as const },
     { title: '状态', dataIndex: 'closed', width: 100 },
   ].map((column) => ({ ...column, headerQuery: 'resize' })));
+  const {
+    settings, columns: displayColumns, visible: referenceVisible, changed: referenceSettingsChanged,
+  } = usePartyTable<AdvanceSource, (typeof columns.value)[number]>(
+    () => columns.value, () => columns.value,
+    () => ({ number: sales.columns.value, customerName: customers.columns.value })
+  );
+  const poolVisible = (field: string): boolean => poolOpen.value && !loading.value && mayPool.value && isCurrentSession(session) &&
+    view('advanceSalesId') && referenceVisible(field);
+  const customers = useReferenceFields<AdvanceSource>({
+    source: 'customer', label: '客户', slot: 'advanceCustomer', rows: () => rows.value, id: (row) => row.customerId,
+    enabled: () => poolVisible('customerName') && view('partnerId', 'CUSTOMER') && canReadParty('CUSTOMER'),
+  });
+  const sales = useReferenceFields<AdvanceSource>({
+    source: 'salesOrder', label: '销售单', slot: 'advanceSale', rows: () => rows.value, id: (row) => row.id,
+    enabled: () => poolVisible('number'),
+  });
   watch([mayPool, maySeePeriods], ([enabled, periods]) => {
     if (!enabled || !periods) {
       poolOpen.value = false;

@@ -14,7 +14,9 @@
     save-label="保存草稿"
     @close="reset"
   >
-    <div class="finance-sheet">
+    <a-alert v-if="readbackIssue" :message="readbackIssue" type="warning" show-icon />
+    <div v-else class="finance-sheet" :inert="busy || undefined">
+      <a-alert v-if="reviewIssue" :message="reviewIssue" type="warning" show-icon />
       <RecordSection class="sheet-card" title="单据信息">
         <template #meta>
           <a-tag v-if="status" :color="colors[status]">{{ states[status] }}</a-tag>
@@ -31,6 +33,10 @@
             <template v-if="kind === 'advance' && draft.advanceSalesId && view('advanceSalesId')">
               <a-form-item label="来源销售单">
                 <a-input disabled :value="draft.advanceSalesName" />
+                <ReferenceValues
+                  v-if="!collapsed && visible && !readbackIssue && draft.partnerType === 'CUSTOMER' && shown('advanceSalesId')"
+                  source="salesOrder" label="来源销售单" :id="draft.advanceSalesId" enabled inline
+                />
               </a-form-item>
               <a-form-item v-if="draft.advanceRemaining && view('totalAmount')" label="本期可预收上限">
                 <a-input disabled :value="displayDecimal(draft.advanceRemaining)" />
@@ -120,6 +126,7 @@
                 :aria-label="titles.receiptNo"
                 allow-clear
               />
+              <ReferenceValues v-if="previews[key]" v-bind="previews[key]" enabled inline />
               <span v-if="editable && !write(key)" class="blocked">无修改权限</span>
               <span v-else-if="key === 'partnerType' && meta.payable && editable && !write('partnerId')" class="blocked"
                 >更换类型需要往来对象修改权限</span
@@ -176,7 +183,8 @@
                 :kind="kind"
                 :targets="[original]"
                 :lines="selected"
-                :blocked="locked || dirty"
+                :blocked="locked || dirty || !!reviewIssue"
+                :refresh-after-save="refreshPrice"
                 @reload-list="finishReview"
               />
               <a-button
@@ -206,6 +214,7 @@
           <p v-if="editable" class="hint">{{ lineHint }}</p>
           <p v-else-if="blockedSource && status === 'DRAFT'" class="hint">部分来源不可见或已失效，请核对来源单据和权限后再修改。</p>
           <RecordTable
+            @column-visibility="rowAnchors.changed"
             :table-id="TABLE_ID_CONST.FINANCE_LINES[kind]"
             :row-key="rowKey"
             :columns="columns"
@@ -322,6 +331,7 @@
                   :historical-labels="linkLabels(key)"
                   @update:value="changeLink(key, $event)"
                 />
+                <ReferenceValues v-if="previews[key]" v-bind="previews[key]" enabled inline />
                 <span v-if="editable && !write(key)" class="blocked">无修改权限</span>
               </a-form-item>
             </div>
@@ -365,12 +375,13 @@
         </a-form>
         <MatchPanel
           v-if="!previewOnly && tab === 'matches' && original && canMatch(original)"
-          :key="original.id + ':' + original.version"
+          :key="original.id"
           :kind="kind"
           :document="original"
+          :refresh-document="reloadMatch"
           :disabled="busy"
           @locked="busy = $event"
-          @reload="reloadMatch"
+          @stale="matchStale = true"
           @failed="writeFailed"
         />
         <a-form v-if="tab === 'remark' && shown('remark')" :model="draft" layout="vertical">
@@ -403,7 +414,7 @@
     <template #footer="{ close }">
       <div class="finance-actions">
         <a-space wrap>
-          <a-button :disabled="locked" @click="close">{{ editable ? '取消' : '关闭' }}</a-button>
+          <a-button :disabled="locked" @click="close">{{ dirty ? '取消' : '关闭' }}</a-button>
           <a-button
             v-if="editable"
             type="primary"
@@ -428,7 +439,7 @@
             >{{ actions[op] }}</a-button
           >
         </a-space>
-        <a-space wrap class="summary">
+        <a-space v-if="!readbackIssue" wrap class="summary">
           <span>仅记内部往来，不发起收付款</span>
           <span v-if="balance != null" title="同对象、同币种、同往来方向的可见已过账余额"
             >往来余额 <strong>{{ displayDecimal(balance) }}</strong></span
@@ -446,7 +457,9 @@
   <SubjectPreview
     v-if="subjectPlan && canBring"
     :name="subjectPlan.name"
-    :rows="subjectPlan.rows"
+    :subject-id="subjectPlan.subjectId"
+    :can-view-subject="view('subjectId') && view('lines')"
+    :rows="subjectPreviewRows"
     :show-amount="shown('amount')"
     :show-origin="meta.linked && shown('sourceId')"
     @cancel="subjectPlan = undefined"
@@ -454,7 +467,8 @@
   />
 </template>
 <script setup lang="ts">
-  import { ref, shallowRef, computed, watch, onBeforeUnmount } from 'vue';
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { ref, shallowRef, computed, nextTick, watch, onBeforeUnmount } from 'vue';
   import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import dayjs from 'dayjs';
@@ -471,6 +485,10 @@
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import { errorReporter } from '/@/lib/error-reporter';
   import OriginPicker from '/@/components/business/finance/origin-picker.vue';
+  import { documentReference } from '/@/components/business/finance/document-references';
+  import { useFinanceOrigins } from '/@/components/business/finance/reference-fields';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import SubjectPreview, { type SubjectPreviewRow } from '/@/components/business/finance/components/subject-preview.vue';
   import MatchPanel from '/@/components/business/finance/match-panel.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
@@ -528,7 +546,7 @@
   } from '/@/api/business/finance/finance-model';
 
   const props = defineProps<{ kind: Kind; navigation?: RecordNavigation; previewOnly?: boolean }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const kind = props.kind;
   const user = useUserStore();
   const api = financeApi(kind);
@@ -558,8 +576,12 @@
   const draft = ref<FinanceDocument>({}),
     original = ref<FinanceDocument>();
   const uploading = ref<ExpenseImage>();
+  const readbackIssue = ref('');
+  const reviewIssue = ref('');
+  const matchStale = ref(false);
   const subjectPlan = shallowRef<{
     name: string;
+    subjectId: Id;
     rows: SubjectPreviewRow[];
     valid: () => boolean;
     apply: (replace: boolean) => void;
@@ -601,16 +623,19 @@
     return lines.value.filter((row) => keys.has(rowKey(row)) && scope.has(row));
   });
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
-  const dirty = computed(() => visible.value && (extra.dirty.value || initial.value !== draftValue(draft.value)));
+  const dirty = computed(() => visible.value && !readbackIssue.value && (extra.dirty.value || initial.value !== draftValue(draft.value)));
   const title = computed(
-    () => meta.title + (original.value ? (view('number') && original.value.number ? ' · ' + original.value.number : '') : ' · 新建')
+    () => meta.title + (original.value ? (view('number') && original.value.number ? ' · ' + original.value.number : '') : readbackIssue.value ? '' : ' · 新建')
   );
   const status = computed(() => (view('status') ? original.value?.status : undefined));
-  const available = computed(() => (props.previewOnly ? [] : operations.filter((op) => allowed(original.value, op))));
+  const available = computed(() => (props.previewOnly || matchStale.value || readbackIssue.value || reviewIssue.value ? [] : operations.filter((op) => allowed(original.value, op))));
   const blockedSource = computed(() => meta.linked && !!original.value?.lines?.some((line) => !line.sourceId || !canShowOrigin(line)));
   const editable = computed(
     () =>
       !props.previewOnly &&
+      !readbackIssue.value &&
+      !reviewIssue.value &&
+      !matchStale.value &&
       can('query') &&
       !original.value?.submitTime &&
       !original.value?.lines?.some((row) => row.confirmTime || row.originalAmount) &&
@@ -624,6 +649,18 @@
   const shown = (key: string) => view(key, draft.value.partnerType) && (required(key) || extra.design.shown(key));
   const mainFields = computed(() => meta.headers.filter((key) => key !== 'remark' && !expenseKeys.includes(key) && shown(key)));
   const links = computed(() => expenseLinks.filter((key) => linkType(key) === draft.value.partnerType && shown(key)));
+  const previews = computed(() => {
+    const result: Record<string, { source: string; label: string; id: Id }> = {};
+    if (!visible.value || readbackIssue.value || !can('query')) return result;
+    const headers = collapsed.value ? [] : mainFields.value;
+    const evidence = tab.value === 'evidence' ? links.value : [];
+    for (const key of [...headers, ...evidence]) {
+      if (key === 'partnerId' && !shown('partnerType')) continue;
+      const info = documentReference(draft.value, key);
+      if (info) result[key] = info;
+    }
+    return result;
+  });
   const images = computed(() => expenseImages.filter(shown));
   const linkParams = computed(() =>
     Object.fromEntries(
@@ -700,6 +737,17 @@
       (!line.id || prior.value.get(line.id)?.subjectId === line.subjectId ? line.subjectName : undefined);
   }
   const canBring = computed(() => write('subjectId') && shown('subjectId') && shown('partnerId') && canBringSubject(draft.value.partnerType));
+  const subjectPreviewRows = computed(() => (subjectPlan.value?.rows ?? []).map((row) => {
+    const { origin, sourceType, sourceId, sourceDocumentId, priorId, ...preview } = row;
+    const visibleOrigin = meta.linked && view('lines') && shown('sourceId') && !!sourceType &&
+      originReadable(sourceType, draft.value.partnerType);
+    return {
+      ...preview,
+      ...(view('lines') && shown('subjectId') ? { priorId } : {}),
+      ...(visibleOrigin ? { origin } : {}),
+      ...(visibleOrigin && shown('sourceType') ? { sourceType, sourceId, sourceDocumentId } : {}),
+    };
+  }));
   watch(() => subjectPlan.value?.valid(), (valid) => {
     if (valid === false) subjectPlan.value = undefined;
   });
@@ -746,13 +794,19 @@
     if (target.every(({ priorId }) => priorId === subjectId)) return message.info('勾选的 ' + target.length + ' 行均已使用「' + subjectName + '」，无需带入');
     subjectPlan.value = {
       name: subjectName,
+      subjectId,
       valid,
       rows: target.map(({ line, index, priorId, amount }) => ({
         key: rowKey(line),
         position: index + 1,
         origin: meta.linked && shown('sourceId') && canShowOrigin(line) ? line.sourceLabel : undefined,
+        sourceType: line.sourceType,
+        ...(meta.linked && shown('sourceId') && shown('sourceType') && canShowOrigin(line) ? {
+          sourceId: line.sourceId, sourceDocumentId: line.sourceDocumentId,
+        } : {}),
         amount: shown('amount') ? amount : undefined,
         prior: subjectLabel(line),
+        priorId,
         change: !priorId ? 'blank' : priorId === subjectId ? 'same' : 'different',
       })),
       apply(replace) {
@@ -934,6 +988,18 @@
     amount: 168,
     reason: 228,
   };
+  const showDetail = () => visible.value && !readbackIssue.value && tab.value === 'lines' && view('lines');
+  const rowAnchors = useReferenceAnchors();
+  const subjectFields = useReferenceFields<Line>({
+    source: 'supplySubject', label: '凭证科目', slot: 'subject',
+    enabled: () => showDetail() && shown('subjectId') && rowAnchors.visible('subjectId'),
+    rows: () => lines.value, id: (row) => row.subjectId,
+  });
+  const originFields = useFinanceOrigins<Line>(
+    () => lines.value,
+    () => showDetail() && meta.linked && shown('sourceType') && shown('sourceId') && rowAnchors.visible('sourceId'),
+    canShowOrigin
+  );
   const columns = computed(() => [
     { dataIndex: 'idx', title: '行', width: 50, headerQuery: false },
     ...meta.detailKeys
@@ -950,6 +1016,8 @@
           return Reflect.get(row, labelKey(key));
         }),
       })),
+    ...subjectFields.columns.value,
+    ...originFields.value,
     ...rows.columns('lines'),
   ]);
   provideRowSheet(
@@ -960,7 +1028,7 @@
   // 仅渲染当前页的控件，勾选、校验、提交始终以整单为准。
   const { detailTable, page, size, rowNumber, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
     useDetailPage(lines, checked, rowKey);
-  function ask(title: string, action: () => void | Promise<void>, danger = false) {
+  function ask(title: string, action: () => unknown, danger = false) {
     if (confirm || busy.value) return;
     const token = epoch;
     confirm = Modal.confirm({
@@ -1003,9 +1071,13 @@
       const key = item.sourceType + ':' + item.sourceId;
       if (!originTypes.value.includes(item.sourceType) || seen.has(key)) return message.warning('来源不可用或已选，请重新选择');
       seen.add(key);
-      const { sourceId, sourceType, sourceLabel, sourceVersion, sourceAmount, sourceRemaining } = item;
+      const { sourceId, sourceType, sourceLabel, sourceVersion, sourceAmount, sourceRemaining, sourceDocumentId } = item;
       const amount = meta.statement ? sourceAmount : sourceRemaining;
-      const line: Line = { sourceId, sourceType, sourceLabel, sourceVersion, sourceAmount, sourceRemaining, amount };
+      // 销售出库、销售退货与外协对账的 sourceId 是行键。父单键只用于关联显示，提交仍按 editableLine 白名单。
+      const line: Line = {
+        sourceId, sourceType, sourceLabel, sourceVersion, sourceAmount, sourceRemaining, amount,
+        ...(sourceDocumentId ? { sourceDocumentId } : {}),
+      };
       if (numberIssue(amount ?? '', 'amount', meta.signed) || originIssue(line, meta.statement)) {
         return message.warning('来源版本或金额不可用，请重新查询');
       }
@@ -1063,6 +1135,9 @@
     confirm?.destroy();
     confirm = undefined;
     visible.value = false;
+    readbackIssue.value = '';
+    reviewIssue.value = '';
+    matchStale.value = false;
     busy.value = false;
     original.value = undefined;
     linkedContract.value = false;
@@ -1272,40 +1347,80 @@
     }
     return extra.attach(patch);
   }
-  function writeFailed(error: unknown) {
+  function writeFailed(error: unknown, retain = false) {
     const e = error as { data?: { code?: number }; response?: { status?: number } };
     const code = e?.data?.code;
     if (code === 30004 || code === 30038 || (code == null && e?.response?.status !== 403)) {
-      if (code === 30004) message.warning('请求结果未知，请刷新核对后再操作');
-      reset();
+      if (retain) {
+        readbackIssue.value = code === 30038 ? '资料已变化，请关闭后重新打开核对。' : '请求结果未知，请关闭并刷新核对后再操作。';
+        message.warning(readbackIssue.value);
+      } else {
+        if (code === 30004) message.warning('请求结果未知，请刷新核对后再操作');
+        reset();
+      }
       emit('reloadList');
+    }
+  }
+  async function reloadDetail(id: Id, valid: () => boolean, strictVersion = false) {
+    const old = original.value;
+    if (!id || !can('query') || (old && old.id !== id)) throw new Error('无法确认已保存的单据');
+    const { data } = await api.detail(id);
+    if (!valid()) return false;
+    if (!can('query') || data?.id !== id || data.version == null ||
+        (old?.version != null && (data.version < old.version || (strictVersion && data.version === old.version)))) {
+      throw new Error('无法确认单据版本');
+    }
+    await extra.load(id, data.version, false);
+    if (!valid()) return false;
+    if (!can('query') || !extra.ready.value || extra.problem.value) throw new Error('无法加载最新扩展资料');
+    checked.value = retainedKeys(data);
+    subjectLabels.value = {};
+    pickedPartner.value = undefined;
+    pickedCurrency.value = undefined;
+    estimatedLines.value.clear();
+    original.value = data;
+    draft.value = JSON.parse(JSON.stringify(data));
+    initial.value = draftValue(draft.value);
+    await nextTick();
+    if (!valid()) return false;
+    panel.value?.resetChanges?.();
+    return true;
+  }
+  async function refreshPrice(id: Id) {
+    if (!id || id !== original.value?.id || !reviewLines.value || dirty.value || busy.value) return false;
+    const token = epoch;
+    const valid = () => token === epoch && isCurrentSession(session) && original.value?.id === id;
+    const restore = panel.value?.captureScroll?.();
+    busy.value = true;
+    try {
+      if (!(await reloadDetail(id, valid, true))) return false;
+      await restore?.();
+      return valid();
+    } catch {
+      if (valid()) reviewIssue.value = '无法确认最新对账金额，请关闭后重新打开。';
+      return false;
+    } finally {
+      if (token === epoch) busy.value = false;
+      if (valid()) emit('reloadList', id);
     }
   }
   // 核销会同时推进两张单据的版本，重读单头后再允许冲销或下一次核销。
   async function reloadMatch() {
     const id = original.value?.id;
-    if (!id || !canMatch(original.value)) return;
+    if (!id || !canMatch(original.value)) return false;
     const token = epoch;
-    const valid = () => token === epoch && isCurrentSession(session) && canMatch(original.value);
-    busy.value = true;
+    const valid = () => token === epoch && isCurrentSession(session) && original.value?.id === id && canMatch(original.value);
+    const restore = panel.value?.captureScroll?.();
     try {
-      const record = (await api.detail(id)).data;
-      if (!valid()) return;
-      if (!record || record.id !== id || record.version == null) throw new Error('invalid document');
-      await extra.load(id, record.version, false);
-      if (!valid()) return;
-      if (!extra.ready.value || extra.problem.value) throw new Error('invalid design');
-      original.value = record;
-      draft.value = JSON.parse(JSON.stringify(record));
-      initial.value = draftValue(draft.value);
+      if (!(await reloadDetail(id, valid))) return false;
+      matchStale.value = false;
+      await restore?.();
+      return valid();
     } catch {
-      if (valid()) {
-        message.warning('单据刷新失败，请重新打开核对最新状态');
-        reset();
-      }
+      if (valid()) matchStale.value = true;
+      return false;
     } finally {
-      if (token === epoch) busy.value = false;
-      if (isCurrentSession(session)) emit('reloadList');
+      if (token === epoch && isCurrentSession(session)) emit('reloadList', id);
     }
   }
   const splitAction = kind === 'prepayment' ? 'factoryBatch' : 'group';
@@ -1314,6 +1429,30 @@
   function split() {
     if (!canSplit.value || locked.value) return;
     ask('按来源分别建立 ' + lines.value.length + ' 张草稿？图片请在拆单后分别上传。', () => save(true));
+  }
+  // 已有行只按真实主键延续勾选。新行须在保存前后按授权字段唯一匹配，避免同金额、同科目时错选。
+  function retainedKeys(record: FinanceDocument) {
+    if (!checked.value.length || !record.lines?.length) return [];
+    const saved = new Set(record.lines.map((line) => line.id));
+    const keys = checked.value.filter((key) => saved.has(key));
+    const fields = meta.editableLine.filter(write);
+    const signature = (line: Line) => JSON.stringify(valuesChanged(line, undefined, fields));
+    const index = (items: Line[]) => {
+      const unique = new Map<string, Line | null>();
+      for (const line of items) {
+        const value = signature(line);
+        if (value !== '{}') unique.set(value, unique.has(value) ? null : line);
+      }
+      return unique;
+    };
+    const pending = index(lines.value.filter((line) => !line.id));
+    const added = index(record.lines.filter((line) => line.id && !prior.value.has(line.id)));
+    const previous = new Set(checked.value);
+    for (const [value, line] of pending) {
+      const stored = added.get(value);
+      if (line && stored?.id && previous.has(rowKey(line))) keys.push(stored.id);
+    }
+    return keys;
   }
   async function save(separate = false) {
     if (!editable.value || locked.value || !visible.value || !isCurrentSession(session) || (original.value && !dirty.value)) return;
@@ -1326,24 +1465,51 @@
       }
       const body = payload();
       if (!body || !editable.value || !isCurrentSession(session)) return;
+      const old = original.value;
+      const current = () => token === epoch && visible.value && isCurrentSession(session);
+      const restore = panel.value?.captureScroll?.();
+      let id: Id | undefined;
+      const count = lines.value.length;
       try {
         if (separate) {
           if (!canSplit.value || lines.value.length < 2) return;
-          await api.review(splitAction, body);
-        } else await api.save(body, extra.design.actionConfig());
-        if (token !== epoch || !isCurrentSession(session)) return;
-        message.success('已保存草稿');
-        reset();
-        emit('reloadList');
+          // 拆单按来源键顺序落单，留在接口返回的首张真实草稿，避免再次整批提交。
+          const ids = (await api.review(splitAction, body))?.data;
+          if (Array.isArray(ids) && ids.length === count && new Set(ids).size === count) id = ids[0];
+        } else id = (await api.save(body, extra.design.actionConfig()))?.data;
       } catch (error) {
-        if (token === epoch && isCurrentSession(session)) writeFailed(error);
+        if (current()) writeFailed(error, true);
+        return false;
+      }
+      if (!current()) return false;
+      emit('reloadList', old?.id ?? id);
+      try {
+        if (!id) throw new Error('保存未返回单据主键');
+        if (!(await reloadDetail(id, current))) return false;
+        await restore?.();
+        if (!current()) return false;
+        message.success(separate ? '已保存 ' + count + ' 张草稿，当前为首张' : '已保存草稿');
+        return true;
+      } catch (error) {
+        if (current()) {
+          readbackIssue.value = '已保存草稿，但无法读取最新单据。请关闭后从列表重新打开。';
+          checked.value = [];
+          original.value = undefined;
+          draft.value = {};
+          subjectLabels.value = {};
+          pickedPartner.value = undefined;
+          pickedCurrency.value = undefined;
+          estimatedLines.value.clear();
+          errorReporter.captureError(error);
+        }
+        return false;
       }
     } finally {
       if (token === epoch) busy.value = false;
     }
   }
   function transition(op: Action) {
-    if (props.previewOnly) return;
+    if (props.previewOnly || readbackIssue.value || reviewIssue.value || matchStale.value) return;
     const row = original.value;
     if (!row || !allowed(row, op) || dirty.value || locked.value) return;
     const token = epoch;

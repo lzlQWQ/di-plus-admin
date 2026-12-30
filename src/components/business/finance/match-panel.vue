@@ -12,7 +12,7 @@
           @click="ask(op.key)"
           >{{ op.title }}</a-button
         >
-        <a-button :disabled="blocked" :loading="loading" @click="load">刷新</a-button>
+        <a-button :disabled="blocked" :loading="loading" @click="stale ? reload() : load()">刷新</a-button>
         <a-button
           v-if="can('export')"
           v-privilege="meta.permission + 'export'"
@@ -29,7 +29,7 @@
       </div>
     </div>
     <a-alert v-if="stale" type="warning" show-icon message="单据已变更，请重新加载最新版本">
-      <template #action><a-button :disabled="blocked" @click="emit('reload')">重新加载</a-button></template>
+      <template #action><a-button :disabled="blocked" @click="reload">重新加载</a-button></template>
     </a-alert>
     <a-alert v-else-if="failed" type="error" show-icon message="记录加载失败，请刷新重试" />
     <template v-else-if="columns.length">
@@ -47,6 +47,7 @@
         <template v-else>已冲销，仅供查阅。</template>
       </div>
       <RecordTable
+        @column-visibility="historyAnchors.changed"
         :table-id="TABLE_ID_CONST.EMBEDDED.FINANCE_MATCH"
         row-key="id"
         size="small"
@@ -70,26 +71,33 @@
     <a-alert v-else type="info" message="当前角色没有可查看的核销字段" />
     <RecordPanel
       v-if="open"
+      ref="panel"
       :open="open"
-      :title="(before ? '修改' : '新增') + verb + ' · ' + document.number"
+      :title="(readbackIssue ? '' : before ? (canChange ? '修改' : '查看') : '新增') + verb + ' · ' + document.number"
       :dialog-width="760"
       :busy="writing"
       :draft="tracked"
       :change-labels="{ targetId: '目标单据', amount: '本次金额', remark: '备注' }"
-      :save-changes="save"
+      :dirty="readbackIssue ? false : undefined"
+      :save-changes="canChange ? save : undefined"
       save-label="保存草稿"
       @close="close"
     >
-      <div class="match-editor">
+      <a-alert v-if="readbackIssue" type="warning" show-icon :message="readbackIssue" />
+      <div v-else class="match-editor">
         <div class="quota">
           <strong>{{ document.partnerName }}</strong
           >{{ document.currencyName }}
+          <ReferenceValues v-if="partner && document.partnerName" v-bind="partner" inline
+            :enabled="view('partnerType') && view('partnerId', document.partnerType)" />
+          <ReferenceValues v-if="document.currencyName" source="basicCurrency" label="币种" :id="document.currencyId" inline :enabled="view('currencyId')" />
           <span v-if="currentBalance != null">本单剩余 {{ displayDecimal(currentBalance) }}</span>
         </div>
         <template v-if="!before">
           <div class="search">
             <a-input
               v-model:value="keyword"
+              :disabled="writing"
               :maxlength="100"
               allow-clear
               aria-label="目标单据编号"
@@ -105,6 +113,7 @@
           </div>
           <div v-if="candidates.length >= 100" class="hint">当前显示前 100 条，输入目标单号可缩小范围。</div>
           <RecordTable
+            @column-visibility="candidateAnchors.changed"
             ref="candidateTable"
             :table-id="TABLE_ID_CONST.EMBEDDED.FINANCE_CANDIDATES"
             row-key="targetId"
@@ -138,6 +147,13 @@
           <div class="detail-grid">
             <a-form-item name="targetId" label="目标单据" :required="!before">
               <div class="readonly">{{ target?.targetNumber || '请在上方选择单据' }}</div>
+              <ReferenceValues
+                v-if="target && mayReadOther(target.targetKind)"
+                :source="config(target.targetKind).resource"
+                :label="config(target.targetKind).title"
+                :id="target.targetId"
+                :enabled="open && !!target.targetNumber && !searchFailed && !readbackIssue"
+              />
             </a-form-item>
             <a-form-item label="本次金额（原币）" name="amount" :required="amountWrite">
               <div class="amount">
@@ -162,9 +178,9 @@
       </div>
       <template #footer="{ close: requestClose }">
         <a-space wrap>
-          <a-button :disabled="writing" @click="requestClose">取消</a-button>
-          <a-button type="primary" :loading="writing" :disabled="searching || !target || !changed" @click="save">保存草稿</a-button>
-          <span class="hint">保存即预占额度</span>
+          <a-button :disabled="writing" @click="requestClose">{{ before && !changed || readbackIssue ? '关闭' : '取消' }}</a-button>
+          <a-button v-if="canChange" type="primary" :loading="writing" :disabled="searching || !target || !changed" @click="save">保存草稿</a-button>
+          <span v-if="canChange" class="hint">保存即预占额度</span>
         </a-space>
       </template>
     </RecordPanel>
@@ -172,7 +188,8 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, ref, onBeforeUnmount, onMounted } from 'vue';
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { computed, nextTick, ref, onBeforeUnmount, onMounted } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
   import {
@@ -185,7 +202,10 @@
     type MatchSave,
     type MatchTarget,
   } from '/@/api/business/finance/finance-api';
-  import { useFinanceAccess, config, auditTime, matchLimit, matchIssue } from '/@/api/business/finance/finance-model';
+  import { useFinanceAccess, config, auditTime, matchLimit, matchIssue, financeKinds } from '/@/api/business/finance/finance-model';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useTypedReferences } from './reference-fields';
+  import { documentReference } from './document-references';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { detailHeader } from '/@/components/business/design/detail-page';
@@ -197,12 +217,15 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { useUserStore } from '/@/store/modules/system/user';
 
-  const props = defineProps<{ kind: Kind; document: FinanceDocument; disabled: boolean }>();
-  const emit = defineEmits<{ locked: [value: boolean]; failed: [error: unknown]; reload: [] }>();
+  const props = defineProps<{ kind: Kind; document: FinanceDocument; disabled: boolean; refreshDocument: () => Promise<boolean> }>();
+  const emit = defineEmits<{ locked: [value: boolean]; failed: [error: unknown]; stale: [] }>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const readbackIssue = ref('');
   const api = financeApi(props.kind);
   const user = useUserStore();
   const { canMatch, writeMatch, meta, can, view, canReadMatchRemark } = useFinanceAccess(props.kind);
   const source = meta.matchSource;
+  const partner = computed(() => documentReference(props.document, 'partnerId'));
   const verb = props.kind === 'payableexpense' ? '转单' : meta.payable && !source ? '核销' : '抵扣';
   const surcharge = computed(() => props.kind === 'payableexpense' && !!props.document.totalAmount && !props.document.totalAmount.startsWith('-'));
   const page = ref<MatchPage>();
@@ -254,8 +277,28 @@
   const transitions = computed(() =>
     canStart.value ? (Object.keys(ops) as MatchAction[]).filter((key) => can(ops[key].permission)).map((key) => ({ key, title: ops[key].title })) : []
   );
-  const columns = computed(() =>
-    [
+  const documents = Object.fromEntries(financeKinds.map((kind) => {
+    const { title, resource } = config(kind);
+    return [kind, { label: title, source: resource }];
+  }));
+  function mayReadOther(kind: Kind) {
+    if (!alive() || !view('matchTargetId') || !financeKinds.includes(kind)) return false;
+    const { permission, resource } = config(kind);
+    return user.hasPermission(permission + 'query') && user.hasPermission(permission + 'matchQuery')
+      && user.canViewField(resource, 'number') && user.canViewField(resource, 'matchTargetId');
+  }
+  const historyAnchors = useReferenceAnchors();
+  const candidateAnchors = useReferenceAnchors();
+  const historyFields = useTypedReferences<FinanceMatch>(documents, {
+    slot: 'match',
+    rows: () => page.value?.list ?? [],
+    type: (row) => source ? row.targetKind : row.sourceKind,
+    id: (row) => source ? row.targetId : row.sourceId,
+    enabled: () => !loading.value && !stale.value && !failed.value && alive() && historyAnchors.visible('number'),
+    allowed: (row) => source ? !!row.targetNumber && mayReadOther(row.targetKind) : !!row.sourceNumber && mayReadOther(row.sourceKind),
+  });
+  const columns = computed(() => [
+    ...[
       { title: '状态', dataIndex: 'status', grant: 'matchStatus', width: 120 },
       { title: source ? '目标类型' : '来源类型', dataIndex: 'kind', grant: 'matchTargetId', width: 168 },
       { title: source ? '目标单号' : '来源单号', dataIndex: 'number', grant: 'matchTargetId', width: 212 },
@@ -264,8 +307,9 @@
       { title: '备注', dataIndex: 'remark', grant: 'matchRemark', width: 210 },
       { title: '创建时间', dataIndex: 'createTime', grant: 'createTime', width: 188 },
       { title: '更新时间', dataIndex: 'updateTime', grant: 'updateTime', width: 188 },
-    ].filter((c) => view(c.grant))
-  );
+    ].filter((c) => view(c.grant)),
+    ...historyFields.value,
+  ]);
   function cell(row: FinanceMatch, key: string) {
     const kind = source ? row.targetKind : row.sourceKind;
     if (key === 'kind') return kind ? config(kind).title : '—';
@@ -332,12 +376,22 @@
     disabled: () => writing.value || searching.value,
     open: () => {},
   });
-  const candidateColumns = [
+  const candidateFields = useTypedReferences<MatchTarget>(documents, {
+    slot: 'target',
+    rows: () => candidates.value,
+    type: (row) => row.targetKind,
+    id: (row) => row.targetId,
+    enabled: () => open.value && !readbackIssue.value && !before.value && mayCreate.value && !searching.value && !searchFailed.value &&
+      candidateAnchors.visible('targetNumber'),
+    allowed: (row) => !!row.targetNumber && mayReadOther(row.targetKind),
+  });
+  const candidateColumns = computed(() => [
     { title: '选择', dataIndex: 'picked', width: 60, headerQuery: false },
     { title: '单据类型', dataIndex: 'targetKind', width: 160, headerValue: (row: MatchTarget) => config(row.targetKind).title },
     { title: '单据编号', dataIndex: 'targetNumber', width: 216 },
     { title: '目标剩余（原币）', dataIndex: 'remaining', width: 170, align: 'right', ...detailHeader(true, (row: MatchTarget) => row.remaining) },
-  ];
+    ...candidateFields.value,
+  ]);
   function pickCandidate(row: MatchTarget) {
     if (!alive() || !open.value || before.value || !mayCreate.value || searching.value || writing.value || !candidates.value.includes(row)) return;
     // 与按回车选择同一路径。筛选前已触发的单选事件也只能定位到当前结果内的行。
@@ -347,11 +401,12 @@
   const amount = ref<string | null>(),
     remark = ref('');
   const target = computed(() => before.value ?? picker.current);
+  const canChange = computed(() => !readbackIssue.value && (before.value ? editable(before.value) : mayCreate.value));
   const currentBalance = computed(() => (view('matchRemaining') ? target.value?.sourceRemaining ?? balance.value : undefined));
   const limit = computed(() => matchLimit(currentBalance.value, target.value?.remaining, before.value?.amount, surcharge.value));
-  const amountWrite = computed(() => writeMatch(props.document, 'matchAmount', !before.value) && view('matchRemaining'));
+  const amountWrite = computed(() => canChange.value && writeMatch(props.document, 'matchAmount', !before.value) && view('matchRemaining'));
   const remarkVisible = computed(() => !!target.value && canReadMatchRemark(target.value.targetKind));
-  const remarkWrite = computed(() => remarkVisible.value && writeMatch(props.document, 'matchRemark', !before.value));
+  const remarkWrite = computed(() => canChange.value && remarkVisible.value && writeMatch(props.document, 'matchRemark', !before.value));
   const showRemark = computed(() => remarkVisible.value && (!!before.value || remarkWrite.value));
   const tracked = computed(() => ({ targetId: target.value?.targetId, amount: amount.value, remark: remark.value }));
   const amountChanged = computed(() => amountWrite.value && displayDecimal(amount.value) !== displayDecimal(before.value?.amount));
@@ -382,6 +437,7 @@
   }
   function edit(row?: FinanceMatch) {
     if (!alive() || blocked.value || (row ? !editable(row) : !mayCreate.value || !hasQuota.value)) return;
+    readbackIssue.value = '';
     before.value = row;
     amount.value = row?.amount;
     remark.value = row && canReadMatchRemark(row.targetKind) ? row.remark ?? '' : '';
@@ -394,6 +450,45 @@
     open.value = searching.value = false;
     candidates.value = [];
     picker.locate(undefined);
+    before.value = undefined;
+    amount.value = undefined;
+    remark.value = '';
+    readbackIssue.value = '';
+  }
+  function invalidate(reason?: string) {
+    stale.value = true;
+    page.value = undefined;
+    emit('stale');
+    if (!reason) return;
+    readbackIssue.value = reason;
+    candidates.value = [];
+    picker.locate(undefined);
+    before.value = undefined;
+    amount.value = undefined;
+    remark.value = '';
+  }
+  // 核销会同时变更来源和目标版本。先刷新单头，再读取与该版本一致的核销数据。
+  async function refreshPage() {
+    const id = props.document.id;
+    if (!id || !(await props.refreshDocument()) || !alive() || props.document.id !== id) return false;
+    const { data } = await api.matches(id);
+    if (!alive() || props.document.id !== id || data?.version !== props.document.version) return false;
+    page.value = data;
+    stale.value = failed.value = false;
+    return true;
+  }
+  async function reload() {
+    if (!alive() || blocked.value) return;
+    loading.value = true;
+    emit('locked', true);
+    try {
+      if (!(await refreshPage()) && alive()) invalidate();
+    } catch {
+      if (alive()) invalidate();
+    } finally {
+      loading.value = false;
+      if (!disposed) emit('locked', false);
+    }
   }
   async function submit(run: () => Promise<unknown>, success: string) {
     if (!alive() || writing.value || props.disabled) return;
@@ -403,15 +498,18 @@
       await run();
       if (!alive()) return;
       message.success(success);
-      close();
-      emit('reload');
+      try {
+        if (!(await refreshPage()) && alive()) invalidate();
+      } catch {
+        if (alive()) invalidate();
+      }
     } catch (error) {
       if (alive()) {
-        emit('locked', false);
         emit('failed', error);
       }
     } finally {
       writing.value = false;
+      if (!disposed) emit('locked', false);
     }
   }
   async function save() {
@@ -420,6 +518,7 @@
     if (
       !open.value ||
       !alive() ||
+      writing.value || props.disabled || !canChange.value ||
       !pick ||
       !page.value ||
       !props.document.id ||
@@ -427,7 +526,7 @@
       !changed.value ||
       (row ? !editable(row) : !mayCreate.value || pick.sourceVersion !== page.value.version)
     )
-      return;
+      return false;
     const body: MatchSave = {
       sourceId: props.document.id,
       sourceVersion: page.value.version,
@@ -442,7 +541,52 @@
       body.amount = value;
     }
     if (remarkChanged.value) body.remark = remark.value.trim();
-    await submit(() => api.saveMatch(body), '草稿已保存，额度已预占');
+    const restore = panel.value?.captureScroll?.();
+    writing.value = true;
+    emit('locked', true);
+    try {
+      const response = await api.saveMatch(body);
+      if (!alive() || !open.value) return false;
+      try {
+        const id = response?.data;
+        if (!(await refreshPage()) || !id || (row && id !== row.id)) throw new Error('未能读取最新核销记录');
+        const latest = page.value?.list.find((entry) => entry.id === id);
+        if (!latest || !validSource(latest) || latest.targetId !== body.targetId || latest.targetKind !== pick.targetKind ||
+          latest.sourceVersion <= body.sourceVersion || latest.targetVersion <= body.targetVersion || (row && latest.version <= row.version)) {
+          throw new Error('核销记录或关联单据版本未确认');
+        }
+        before.value = latest;
+        amount.value = latest.amount;
+        remark.value = canReadMatchRemark(latest.targetKind) ? latest.remark ?? '' : '';
+        candidates.value = [];
+        picker.locate(undefined);
+        list.locate(id);
+        await nextTick();
+        if (!alive() || !open.value) return false;
+        panel.value?.resetChanges?.();
+        await restore?.();
+        if (!alive() || !open.value) return false;
+        message.success(latest.status === 'DRAFT' ? '草稿已保存，额度已预占' : '保存成功，记录状态已更新');
+        return true;
+      } catch (error) {
+        if (alive() && open.value) {
+          invalidate('草稿已保存，但无法确认最新记录或额度。请关闭后重新加载核销记录。');
+          errorReporter.captureError(error);
+        }
+        return false;
+      }
+    } catch (error) {
+      if (alive() && open.value) {
+        const code = (error as { data?: { code?: number } })?.data?.code;
+        if (!code || code === 30004 || code === 30038) {
+          invalidate(code === 30038 ? '核销资料已变化，请关闭后重新加载。' : '请求结果未知，请关闭后重新加载核销记录并核对额度。');
+        }
+      }
+      return false;
+    } finally {
+      writing.value = false;
+      if (!disposed) emit('locked', false);
+    }
   }
   function ask(op: MatchAction) {
     const row = list.current;

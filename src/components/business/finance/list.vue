@@ -118,7 +118,8 @@
             @click="execute(op)"
             >{{ actions[op] }}</a-button
           >
-          <PayableReview v-if="meta.payable && kind !== 'payableopening'" :kind="kind" :targets="list.targets" :blocked="blocked || editing" @reload-list="refresh" />
+          <PayableReview v-if="meta.payable && kind !== 'payableopening'" :kind="kind" :targets="list.targets" :blocked="blocked || editing"
+            :refresh-after-save="afterSave" @reload-list="refresh" />
           <ReceivableReview
             v-if="receivableKinds.includes(kind)"
             :kind="kind"
@@ -158,7 +159,14 @@
           />
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="columnKey" :table-id="meta.tableId" :model-value="columns" :refresh="refresh" @update:model-value="setColumns" />
+          <TableOperator
+            :key="columnKey"
+            :table-id="meta.tableId"
+            :model-value="settings"
+            :refresh="refresh"
+            @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="failed" message="加载失败，请刷新重试" type="error" show-icon />
@@ -168,7 +176,7 @@
         :empty-hint="emptyHints[kind]"
         row-key="id"
         :query="query"
-        :columns="company?.arranged ?? columns"
+        :columns="displayColumns"
         :data-source="rows"
         :loading="loading"
         :pagination="false"
@@ -214,7 +222,7 @@
         />
       </div>
     </a-card>
-    <FinanceForm ref="editor" :kind="kind" :navigation="list.navigation" @reload-list="refresh" />
+    <FinanceForm ref="editor" :kind="kind" :navigation="list.navigation" @reload-list="afterSave" />
     <RecordPanel
       v-if="evidenceOpen && imageFields.length"
       :open="evidenceOpen"
@@ -302,6 +310,8 @@
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { permittedColumns } from '/@/components/business/design/company-order';
+  import { usePartyTable } from '/@/components/business/partner/party-fields';
+  import { useDocumentReferences } from '/@/components/business/finance/document-references';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import FilterSettings from '/@/components/business/design/filter-settings.vue';
@@ -563,6 +573,18 @@
   const baseKeys = computed(() => new Set(baseColumns.value.map((column) => column.dataIndex)));
   const columnKey = computed(() => Array.from(baseKeys.value).join(','));
   const columns = ref([...baseColumns.value]);
+  const arranged = () => company.value?.arranged ?? columns.value;
+  const {
+    settings, columns: displayColumns, visible: referenceVisible, changed: referenceSettingsChanged,
+  } = usePartyTable(
+    () => columns.value, arranged, () => references.value,
+    () => company.value?.referencesReady === true
+  );
+  const references = useDocumentReferences(
+    () => rows.value,
+    (field) => can('query') && !loading.value && !failed.value && referenceVisible(labelKey(field)),
+    view
+  );
   function setColumns(next: typeof columns.value) {
     columns.value = permittedColumns(next, (column) => baseKeys.value.has(column.dataIndex));
   }
@@ -682,6 +704,9 @@
     list.clear();
     list.locate(undefined);
     void load(conditions());
+  }
+  function afterSave(id?: FinanceDocument['id']) {
+    return list.refreshAfterSave(refresh, id);
   }
   function refresh() {
     return load(applied.value ?? conditions());

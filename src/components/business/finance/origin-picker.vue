@@ -3,7 +3,9 @@
     <div class="origins">
       <div class="summary">
         <strong v-if="partnerName">{{ partnerName }}</strong>
+        <ReferenceValues v-if="partnerName && partner" v-bind="partner" inline :enabled="view('partnerType') && view('partnerId', partnerType)" />
         <span v-if="currencyName">{{ currencyName }}</span>
+        <ReferenceValues v-if="currencyName" source="basicCurrency" label="币种" :id="currencyId" inline :enabled="view('currencyId')" />
         <span>仅显示相同往来对象和币种的可用单据，已带入的来源自动排除。</span>
       </div>
       <a-radio-group
@@ -33,6 +35,7 @@
       <a-alert v-if="failed" type="error" show-icon message="来源单据加载失败，请重新查询" />
       <div v-if="limited" class="summary">仅返回前 100 条，请输入更完整的单号查询。</div>
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         ref="sourceTable"
         :table-id="TABLE_ID_CONST.EMBEDDED.FINANCE_SOURCE"
         v-if="!failed"
@@ -67,10 +70,15 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { financeApi, type Kind, type Origin } from '/@/api/business/finance/finance-api';
   import { originNames, useFinanceAccess } from '/@/api/business/finance/finance-model';
+  import { financeOrigin, financeOriginId } from './reference-fields';
+  import { useFinanceColumns } from './reference-columns';
+  import { documentReference } from './document-references';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { detailHeader } from '/@/components/business/design/detail-page';
@@ -94,6 +102,7 @@
   const emit = defineEmits<{ picked: [rows: Origin[]] }>();
   const { canPick, view, canViewInstallments } = useFinanceAccess(props.kind);
   const api = financeApi(props.kind);
+  const partner = computed(() => documentReference(props, 'partnerId'));
   const visible = ref(false);
   const loading = ref(false);
   const failed = ref(false);
@@ -123,8 +132,18 @@
   const showDates = computed(() =>
     props.kind === 'prepayment' && canViewInstallments(type.value) && rows.value.some((row) => row.installmentDates)
   );
-  const columns = computed(() =>
-    [
+  const rowAnchors = useReferenceAnchors();
+  const references = useFinanceColumns<Origin>({
+    source: () => financeOrigin(type.value),
+    get label() { return originNames[type.value] ?? '来源单据'; },
+    slot: 'origin',
+    rows: () => rows.value,
+    id: (row) => row.sourceType === type.value ? financeOriginId(row) : undefined,
+    enabled: () => visible.value && !loading.value && !failed.value && !!rows.value.length
+      && view('sourceType') && view('sourceId') && allowed(type.value) && rowAnchors.visible('sourceLabel'),
+  });
+  const columns = computed(() => [
+    ...[
       { title: '来源单号', dataIndex: 'sourceLabel', width: 235 },
       ...(view('sourceAmount') ? [{ title: '原单金额（原币）', dataIndex: 'sourceAmount', width: 180, align: 'right' }] : []),
       ...(view('sourceRemaining') ? [{ title: '可用金额（原币）', dataIndex: 'sourceRemaining', width: 180, align: 'right' }] : []),
@@ -132,8 +151,9 @@
     ].map((column) => ({
       ...column,
       ...detailHeader(['sourceAmount', 'sourceRemaining'].includes(column.dataIndex), (row: object) => Reflect.get(row, column.dataIndex)),
-    }))
-  );
+    })),
+    ...references.value,
+  ]);
   let epoch = 0;
   let session: ReturnType<typeof captureSession>;
   function open() {

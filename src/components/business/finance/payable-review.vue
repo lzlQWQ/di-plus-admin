@@ -9,15 +9,19 @@
   </a-dropdown>
   <RecordPanel
     v-if="action"
+    ref="panel"
     :open="true"
     :dialog-width="580"
     :title="payableLabels[action]"
     :busy="saving"
     :draft="draft"
-    :save-changes="save"
+    :dirty="readbackIssue ? false : undefined"
+    :save-changes="readbackIssue ? undefined : save"
     :save-label="payableLabels[action]"
-    @close="action = undefined"
+    @close="dismiss"
   >
+    <a-alert v-if="readbackIssue" type="warning" show-icon :message="readbackIssue" />
+    <template v-else>
     <p>{{ meta.title }} · {{ lines ? '已选 ' + lines.length + ' 行明细' : '已选 ' + targets.length + ' 张单据' }}</p>
     <p v-if="action === 'close'">关单后原草稿作废，释放来源预占，不可恢复。</p>
     <p v-else-if="action === 'price'">只修改本次对账金额，原单据和原始占额保持不变。填回调价前金额可还原。</p>
@@ -50,38 +54,63 @@
           :name="['prices', index]"
         >
           <DecimalNumber v-model:value="draft.prices[index]" :disabled="saving" :controls="false" />
+          <div v-for="column in sourceFields" :key="column.dataIndex">
+            {{ column.title }} {{ column.companyDisplay(line) }}
+          </div>
         </a-form-item>
       </template>
     </a-form>
+    </template>
     <template #footer="{ close }">
       <a-space
-        ><a-button :disabled="saving" @click="close">取消</a-button
-        ><a-button type="primary" :loading="saving" :disabled="!enabled(action)" @click="save">{{ payableLabels[action] }}</a-button></a-space
+        ><a-button :disabled="saving" @click="close">{{ readbackIssue || (!changed && retaining) ? '关闭' : '取消' }}</a-button
+        ><a-button v-if="!readbackIssue" type="primary" :loading="saving" :disabled="!enabled(action) || (retaining && !changed)" @click="save">{{ payableLabels[action] }}</a-button></a-space
       >
     </template>
   </RecordPanel>
 </template>
 
 <script setup lang="ts">
-  import { computed, ref, watch } from 'vue';
+  import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
   import { DownOutlined } from '@ant-design/icons-vue';
   import { message } from 'ant-design-vue';
   import { financeApi, type FinanceDocument, type Kind, type Line, type PayableAction, type InvoicePart } from '/@/api/business/finance/finance-api';
   import { invoiceBreakdown, payableLabels, payableOperations, useFinanceAccess } from '/@/api/business/finance/finance-model';
   import InvoiceParts from '/@/components/business/finance/components/invoice-parts.vue';
+  import { useFinanceOrigins } from './reference-fields';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { draftValue } from '/@/components/framework/record-panel/draft-value';
+  import type { Id } from '/@/types/id';
 
-  const props = defineProps<{ kind: Kind; targets: FinanceDocument[]; blocked: boolean; lines?: Line[] }>();
+  const props = defineProps<{
+    kind: Kind;
+    targets: FinanceDocument[];
+    blocked: boolean;
+    lines?: Line[];
+    refreshAfterSave?: (id: Id) => Promise<unknown>;
+  }>();
   const emit = defineEmits<{ reloadList: [] }>();
   const user = useUserStore();
-  const { can, view, meta, sourcesVisible } = useFinanceAccess(props.kind);
+  const { can, view, meta, sourcesVisible, originReadable } = useFinanceAccess(props.kind);
   const action = ref<PayableAction>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const readbackIssue = ref('');
+  const sourceFields = useFinanceOrigins<Line>(
+    () => props.lines ?? [],
+    () => action.value === 'price' && !readbackIssue.value && props.targets.length === 1 && can('source')
+      && ['lines', 'sourceType', 'sourceId'].every((key) => view(key, props.targets[0].partnerType)),
+    (row) => !!row.sourceType && originReadable(row.sourceType, props.targets[0].partnerType),
+    'detail'
+  );
+  const retaining = computed(() => action.value === 'price' || action.value === 'invoice');
+  const baseline = ref('');
   const saving = ref(false);
   const draft = ref<{ dueDate?: string | null; invoiceParts: InvoicePart[]; prices: (string | undefined | null)[] }>({ prices: [], invoiceParts: [] });
+  const changed = computed(() => draftValue(draft.value) !== baseline.value);
   const fields: Partial<Record<PayableAction, string>> = {
     submit: 'submitTime',
     withdraw: 'submitTime',
@@ -145,26 +174,42 @@
     });
   }
   let session = captureSession();
-  const selection = computed(() =>
-    JSON.stringify([user.loginStamp, user.permissionVersion, props.targets.map((row) => [row.id, row.version]), props.lines?.map((line) => line.id)])
-  );
-  watch(selection, () => {
+  let epoch = 0;
+  function dismiss() {
+    ++epoch;
     action.value = undefined;
+    saving.value = false;
+    readbackIssue.value = '';
+    draft.value = { prices: [], invoiceParts: [] };
+  }
+  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap], dismiss);
+  onScopeDispose(dismiss);
+  const selection = computed(() => JSON.stringify([props.targets.map((row) => [row.id, row.version]), props.lines?.map((line) => line.id)]));
+  watch(selection, () => {
+    if (!saving.value && !readbackIssue.value) dismiss();
   });
   function open(op: PayableAction) {
-    if (!enabled(op) || saving.value) return;
+    if (!enabled(op) || saving.value || action.value) return;
     session = captureSession();
+    ++epoch;
+    fill(op);
+    action.value = op;
+  }
+  function fill(op: PayableAction) {
     const row = props.targets[0];
     draft.value = {
       prices: props.lines?.map((line) => line.amount) ?? [],
       invoiceParts: op !== 'invoice' ? [] : row.invoiceParts?.map((part) => ({ ...part })) ??
         [{ invoiceNo: row.invoiceNo ?? '', invoiceAmount: row.invoiceAmount ?? row.totalAmount?.replace(/^-/, '') ?? null }],
     };
-    action.value = op;
+    baseline.value = draftValue(draft.value);
   }
   async function save() {
     const op = action.value;
-    if (saving.value || !op || !enabled(op) || !isCurrentSession(session)) return;
+    if (saving.value || !op || readbackIssue.value || !enabled(op) || !isCurrentSession(session) || (retaining.value && !changed.value)) return false;
+    const token = epoch;
+    const current = () => token === epoch && action.value === op && isCurrentSession(session);
+    const before = selection.value;
     saving.value = true;
     try {
       const items = props.targets.map(({ id, version }) => ({ id, version }));
@@ -187,20 +232,57 @@
         const lines = props.lines.map((line, index) => ({ id: line.id, ...(op === 'price' ? { amount: draft.value.prices[index] } : {}) }));
         body = { ...items[0], lines };
       }
-      await financeApi(props.kind).review(op, body);
-      if (!isCurrentSession(session)) return;
+      const lineIds = props.lines?.map((line) => line.id);
+      const restore = retaining.value ? panel.value?.captureScroll?.() : undefined;
+      const response = await financeApi(props.kind).review(op, body);
+      if (!current()) return false;
+      if (retaining.value) {
+        const { id, version } = items[0];
+        try {
+          if (!id || version == null || before !== selection.value || !props.refreshAfterSave) throw new Error('无法定位原单');
+          const result = await props.refreshAfterSave(id);
+          await nextTick();
+          if (!current()) return false;
+          const latest = props.targets[0];
+          const selectedKeys = new Set(props.lines?.map((line) => line.id));
+          if (result === false || response?.data?.length !== 1 || response.data[0] !== id || props.targets.length !== 1 ||
+            latest?.id !== id || latest.version == null || latest.version < version || !enabled(op) ||
+            (lineIds && (latest.version === version || selectedKeys.size !== lineIds.length || lineIds.some((key) => !selectedKeys.has(key))))) {
+            throw new Error('无法核对已保存的单据或明细');
+          }
+          fill(op);
+          await nextTick();
+          if (!current()) return false;
+          panel.value?.resetChanges?.();
+          await restore?.();
+          if (!current()) return false;
+          message.success(payableLabels[op] + '成功');
+          return true;
+        } catch {
+          if (current()) {
+            readbackIssue.value = '已保存，但原单或所选明细已变化。请关闭后重新查询。';
+            draft.value = { prices: [], invoiceParts: [] };
+          }
+          return false;
+        }
+      }
       message.success(payableLabels[op] + '成功');
-      action.value = undefined;
+      dismiss();
       emit('reloadList');
     } catch (error) {
       const code = (error as { data?: { code?: number } })?.data?.code;
-      if (isCurrentSession(session) && (!code || code === 30004 || code === 30038)) {
-        action.value = undefined;
+      if (current() && (!code || code === 30004 || code === 30038)) {
+        if (retaining.value) {
+          readbackIssue.value = '请关闭后刷新核对处理结果，避免重复提交。';
+          return false;
+        }
+        dismiss();
         message.warning('请刷新核对单据状态后再操作');
         emit('reloadList');
       }
+      return false;
     } finally {
-      saving.value = false;
+      if (token === epoch) saving.value = false;
     }
   }
 </script>

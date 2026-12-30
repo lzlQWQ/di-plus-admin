@@ -74,6 +74,8 @@ export type FinanceImport = Record<string, string>;
 export interface Origin {
   sourceType: string;
   sourceId: Id;
+  /** 出库、退货、外协结算按明细行占用。此键只用于查看已授权的原单资料。 */
+  readonly sourceDocumentId?: Id;
   sourceLabel: string;
   sourceVersion: number;
   installmentDates?: string;
