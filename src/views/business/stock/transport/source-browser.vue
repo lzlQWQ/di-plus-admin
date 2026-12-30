@@ -27,6 +27,7 @@
         <template #action><a-button @click="search">重试</a-button></template>
       </a-alert>
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         :key="review ? 'review' : 'source'"
         ref="detailTable"
         v-bind="review ? list.table : { ...list.table, rowSelection: selection }"
@@ -47,6 +48,8 @@
         <template #action>
           <a-button v-if="review" danger :disabled="!list.selected.length" @click="remove">移除本页所选（{{ list.selected.length }}）</a-button>
           <a-button v-if="detailTable?.hasQuery" @click="reveal(0)">清除查排</a-button>
+          <a-button v-if="references.failed.value" type="link" @click="references.retry">重试读取来源字段</a-button>
+          <a-spin v-else-if="references.loading.value" size="small" :delay="150" aria-label="正在读取来源字段" />
           <span aria-live="polite">本单已有 {{ lines.length }} 行，已选 {{ picked.size }} 行，还可选 {{ remaining - picked.size }} 行</span>
         </template>
         <template #bodyCell="{ column, record }">
@@ -86,6 +89,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { transportApi } from '/@/api/business/stock/transport/transport-api';
@@ -101,6 +105,7 @@
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import type { Id } from '/@/types/id';
   import { available, lineLimit, sourceLine, type SourceContext } from './source-selection';
+  import { useTransportSources } from './transport-references';
 
   const props = defineProps<{ context: SourceContext; lines: Line[]; original: Line[] }>();
   const emit = defineEmits<{ add: [scope: SourceContext, items: Candidate[]]; cancel: [] }>();
@@ -141,12 +146,19 @@
     if (prior(item)) return '恢复原行';
     return '新增';
   }
-  const columns = [
+  // 当前检索集与核对页分别取数，翻页仅改变本地渲染，列查排仍针对完整匹配集。
+  const rowAnchors = useReferenceAnchors();
+  const references = useTransportSources<Candidate>({
+    rows: () => rows.value, selectedType: () => scope.type, kind: () => scope.kind, view: 'list',
+    enabled: () => open.value && !loading.value && !failed.value && isCurrentSession(session) && rowAnchors.visible('label'),
+  });
+  const columns = computed(() => [
     { title: '来源单据或批次', dataIndex: 'label', width: 298, configurable: false },
     { title: '来源量', dataIndex: 'available', width: 170, ...detailHeader<Candidate>(true, (row) => row.available) },
     { title: '带入数量', dataIndex: 'quantity', width: 170, ...detailHeader(true, quantity) },
     { title: '带入方式', dataIndex: 'status', width: 125, headerValue: status },
-  ];
+    ...references.columns.value,
+  ]);
   function blocked(item: Candidate) {
     return loading.value || included(item) || !available(item) || (picked.size >= remaining.value && !picked.has(item.value));
   }
@@ -192,11 +204,13 @@
       const { data } = await transportApi.sources(scope.type, keyword.value.trim(), scope.warehouseId);
       if (ticket !== sequence || !current()) return;
       candidates.value = data;
-      // 重新检索发现来源量变化时不替用户改数量，撤下这几项请其重新选择。
+      // 重新检索发现来源量或已授权归属变化时，撤下对应项请用户重新核对。
       let changed = 0;
       for (const item of data) {
         const old = picked.get(item.value);
-        if (old && (old.label !== item.label || displayDecimal(old.available) !== displayDecimal(item.available))) {
+        if (old && (old.label !== item.label || displayDecimal(old.available) !== displayDecimal(item.available) ||
+          old.sourceParentKind !== item.sourceParentKind || old.sourceParentId !== item.sourceParentId ||
+          old.itemId !== item.itemId || old.skuId !== item.skuId)) {
           picked.delete(item.value);
           changed++;
         }

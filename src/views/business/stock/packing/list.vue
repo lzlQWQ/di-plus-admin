@@ -48,6 +48,7 @@
             :model-value="columns"
             :refresh="refresh"
             @update:model-value="changeColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -56,7 +57,7 @@
         empty-hint="装箱计划来源于成品入库单或销售出库单的单件码"
         row-key="id"
         :query="query"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :loading="loading"
         :pagination="false"
@@ -87,11 +88,12 @@
         />
       </div>
     </a-card>
-    <PackingForm ref="editor" @reload-list="refresh" />
+    <PackingForm ref="editor" @reload-list="refreshPlan" />
     <BundleForm ref="bundleForm" @reload-list="refresh" />
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, reactive, ref, watch } from 'vue';
   import { SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -114,6 +116,7 @@
   import BundleForm from '/@/views/business/stock/packing/components/bundle-form.vue';
   import { stages, sources, titles } from '/@/constants/business/stock/packing/packing-const';
   import PackingForm from '/@/views/business/stock/packing/form.vue';
+  import { usePackingDocuments } from './references';
 
   defineOptions({ name: 'StockPackingList' });
   const user = useUserStore();
@@ -166,6 +169,16 @@
     }))
   );
   const columns = ref([...baseColumns.value]);
+  const tableColumns = computed(() => company.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => [...tableColumns.value, ...documentColumns.value]
+  );
+  const documentColumns = usePackingDocuments(
+    () => rows.value,
+    () => permit('query') && !!company.value && ['kind', 'documentNumber'].every((field) =>
+      view(field) && referenceVisible(field)
+    )
+  );
   function changeColumns(next: typeof columns.value) {
     columns.value = permittedColumns(next, (c) => view(c.dataIndex));
   }
@@ -201,9 +214,17 @@
     void refresh();
   }
   let generation = 0;
-  async function refresh() {
+  function refreshPlan(id?: Plan['id']) {
+    if (!id) return refresh();
+    if (list.single?.id !== id) list.clear();
+    return list.refreshAfterSave(() => loadPage(true), id);
+  }
+  function refresh() {
+    return loadPage(false);
+  }
+  async function loadPage(retain: boolean) {
     const run = ++generation;
-    list.clear();
+    if (!retain) list.clear();
     if (!permit('query')) return;
     const session = captureSession();
     loading.value = true;

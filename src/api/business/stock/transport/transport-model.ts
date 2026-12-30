@@ -2,12 +2,19 @@ import type { Id } from '/@/types/id';
 import type { Values } from '/@/components/business/design/page-design';
 import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
 import type { kinds, states, sources } from '/@/constants/business/stock/transport/transport-const';
-export interface Candidate {
+/** 仅由来源服务按权限投影的关联键，不是装运单写入参数。 */
+export interface SourceKeys {
+  sourceParentId?: Id;
+  sourceParentKind?: 'fabricPurchase' | 'accessoryPurchase';
+  itemId?: Id;
+  skuId?: Id;
+}
+export interface Candidate extends SourceKeys {
   value: Id;
   label: string;
   available?: string;
 }
-export interface Line {
+export interface Line extends SourceKeys {
   id?: Id;
   rowKey?: string;
   sourceType?: keyof typeof sources;
@@ -31,6 +38,7 @@ export interface DocumentRow {
   destination?: string;
   reference?: string;
   crew?: string;
+  stockDocumentId?: Id;
   stockDocumentNumber?: string;
   fileId?: Id;
   file?: UploadPreviewFile;

@@ -72,6 +72,7 @@
             :model-value="visible"
             :refresh="refresh"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -79,7 +80,7 @@
       <RecordTable
         v-else
         v-bind="list.table"
-        :columns="company?.arranged ?? visible"
+        :columns="personalListColumns"
         :data-source="rows"
         :loading="loading"
         :pagination="false"
@@ -111,11 +112,12 @@
         />
       </div>
     </a-card>
-    <IncomingForm ref="editor" :navigation="list.navigation" @reload-list="refresh" />
+    <IncomingForm ref="editor" :navigation="list.navigation" @reload-list="reloadSaved" />
   </section>
   <a-result v-else status="403" title="没有来料查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, ref, reactive, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -149,6 +151,7 @@
     type CreateAction,
   } from '/@/api/business/stock/incoming/incoming-model';
   import IncomingForm from './form.vue';
+  import { useIncomingReferences } from './references';
 
   defineOptions({ name: 'StockIncomingList' });
   const user = useUserStore();
@@ -178,6 +181,15 @@
     columns.filter(view).map((dataIndex) => ({ dataIndex, title: labels[dataIndex], width: dataIndex.includes('umber') ? 195 : 145, ellipsis: true }))
   );
   const visible = ref([...base.value]);
+  const tableColumns = computed(() => company.value?.arranged ?? visible.value);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => visible.value, () => company.value, () => [...tableColumns.value, ...referenceColumns.value]
+  );
+  const referenceColumns = useIncomingReferences(
+    () => rows.value,
+    (field) => can('query') && !failed.value && !!company.value && referenceVisible(field),
+    view
+  );
   const signature = computed(() => base.value.map((c) => c.dataIndex).join(','));
   function setColumns(next: typeof visible.value) {
     visible.value = permittedColumns(next, (col) => view(col.dataIndex));
@@ -202,10 +214,18 @@
   let ticket = 0;
   async function refresh() {
     if (!can('query') || !(await leave())) return;
+    return loadPage();
+  }
+  function reloadSaved(id?: IncomingRow['id']) {
+    if (id && list.single?.id !== id) list.clear();
+    return list.refreshAfterSave(() => loadPage(true), id);
+  }
+  async function loadPage(retained = false) {
+    if (!can('query')) return;
     const seq = ++ticket;
     const session = captureSession();
     loading.value = true;
-    list.clear();
+    if (!retained) list.clear();
     applied.value = undefined;
     failed.value = false;
     try {

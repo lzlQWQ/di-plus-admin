@@ -4,7 +4,7 @@
     :open="visible"
     :title="title"
     :initial-dock-width="920"
-    :navigation="navigation"
+    :navigation="saveIssue ? undefined : navigation"
     :busy="busy"
     :dirty="dirty"
     :draft="tracked"
@@ -14,7 +14,8 @@
     save-label="保存草稿"
     @close="reset"
   >
-    <div v-if="visible" class="transport-form">
+    <a-alert v-if="saveIssue" type="warning" show-icon :message="saveIssue" />
+    <div v-else-if="visible" class="transport-form">
       <RecordSection title="任务信息">
         <template #meta>
           <a-tag v-if="draft.status && view('status')">{{ states[draft.status] }}</a-tag>
@@ -43,10 +44,22 @@
               :loading="warehouseLoading"
               placeholder="输入仓库名称"
               :options="warehouses"
+              :virtual="!warehouseOptions.columns.value.length"
+              :dropdown-match-select-width="!warehouseOptions.columns.value.length"
+              :dropdown-style="{ maxWidth: 'min(560px, 90vw)' }"
+              @dropdown-visible-change="warehouseOpen = $event"
               @focus="loadWarehouses()"
               @search="loadWarehouses"
               @change="clearSelection"
-            />
+            >
+              <template #option="item">
+                <div class="warehouse-option">{{ item.label }}</div>
+                <div v-for="column in warehouseOptions.columns.value" :key="column.key" class="warehouse-option warehouse-field">
+                  {{ column.title }} {{ column.companyDisplay(item) }}
+                </div>
+              </template>
+            </a-select>
+            <ReferenceValues :enabled="warehouseShown" label="仓库" source="basicWarehouse" :id="draft.warehouseId" />
           </a-form-item>
           <a-form-item v-if="view('destination')" label="作业地点或目的地" required>
             <a-input v-model:value="draft.destination" :maxlength="180" :disabled="!write('destination')" />
@@ -65,6 +78,11 @@
           </a-form-item>
         </a-form>
         <div v-show="!collapsed">
+          <ReferenceValues
+            v-if="draft.stockDocumentNumber && view('stockDocumentId')"
+            :enabled="!collapsed && can('query') && user.canViewField('stockSelfin', 'number')"
+            label="已转入库单" source="stockSelfin" :id="draft.stockDocumentId"
+          />
           <InlineFields :disabled="busy || !editable" :unsaved="busy || dirty" />
         </div>
       </RecordSection>
@@ -73,6 +91,7 @@
           <RecordSection title="来源与数量" :hint="hint">
             <template #meta><RowSettings group="lines" :disabled="busy || dirty" /></template>
             <RecordTable
+              @column-visibility="rowAnchors.changed"
               ref="lineTable"
               v-bind="lineBindings"
               :table-id="TABLE_ID_CONST.BUSINESS.STOCK_TRANSPORT_LINES"
@@ -104,6 +123,8 @@
                   <span v-else>已加入 {{ lines.length }} / {{ lineLimit }} 行，勾选 {{ lineList.selected.length }} 行</span>
                 </template>
                 <a-button v-if="lineTable?.hasQuery" :disabled="busy" @click="lineTable.reset()">清除查排</a-button>
+                <a-button v-if="lineReferences.failed.value" type="link" @click="lineReferences.retry">重试读取来源字段</a-button>
+                <a-spin v-else-if="lineReferences.loading.value" size="small" :delay="150" aria-label="正在读取来源字段" />
               </template>
               <template #bodyCell="{ column, record }">
                 <RowCell v-if="column.dynamic" :rows="[record]" :item="column.dynamic" group="lines" :editable="write('lines') && !busy" />
@@ -143,7 +164,7 @@
     </div>
     <template #footer="{ close }">
       <a-space
-        ><a-button :disabled="busy" @click="close">{{ editable ? '取消' : '关闭' }}</a-button>
+        ><a-button :disabled="busy" @click="close">{{ editable && (!original || dirty) ? '取消' : '关闭' }}</a-button>
         <a-button
           v-if="editable"
           type="primary"
@@ -166,7 +187,9 @@
   />
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
+  import { useSavedDetail } from '/@/components/business/stock/saved-detail';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
@@ -194,12 +217,16 @@
   import FilePreview from '/@/components/support/file-preview/index.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import SourceBrowser from './source-browser.vue';
+  import { linkedKeys, useTransportSources, warehouseVisible } from './transport-references';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { available, lineLimit, sourceContext, sourceLine, type SourceContext } from './source-selection';
 
   const props = defineProps<{ ids: Id[] }>();
   const emit = defineEmits(['reloadList']);
   const user = useUserStore();
   const panel = ref<InstanceType<typeof RecordPanel>>();
+  const { saveIssue, blockSave, readSaved } = useSavedDetail(panel);
   const visible = ref(false),
     busy = ref(false),
     collapsed = ref(false),
@@ -211,12 +238,12 @@
   const extra = useInlineFields(resource);
   const rowFields = useRowColumns(extra.design);
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
-  const dirty = computed(() => visible.value && (initial.value !== draftValue(draft.value) || extra.dirty.value));
+  const dirty = computed(() => visible.value && !saveIssue.value && (initial.value !== draftValue(draft.value) || extra.dirty.value));
   const can = (op: string) => user.permissionsReady && user.hasPermission('stock:transport:query') && user.hasPermission('stock:transport:' + op);
   const view = (key: string) => user.canViewField(resource, key);
-  const editable = computed(() => (original.value ? original.value.status === 'DRAFT' && can('update') : can('add')));
+  const editable = computed(() => !saveIssue.value && (original.value ? original.value.status === 'DRAFT' && can('update') : can('add')));
   const write = (key: string) => editable.value && view(key) && user.canEditField(resource + (original.value ? '' : 'Create'), key);
-  const title = computed(() => (original.value ? '预约与装运 · ' + (draft.value.number || '详情') : '新建预约与装运'));
+  const title = computed(() => (saveIssue.value ? '预约与装运 · 核对保存结果' : original.value ? '预约与装运 · ' + (draft.value.number || '详情') : '新建预约与装运'));
   const types = Object.entries(kinds).map(([value, label]) => ({ value, label }));
   const warehouse = computed(() => draft.value.kind === 'BOOKING' || draft.value.kind === 'INBOUND');
   const hasLines = computed(() => !!draft.value.kind && draft.value.kind !== 'DISPATCH' && view('lines'));
@@ -241,7 +268,20 @@
   const sourceName = (key: keyof typeof sources) => sources[key];
   const warehouses = ref<Candidate[]>([]);
   const warehouseLoading = ref(false);
+  const warehouseOpen = ref(false);
+  const warehouseShown = computed(() => visible.value && !saveIssue.value && !collapsed.value && warehouse.value && warehouseVisible(user));
+  const warehouseOptions = useReferenceFields<Candidate>({
+    source: 'basicWarehouse', label: '仓库', slot: 'transport-warehouse', rows: () => warehouses.value,
+    enabled: () => warehouseShown.value && warehouseOpen.value && !warehouseLoading.value && write('warehouseId'),
+    id: row => row.value,
+  });
   const lines = computed(() => draft.value.lines ?? []);
+  const rowAnchors = useReferenceAnchors();
+  const lineReferences = useTransportSources<Line>({
+    kind: () => draft.value.kind, rows: () => lines.value, view: 'detail',
+    selectedType: () => canSelect.value ? sourceType.value : undefined,
+    enabled: () => visible.value && !saveIssue.value && tab.value === 'lines' && hasLines.value && rowAnchors.visible('sourceLabel'),
+  });
   const lineTable = shallowRef<{ reset(): void; hasQuery: boolean }>();
   const lineList = useRecordList<Line>(() => lines.value, {
     key: (row) => row.rowKey!,
@@ -269,6 +309,7 @@
         ...(['quantity', 'capacity', 'boxes'].includes(k) ? detailHeader<Line>(true, (row) => Reflect.get(row, k)) : {}),
       })),
     ...rowFields.columns('lines'),
+    ...lineReferences.columns.value,
   ]);
   provideRowSheet(
     () => draft.value,
@@ -296,6 +337,7 @@
   function changeKind() {
     warehouseRequest++;
     warehouseLoading.value = false;
+    warehouseOpen.value = false;
     clearSelection();
     warehouses.value = [];
     Object.assign(draft.value, {
@@ -348,6 +390,7 @@
         sourceType: current.type,
         sourceId: item.value,
         sourceLabel: item.label,
+        ...linkedKeys(item, current.type),
         quantity: item.available,
       };
     });
@@ -368,7 +411,9 @@
   }
   function reset() {
     sequence++;
+    saveIssue.value = '';
     warehouseRequest++;
+    warehouseOpen.value = false;
     warehouseLoading.value = false;
     clearSelection();
     lineList.clear();
@@ -382,6 +427,15 @@
     collapsed.value = false;
     tab.value = 'lines';
   }
+  function assignDocument(row?: Persisted, keep = false) {
+    original.value = row;
+    draft.value = row ? JSON.parse(JSON.stringify(row)) : { lines: [] };
+    for (const line of draft.value.lines ?? []) line.rowKey = line.id;
+    warehouses.value = row?.warehouseId && row.warehouseName ? [{ value: row.warehouseId, label: row.warehouseName }] : [];
+    if (!keep || !sourceOptions.value.some(option => option.value === sourceType.value)) sourceType.value = sourceOptions.value[0]?.value;
+    if (!keep || !(tab.value === 'lines' ? hasLines.value : hasFile.value)) tab.value = hasLines.value ? 'lines' : 'file';
+    initial.value = draftValue(draft.value);
+  }
   async function open(id?: Id) {
     const session = captureSession();
     if (busy.value || !(await requestClose()) || !isCurrentSession(session) || !can('query')) return;
@@ -390,19 +444,14 @@
     try {
       const row = id ? (await api.detail(id)).data : undefined;
       if (seq !== sequence || !isCurrentSession(session)) return;
-      original.value = row;
-      draft.value = row ? JSON.parse(JSON.stringify(row)) : { lines: [] };
-      for (const line of draft.value.lines ?? []) line.rowKey = line.id;
-      if (row?.warehouseId && row.warehouseName) warehouses.value = [{ value: row.warehouseId, label: row.warehouseName }];
-      sourceType.value = sourceOptions.value[0]?.value;
-      tab.value = hasLines.value ? 'lines' : 'file';
+      if (id && (!row || row.id !== id || row.version == null)) return;
+      assignDocument(row);
       await extra.load(id, row?.version, false, row, editable.value);
       if (seq !== sequence || !isCurrentSession(session)) return;
       if (!extra.ready.value || extra.problem.value) {
         message.warning(extra.problem.value || '请重新打开');
         return;
       }
-      initial.value = draftValue(draft.value);
       visible.value = true;
     } finally {
       if (seq === sequence) busy.value = false;
@@ -464,20 +513,43 @@
     return extra.attach(body);
   }
   async function save() {
-    if (!editable.value || busy.value || pending.value || picking.value) return false;
+    if (!visible.value || !editable.value || busy.value || pending.value || picking.value) return false;
     busy.value = true;
     const session = captureSession(),
       seq = sequence;
+    const current = () => seq === sequence && visible.value && isCurrentSession(session);
+    let selected: Id[] | undefined;
     try {
       if (!extra.validate()) return false;
       const body = payload();
       if (!body || !isCurrentSession(session)) return false;
-      await api.save(body, extra.design.actionConfig());
-      if (seq !== sequence || !isCurrentSession(session)) return false;
-      message.success('已保存草稿');
-      reset();
-      emit('reloadList');
-      return true;
+      const restore = panel.value?.captureScroll?.();
+      const prior = lineList.selected;
+      const active = lineList.current;
+      const saved = await api.save(body, extra.design.actionConfig());
+      const ok = await readSaved({
+        id: saved?.data,
+        previous: original.value,
+        current,
+        canRead: () => can('query'),
+        read: api.detail,
+        restore,
+        apply: async (detail) => {
+          await extra.load(detail.id, detail.version, false, detail, detail.status === 'DRAFT' && can('update'), true);
+          if (!current() || !can('query') || !extra.ready.value || extra.problem.value) return false;
+          ++warehouseRequest;
+          warehouseLoading.value = false;
+          assignDocument(detail, true);
+          // 同一类型的来源单据只能带入一次。新行按授权来源匹配，不按表格位置推断。
+          const key = (row: Line) => row.id ?? (row.sourceType && row.sourceId ? sourceLine(lines.value, row.sourceType, row.sourceId)?.id : undefined);
+          selected = prior.map(key).filter((id): id is Id => !!id);
+          lineList.locate(active && canSelect.value ? key(active) : undefined);
+          return true;
+        },
+        success: '已保存草稿',
+      });
+      if (current()) emit('reloadList', ok ? original.value?.id : undefined);
+      return ok;
     } catch (error) {
       const e = error as { data?: { code?: number }; response?: { status?: number } };
       if (
@@ -485,19 +557,32 @@
         isCurrentSession(session) &&
         ((e?.data?.code == null && e?.response?.status !== 403) || [30004, 30038].includes(e?.data?.code ?? 0))
       ) {
-        reset();
+        blockSave('保存结果尚未确认，请关闭后从列表核对，勿重复提交。');
         emit('reloadList');
       }
       return false;
     } finally {
-      if (seq === sequence) busy.value = false;
+      if (seq === sequence) {
+        busy.value = false;
+        if (current() && selected && canSelect.value) {
+          lineList.table.rowSelection.onChange(lines.value.filter(row => !!row.id && selected?.includes(row.id) && removable(row)).map(row => row.id!));
+        }
+      }
     }
   }
-  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap], reset);
+  watch([() => user.loginStamp, () => user.permissionsReady, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query')], reset);
   onBeforeUnmount(reset);
   defineExpose({ open, visible, busy, requestClose });
 </script>
 <style scoped>
+  .warehouse-option {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .warehouse-field {
+    color: var(--ant-color-text-secondary, #68677b);
+    font-size: 12px;
+  }
   .transport-form {
     display: grid;
     min-width: 0;

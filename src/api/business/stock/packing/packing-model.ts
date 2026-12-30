@@ -6,7 +6,7 @@ import { displayDecimal } from '/@/lib/decimal';
 
 export type PackingAction = keyof typeof operations;
 export type PackingKind = 'sale' | 'selfin' | 'otherin';
-export type Piece = { id: Id; pieceCode?: string; sku?: string; packed?: boolean; stopped?: boolean };
+export type Piece = { id: Id; pieceCode?: string; sku?: string; itemId?: Id; skuId?: Id; packed?: boolean; stopped?: boolean };
 export type Box = {
   id: Id;
   boxCode?: string;
@@ -22,6 +22,7 @@ export type Plan = {
   version: number;
   number?: string;
   kind?: PackingKind;
+  documentId?: Id;
   documentNumber?: string;
   bundleCode?: string;
   status?: string;
@@ -32,7 +33,7 @@ export type Plan = {
   boxes?: Box[];
   extensions?: Values;
 };
-export type Label = { code: string; text: string; detail?: string };
+export type Label = { code: string; text: string; detail?: string; itemId?: Id };
 export type BundleAction = 'combine' | 'uncombine';
 
 /** 只核对所选单据已获准展示的明细。整单权限、数量及版本仍以服务端锁定结果为准。 */
@@ -68,7 +69,7 @@ export function packingLabels(plan: Plan, units: boolean): Label[] {
     if (!box.boxCode) return [];
     if (units)
       return (box.pieces ?? []).flatMap((item) =>
-        item.pieceCode && item.stopped === false ? [{ code: item.pieceCode, text: box.boxCode!, detail: item.sku }] : []
+        item.pieceCode && item.stopped === false ? [{ code: item.pieceCode, text: box.boxCode!, detail: item.sku, ...(item.itemId ? { itemId: item.itemId } : {}) }] : []
       );
     return [
       {

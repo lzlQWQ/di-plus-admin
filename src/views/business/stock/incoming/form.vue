@@ -6,7 +6,7 @@
     :dirty="dirty"
     :title="title"
     :initial-dock-width="820"
-    :navigation="original.id ? navigation : undefined"
+    :navigation="!saveIssue && original.id ? navigation : undefined"
     :draft="tracked"
     :change-labels="labels"
     :tracking-ready="extra.ready.value"
@@ -14,7 +14,8 @@
     save-label="保存草稿"
     @close="close"
   >
-    <RecordSection title="来料信息">
+    <a-alert v-if="saveIssue" type="warning" show-icon :message="saveIssue" />
+    <RecordSection v-else title="来料信息">
       <a-alert v-if="source" type="info" show-icon :message="sourceMessage" />
       <a-alert
         v-else-if="direct"
@@ -22,6 +23,22 @@
         show-icon
         message="直接收货不占用做板计划。已有做板单请从「待收」选单收货。"
       />
+      <template v-if="source && open && can('query')">
+        <ReferenceValues
+          v-if="source.number && view('number') && view('sourceId') && view('sourceNumber') && extra.design.shown('sourceId')"
+          source="stockIncoming"
+          label="来源单"
+          :id="source.id"
+          enabled
+        />
+        <ReferenceValues
+          v-if="source.customerName && view('customerName') && view('customerId') && extra.design.shown('customerId')"
+          source="customer"
+          label="客户"
+          :id="source.customerId"
+          enabled
+        />
+      </template>
       <a-form :model="draft" layout="vertical" class="incoming-grid">
         <a-form-item v-for="key in shown" :key="key" :label="labels[key]" :required="required.includes(key)" :data-change-field="key">
           <CommonSelect
@@ -60,25 +77,35 @@
       <a-descriptions v-if="summary.length" size="small" :column="{ xs: 1, sm: 2, md: 3 }" bordered>
         <a-descriptions-item v-for="entry in summary" :key="entry.field" :label="labels[entry.field]">{{ entry.value }}</a-descriptions-item>
       </a-descriptions>
+      <ReferenceValues
+        v-for="entry in detailReferences"
+        :key="entry.key"
+        :source="entry.source"
+        :label="entry.label"
+        :id="original[entry.key]"
+        :enabled="open && can('query')"
+      />
     </RecordSection>
-    <RecordSection v-if="progress.length" :title="direct ? '直收批次进度 · 过账及冲销后净额' : '做板进度 · 过账及冲销后净额'">
+    <RecordSection v-if="!saveIssue && progress.length" :title="direct ? '直收批次进度 · 过账及冲销后净额' : '做板进度 · 过账及冲销后净额'">
       <a-descriptions size="small" :column="{ xs: 1, sm: 2, md: 3 }" bordered>
         <a-descriptions-item v-for="field in progress" :key="field" :label="direct ? labels[field].replace('本板', '本批') : labels[field]">{{
           displayDecimal(original[field])
         }}</a-descriptions-item>
       </a-descriptions>
     </RecordSection>
-    <InlineFields :unsaved="dirty" :disabled="busy || !editable" />
+    <InlineFields v-if="!saveIssue" :unsaved="dirty" :disabled="busy || !editable" />
     <template #footer>
       <a-space>
-        <a-button :disabled="busy" @click="requestClose">{{ editable ? '取消' : '关闭' }}</a-button>
+        <a-button :disabled="busy" @click="requestClose">{{ editable && (!original.id || dirty) ? '取消' : '关闭' }}</a-button>
         <a-button v-if="editable" type="primary" :loading="busy" :disabled="!dirty && !!original.id" @click="save">保存草稿</a-button>
       </a-space>
     </template>
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { ref, computed } from 'vue';
+  import { ref, computed, watch, onBeforeUnmount } from 'vue';
+  import { useSavedDetail } from '/@/components/business/stock/saved-detail';
+  import type { Id } from '/@/types/id';
   import { message } from 'ant-design-vue';
   import dayjs from 'dayjs';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -88,6 +115,8 @@
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { incomingReferences } from './references';
   import { useInlineFields } from '/@/components/business/design/inline';
   import { mainViolation } from '/@/components/business/design/value-rule';
   import { displayDecimal } from '/@/lib/decimal';
@@ -109,12 +138,14 @@
     type CreateAction,
   } from '/@/api/business/stock/incoming/incoming-model';
   defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore();
   const extra = useInlineFields('stockIncoming');
   const can = (op: string) => user.hasPermission('stock:incoming:' + op);
   const view = (key: string) => user.canViewField('stockIncoming', key) && (!key.endsWith('Number') || user.canViewField('stockIncoming', 'number'));
   const panel = ref<InstanceType<typeof RecordPanel>>();
+  const { saveIssue, blockSave, readSaved } = useSavedDetail(panel);
+  let generation = 0;
   const source = ref<IncomingRow>();
   const original = ref<Partial<IncomingRow>>({});
   const totals = ['totalReceipt', 'totalShipment', 'totalReturn', 'stockBalance', 'settledFee'] as const;
@@ -140,7 +171,7 @@
   });
   const editable = computed(
     () =>
-      can('query') &&
+      !saveIssue.value && can('query') &&
       (original.value.id ? original.value.status === 'DRAFT' && !!original.value.kind && can('update') : can(operation.value ?? 'add'))
   );
   function writable(key: string) {
@@ -181,10 +212,18 @@
       })
       .filter((entry) => entry.value != null && entry.value !== '');
   });
+  // 可编辑字段由 CommonSelect 自行展示。只为当前摘要实际可见的引用补充原档字段。
+  const detailReferences = computed(() => incomingReferences.filter(({ key, field }) =>
+    view(key) && view(field) && extra.design.shown(key) && extra.design.shown(field) &&
+    summary.value.some((entry) => entry.field === field)
+  ));
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
   const baseline = ref('');
   const dirty = computed(() => open.value && editable.value && (extra.dirty.value || JSON.stringify(draft.value) !== baseline.value));
   function close() {
+    generation++;
+    saveIssue.value = '';
+    busy.value = false;
     open.value = false;
     draft.value = {};
     original.value = {};
@@ -192,15 +231,18 @@
     operation.value = undefined;
   }
   async function requestClose() {
+    if (busy.value) return false;
     return !open.value || !!(await panel.value?.requestClose());
   }
   async function showModal(row?: IncomingRow, op?: CreateAction) {
     const session = captureSession();
-    if (busy.value || !can('query') || (op && !can(op)) || !(await requestClose()) || !isCurrentSession(session)) return;
+    if (busy.value || !can('query') || (op && !can(op)) || !(await requestClose()) || !isCurrentSession(session) || busy.value) return;
+    const token = ++generation;
+    const current = () => token === generation && isCurrentSession(session) && can('query');
     busy.value = true;
     try {
       const data = row ? (await incomingApi.queryDetail(row.id)).data : undefined;
-      if (!isCurrentSession(session)) return;
+      if (!current() || (row && (!data || data.id !== row.id || data.version == null))) return;
       operation.value = op;
       source.value = op && op !== 'directReceive' ? data : undefined;
       original.value = op ? {} : data ?? {};
@@ -220,7 +262,7 @@
       }
       const detail = original.value.id ? data : undefined;
       await extra.load(detail?.id, detail?.version, false, detail, editable.value);
-      if (!isCurrentSession(session)) return;
+      if (!current()) return;
       if (!extra.ready.value || extra.problem.value) {
         message.warning(extra.problem.value || '请重新加载页面设置');
         return;
@@ -228,12 +270,15 @@
       baseline.value = JSON.stringify(draft.value);
       open.value = true;
     } finally {
-      busy.value = false;
+      if (generation === token) busy.value = false;
     }
   }
   async function save() {
     if (busy.value || !editable.value || !open.value) return false;
     const session = captureSession();
+    const token = generation;
+    const current = () => token === generation && open.value && isCurrentSession(session);
+    let sent = false;
     busy.value = true;
     try {
       if (!extra.validate()) return false;
@@ -253,30 +298,60 @@
         message.info('没有可保存的变更');
         return false;
       }
+      const restore = panel.value?.captureScroll?.();
+      let result;
+      if (!current() || !editable.value) return false;
       if (old.id) {
-        await incomingApi.update(extra.attach({ ...values, id: old.id, version: old.version }));
+        sent = true;
+        result = await incomingApi.update(extra.attach({ ...values, id: old.id, version: old.version }));
       } else if (operation.value === 'directReceive') {
-        await incomingApi.directReceive(extra.attach(values));
+        sent = true;
+        result = await incomingApi.directReceive(extra.attach(values));
       } else if (operation.value) {
         if (!source.value) {
           message.warning('来源已失效，请重新选单');
           return false;
         }
-        await incomingApi[operation.value](extra.attach({ ...values, sourceId: source.value.id, sourceVersion: source.value.version }));
+        sent = true;
+        result = await incomingApi[operation.value](extra.attach({ ...values, sourceId: source.value.id, sourceVersion: source.value.version }));
       } else {
-        await incomingApi.add(extra.attach(values));
+        sent = true;
+        result = await incomingApi.add(extra.attach(values));
       }
-      if (!isCurrentSession(session)) return false;
-      message.success('草稿已保存');
-      close();
-      emit('reloadList');
-      return true;
-    } catch {
+      const ok = await readSaved({
+        id: result?.data,
+        previous: old,
+        current,
+        canRead: () => can('query'),
+        read: incomingApi.queryDetail,
+        restore,
+        apply: async (detail) => {
+          const writable = detail.status === 'DRAFT' && !!detail.kind && can('update');
+          await extra.load(detail.id, detail.version, false, detail, writable, true);
+          if (!current() || !can('query') || !extra.ready.value || extra.problem.value) return false;
+          source.value = undefined;
+          operation.value = undefined;
+          original.value = detail;
+          draft.value = { ...detail };
+          baseline.value = JSON.stringify(draft.value);
+          return true;
+        },
+      });
+      if (current()) emit('reloadList', ok ? original.value.id : undefined);
+      return ok;
+    } catch (error) {
+      const e = error as { data?: { code?: number }; response?: { status?: number } };
+      if (sent && current() && ((e?.data?.code == null && e?.response?.status !== 403) || [30004, 30038].includes(e?.data?.code ?? 0))) {
+        blockSave('保存结果尚未确认，请关闭后从列表核对，勿重复提交。');
+        emit('reloadList');
+      }
       return false;
     } finally {
-      busy.value = false;
+      if (generation === token) busy.value = false;
     }
   }
+  watch([() => user.loginStamp, () => user.permissionsReady, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query')], close);
+  onBeforeUnmount(close);
   defineExpose({ showModal, requestClose, open, busy });
 </script>
 <style scoped>

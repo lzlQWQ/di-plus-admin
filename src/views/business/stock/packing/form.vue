@@ -1,15 +1,18 @@
 <template>
   <RecordPanel
+    ref="panel"
     :open="visible"
-    :title="plan?.number || (plan ? '装箱详情' : '新建装箱计划')"
+    :title="saveIssue ? '装箱计划 · 核对保存结果' : plan?.number || (plan ? '装箱详情' : '新建装箱计划')"
     :initial-dock-width="920"
     :busy="busy"
     :dirty="dirty"
+    :draft="{ mark, boxes: plan?.boxes, extensions: extra.design.values.value }"
     :save-changes="editable && !sourceBlocked && !uncertain ? save : undefined"
     :tracking-ready="extra.ready.value"
     @close="close"
   >
-    <div class="workbench">
+    <a-alert v-if="saveIssue" type="warning" show-icon :message="saveIssue" />
+    <div v-else class="workbench">
       <RecordSection title="装箱计划">
         <template #meta>
           <a-tag v-if="plan?.status">{{ stages[plan.status] }}</a-tag>
@@ -38,13 +41,25 @@
             /></a-form-item>
             <div v-if="found" class="span">
               <a-alert v-if="!options.length" type="info" message="本页未找到可用的草稿或已审核单据，请翻页或核对单号和来源权限" />
-              <a-radio-group v-else v-model:value="sourceId" :disabled="busy">
-                <a-radio v-for="row in options" :key="row.id" :value="row.id"
-                  >{{ row.number }} · {{ states[row.status!] }} {{ row.warehouseName }}</a-radio
-                >
+              <a-radio-group v-else v-model:value="sourceId" :disabled="busy" class="candidates">
+                <a-radio v-for="row in options" :key="row.id" :value="row.id">
+                  {{ row.number }} · {{ states[row.status!] }} {{ row.warehouseName }}
+                  <span v-if="candidateColumns.length" class="candidate-values">
+                    <span v-for="column in candidateColumns" :key="column.key">
+                      <span class="field-title">{{ column.title }}</span> {{ column.companyDisplay(row) }}
+                    </span>
+                  </span>
+                </a-radio>
               </a-radio-group>
               <p v-if="checking" role="status"><a-spin size="small" /> 正在核对来源明细…</p>
               <a-alert v-else-if="sourceIssue" type="warning" show-icon :message="sourceIssue" />
+              <ReferenceValues
+                v-if="sourceId && !checking && !sourceIssue"
+                :source="documentModule(kind)"
+                label="已选来源单"
+                :id="sourceId"
+                :enabled="showCandidates()"
+              />
               <a-pagination
                 v-if="sourceTotal > PAGE_SIZE"
                 size="small"
@@ -68,6 +83,13 @@
             ><a-input v-model:value="mark" :disabled="!writeMark || busy" :maxlength="200" allow-clear
           /></a-form-item>
         </a-form>
+        <ReferenceValues
+          v-if="plan && !collapsed"
+          :source="documentModule(plan.kind)"
+          label="来源单"
+          :id="plan.documentId"
+          :enabled="showDocument()"
+        />
         <div v-show="!collapsed"><InlineFields :disabled="!editable || busy" :unsaved="dirty" /></div>
         <template v-if="!plan && writeBoxes">
           <RowSettings group="boxes" :disabled="busy || dirty" />
@@ -190,6 +212,7 @@
                 </div>
               </template>
               <RecordTable
+                @column-visibility="pieceAnchors.changed"
                 v-if="view('pieces')"
                 row-key="id"
                 :table-id="TABLE_ID_CONST.BUSINESS.STOCK_PACKING_CODES"
@@ -231,17 +254,25 @@
     </div>
     <template #footer="{ close: leave }">
       <a-space wrap>
-        <a-button :disabled="busy" @click="leave">{{ editable ? '取消' : '关闭' }}</a-button>
+        <a-button :disabled="busy" @click="leave">{{ editable && (!plan || dirty) ? '取消' : '关闭' }}</a-button>
         <a-button v-if="editable" type="primary" :disabled="uncertain || sourceBlocked || (!!plan && !dirty)" :loading="busy" @click="save">{{
           plan ? '保存' : '生成装箱计划'
         }}</a-button>
-        <a-button v-for="name in planActions" :key="name" :disabled="blocked" :danger="name === 'reverse' || name === 'cancel'" @click="run(name)">{{
+        <a-button v-for="name in saveIssue ? [] : planActions" :key="name" :disabled="blocked" :danger="name === 'reverse' || name === 'cancel'" @click="run(name)">{{
           operations[name]
         }}</a-button>
       </a-space>
     </template>
   </RecordPanel>
   <a-modal v-if="labels.length" :open="true" title="条码预览" :width="800" @cancel="labels = []">
+    <ReferenceValues
+      v-if="plan"
+      :source="documentModule(plan.kind)"
+      label="来源单"
+      :id="plan.documentId"
+      :enabled="canPrint && showDocument()"
+    />
+    <ReferenceValues v-if="plan" source="stockPacking" label="装箱计划" :id="plan.id" :enabled="canPrint && view('number')" />
     <div class="labels">
       <article v-for="label in visibleLabels" :key="label.code">
         <QRCode :value="label.code" type="svg" :bordered="false" color="#000" bg-color="#fff" :size="112" />
@@ -249,6 +280,9 @@
           <strong>{{ label.code }}</strong>
           <div>{{ label.text }}</div>
           <div>{{ label.detail }}</div>
+          <div v-for="column in labelItems.columns.value" :key="column.key" class="label-field">
+            <span class="field-title">{{ column.title }}</span> {{ column.companyDisplay(label) }}
+          </div>
         </div>
       </article>
     </div>
@@ -261,7 +295,9 @@
   </a-modal>
 </template>
 <script setup lang="ts">
-  import { computed, nextTick, ref, watch } from 'vue';
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+  import { useSavedDetail } from '/@/components/business/stock/saved-detail';
   import { message, Modal, QRCode } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { decimalInput, displayDecimal } from '/@/lib/decimal';
@@ -274,6 +310,9 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import { documentModule } from './references';
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import RowFields from '/@/components/business/design/row-fields.vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -291,12 +330,15 @@
     type PackingAction,
     type PackingKind,
     type Box,
+    type Piece,
     type Label,
   } from '/@/api/business/stock/packing/packing-model';
   import { sources, stages, seals, operations, titles } from '/@/constants/business/stock/packing/packing-const';
   import type { Id } from '/@/types/id';
 
   const emit = defineEmits(['reloadList']);
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const { saveIssue, blockSave, readSaved } = useSavedDetail(panel);
   const user = useUserStore();
   const view = (field: string) => user.canViewField('stockPacking', field);
   const permit = (action: string) => user.hasPermission('stock:packing:' + action);
@@ -335,7 +377,7 @@
   const boxDefaults = ref<DetailRow>({});
   const writeBoxes = computed(() => view('boxes') && user.canEditField(plan.value ? 'stockPacking' : 'stockPackingCreate', 'boxes'));
   const active = computed(() => plan.value?.status === 'DRAFT');
-  const editable = computed(() => (plan.value ? active.value && permit('update') : permit('add')));
+  const editable = computed(() => !saveIssue.value && permit('query') && (plan.value ? active.value && permit('update') : permit('add')));
   provideRowSheet(
     () => plan.value ?? {},
     (group) => group === 'boxes' && !!plan.value && editable.value && !busy.value && writeBoxes.value,
@@ -347,15 +389,30 @@
       .filter((k) => can(k, 'query') && ['number', 'status', 'quantity', 'warehouseId', 'lines', 'skuId', 'unit'].every((field) => canView(k, field)))
       .map((value) => ({ value, label: sources[value] }))
   );
+  const showDocument = () => visible.value && !saveIssue.value && permit('query') &&
+    ['kind', 'documentNumber'].every(field => view(field) && extra.design.shown(field));
+  const showCandidates = () => showDocument() && !plan.value && !collapsed.value && found.value &&
+    !!kind.value && sourceKinds.value.some((option) => option.value === kind.value);
+  const candidateDocs = useReferenceFields<DocumentRow>({
+    source: () => documentModule(kind.value), label: '来源单', slot: 'document',
+    rows: () => options.value, id: row => row.id, enabled: showCandidates,
+  });
+  const candidateWarehouses = useReferenceFields<DocumentRow>({
+    source: 'basicWarehouse', label: '仓库', slot: 'warehouse',
+    rows: () => options.value,
+    id: row => typeof row.warehouseId === 'string' ? row.warehouseId : undefined,
+    enabled: () => showCandidates() && !!kind.value && canView(kind.value, 'warehouseId'),
+  });
+  const candidateColumns = computed(() => [...candidateDocs.columns.value, ...candidateWarehouses.columns.value]);
   const dirty = computed(
-    () =>
+    () => !saveIssue.value && (
       extra.dirty.value ||
       mark.value !== (original.value?.mark ?? '') ||
       (plan.value
         ? JSON.stringify(plan.value.boxes) !== JSON.stringify(original.value?.boxes)
-        : !!sourceId.value || !!capacity.value || !!boxDefaults.value.rowExtensions)
+        : !!sourceId.value || !!capacity.value || !!boxDefaults.value.rowExtensions))
   );
-  const blocked = computed(() => busy.value || dirty.value || uncertain.value);
+  const blocked = computed(() => busy.value || dirty.value || uncertain.value || !!saveIssue.value);
   const sourceBlocked = computed(() => !plan.value && (checking.value || !!sourceIssue.value));
   const current = computed(() => plan.value?.boxes?.find((b) => b.boxCode === boxCode.value));
   const pieceAccess = computed(() => ['pieces', 'pieceCode', 'quantity', 'stopped', 'packed', 'boxStatus'].every(view));
@@ -421,7 +478,26 @@
     },
   } : {});
   watch([page, size], () => boxList.locate(undefined));
-  const pieceColumns = computed(() => visibleColumns(['pieceCode', 'sku', 'packed', 'stopped']));
+  // 单件码和货品规格均是快照。仅展示由库存来源行授权返回的款号，不按条码、箱贴或规格文本反查。
+  const showItems = () => visible.value && !saveIssue.value && permit('query') && !!plan.value?.kind &&
+    ['kind', 'boxes', 'pieces', 'sku'].every(view) && canView(plan.value.kind, 'skuId');
+  const pieceAnchors = useReferenceAnchors();
+  const pieceItems = useReferenceFields<Piece>({
+    source: 'productItem', label: '款号', slot: 'piece', view: 'detail',
+    enabled: () => tab.value === 'items' && canChoose.value && !!current.value && showItems() && pieceAnchors.visible('sku'),
+    rows: () => current.value?.pieces ?? [],
+    id: row => row.itemId,
+  });
+  const pieceColumns = computed(() => [
+    ...visibleColumns(['pieceCode', 'sku', 'packed', 'stopped']),
+    ...pieceItems.columns.value,
+  ]);
+  const labelItems = useReferenceFields<Label>({
+    source: 'productItem', label: '款号', slot: 'label', view: 'detail',
+    enabled: () => !!labels.value.length && canPrint.value && showItems() && visibleLabels.value.some(label => !!label.itemId),
+    rows: () => visibleLabels.value,
+    id: row => row.itemId,
+  });
   let seq = 0;
   let request = 0;
   function resetSource() {
@@ -485,6 +561,7 @@
   }
   function close() {
     seq++;
+    saveIssue.value = '';
     boxList.locate(undefined);
     reveal(0);
     collapsed.value = false;
@@ -505,6 +582,7 @@
     clearScans();
   }
   watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap], close);
+  onBeforeUnmount(close);
   async function lookup(page: number) {
     if (!kind.value || finding.value) return;
     resetSource();
@@ -524,28 +602,34 @@
       if (token === request) finding.value = false;
     }
   }
-  async function detail(id: Id, token: number) {
-    const session = captureSession();
-    const { data } = await packingApi.detail(id);
-    if (seq !== token || !isCurrentSession(session)) return;
+  async function applyPlan(data: Plan, current: () => boolean, afterSave = false) {
+    await extra.load(data.id, data.version, false, data, data.status === 'DRAFT' && permit('update'), afterSave);
+    if (!current() || !permit('query') || !extra.ready.value || extra.problem.value) return false;
     plan.value = data;
     original.value = JSON.parse(JSON.stringify(data));
     mark.value = data.mark ?? '';
-    clearScans();
-    await extra.load(id, data.version, false, data, editable.value);
-    if (seq !== token || !isCurrentSession(session)) return;
+    if (!afterSave) clearScans();
+    else if (boxCode.value && !data.boxes?.some(box => box.boxCode === boxCode.value)) boxCode.value = '';
     if (tab.value === 'post' && !canPost.value) tab.value = 'boxes';
     if (tab.value === 'history') await loadHistory();
+    return current();
+  }
+  async function detail(id: Id, token: number) {
+    const session = captureSession();
+    const current = () => seq === token && isCurrentSession(session);
+    const { data } = await packingApi.detail(id);
+    if (!current()) return;
+    if (!data || data.id !== id || data.version == null || !(await applyPlan(data, current))) throw new Error('装箱计划已变化，请重新打开');
   }
   async function open(id?: Id) {
-    if (busy.value) return;
+    if (busy.value || !permit('query')) return;
     close();
     const token = ++seq;
     busy.value = true;
     try {
       if (id) await detail(id, token);
       else await extra.load();
-      if (seq === token) visible.value = true;
+      if (seq === token && permit('query') && extra.ready.value && !extra.problem.value) visible.value = true;
     } catch (error) {
       if (seq === token) errorReporter.captureError(error);
     } finally {
@@ -570,7 +654,7 @@
     try {
       const { data } = await packingApi.labels(plan.value.id);
       if (token !== seq || !isCurrentSession(session)) return;
-      if (data.version !== plan.value.version) {
+      if (data.id !== plan.value.id || data.version !== plan.value.version) {
         message.warning('计划已变化，请重新打开');
         return;
       }
@@ -604,8 +688,40 @@
       if (token === seq) errorReporter.captureError(error);
     }
   }
+  async function persist(send: () => ReturnType<typeof packingApi.create>) {
+    const token = seq, session = captureSession();
+    const current = () => token === seq && visible.value && isCurrentSession(session);
+    const restore = panel.value?.captureScroll?.();
+    const previous = original.value;
+    if (!current() || !editable.value) return false;
+    try {
+      const saved = await send();
+      const ok = await readSaved({
+        id: saved?.data,
+        previous,
+        current,
+        canRead: () => permit('query'),
+        read: packingApi.detail,
+        apply: detail => applyPlan(detail, current, true),
+        restore,
+        success: previous ? '已保存装箱计划' : '已生成装箱计划',
+      });
+      if (current()) emit('reloadList', ok ? saved?.data : undefined);
+      return ok;
+    } catch (error) {
+      if (!current()) return false;
+      const e = error as { data?: { code?: number }; response?: { status?: number } };
+      if ((e?.data?.code == null && e?.response?.status !== 403) || [30004, 30038].includes(e?.data?.code ?? 0)) {
+        blockSave('装箱计划保存结果尚未确认，请关闭后从列表核对，勿重复提交。');
+        emit('reloadList');
+      }
+      errorReporter.captureError(error);
+      return false;
+    }
+  }
   async function save() {
-    if (!editable.value || busy.value || uncertain.value || sourceBlocked.value) return;
+    if (!visible.value || !editable.value || busy.value || uncertain.value || sourceBlocked.value || (plan.value && !dirty.value)) return false;
+    const token = seq;
     busy.value = true;
     try {
       if (!extra.validate()) return;
@@ -630,7 +746,7 @@
           mark: value,
           boxDefaults: writeBoxes.value ? boxDefaults.value.rowExtensions : undefined,
         });
-        await submit(() => packingApi.create(input));
+        return await persist(() => packingApi.create(input));
       } else {
         const issue = rows.missing(item, original.value, () => editable.value && writeBoxes.value);
         if (issue) {
@@ -640,10 +756,10 @@
         const boxes = writeBoxes.value ? item.boxes?.map((box) => ({ id: box.id })) : undefined;
         if (boxes) rows.prepare('boxes', item, original.value, boxes);
         const input = extra.attach({ id: item.id, version: item.version, mark: value, boxes });
-        await submit(() => packingApi.update(input));
+        return await persist(() => packingApi.update(input));
       }
     } finally {
-      busy.value = false;
+      if (seq === token) busy.value = false;
     }
   }
   async function run(name: PackingAction) {
@@ -677,7 +793,7 @@
       busy.value = false;
     }
   }
-  defineExpose({ open, visible, busy });
+  defineExpose({ open, visible, busy, requestClose: () => panel.value?.requestClose() });
 </script>
 <style scoped>
   .workbench {
@@ -694,6 +810,29 @@
   .span {
     grid-column: 1/-1;
     margin-bottom: 12px;
+  }
+  .candidates {
+    display: grid;
+    gap: 8px;
+    max-height: 34dvh;
+    overflow: auto;
+  }
+  .candidates :deep(.ant-radio-wrapper) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .candidate-values {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 14px;
+    font-size: 12px;
+  }
+  .label-field {
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .field-title {
+    color: var(--ant-color-text-secondary, #68677b);
   }
   .controls {
     display: flex;

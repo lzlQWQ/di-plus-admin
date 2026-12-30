@@ -2,7 +2,7 @@
   <a-modal
     :open="visible"
     :title="combining ? '跨计划合箱过账' : '解除合箱并冲销'"
-    :width="620"
+    :width="820"
     :closable="!saving"
     :mask-closable="false"
     :keyboard="!saving"
@@ -16,9 +16,17 @@
         :description="combining ? '原单须已审核，仓库、往来单位和计量单位须一致。合箱总件数不能超过任一计划的每箱上限。' : '请先解除预装柜引用，并确保本箱的计划已全部勾选。'"
       />
       <div>{{ plans.length }} 份计划，共 {{ plans.reduce((sum, plan) => sum + (plan.quantity ?? 0), 0) }} 件</div>
-      <div class="plans">
-        <a-tag v-for="(plan, index) in plans" :key="plan.id">{{ plan.number || plan.documentNumber || '计划 ' + (index + 1) }} · {{ plan.quantity }} 件</a-tag>
-      </div>
+      <RecordTable
+        row-key="id"
+        size="small"
+        bordered
+        :data-source="plans"
+        :table-id="TABLE_ID_CONST.EMBEDDED.STOCK_PACKING_BUNDLE"
+        @column-visibility="rowAnchors.changed"
+        :columns="columns"
+        :pagination="false"
+        :scroll="{ x: 'max-content', y: 'min(30dvh, 240px)' }"
+      />
       <a-textarea
         v-model:value="scans"
         :disabled="saving || uncertain"
@@ -39,12 +47,17 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { computed, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { packingApi } from '/@/api/business/stock/packing/packing-api';
   import { bundleEligible, scanList, type BundleAction, type Plan } from '/@/api/business/stock/packing/packing-model';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import { usePackingDocuments } from '../references';
 
   const emit = defineEmits(['reloadList']);
   const user = useUserStore();
@@ -52,6 +65,25 @@
   const saving = ref(false);
   const uncertain = ref(false);
   const plans = ref<Plan[]>([]);
+  const view = (key: string) => user.canViewField('stockPacking', key);
+  const reading = () => visible.value && user.hasPermission('stock:packing:query');
+  const rowAnchors = useReferenceAnchors();
+  const planFields = useReferenceFields<Plan>({
+    source: 'stockPacking', label: '计划', slot: 'plan', view: 'detail',
+    rows: () => plans.value, id: row => row.id, enabled: () => reading() && view('number') && rowAnchors.visible('number'),
+  });
+  const documentColumns = usePackingDocuments(
+    () => plans.value,
+    () => reading() && view('kind') && view('documentNumber') && rowAnchors.visible('documentNumber'),
+    'detail'
+  );
+  const columns = computed(() => [
+    ...(view('number') ? [{ title: '计划单号', dataIndex: 'number', width: 208 }] : []),
+    ...(view('documentNumber') ? [{ title: '来源单号', dataIndex: 'documentNumber', width: 208 }] : []),
+    ...(view('quantity') ? [{ title: '件数', dataIndex: 'quantity', width: 100 }] : []),
+    ...planFields.columns.value,
+    ...documentColumns.value,
+  ]);
   const operation = ref<BundleAction>('combine');
   const combining = computed(() => operation.value === 'combine');
   const scans = ref('');
@@ -69,7 +101,9 @@
   function open(action: BundleAction, selected: Plan[]) {
     if (visible.value || !bundleEligible(selected, action)) return;
     operation.value = action;
-    plans.value = selected.map(({ id, version, number, documentNumber, quantity }) => ({ id, version, number, documentNumber, quantity }));
+    plans.value = selected.map(({ id, version, number, kind, documentId, documentNumber, quantity }) => ({
+      id, version, number, kind, documentId, documentNumber, quantity,
+    }));
     visible.value = true;
   }
   async function submit() {
@@ -108,11 +142,8 @@
   .actions {
     justify-content: flex-start;
   }
-  .plans {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    max-height: 150px;
-    overflow: auto;
+  .bundle :deep(.ant-space-item) {
+    min-width: 0;
+    max-width: 100%;
   }
 </style>

@@ -48,6 +48,7 @@
             :model-value="columns"
             :refresh="refresh"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -56,7 +57,7 @@
         v-else
         v-bind="list.table"
         row-key="id"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :query="query"
         :loading="loading"
@@ -74,6 +75,7 @@
             >{{ stateName(record.status) }}</a-tag
           >
           <template v-else-if="names[column.dataIndex]">{{ text || '—' }}</template>
+          <template v-else-if="column.dataIndex === 'warehouseName' || column.dataIndex === 'stockDocumentNumber'">{{ text || '—' }}</template>
         </template>
       </RecordTable>
       <div class="query-table-page">
@@ -92,19 +94,26 @@
         />
       </div>
     </a-card>
-    <TransportForm ref="editor" :ids="rows.map((row) => row.id)" @reload-list="refresh" />
+    <TransportForm ref="editor" :ids="rows.map((row) => row.id)" @reload-list="refreshSaved" />
     <a-modal :open="!!ticket" title="预约票预览" @cancel="ticket = undefined">
       <article v-if="ticket" class="transport-ticket">
         <h2>预约票 · {{ ticket.number }}</h2>
         <p>{{ ticket.date }} {{ ticket.warehouseName }} {{ ticket.destination }}</p>
+        <p v-if="ticketWarehouse.columns.value.length" class="ticket-fields">
+          <span v-for="column in ticketWarehouse.columns.value" :key="column.key">{{ column.title }} {{ column.companyDisplay(ticket) }}</span>
+        </p>
         <p v-for="line in ticket.lines" :key="line.id">
           {{ line.sourceLabel }} {{ displayDecimal(line.quantity) }} 件 每箱 {{ line.capacity }} 件 共 {{ line.boxes }} 箱
+          <span v-if="ticketLines.columns.value.length" class="ticket-fields">
+            <span v-for="column in ticketLines.columns.value" :key="column.key">{{ column.title }} {{ column.companyDisplay(line) }}</span>
+          </span>
         </p>
         <p>{{ ticket.remark }}</p>
       </article>
       <template #footer>
         <a-button @click="ticket = undefined">关闭</a-button>
-        <a-button type="primary" @click="printPreview">打印预览</a-button>
+        <a-button v-if="ticketWarehouse.failed.value || ticketLines.failed.value" type="link" @click="retryTicket">重试读取来源字段</a-button>
+        <a-button type="primary" :loading="ticketLoading" @click="printPreview">打印预览</a-button>
       </template>
     </a-modal>
     <a-modal v-model:open="historyOpen" title="最近 100 次变更" :footer="null">
@@ -117,6 +126,7 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { message } from 'ant-design-vue';
@@ -126,7 +136,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { transportApi as api } from '/@/api/business/stock/transport/transport-api';
   import type { PageParamModel } from '/@/api/base-model/page-param-model';
-  import type { Persisted } from '/@/api/business/stock/transport/transport-model';
+  import type { Line, Persisted } from '/@/api/business/stock/transport/transport-model';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
@@ -138,6 +148,8 @@
   import FilterPins from '/@/components/business/design/filter-pins.vue';
   import FilterSettings from '/@/components/business/design/filter-settings.vue';
   import { provideDesign } from '/@/components/business/design/page-design';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import { useTransportSources, warehouseVisible } from './transport-references';
   import TransportForm from '/@/views/business/stock/transport/form.vue';
 
   defineOptions({ name: 'StockTransportList' });
@@ -177,6 +189,20 @@
   const ticketAllowed = computed(
     () => can('ticket') && ['number', 'status', 'kind', 'lines', 'sourceId', 'sourceType', 'quantity', 'capacity', 'boxes'].every(view)
   );
+  const ticketWarehouse = useReferenceFields<Persisted>({
+    source: 'basicWarehouse', label: '仓库', slot: 'ticket-warehouse', view: 'detail',
+    rows: () => ticket.value ? [ticket.value] : [], id: row => row.warehouseId,
+    enabled: () => ticketAllowed.value && !!ticket.value?.warehouseName && warehouseVisible(user),
+  });
+  const ticketLines = useTransportSources<Line>({
+    kind: () => ticket.value?.kind, rows: () => ticket.value?.lines ?? [], view: 'detail',
+    enabled: () => ticketAllowed.value && !!ticket.value,
+  });
+  const ticketLoading = computed(() => ticketWarehouse.loading.value || ticketLines.loading.value);
+  function retryTicket() {
+    if (ticketWarehouse.failed.value) void ticketWarehouse.reload();
+    if (ticketLines.failed.value) void ticketLines.retry();
+  }
   const operations = computed(() =>
     availableActions(list.single?.kind, list.single?.status).filter((op) => {
       if (!can(op) || !view('kind') || !view('status')) return false;
@@ -190,21 +216,43 @@
     })
   );
   const baseColumns = computed(() =>
-    ['number', 'kind', 'status', 'date', 'destination', 'reference', 'crew', 'remark', 'createTime', 'updateTime']
-      .filter(view)
-      .map((dataIndex) => ({
-        title: names[dataIndex],
-        dataIndex,
-        width: ['kind', 'status', 'date'].includes(dataIndex) ? 125 : 200,
+    ['number', 'kind', 'status', 'date', 'warehouseId', 'destination', 'reference', 'crew', 'stockDocumentId', 'remark', 'createTime', 'updateTime']
+      .filter(field => view(field) && (field !== 'warehouseId' || warehouseVisible(user)) &&
+        (field !== 'stockDocumentId' || (user.hasPermission('stock:selfin:query') && user.canViewField('stockSelfin', 'number'))))
+      .map((field) => ({
+        title: names[field],
+        dataIndex: field === 'warehouseId' ? 'warehouseName' : field === 'stockDocumentId' ? 'stockDocumentNumber' : field,
+        width: ['kind', 'status', 'date'].includes(field) ? 125 : 200,
         ellipsis: true,
-        headerQuery: true,
+        headerQuery: field === 'warehouseId' || field === 'stockDocumentId' ? 'resize' as const : true,
       }))
   );
   const columns = ref([...baseColumns.value]);
+  const visibleColumns = computed(() => company.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => displayColumns.value
+  );
+  const shown = (key: string) => can('query') && !failed.value && referenceVisible(key);
+  const listWarehouse = useReferenceFields<Persisted>({
+    source: 'basicWarehouse', label: '仓库', slot: 'transport-warehouse', rows: () => rows.value,
+    enabled: () => shown('warehouseName') && warehouseVisible(user), id: row => row.warehouseName ? row.warehouseId : undefined,
+  });
+  const listReceipt = useReferenceFields<Persisted>({
+    source: 'stockSelfin', label: '已转入库单', slot: 'transport-receipt', rows: () => rows.value,
+    enabled: () => shown('stockDocumentNumber') && view('stockDocumentId') && user.canViewField('stockSelfin', 'number'),
+    id: row => row.stockDocumentNumber ? row.stockDocumentId : undefined,
+  });
+  const displayColumns = computed(() => [
+    ...visibleColumns.value, ...listWarehouse.columns.value, ...listReceipt.columns.value,
+  ]);
   function setColumns(next: typeof columns.value) {
     columns.value = permittedColumns(next, (c) => baseColumns.value.some((b) => b.dataIndex === c.dataIndex));
   }
   let generation = 0;
+  function refreshSaved(id?: Persisted['id']) {
+    if (id && list.single?.id !== id) list.clear();
+    return list.refreshAfterSave(refresh, id);
+  }
   async function refresh() {
     const seq = ++generation,
       session = captureSession();
@@ -287,7 +335,7 @@
     }
   }
   function printPreview() {
-    if (ticket.value && ticketAllowed.value) window.print();
+    if (ticket.value && ticketAllowed.value && !ticketLoading.value) window.print();
   }
   async function history() {
     const row = list.single,
@@ -333,6 +381,13 @@
   .transport-ticket {
     overflow-wrap: anywhere;
   }
+  .ticket-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 16px;
+    font-size: 12px;
+    white-space: pre-wrap;
+  }
   @media print {
     /* 打印时移除弹窗定位和滚动容器，让长票据按纸张自然分页。 */
     :global(html:has(.transport-ticket)),
@@ -350,6 +405,10 @@
       background: white;
       color: black;
       padding: 18mm;
+    }
+    /* 仓库和逐行来源字段只供屏幕核对，打印及另存 PDF 沿用原预约票。 */
+    .transport-ticket .ticket-fields {
+      display: none !important;
     }
     .transport-ticket p {
       break-inside: avoid;
