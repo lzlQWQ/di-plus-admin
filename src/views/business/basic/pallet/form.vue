@@ -26,12 +26,12 @@
           <template #extra><DesignTools :disabled="busy || dirty" :id="sheet.id" :anchors="[{ value: 'record', label: '托盘资料' }]" /></template>
           <a-row v-show="!collapsed" :gutter="16">
             <a-col v-if="view('code') && design.shown('code')" :xs="24" :md="12">
-              <a-form-item label="托盘编码" name="code">
+              <a-form-item label="托盘编码" name="code" :required="!creating && codeEditable">
                 <a-input
                   v-model:value="sheet.code"
                   :maxlength="50"
-                  :disabled="!edit('code') || loadingBox"
-                  placeholder="留空自动发号，也可录入旧编码"
+                  :disabled="!codeEditable"
+                  :placeholder="codeEditable ? (creating ? '留空自动发号，也可录入旧编码' : '请输入托盘编码') : undefined"
                 />
               </a-form-item>
             </a-col>
@@ -271,6 +271,7 @@
   const draft = computed(() => ({ ...sheet.value, extensions: design.patch.value, boxCode: boxCode.value, newRow: newRow.value }));
   const edited = computed(() => JSON.stringify(sheet.value) !== JSON.stringify(initial.value) || Object.keys(design.patch.value).length > 0);
   const loadingBox = computed(() => !!boxCode.value || !!Object.keys(newRow.value.rowExtensions ?? {}).length);
+  const codeEditable = computed(() => edit('code') && !loadingBox.value && design.shown('code'));
   const dirty = computed(() => ready.value && !stale.value && (edited.value || loadingBox.value));
   function changeWarehouse(value?: Id | Id[]) {
     const id = Array.isArray(value) ? value[0] : value;
@@ -333,6 +334,10 @@
       const doc = sheet.value;
       if (action === 'save') {
         if (!editable.value) return;
+        if (!creating.value && codeEditable.value && !doc.code?.trim()) {
+          collapsed.value = false;
+          return message.warning('请填写托盘编码');
+        }
         if (edit('name') && !doc.name?.trim()) return message.warning('请填写托盘名称');
         const appearance = design.schema.value?.appearance,
           before = creating.value ? undefined : initial.value;
