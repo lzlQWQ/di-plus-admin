@@ -9,6 +9,7 @@
     ref="panel"
     :draft="draft"
     :save-changes="save"
+    :busy="saving"
     :change-labels="{ properties: '对象属性' }"
     :open="visibleFlag"
     title="JSON 字段配置"
@@ -107,6 +108,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useGeneratorAccess } from '../../generator-model';
+  import { useUserStore } from '/@/store/modules/system/user';
   import { useRecordList, type RecordTableHandle } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -128,6 +131,8 @@
   }>();
 
   const visibleFlag = ref(false);
+  const saving = ref(false);
+  const canManage = useGeneratorAccess(useUserStore(), close);
   const formRef = ref();
   const propertyColumns = [
     { title: '字段名', dataIndex: 'fieldName', width: 200 },
@@ -155,6 +160,7 @@
   }
 
   function showModal(jsonConfig?: JsonFieldConfig | null) {
+    if (!canManage() || saving.value || visibleFlag.value) return;
     list.closePreview();
     list.clear();
     list.locate(undefined);
@@ -235,13 +241,23 @@
     );
   }
 
-  function save() {
+  async function save() {
+    if (saving.value || !visibleFlag.value || !canManage()) return false;
     if (!validateConfig()) {
       message.error('请完整填写 JSON 配置；生成对象的属性名不可重复，且只能使用一层标量属性。');
-      return;
+      return false;
     }
-    emits('save', buildNormalizedConfig());
-    close();
+    saving.value = true;
+    try {
+      emits('save', buildNormalizedConfig());
+      await nextTick();
+      if (!visibleFlag.value || !canManage()) return false;
+      panel.value?.resetChanges();
+      message.success('JSON 配置已应用到字段，请在代码配置中保存。');
+      return true;
+    } finally {
+      saving.value = false;
+    }
   }
 
   function buildNormalizedConfig(): JsonFieldConfig {

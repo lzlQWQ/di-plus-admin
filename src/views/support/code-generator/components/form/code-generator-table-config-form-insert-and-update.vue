@@ -96,7 +96,7 @@
 </template>
 
 <script setup lang="ts">
-  import { type GeneratorConfig, type GeneratorColumn, type GeneratorField } from '../../generator-model';
+  import { refreshGeneratorRows, type GeneratorConfig, type GeneratorColumn, type GeneratorField } from '../../generator-model';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -141,7 +141,7 @@
     return isJsonDataType(record.dataType);
   }
 
-  function setData(tableColumns: GeneratorColumn[], config: GeneratorConfig) {
+  function setData(tableColumns: GeneratorColumn[], config: GeneratorConfig, afterSave = false) {
     Object.assign(formData, defaultFormData);
     if (config.insertAndUpdate) {
       formData.isSupportInsertAndUpdate = config.insertAndUpdate.isSupportInsertAndUpdate ?? defaultFormData.isSupportInsertAndUpdate;
@@ -172,7 +172,7 @@
             (checkExistEnum(column.columnComment) ? CODE_FRONT_COMPONENT_ENUM.ENUM_SELECT.value : getFrontComponent(column.dataType)),
       });
     }
-    tableData.value = fields;
+    tableData.value = afterSave ? refreshGeneratorRows(tableData.value, fields, 'columnName') : fields;
   }
 
   function getConfigField(configFields: GeneratorField[] | null | undefined, columnName: string) {

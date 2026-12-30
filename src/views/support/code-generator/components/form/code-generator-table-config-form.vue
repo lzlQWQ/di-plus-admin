@@ -3,7 +3,7 @@
   <RecordPanel
     ref="panel"
     :draft="draft"
-    :tracking-ready="!loading"
+    :tracking-ready="!loading && !readbackFailed"
     :navigation="navigation"
     :change-labels="labels"
     @locate-change="locateChange"
@@ -18,7 +18,8 @@
       <a-descriptions-item label="修改时间">{{ tableInfo.updateTime }}</a-descriptions-item>
     </a-descriptions>
     <a-alert v-if="unknownResult" type="warning" show-icon message="保存结果未明，请关闭后重新打开详情核对配置。" />
-    <a-tabs v-model:active-key="activeKey" :inert="loading || submitting || undefined">
+    <a-alert v-if="readbackFailed" type="warning" show-icon message="代码配置已保存，但未能读取最新配置。请关闭后重新打开核对。" />
+    <a-tabs v-else v-model:active-key="activeKey" :inert="loading || submitting || unknownResult || undefined">
       <a-tab-pane key="1" :forceRender="true">
         <template #tab>
           <span> <info-circle-outlined /> 1.基础命名 </span>
@@ -72,7 +73,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { useGeneratorAccess, type GeneratorTable, type GeneratorColumn, type GeneratorConfig } from '../../generator-model';
+  import { hasGeneratorConfig, useGeneratorAccess, type GeneratorTable, type GeneratorColumn, type GeneratorConfig } from '../../generator-model';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { RecordNavigation } from '/@/components/framework/record-list';
@@ -94,10 +95,11 @@
   const loading = ref(false);
   const submitting = ref(false);
   const unknownResult = ref(false);
+  const readbackFailed = ref(false);
   let generation = 0;
   const canManage = useGeneratorAccess(useUserStore(), onClose);
   const current = (id: number) => id === generation && visibleFlag.value && canManage();
-  const writable = computed(() => canManage() && !loading.value && !unknownResult.value && !fieldRef.value?.nestedOpen);
+  const writable = computed(() => canManage() && !loading.value && !unknownResult.value && !readbackFailed.value && !fieldRef.value?.nestedOpen);
   function requestClose() {
     return !visibleFlag.value || panel.value?.requestClose() || false;
   }
@@ -107,16 +109,25 @@
     if (!canManage() || visibleFlag.value) return;
     const id = ++generation;
     loading.value = true;
-    Object.assign(tableInfo, table, { createTime: table.createTime || new Date() });
+    Object.assign(tableInfo, table, { createTime: table.createTime || new Date(), updateTime: table.updateTime });
     activeKey.value = '1';
     visibleFlag.value = true;
     await nextTick();
-    if (current(id)) await getTableColumns(id, tableInfo.tableName);
+    try {
+      if (current(id)) await readConfig(id, tableInfo.tableName, false);
+    } catch (error) {
+      if (!current(id)) return;
+      onClose();
+      if (!isStaleSessionError(error)) errorReporter.captureError(error);
+    } finally {
+      if (id === generation) loading.value = false;
+    }
   }
   function onClose() {
     generation++;
     visibleFlag.value = false;
-    submitting.value = loading.value = unknownResult.value = false;
+    Object.assign(tableInfo, { tableName: '', tableComment: '', createTime: '', updateTime: '' });
+    submitting.value = loading.value = unknownResult.value = readbackFailed.value = false;
     tableColumns.value = [];
     tableConfig.value = {};
   } // ------------------ 组件------------------
@@ -128,28 +139,34 @@
   const tableFieldRef = ref(); // ------------------ 表的列信息 、配置信息------------------
   const tableColumns = ref<GeneratorColumn[]>([]);
   const tableConfig = ref<GeneratorConfig>({}); // 查询表的列
-  async function getTableColumns(id: number, tableName: string) {
-    try {
-      const columnResult = await codeGeneratorApi.queryColumns(tableName);
-      if (!current(id)) return;
-      const configResult = await codeGeneratorApi.queryConfig(tableName);
-      if (!current(id)) return;
-      tableColumns.value = columnResult.data;
-      tableConfig.value = configResult.data ?? {};
-      basicRef.value.setData(tableConfig.value); //字段列表
-      fieldRef.value.setData(tableColumns.value, tableConfig.value); //新增和修改
-      insertAndUpdateRef.value.setData(tableColumns.value, tableConfig.value); //删除
-      deleteRef.value.setData(tableColumns.value, tableConfig.value); //查询
-      queryRef.value.setData(tableColumns.value, tableConfig.value); //表格列表
-      tableFieldRef.value.setData(tableColumns.value, tableConfig.value);
-    } catch (e) {
-      if (!current(id)) return;
-      onClose();
-      if (!isStaleSessionError(e)) errorReporter.captureError(e);
-    } finally {
-      if (id === generation) loading.value = false;
+  async function readConfig(id: number, tableName: string, afterSave: boolean) {
+    const columnResult = await codeGeneratorApi.queryColumns(tableName);
+    if (!current(id)) return false;
+    const configResult = await codeGeneratorApi.queryConfig(tableName);
+    if (!current(id)) return false;
+    const columns: GeneratorColumn[] = columnResult.data;
+    const config: GeneratorConfig = configResult.data ?? {};
+    if (afterSave) {
+      // 配置以表名为主键。保存后读到空配置或表结构已变，不能把默认值作为下一次提交的依据。
+      const fields = new Set(config.fields?.map((field) => field.columnName));
+      if (
+        !hasGeneratorConfig(config) || !config.insertAndUpdate || !config.deleteInfo ||
+        !columns?.length || config.fields?.length !== fields.size || columns.length !== fields.size ||
+        columns.some((column) => !fields.has(column.columnName))
+      ) {
+        throw new Error('代码配置与当前表结构不匹配');
+      }
     }
-  } // ------------------ 表信息 ------------------
+    tableColumns.value = columns;
+    tableConfig.value = config;
+    basicRef.value.setData(config);
+    fieldRef.value.setData(columns, config, afterSave);
+    insertAndUpdateRef.value.setData(columns, config, afterSave);
+    deleteRef.value.setData(columns, config);
+    queryRef.value.setData(columns, config, afterSave);
+    tableFieldRef.value.setData(columns, config, afterSave);
+    return true;
+  }
   const tableInfo = reactive<GeneratorTable>({
     tableName: '', //表名
     tableComment: '', //备注
@@ -160,13 +177,14 @@
   const activeKey = ref('1'); // ------------------ 提交表单 ------------------
   const emits = defineEmits(['reloadList']);
   async function submitOnce() {
-    if (submitting.value || !visibleFlag.value || !canManage() || !writable.value) return;
+    if (submitting.value || !visibleFlag.value || !writable.value) return false;
     const id = generation;
     submitting.value = true;
     let requested = false;
+    let saved = false;
     try {
       for (const step of [basicRef, insertAndUpdateRef, deleteRef]) {
-        if (!(await step.value.validateForm()) || !current(id) || !writable.value) return;
+        if (!(await step.value.validateForm()) || !current(id) || !writable.value) return false;
       }
       const payload = {
         tableName: tableInfo.tableName,
@@ -177,16 +195,35 @@
         queryFields: queryRef.value.getFieldsForm(),
         tableFields: tableFieldRef.value.getTaleFieldsForm(),
       };
+      const restore = panel.value?.captureScroll?.();
       requested = true;
       await codeGeneratorApi.updateConfig(payload);
-      if (!current(id)) return;
+      if (!current(id)) return false;
+      saved = true;
+      if (!(await readConfig(id, payload.tableName, true))) return false;
+      await nextTick();
+      if (!current(id)) return false;
+      panel.value?.resetChanges();
+      await restore?.();
+      if (!current(id)) return false;
       message.success('保存成功');
       emits('reloadList');
-      onClose();
+      return true;
     } catch (e) {
-      if (!current(id) || isStaleSessionError(e)) return;
-      if (requested && readSaveFailure(e).code == null) unknownResult.value = true;
+      if (!current(id) || isStaleSessionError(e)) return false;
+      if (saved) {
+        readbackFailed.value = true;
+        tableColumns.value = [];
+        tableConfig.value = {};
+        message.warning('代码配置已保存，请重新打开核对最新配置。');
+        emits('reloadList');
+      } else if (requested) {
+        const code = readSaveFailure(e).code;
+        if (code === 30005) onClose();
+        else if (code == null) unknownResult.value = true;
+      }
       errorReporter.captureError(e);
+      return false;
     } finally {
       if (id === generation) submitting.value = false;
     }

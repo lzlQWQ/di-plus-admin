@@ -76,7 +76,7 @@
 </template>
 
 <script setup lang="ts">
-  import { type GeneratorConfig, type GeneratorColumn, type GeneratorField, useGeneratorTable } from '../../generator-model';
+  import { refreshGeneratorRows, type GeneratorConfig, type GeneratorColumn, type GeneratorField, useGeneratorTable } from '../../generator-model';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -125,7 +125,7 @@
     return isJsonDataType(record.dataType);
   }
 
-  function setData(tableColumns: GeneratorColumn[], config: GeneratorConfig) {
+  function setData(tableColumns: GeneratorColumn[], config: GeneratorConfig, afterSave = false) {
     const fields = [];
     const basic = config.basic;
     let removePrefixTableName = tableInfo.tableName;
@@ -161,7 +161,7 @@
             : null,
       });
     }
-    tableData.value = fields;
+    tableData.value = afterSave ? refreshGeneratorRows(tableData.value, fields, 'columnName') : fields;
   }
 
   function getConfigField(configFields: GeneratorField[] | null | undefined, columnName: string) {

@@ -76,6 +76,19 @@ export interface GeneratorConfig {
   deleteInfo?: { isSupportDelete: boolean; isPhysicallyDeleted?: boolean; deleteEnum?: string };
 }
 
+// 同表回读时按稳定键复用行，保留勾选和定位。结果集变化时仍交给列表清理失效选择。
+export function refreshGeneratorRows<T extends object>(current: T[], next: T[], key: keyof T): T[] {
+  if (current.length !== next.length || next.some((row, index) => !row[key] || row[key] !== current[index][key])) return next;
+  if (new Set(next.map((row) => row[key])).size !== next.length) return next;
+  current.forEach((row, index) => {
+    for (const name of Object.keys(row)) {
+      if (!Object.hasOwn(next[index], name)) Reflect.deleteProperty(row, name);
+    }
+    Object.assign(row, next[index]);
+  });
+  return current;
+}
+
 export function hasGeneratorConfig(config?: GeneratorConfig | null) {
   return !!config?.basic && Array.isArray(config.fields) && config.fields.length > 0;
 }

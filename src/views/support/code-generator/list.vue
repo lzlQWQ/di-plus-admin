@@ -81,17 +81,17 @@
         />
       </div>
     </a-card>
-    <CodeGeneratorTableConfigForm ref="codeGeneratorTableConfigFormRef" :navigation="list.navigation" @reloadList="ajaxQuery" />
+    <CodeGeneratorTableConfigForm ref="codeGeneratorTableConfigFormRef" :navigation="list.navigation" @reloadList="loadPage(true)" />
     <CodeGeneratorPreviewModal ref="codeGeneratorPreviewModalRef" />
   </div>
 </template>
 <script setup lang="ts">
-  import { hasGeneratorConfig, useGeneratorAccess, type GeneratorTable } from './generator-model';
+  import { refreshGeneratorRows, hasGeneratorConfig, useGeneratorAccess, type GeneratorTable } from './generator-model';
   import { message } from 'ant-design-vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { watch, onMounted, reactive, ref } from 'vue';
+  import { watch, onMounted, nextTick, reactive, ref } from 'vue';
   import { codeGeneratorApi } from '/@/api/support/code-generator-api';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -126,7 +126,11 @@
     total.value = 0;
     Object.assign(queryForm, queryFormState, { headerFilters: [], headerSort: undefined });
   });
-  async function ajaxQuery() {
+  function ajaxQuery() {
+    return loadPage(false);
+  }
+  let savedRefresh = 0;
+  async function loadPage(afterSave: boolean) {
     if (!canManage()) return;
     const seq = ++requestSeq;
     try {
@@ -135,14 +139,20 @@
       if (seq !== requestSeq || !canManage()) return;
       const list = responseModel.data.list;
       total.value = responseModel.data.total;
-      tableData.value = list;
+      if (afterSave) savedRefresh = seq;
+      tableData.value = afterSave ? refreshGeneratorRows(tableData.value, list, 'tableName') : list;
     } catch (e) {
       if (seq !== requestSeq || !canManage()) return;
+      if (afterSave) savedRefresh = seq;
       total.value = 0;
       tableData.value = [];
       errorReporter.captureError(e);
     } finally {
       if (seq === requestSeq) tableLoading.value = false;
+      if (savedRefresh === seq) {
+        await nextTick();
+        if (savedRefresh === seq) savedRefresh = 0;
+      }
     }
   } // ------------------------- 表单操作 弹窗 ------------------------------
   const codeGeneratorTableConfigFormRef = ref();
@@ -186,7 +196,7 @@
   watch(
     () => list.current,
     (row, previous) => {
-      if (!row && previous && codeGeneratorTableConfigFormRef.value?.editing) void (codeGeneratorTableConfigFormRef.value?.requestClose() ?? true);
+      if (!row && previous && savedRefresh !== requestSeq && codeGeneratorTableConfigFormRef.value?.editing) void (codeGeneratorTableConfigFormRef.value?.requestClose() ?? true);
     }
   );
 </script>

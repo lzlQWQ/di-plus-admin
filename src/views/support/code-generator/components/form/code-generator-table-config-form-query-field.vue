@@ -65,7 +65,7 @@
 </template>
 
 <script setup lang="ts">
-  import { type GeneratorConfig, type GeneratorColumn, type GeneratorQuery } from '../../generator-model';
+  import { refreshGeneratorRows, type GeneratorConfig, type GeneratorColumn, type GeneratorQuery } from '../../generator-model';
   import { useRecordList, type RecordTableHandle } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -88,17 +88,34 @@
   const tableColumns = ref<GeneratorColumn[]>([]);
   let rowKeyCounter = 1;
 
-  function setData(tableColumnInfos: GeneratorColumn[], config: GeneratorConfig) {
-    list.closePreview();
-    list.clear();
-    list.locate(undefined);
-    queryTable.value?.reset();
-    rowKeyCounter = 1;
+  function setData(tableColumnInfos: GeneratorColumn[], config: GeneratorConfig, afterSave = false) {
+    if (!afterSave) {
+      list.closePreview();
+      list.clear();
+      list.locate(undefined);
+      queryTable.value?.reset();
+      rowKeyCounter = 1;
+    }
     const jsonColumnNames = new Set(tableColumnInfos.filter((column) => isJsonDataType(column.dataType)).map((column) => column.columnName));
-    const configFields = config?.queryFields ?? [];
-    tableData.value = configFields
-      .filter((field) => !containsJsonColumn(field.columnNameList, jsonColumnNames))
-      .map((field) => ({ ...field, rowKey: `rowKey${rowKeyCounter++}` }));
+    const configFields = (config.queryFields ?? []).filter((field) => !containsJsonColumn(field.columnNameList, jsonColumnNames));
+    // 查询条件没有服务端行号。只复用字段命名唯一的本地行键，避免拖动、删除后定位到另一条。
+    const keys = new Map<string, string>();
+    if (afterSave) {
+      for (const row of tableData.value) keys.set(row.fieldName, keys.has(row.fieldName) ? '' : row.rowKey);
+      const names = new Set<string>();
+      for (const field of configFields) {
+        if (names.has(field.fieldName)) keys.delete(field.fieldName);
+        names.add(field.fieldName);
+      }
+    }
+    const fields = configFields.map((field) => {
+      const columns = field.columnNameList;
+      const single = field.queryTypeEnum !== CODE_QUERY_FIELD_QUERY_TYPE_ENUM.LIKE.value && Array.isArray(columns) && columns.length === 1;
+      const prior = field.fieldName && keys.get(field.fieldName);
+      keys.delete(field.fieldName);
+      return { ...field, columnNameList: single ? columns[0] : columns, rowKey: prior || `rowKey${rowKeyCounter++}` };
+    });
+    tableData.value = afterSave ? refreshGeneratorRows(tableData.value, fields, 'rowKey') : fields;
     tableColumns.value = tableColumnInfos.filter((column) => !isJsonDataType(column.dataType));
     nextTick(() => initDrag());
   }
