@@ -316,9 +316,21 @@ describe('业务页面 Webhook', () => {
       expect(workspaceRights(key, except())).toEqual({ query: true, export: true, update: false, import: false });
       expect(workspaceRights(key, except('product:item:query')).query).toBe(false);
       expect(workspaceRights(key, except('productItem.skus')).query).toBe(false);
+      for (const field of [key + '.itemId', 'productItem.code']) {
+        expect(workspaceRights(key, except(field))).toEqual({ query: false, update: false, import: false, export: false });
+      }
       expect(workspaceRights(key, except('product:item:export')).export).toBe(false);
       expect(workspaceRights(key, except(modules[key].permission + ':export')).export).toBe(false);
       expect(listButtonTrigger(key, '详情')).toBeUndefined();
+    }
+    for (const [resource, requirements] of [
+      ['materialPlan', ['materialPlan.orderNo', 'productionOrder.orderNo', 'productionOrder.status']],
+      ['supplyInventory', ['basic:warehouse:query', 'basicWarehouse.code', 'basicWarehouse.name', 'supplyInbound.warehouseId', 'supplyInbound.materialId']],
+    ] as const) {
+      expect(workspaceRights(resource, except()).query).toBe(true);
+      for (const denied of requirements) {
+        expect(workspaceRights(resource, except(denied))).toEqual({ query: false, update: false, import: false, export: false });
+      }
     }
     for (const key of ['financeReceivablestatement', 'financePayablestatement', 'financeReceipt', 'financePayout', 'financePrepayment'] as const) {
       const prefix = modules[key].permission;

@@ -62,7 +62,7 @@ it('筛选设置连续保存保留个人或公司作用域，回读下一版本�
   const app = renderer.createApp(FilterSettings, { base: { status: 'DRAFT' }, onApply: apply });
   app.provide(Vue.ssrContextKey, { modules: new Set() });
   app.provide(designKey, design as unknown as ReturnType<typeof provideDesign>);
-  for (const tag of ['button', 'modal', 'space', 'radio-group', 'radio-button']) app.component('a-' + tag, container(tag));
+  for (const tag of ['button', 'modal', 'space', 'radio-group', 'radio-button', 'alert', 'input', 'checkbox']) app.component('a-' + tag, container(tag));
   app.mount(root);
   unmount = () => app.unmount();
   await click(root, '筛选设置');
@@ -138,6 +138,21 @@ async function keydown(entry: TestNode, key: string) {
 }
 
 describe('页面设计的动态字段导航', () => {
+  it('另一个窗口发布后不允许用旧版本覆盖公司布局，保留输入并确认放弃', async () => {
+    const { root, name, design } = await mount();
+    name()!.props['onUpdate:value']('待核对的字段');
+    design.schema.value = { revision: 11, appearance: {} };
+    await settle();
+    const button = all(root).find(n => n.type === 'button' && content(n).trim() === '发布页面')!;
+    expect(button.props.disabled).toBe(true);
+    await button.props.onClick();
+    expect(mock.publish).not.toHaveBeenCalled();
+    expect(name()!.props.value).toBe('待核对的字段');
+    await click(root, '取消');
+    expect(mock.confirm).toHaveBeenCalledOnce();
+    expect(all(root).find(n => n.type === 'drawer')?.props.open).toBe(true);
+  });
+
   it('连续发布保留抽屉、筛选与选中字段，第二次提交使用服务端编码及新版本', async () => {
     const { root, active, search, input, name, design } = await mount();
     await click(root, '新增字段');

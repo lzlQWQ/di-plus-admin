@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { node, renderer } from '/@/test-utils/renderer';
 import { useInlineFields } from '/@/components/business/design/inline';
 import type { Module } from '/@/components/business/design/modules';
-import { openBusinessDetail, type Visible } from '/@/components/business/design/page-design';
+import { openBusinessDetail, provideDesign, type Visible } from '/@/components/business/design/page-design';
+import { invalidatePublished, published } from '../published';
 
 const { read, write, warning } = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn(), warning: vi.fn() }));
 vi.mock('/@/lib/axios', () => ({ getRequest: read, putRequest: write }));
@@ -46,7 +47,7 @@ beforeEach(() => {
     return { data: { rows: [{ ...row, editable: true }] } };
   });
 });
-afterEach(() => unmount());
+afterEach(() => { unmount(); published.value = {}; });
 
 it('预读不回填也不提前登记详情通知，当前主单与扩展版本核对成功后只通知一次', async () => {
   const extra = await setup('supplyInbound');
@@ -208,6 +209,30 @@ it('发布页面回读完整设计与授权字段时保留设计状态，回读�
   expect(design.designing.value).toBe(true);
 });
 
+it.each(['改布局', '新增字段', '删除字段'])('发布时%s，只有目录增删才通知重新读取授权，保留未提交的合法修改', async change => {
+  const extra = await setup();
+  await extra.load(row.id, row.version, false, row, true);
+  extra.design.values.value.edit = ['未保存'];
+  const notify = vi.spyOn(await import('../published'), 'invalidatePublished');
+  const existing = { ...field('edit').field, inList: false };
+  const page = {
+    revision, fields: change === '新增字段' ? [existing, { ...existing, name: '新增', code: undefined }] : [existing],
+    removed: change === '删除字段' ? ['ext_2'] : [], actions: [],
+    appearance: { order: [], hidden: ['edit'], buttons: [], formHidden: [] },
+  };
+  read.mockImplementation(async (url: string) => url.endsWith('/extensions')
+    ? { data: { revision, fields: [field('edit')], appearance: page.appearance } }
+    : { data: { page: { ...page, revision } } });
+  revision++;
+  try {
+    await extra.design.publish(page);
+    expect(notify).toHaveBeenCalledExactlyOnceWith('qualityWorkshop', page.revision, change !== '改布局');
+    expect(extra.design.values.value.edit).toEqual(['未保存']);
+  } finally {
+    notify.mockRestore();
+  }
+});
+
 it('发布后干净详情保持原值，未提交的草稿阻止覆盖，切换单据后清除旧值', async () => {
   const extra = await setup();
   await extra.load(row.id, row.version, false, row, true);
@@ -220,10 +245,126 @@ it('发布后干净详情保持原值，未提交的草稿阻止覆盖，切换�
   expect(extra.validate()).toBe(false);
   expect(extra.problem.value).toContain('页面设置');
   expect(extra.design.values.value.edit).toEqual(['草稿']);
+  expect(extra.reviewDraft.value).toBe(true);
+  expect(() => extra.attach({})).toThrow('页面设置');
+  extra.resumeDraft();
+  expect(extra.validate()).toBe(true);
+  expect(extra.attach({})).toEqual({ extensions: { edit: ['草稿'] } });
   await extra.load('2', 1, false, { id: '2', version: 1 }, true);
   expect(extra.design.values.value).toEqual({});
   expect(extra.validate()).toBe(true);
   expect(read.mock.calls.every(([url]) => url.endsWith('/extensions'))).toBe(true);
+});
+
+it('旧布局慢回读和失败的发布后回读不能恢复旧字段，重试后保留未提交的合法修改', async () => {
+  const extra = await setup();
+  await extra.load(row.id, row.version, false, row, true);
+  extra.design.values.value.edit = ['未保存'];
+  let release!: (data: unknown) => void;
+  read.mockImplementationOnce(() => new Promise(done => { release = done; }));
+  const old = extra.design.refresh();
+  read.mockRejectedValueOnce(new Error('offline'));
+  invalidatePublished('qualityWorkshop', revision);
+  expect(extra.design.layoutStale.value).toBe(true);
+  expect(extra.visible.value).toEqual([]);
+  expect(extra.dirty.value).toBe(true);
+  expect(extra.validate()).toBe(false);
+  expect(await extra.design.retryLayout()).toBe(false);
+  release({ data: { revision: 1, fields: [field('hidden')] } });
+  await old;
+  expect(extra.design.layoutStale.value).toBe(true);
+  expect(extra.design.values.value.edit).toEqual(['未保存']);
+  revision++;
+  expect(await extra.design.retryLayout()).toBe(true);
+  await nextTick();
+  expect(extra.reviewDraft.value).toBe(true);
+  extra.resumeDraft();
+  expect(extra.attach({})).toEqual({ extensions: { edit: ['未保存'] } });
+});
+
+it.each(['type', 'hidden', 'permission'])('设置变化时丢弃已经失效的草稿项 %s，保留其它可编辑项', async reason => {
+  const first = field('edit'), second = field('more');
+  read.mockResolvedValueOnce({ data: { revision, fields: [first, second] } });
+  const extra = await setup();
+  await extra.load(row.id, row.version, false, row, true);
+  extra.design.values.value.edit = ['受影响内容'];
+  extra.design.values.value.more = ['保留内容'];
+  const changed = field('edit');
+  if (reason === 'type') changed.field.kind = 'DATE';
+  if (reason === 'permission') changed.edit = false;
+  read.mockResolvedValueOnce({ data: { revision: 2, fields: [changed, second], appearance: { formHidden: reason === 'hidden' ? ['edit'] : [] } } });
+  await extra.design.refresh();
+  expect(extra.reviewDraft.value).toBe(true);
+  expect(JSON.stringify(extra.design.values.value)).not.toContain('受影响内容');
+  extra.resumeDraft();
+  expect(extra.attach({})).toEqual({ extensions: { more: ['保留内容'] } });
+});
+
+it.each(['productItem', 'productionOrder', 'cooperationProcess', 'stockTransfer'] as const)(
+  '%s 从原单复制时不带入公司表单隐藏的人员和字典，列表隐藏不影响有权输入',
+  async (resource) => {
+    let design!: ReturnType<typeof provideDesign>;
+    const app = renderer.createApp({
+      setup() {
+        design = provideDesign(resource, resource !== 'productItem');
+        return () => h('div');
+      },
+    });
+    const staff = field('ext_10');
+    staff.field.kind = 'USERS';
+    staff.options = [{ id: '7', code: '示例', label: '示例' }];
+    const choice = field('ext_11');
+    choice.field.kind = 'SINGLE';
+    choice.field.dictionary = 'sample';
+    choice.options = [{ id: '9', code: 'B', label: '蓝' }];
+    const visible = field('ext_12');
+    const readOnly = { ...field('ext_13'), create: false };
+    read.mockResolvedValueOnce({ data: {
+      revision, fields: [staff, choice, visible, readOnly],
+      appearance: { hidden: ['ext_12'], formHidden: ['ext_10', 'ext_11'] },
+    } });
+    app.mount(node('root'));
+    unmount = () => app.unmount();
+    await nextTick();
+    const source = { id: row.id, extensions: { ext_10: ['7'], ext_11: ['9'], ext_12: ['0'], ext_13: ['只读'] } };
+    design.reset(source, true);
+    expect(design.shown('ext_10')).toBe(false);
+    expect(design.shown('ext_11')).toBe(false);
+    expect(design.shown('ext_12')).toBe(true);
+    expect(design.initial.value).toEqual({});
+    expect(design.values.value).toEqual({ ext_12: ['0'] });
+    expect(design.patch.value).toEqual({ ext_12: ['0'] });
+    expect(JSON.parse(design.actionConfig()!.params.pageActions).copy).toBe(true);
+    design.values.value.ext_12[0] = '新输入';
+    expect(design.patch.value).toEqual({ ext_12: ['新输入'] });
+    expect(source.extensions.ext_12).toEqual(['0']);
+    design.reset(source, false);
+    expect(design.patch.value).toEqual({});
+    expect(design.initial.value).toEqual(source.extensions);
+    expect(write).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['productItem', 'materialItem', 'materialAccessory'] as const)('%s 原档发布后保留同类型编辑，移除公司隐藏项，旧设置不能覆盖', async resource => {
+  let design!: ReturnType<typeof provideDesign>;
+  const app = renderer.createApp({ setup() { design = provideDesign(resource); return () => h('div'); } });
+  read.mockResolvedValueOnce({ data: { revision, fields: [field('ext_a'), field('ext_b')] } });
+  app.mount(node('root'));
+  unmount = () => app.unmount();
+  await nextTick();
+  design.reset({ id: row.id, extensions: { ext_a: ['原甲'], ext_b: ['原乙'] } }, false);
+  design.values.value.ext_a = ['改甲'];
+  design.values.value.ext_b = ['改乙'];
+  read.mockResolvedValueOnce({ data: { revision: 2, fields: [field('ext_a'), field('ext_b')], appearance: { formHidden: ['ext_b'] } } });
+  invalidatePublished(resource, revision);
+  expect(design.layoutStale.value).toBe(true);
+  expect(design.shown('ext_a')).toBe(false);
+  expect(await design.retryLayout()).toBe(true);
+  expect(design.patch.value).toEqual({ ext_a: ['改甲'] });
+  expect(design.initial.value).toEqual({ ext_a: ['原甲'] });
+  expect(design.values.value).toEqual({ ext_a: ['改甲'] });
+  await expect(design.publish({ revision: 1, fields: [], actions: [], appearance: { order: [], hidden: [], formHidden: [], buttons: [] } })).rejects.toThrow('页面设置已更新');
+  expect(write).not.toHaveBeenCalled();
 });
 
 it('撤权清空详情，恢复权限需重新打开', async () => {

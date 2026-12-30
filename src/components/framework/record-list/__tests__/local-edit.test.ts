@@ -175,6 +175,60 @@ describe('表头查排中的行内编辑', () => {
     expect(rows()).toHaveLength(0);
   });
 
+  it('引用默认只能调宽。完整授权集合可在本地筛选，不能排序、写入服务端查询或从撤权前的回调恢复', async () => {
+    const { columns, header, rows, filter, query, table, source, start } = mount([
+      { id: 'a', lineRemark: '甲', ext: ['已授权'] }, { id: 'b', lineRemark: '乙', ext: [] },
+    ]);
+    const base = columns.value[1];
+    const restricted = { ...base, reference: true };
+    const allowed = { ...restricted, localFilter: true };
+    columns.value = [restricted];
+    await settle();
+    expect(header().resizeOnly).toBe(true);
+    const denied = header().onFilter;
+    await filter('已授权');
+    expect(rows()).toHaveLength(2);
+    columns.value = [allowed];
+    await settle();
+    expect(header()).toMatchObject({ resizeOnly: false, filterOnly: true });
+    denied('已授权');
+    header().onSort();
+    await settle();
+    expect(table.value?.hasQuery).toBe(false);
+    await filter('已授权');
+    expect(rows().map(row => row.id)).toEqual(['a']);
+    start();
+    source.value[0].ext = [];
+    await settle();
+    expect(rows()).toHaveLength(0);
+    source.value[0].ext = ['已授权'];
+    await settle();
+    const stale = header().onFilter;
+    columns.value = [restricted];
+    await settle();
+    stale('已授权');
+    await settle();
+    expect(rows()).toHaveLength(2);
+    expect(table.value?.hasQuery).toBe(false);
+    columns.value = [allowed, { dataIndex: 'lineRemark', title: '说明' }];
+    await settle();
+    await filter('已授权');
+    const previous = header().onFilter;
+    const previousNote = header(1).onFilter;
+    query.value = { pageNum: 1, headerFilters: [{ field: 'lineRemark', value: '原条件' }] };
+    await settle();
+    expect(header().resizeOnly).toBe(true);
+    previous('已授权');
+    previousNote('旧的本地筛选');
+    header().onSort();
+    await filter('已授权');
+    expect(query.value).toEqual({ pageNum: 1, headerFilters: [{ field: 'lineRemark', value: '原条件' }] });
+    query.value = undefined;
+    await settle();
+    expect(table.value?.hasQuery).toBe(false);
+    expect(rows()).toHaveLength(2);
+  });
+
   it('清除条件后失效；改筛选、换单同键、翻页和服务端模式均不继承旧快照', async () => {
     const { start, source, rows, filter, table, page, query, elements } = mount();
     await filter('EX-1');

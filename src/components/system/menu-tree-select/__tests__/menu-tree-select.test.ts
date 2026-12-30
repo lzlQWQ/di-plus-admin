@@ -58,7 +58,7 @@ async function mount() {
   const app = renderer.createApp(HelpForm);
   app.provide(Vue.ssrContextKey, { modules: new Set() });
   app.config.globalProperties.$privilege = () => true;
-  for (const type of ['button', 'input', 'input-number', 'tree-select', 'radio-group', 'radio-button', 'form-item', 'descriptions', 'descriptions-item', 'space']) {
+  for (const type of ['button', 'input', 'input-number', 'tree-select', 'radio-group', 'radio-button', 'form-item', 'descriptions', 'descriptions-item', 'space', 'alert']) {
     app.component('a-' + type, container(type));
   }
   app.component('a-form', Vue.defineComponent({

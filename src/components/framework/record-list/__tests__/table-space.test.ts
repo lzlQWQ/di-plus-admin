@@ -18,6 +18,17 @@ describe('宽表仅保留左侧可见标识', () => {
     expect(code).not.toHaveProperty('fixed');
     expect(batch).not.toHaveProperty('fixed');
   });
+  it('窄屏不让固定款色挤住后续引用，足够显示长列才锁定', () => {
+    const color = { dataIndex: 'color', width: 130 };
+    const size = { dataIndex: 'size', width: 108 };
+    const ref = { dataIndex: 'ref_size', width: 272 };
+    const list = [color, size, amount, ref];
+    const pin = (width: number) => pinLeadingColumns(list, ['color', 'size'], width, selectionColumnWidth);
+    expect(pin(350)).toBe(list);
+    expect(pin(469)).toBe(list);
+    expect(pin(470)).toEqual([{ ...color, fixed: 'left' }, size, amount, ref]);
+    expect(pin(578)).toEqual([{ ...color, fixed: 'left' }, { ...size, fixed: 'left' }, amount, ref]);
+  });
   it('隐藏、换序、手动拖宽、原有固定列及只有标识列的场景都不强行锁列', () => {
     expect(pinLeadingColumns([batch, amount], fields, 540, 0)).toEqual([{ ...batch, fixed: 'left' }, amount]);
     expect(pinLeadingColumns([batch, amount, code], fields, 540, 0)).toEqual([{ ...batch, fixed: 'left' }, amount, code]);
@@ -28,7 +39,7 @@ describe('宽表仅保留左侧可见标识', () => {
   });
 });
 
-function observeList(embedded = false, inPanel = false) {
+function observeList(embedded = false, inPanel = false, fitRows = false, dialog?: { offsetHeight: number; maxHeight: string }) {
   const targets = new Set<object>();
   const footer = { offsetHeight: 46, isConnected: true, marginTop: 0 };
   const content = {};
@@ -36,6 +47,7 @@ function observeList(embedded = false, inPanel = false) {
   const toolbar = {};
   const query = {};
   const layout = {
+    closest: (selector: string) => selector === '.record-panel.centered[data-fit-table]' ? dialog : null,
     classList: { contains: (name: string) => inPanel && name === 'record-panel-body' },
     children: [content],
     clientHeight: 650,
@@ -62,6 +74,7 @@ function observeList(embedded = false, inPanel = false) {
   let frame: () => void;
   vi.stubGlobal('Node', { DOCUMENT_POSITION_FOLLOWING: 4 });
   vi.stubGlobal('getComputedStyle', (el: object) => ({
+    maxHeight: el === dialog ? dialog.maxHeight : 'none',
     paddingBottom: '0', borderBottomWidth: '0', marginBottom: '0', marginTop: el === footer ? footer.marginTop + 'px' : '0',
   }));
   vi.stubGlobal('requestAnimationFrame', (run: () => void) => {
@@ -76,7 +89,7 @@ function observeList(embedded = false, inPanel = false) {
     disconnect() { targets.clear(); }
   });
   const setHeight = vi.fn();
-  const stop = observeTableSpace(table as unknown as HTMLElement, setHeight);
+  const stop = observeTableSpace(table as unknown as HTMLElement, setHeight, fitRows);
   return { setHeight, stop, targets, table, header, footer, query, toolbar, layout, content, flush: () => { resize(); frame(); } };
 }
 
@@ -121,6 +134,33 @@ describe('分页表区域随控件实际尺寸变化', () => {
     expect(table.style.removeProperty).toHaveBeenCalledWith('--record-body-height');
   });
 
+  it('短表居中窗口初次为空和填入数据时保持同一高度上限', () => {
+    const dialog = { offsetHeight: 400, maxHeight: '800px' };
+    const { setHeight, stop, layout, flush } = observeList(false, true, true, dialog);
+    layout.clientHeight = 250;
+    flush();
+    expect(setHeight).toHaveBeenLastCalledWith(357);
+    dialog.offsetHeight = 650;
+    layout.clientHeight = 500;
+    flush();
+    expect(setHeight).toHaveBeenLastCalledWith(357);
+    dialog.maxHeight = 'none';
+    flush();
+    expect(setHeight).toHaveBeenLastCalledWith(207);
+    stop?.();
+  });
+  it('按行高显示的审批表不撑大空白，同时随可用宽高约束长表', () => {
+    const { setHeight, stop, table, layout, flush } = observeList(false, true, true);
+    flush();
+    expect(setHeight).toHaveBeenLastCalledWith(357);
+    expect(table.style.minHeight).toBe('');
+    expect(table.style.setProperty).not.toHaveBeenCalled();
+    layout.clientHeight = 410;
+    flush();
+    expect(setHeight).toHaveBeenLastCalledWith(156);
+    expect(table.style.setProperty).not.toHaveBeenCalled();
+    stop?.();
+  });
   it('嵌入明细只限制滚动高度，短表保留自然高度', () => {
     const { setHeight, stop, table, flush } = observeList(true);
     flush();

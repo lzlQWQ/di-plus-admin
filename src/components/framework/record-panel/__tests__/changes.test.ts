@@ -181,6 +181,7 @@ function mountRecordPanel(initial: {
   });
   vi.stubGlobal('document', {
     getElementById: vi.fn(() => null),
+    querySelectorAll: vi.fn(() => []),
     activeElement: null,
     body,
     querySelector: vi.fn((selector: string) => (selector === '.admin-layout-content' && initial.layout ? { parentElement: initial.layout } : null)),
@@ -274,6 +275,121 @@ function mountRecordPanel(initial: {
 
   return { body, open, draft, panelRef, closed, listeners };
 }
+
+async function mountSearch(autocomplete = true) {
+  const form = mountRecordPanel({ draft: { unit: '米' } });
+  await nextTick();
+  const panel = flatten(form.body).find((el) => classList(el).includes('record-panel'))!;
+  panel.contains = () => true;
+  const [capture, bubble] = [...form.listeners.get('keydown')!];
+  const dropdown = { getClientRects: () => [{}] };
+  class SearchInput {
+    type = 'search';
+    value = '米';
+    readOnly = false;
+    disabled = false;
+    expanded = autocomplete;
+    getAttribute(name: string) {
+      if (name === 'aria-expanded') return String(this.expanded);
+      return name === 'aria-controls' && autocomplete ? 'unit_list' : null;
+    }
+    closest(selector: string) {
+      return autocomplete && selector === '.ant-select-auto-complete'
+        ? { classList: { contains: (name: string) => name === 'ant-select-open' && this.expanded } }
+        : null;
+    }
+  }
+  vi.stubGlobal('HTMLInputElement', SearchInput);
+  vi.stubGlobal('getComputedStyle', () => ({ visibility: 'visible' }));
+  const input = new SearchInput();
+  const overlays: object[] = [];
+  Object.assign(document, {
+    getElementById: (id: string) => id === 'unit_list' ? { closest: () => dropdown } : null,
+    querySelectorAll: () => overlays,
+  });
+  async function press(options: Partial<KeyboardEvent> = {}) {
+    const event = {
+      target: input, key: 'Escape', keyCode: 27, isComposing: false, repeat: false, defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      ...options,
+    };
+    capture(event);
+    // Ant OptionList 先收起再阻止冒泡。原生 search 的默认清空排在整个 keydown 事件之后。
+    if (event.key === 'Escape' && input.expanded && !event.isComposing && event.keyCode === 27) input.expanded = false;
+    else bubble(event);
+    if (!event.defaultPrevented && !event.isComposing && event.keyCode === 27 && event.key === 'Escape' && input.value && !input.readOnly) {
+      input.value = '';
+      if (autocomplete) {
+        form.draft.unit = '';
+        input.expanded = true;
+      }
+    }
+    await nextTick();
+    return event;
+  }
+  return { ...form, panel, input, overlays, dropdown, press };
+}
+
+describe('RecordPanel 的 Escape 按键顺序', () => {
+  it('先收起自动补全，保留单位和干净基线，再按一次直接关闭，不受本下拉退场动画影响', async () => {
+    const form = await mountSearch();
+    expect((await form.press()).defaultPrevented).toBe(true);
+    expect(form.input.expanded).toBe(false);
+    expect(form.input.value).toBe('米');
+    expect(form.draft.unit).toBe('米');
+    expect(form.panelRef.value?.dirty).toBe(false);
+    expect(form.open.value).toBe(true);
+    form.overlays.push(form.dropdown);
+    expect((await form.press()).defaultPrevented).toBe(true);
+    expect(form.input.value).toBe('米');
+    expect(form.closed).toHaveBeenCalledOnce();
+    expect(form.open.value).toBe(false);
+  });
+
+  it('独立搜索框有文字时由浏览器清空，空搜索框才关闭弹窗', async () => {
+    const form = await mountSearch(false);
+    expect((await form.press()).defaultPrevented).toBe(false);
+    expect(form.input.value).toBe('');
+    expect(form.open.value).toBe(true);
+    await form.press();
+    expect(form.closed).toHaveBeenCalledOnce();
+  });
+
+  it('组合输入、输入法兼容键和其他按键不干预，长按不会连关两层或清空', async () => {
+    const form = await mountSearch();
+    expect((await form.press({ isComposing: true })).defaultPrevented).toBe(false);
+    expect((await form.press({ keyCode: 229 })).defaultPrevented).toBe(false);
+    expect((await form.press({ key: 'Tab', keyCode: 9 })).defaultPrevented).toBe(false);
+    expect(form.input.expanded).toBe(true);
+    await form.press();
+    expect((await form.press({ repeat: true })).defaultPrevented).toBe(true);
+    expect(form.input.value).toBe('米');
+    expect(form.open.value).toBe(true);
+    await form.press();
+    expect(form.closed).toHaveBeenCalledOnce();
+  });
+
+  it('收起的自动补全不会越过其他浮层或内部已处理的 Escape', async () => {
+    const form = await mountSearch();
+    form.input.expanded = false;
+    form.overlays.push(form.dropdown, { getClientRects: () => [{}] });
+    await form.press();
+    expect(form.open.value).toBe(true);
+    form.overlays.length = 0;
+    await form.press({ defaultPrevented: true });
+    expect(form.closed).not.toHaveBeenCalled();
+    expect(form.input.value).toBe('米');
+    await form.press();
+    expect(form.closed).toHaveBeenCalledOnce();
+  });
+
+  it('不对顶层面板外的搜索输入调用 preventDefault', async () => {
+    const form = await mountSearch();
+    form.panel.contains = () => false;
+    expect((await form.press()).defaultPrevented).toBe(false);
+    expect(form.closed).not.toHaveBeenCalled();
+  });
+});
 
 describe('停靠列表与详情共用工作区', () => {
   it('扣除侧栏后给列表和滚动条预留位置，宽屏仍保留默认六成宽度', () => {

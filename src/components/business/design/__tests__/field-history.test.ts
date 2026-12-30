@@ -16,8 +16,9 @@ vi.mock('/@/components/framework/record-list/header-filters', () => ({ provideHe
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
   default: {
     props: ['dataSource'],
-    setup(props: { dataSource: unknown[] }, { slots }: Vue.SetupContext) {
-      return () => props.dataSource.map(record => slots.bodyCell?.({ column: { key: 'action' }, record }));
+    inheritAttrs: false,
+    setup(props: { dataSource: unknown[] }, { attrs, slots }: Vue.SetupContext) {
+      return () => Vue.h('record-table', attrs, props.dataSource.flatMap(record => slots.bodyCell?.({ column: { key: 'action' }, record }) ?? []));
     },
   },
 }));

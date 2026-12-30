@@ -5,7 +5,12 @@ import { createRenderer, defineComponent, h, nextTick, reactive } from 'vue';
 import ts from 'typescript';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const state = reactive({ uploadAllowed: false });
+const imageContent = vi.hoisted(() => vi.fn());
+vi.mock('/@/api/support/file-api', () => ({ fileApi: { imageContent } }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({ loginStamp: 'test', generation: 1 }), isCurrentSession: () => true }));
+import { useProductThumbnail } from '/@/components/business/product/product-thumbnail';
+
+const state = reactive({ uploadAllowed: false, readAllowed: false, permissionVersion: 1 });
 const upload = vi.fn();
 const queryUrl = vi.fn();
 const download = vi.fn();
@@ -19,6 +24,7 @@ const code = ts.transpileModule(compiled.content, {
 }).outputText;
 const modules: Record<string, unknown> = {
   vue: Vue,
+  '/@/components/business/product/product-thumbnail': { useProductThumbnail },
   '/@/lib/session-response': { captureSession: () => ({}), isCurrentSession: () => true },
   '/@/components/framework/record-panel/index.vue': { default: defineComponent({
     inheritAttrs: false,
@@ -27,7 +33,9 @@ const modules: Record<string, unknown> = {
   '/@/components/support/file-preview-modal/index.vue': { default: defineComponent({ setup: () => () => null }) },
   'ant-design-vue': { Modal: { error: vi.fn() } },
   '/@/api/support/file-api': { fileApi: { upload, queryUrl, download } },
-  '/@/store/modules/system/user': { useUserStore: () => ({ getToken: '测试会话', hasPermission: () => state.uploadAllowed }) },
+  '/@/store/modules/system/user': { useUserStore: () => ({ getToken: '测试会话', get loginStamp() { return 'test'; },
+    get permissionVersion() { return state.permissionVersion; },
+    hasPermission: (permission: string) => permission === 'support:file:query' ? state.readAllowed : state.uploadAllowed }) },
   '/@/components/framework/loading': { Loading: loading },
   '/@/constants/support/file-const': { FILE_FOLDER_TYPE_ENUM: { COMMON: { value: 1 } } },
   '/@/lib/error-reporter': { errorReporter: { captureError: vi.fn() } },
@@ -35,7 +43,7 @@ const modules: Record<string, unknown> = {
     getPreviewFileType: () => 'png',
     getPreviewUrl: (file: { fileUrl: string }) => file.fileUrl,
     isImagePreview: () => true,
-    resolveUploadPreviewUrl: async () => 'https://files.example.test/current.png',
+    resolveUploadPreviewUrl: async (...args: unknown[]) => { queryUrl(...args); return 'https://files.example.test/current.png'; },
   },
 };
 const exports: { default?: Vue.Component } = {};
@@ -92,6 +100,9 @@ function mount(props: Record<string, unknown> = {}) {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  imageContent.mockReset();
+  state.readAllowed = false;
+  state.permissionVersion = 1;
   state.uploadAllowed = false;
   upload.mockResolvedValue({ data: { id: '123', fileKey: 'test/new.png', fileName: 'new.png', fileUrl: 'https://files.example.test/new.png' } });
 });
@@ -196,5 +207,170 @@ describe('普通上传权限与自定义文件选择', () => {
     expect(readonlyView.uploader().props.disabled).toBe(true);
     expect(readonlyView.uploader().props.showUploadList).toEqual({ showRemoveIcon: false });
     readonlyView.unmount();
+  });
+});
+
+const privateImage = (id = 'one') => ({
+  id, fileName: id + '.png', fileKey: 'private/common/' + id + '.png',
+  fileUrl: 'https://media.example.invalid/signed.png', preview: 'https://media.example.invalid/pre.png',
+  thumbUrl: 'https://media.example.invalid/thumb.png',
+});
+const picture = () => new Blob(['demo'], { type: 'image/png' });
+async function settled() {
+  await nextTick();
+  await new Promise<void>(done => setTimeout(done, 0));
+  await nextTick();
+}
+
+describe('普通私有图片卡片', () => {
+  it('默认卡片无读取权时不暴露备用地址，授权后只用本地预览，收权后关闭并释放', async () => {
+    imageContent.mockResolvedValue(picture());
+    const source = privateImage();
+    const revoke = vi.spyOn(URL, 'revokeObjectURL');
+    const view = mount({ listType: undefined, disabled: true, defaultFileList: [source] });
+    try {
+      await settled();
+      const denied = view.uploader().props.fileList[0];
+      expect(JSON.stringify(denied)).not.toContain('media.example.invalid');
+      expect(denied.url).toBeUndefined();
+      expect(denied.thumbUrl).toBeUndefined();
+      expect(imageContent).not.toHaveBeenCalled();
+      await view.uploader().props.onPreview(denied);
+      expect(find(view.root, 'modal')).toBeUndefined();
+      state.readAllowed = true;
+      await settled();
+      const shown = view.uploader().props.fileList[0];
+      expect(shown.url).toMatch(/^blob:/);
+      expect(shown.thumbUrl).toBe(shown.url);
+      expect(JSON.stringify(shown)).not.toContain('media.example.invalid');
+      expect(imageContent).toHaveBeenCalledWith(source.fileKey);
+      await view.uploader().props.onPreview(shown);
+      await nextTick();
+      expect(find(view.root, 'img')?.props.src).toBe(shown.url);
+      expect(imageContent).toHaveBeenCalledTimes(1);
+      expect(source.fileUrl).toContain('media.example.invalid');
+      state.readAllowed = false;
+      await nextTick();
+      expect(find(view.root, 'modal')).toBeUndefined();
+      expect(revoke).toHaveBeenCalledWith(shown.url);
+      await view.uploader().props.onPreview(shown);
+      expect(find(view.root, 'modal')).toBeUndefined();
+      expect(queryUrl).not.toHaveBeenCalled();
+      expect(download).not.toHaveBeenCalled();
+      expect(view.changes).not.toHaveBeenCalled();
+    } finally { view.unmount(); revoke.mockRestore(); }
+  });
+
+  it('同键主图和两张上传卡共享一次在途读取，权限版本改变后旧预览失效', async () => {
+    state.readAllowed = true;
+    const source = privateImage();
+    let finish!: (blob: Blob) => void;
+    imageContent.mockImplementationOnce(() => new Promise<Blob>(resolve => { finish = resolve; })).mockResolvedValue(picture());
+    const scope = Vue.effectScope();
+    const photo = scope.run(() => useProductThumbnail(() => source, () => state.readAllowed, () => 'test/' + state.permissionVersion))!;
+    const view = mount({ listType: 'picture-card', defaultFileList: [source, { ...source, id: 'two' }] });
+    try {
+      await nextTick();
+      expect(imageContent).toHaveBeenCalledTimes(1);
+      finish(picture());
+      await settled();
+      const [first, second] = view.uploader().props.fileList;
+      expect(first.url).toMatch(/^blob:/);
+      expect(first.url).toBe(second.url);
+      expect(photo.preview.value?.url).toMatch(/^blob:/);
+      await view.uploader().props.onPreview(first);
+      await nextTick();
+      expect(find(view.root, 'img')?.props.src).toBe(first.url);
+      state.permissionVersion++;
+      await settled();
+      expect(imageContent).toHaveBeenCalledTimes(2);
+      expect(find(view.root, 'modal')).toBeUndefined();
+      const updated = view.uploader().props.fileList[0];
+      expect(updated.url).toMatch(/^blob:/);
+      expect(updated.url).not.toBe(first.url);
+      await view.uploader().props.onPreview(first);
+      await nextTick();
+      expect(find(view.root, 'modal')).toBeUndefined();
+      expect(queryUrl).not.toHaveBeenCalled();
+    } finally { view.unmount(); scope.stop(); }
+  });
+
+  it('更换记录后丢弃迟到响应，旧卡片的事件也不能打开新记录或重新签发', async () => {
+    state.readAllowed = true;
+    let finish!: (blob: Blob) => void;
+    imageContent.mockImplementationOnce(() => new Promise<Blob>(resolve => { finish = resolve; })).mockResolvedValue(picture());
+    const props = reactive({ listType: 'picture-card', defaultFileList: [privateImage()] });
+    const create = vi.spyOn(URL, 'createObjectURL');
+    const view = mount(props);
+    try {
+      await nextTick();
+      const old = view.uploader().props.fileList[0];
+      expect(old.url).toBeUndefined();
+      props.defaultFileList = [privateImage('two')];
+      await settled();
+      const current = view.uploader().props.fileList[0];
+      expect(current.url).toMatch(/^blob:/);
+      finish(picture());
+      await settled();
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(view.uploader().props.fileList[0].url).toBe(current.url);
+      await view.uploader().props.onPreview(old);
+      props.listType = 'text';
+      await nextTick();
+      await view.uploader().props.onPreview(current);
+      await nextTick();
+      expect(find(view.root, 'modal')).toBeUndefined();
+      expect(queryUrl).not.toHaveBeenCalled();
+    } finally { view.unmount(); create.mockRestore(); }
+  });
+
+  it('读取失败只能主动重试一次，文件缺失时不重复请求或退回签名链接', async () => {
+    state.readAllowed = true;
+    imageContent.mockRejectedValueOnce(new Error('读取失败')).mockRejectedValueOnce({ thumbnailMissing: true });
+    const view = mount({ listType: 'picture-card', disabled: true, defaultFileList: [privateImage()] });
+    try {
+      await settled();
+      expect(imageContent).toHaveBeenCalledTimes(1);
+      expect(find(view.root, 'span')?.text).toContain('图片加载失败');
+      const retry = find(view.root, 'button')!.props.onClick;
+      retry(); retry();
+      await settled();
+      expect(imageContent).toHaveBeenCalledTimes(2);
+      expect(find(view.root, 'span')?.text).toContain('原图文件不存在');
+      expect(find(view.root, 'button')).toBeUndefined();
+      const failed = view.uploader().props.fileList[0];
+      expect(JSON.stringify(failed)).not.toContain('media.example.invalid');
+      await view.uploader().props.onPreview(failed);
+      expect(queryUrl).not.toHaveBeenCalled();
+      expect(find(view.root, 'modal')).toBeUndefined();
+    } finally { view.unmount(); }
+  });
+
+  it('上传保留原始数据，列表只给本地预览，移除时关闭弹窗并释放地址', async () => {
+    state.readAllowed = true;
+    state.uploadAllowed = true;
+    imageContent.mockResolvedValue(picture());
+    const source = privateImage();
+    upload.mockResolvedValueOnce({ data: { ...source } });
+    const view = mount({ listType: 'picture-card' });
+    const revoke = vi.spyOn(URL, 'revokeObjectURL');
+    try {
+      await view.uploader().props.customRequest({ file: new File(['demo'], 'one.png') });
+      await settled();
+      expect(view.changes).toHaveBeenCalledWith([expect.objectContaining(source)]);
+      const shown = view.uploader().props.fileList[0];
+      expect(shown.url).toMatch(/^blob:/);
+      expect(JSON.stringify(shown)).not.toContain('media.example.invalid');
+      await view.uploader().props.onPreview(shown);
+      await nextTick();
+      expect(find(view.root, 'img')?.props.src).toBe(shown.url);
+      view.uploader().props.onChange({ file: { ...shown, status: 'removed' } });
+      await nextTick();
+      expect(view.changes).toHaveBeenLastCalledWith([]);
+      expect(find(view.root, 'modal')).toBeUndefined();
+      expect(revoke).toHaveBeenCalledWith(shown.url);
+      expect(queryUrl).not.toHaveBeenCalled();
+      expect(imageContent).toHaveBeenCalledTimes(1);
+    } finally { view.unmount(); revoke.mockRestore(); }
   });
 });

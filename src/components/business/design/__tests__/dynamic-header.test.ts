@@ -71,7 +71,7 @@ function mount(render: () => ReturnType<typeof h>) {
   app.provide(ssrContextKey, { modules: new Set() });
   app.config.globalProperties.$privilege = (permission: string) => permission === 'support:tableColumn:query';
   app.component('a-button', container('button'));
-  for (const name of ['a-form', 'a-row', 'a-form-item', 'a-input', 'a-drawer', 'a-pagination']) app.component(name, container(name));
+  for (const name of ['a-form', 'a-row', 'a-form-item', 'a-input', 'a-drawer', 'a-pagination', 'a-alert']) app.component(name, container(name));
   app.component('a-table', defineComponent({
     inheritAttrs: false,
     setup: (_, { attrs, slots }) => () => h('table', attrs, (attrs.columns as object[]).map(column => slots.headerCell?.({ column }))),
@@ -144,7 +144,7 @@ describe('业务动态表头', () => {
         useExtensionFilter('customer', searchable, () => ({}), apply);
         provide(designKey, {
           resource: 'customer', access: ref({ query: true }), filters: ref({}), fields: searchable,
-          columns: ref(columns), searchable, pinned: ref([]), schema: ref(),
+          columns: ref(columns), searchable, pinned: ref([]), schema: ref(), layoutStale: ref(false), readingLayout: ref(false),
         } as unknown as ReturnType<typeof provideDesign>);
         return () => show.value ? h(Workspace) : h(RecordTable, { columns, query: {}, dataSource: rows });
       },

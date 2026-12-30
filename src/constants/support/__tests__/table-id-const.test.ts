@@ -169,6 +169,16 @@ it('筛选、勾选、核对和原表分别保留列设置', () => {
     SAMPLE_BATCH_VARIANTS: 31983,
     DISPATCH_TICKET_PROCESSES: 31984,
     TRADE_INVOICE_ITEMS: 31985,
+    MATERIAL_DEVELOPMENT_SOURCE: 31986,
+    MATERIAL_DEVELOPMENT_SPEC: 31987,
+    MATERIAL_DEVELOPMENT_TEMPORARY: 31988,
+    MATERIAL_DEVELOPMENT_LINES: 31989,
+    MATERIAL_DEVELOPMENT_DECISION: 31990,
+    STOCK_RECEIPT_CARTON_PREVIEW: 31991,
+    PERSONNEL_CAPACITY_STANDARDS: 31992,
+    PERSONNEL_CAPACITY_SCHEDULE: 31993,
+    MATERIAL_DEVELOPMENT_COLORS: 31994,
+    MATERIAL_DEVELOPMENT_FABRIC: 31995,
     PRODUCT_SIZE_PART_GENERATE_PREVIEW: 31980,
     SAMPLE_HISTORY_SOURCE: 31977,
     SAMPLE_WAGE_PROGRESS_SOURCE: 31978,
@@ -220,6 +230,7 @@ it('筛选、勾选、核对和原表分别保留列设置', () => {
     measurements: 31946,
   });
   expect(TABLE_ID_CONST.EMBEDDED).toMatchObject({
+    ITEM_FACTORIES: 31996,
     CUSTOMER_ADDRESSES: 31981,
     STOCK_COUNT_COLLECTION: 31952,
   });
@@ -295,6 +306,16 @@ it.each(Object.entries({ ...tables, ...TABLE_ID_CONST.ARCHIVE_USAGE }))('业务�
 });
 
 it.each([
+  ['business/aps/workflow/list.vue', 'EMBEDDED', 'APS_WORKFLOW_NODES', 32001],
+  ['business/aps/workflow/list.vue', 'EMBEDDED', 'APS_WORKFLOW_CALCULATIONS', 32002],
+  ['business/aps/workflow/list.vue', 'EMBEDDED', 'APS_WORKFLOW_TERMS', 32003],
+  ['business/aps/workflow/list.vue', 'EMBEDDED', 'APS_WORKFLOW_CHILDREN', 32004],
+  ['business/project/components/bid-closing.vue', 'EMBEDDED', 'PROJECT_BID_CLOSING', 32005],
+  ['business/project/components/design-allocation.vue', 'EMBEDDED', 'PROJECT_DESIGN_ALLOCATION', 32006],
+  ['business/quality/criterion/components/criterion-tree-copy.vue', 'EMBEDDED', 'CRITERION_TREE_COPY', 32007],
+  ['business/srm/review/form.vue', 'EMBEDDED', 'SRM_REVIEW_TASKS', 32008],
+  ['business/srm/review/form.vue', 'EMBEDDED', 'SRM_REVIEW_RESULTS', 32009],
+  ['business/stock/packing/components/bundle-form.vue', 'EMBEDDED', 'STOCK_PACKING_BUNDLE', 32010],
   ['system/user-group/components/group-member-list.vue', 'SYSTEM', 'USER_GROUP_MEMBER', 31170],
   ['system/role/components/role-user-list/index.vue', 'SYSTEM', 'ROLE_USER', 31171],
   ['support/dict/components/dict-data-list.vue', 'SUPPORT', 'DICT_DATA', 31172],
