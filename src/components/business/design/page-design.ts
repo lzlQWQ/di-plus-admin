@@ -91,10 +91,11 @@ export type FilterPreset = { pins: string[]; values: Values; base?: Record<strin
 export function activePreset(input: FilterPreset | undefined | null, fields: Visible[]): FilterPreset {
   const source = input?.values ?? {};
   const values: Values = {};
-  for (const { field, options } of fields) {
+  for (const entry of fields) {
+    const { field, options } = entry;
     const list = source[field.code];
     if (!field.active || !field.searchable || !Array.isArray(list) || !list.length || !list.every(v => typeof v === 'string')) continue;
-    if ((field.dictionary || personField(field)) && !list.every(v => (personField(field) && v === '@me') || options.some(o => o.id === v))) continue;
+    if (!personValuesVisible(entry, list, true) || (field.dictionary && !list.every(v => options.some(o => o.id === v)))) continue;
     values[field.code] = [...list];
   }
   const pins = Array.isArray(input?.pins)
@@ -103,9 +104,16 @@ export function activePreset(input: FilterPreset | undefined | null, fields: Vis
   return { pins, values, base: input?.base ?? {} };
 }
 export const personField = (field: Field) => field.kind === 'USER' || field.kind === 'USERS';
+// 目录刷新时旧单、草稿和选项可能分两次到达。人员多选须全员有权，不能回显或提交部分名单。
+export function personValuesVisible(entry: Visible, selected?: string[], filter = false) {
+  if (!personField(entry.field) || !selected?.length) return true;
+  return entry.field.active && selected.every(id =>
+    (filter && id === '@me') || entry.options.some(option => option.id === id && !!option.label?.trim()));
+}
+
 export function extensionLabel(entry: Visible, values?: Values) {
   const selected = values?.[entry.field.code];
-  if (!selected?.length) return '';
+  if (!selected?.length || !personValuesVisible(entry, selected)) return '';
   if (!entry.field.dictionary && !personField(entry.field)) return selected.join('、');
   return selected.map(v => entry.options.find(o => o.id === v)?.label ?? '已失效').join('、');
 }
@@ -272,8 +280,15 @@ export function missingRequired(fields: Visible[], values: Values, initial: Valu
 export function fieldIssue(fields: Visible[], values: Values, initial: Values, creating: boolean) {
   const missing = missingRequired(fields, values, initial, creating);
   if (missing) return { field: missing.field, message: '请填写「' + missing.field.name + '」' };
-  for (const { field, create, edit } of fields) {
-    if (!field.active || !field.rule || !(creating ? create : edit)) continue;
+  for (const item of fields) {
+    const { field, create, edit } = item;
+    if (!field.active || !(creating ? create : edit)) continue;
+    if (personField(field) && Object.hasOwn(values, field.code) &&
+        (creating || JSON.stringify(values[field.code] ?? []) !== JSON.stringify(initial[field.code] ?? [])) &&
+        !personValuesVisible(item, values[field.code])) {
+      return { field, message: '「' + field.name + '」人员范围已变化，请刷新后核对' };
+    }
+    if (!field.rule) continue;
     const reason = violation(field.rule, values[field.code], creating ? undefined : initial[field.code]);
     if (reason) return { field, message: '「' + field.name + '」' + reason };
   }
@@ -287,6 +302,8 @@ export function changedValues(fields: Visible[], values: Values, initial: Values
     // 先读取响应式属性，旧记录首次填写不存在的键也必须触发脏状态重算。
     const next = values[code] ?? [];
     if (!Object.hasOwn(values, code)) continue;
+    // 未触碰的旧值与 initial 相同不会进入 patch；用户显式改选或清空时只校验提交的新值完整可见，避免旧基线部分失权锁死重选。
+    if (!personValuesVisible(f, next)) continue;
     if (JSON.stringify(next) !== JSON.stringify(initial[code] ?? [])) changes[code] = next;
   }
   return changes;
@@ -301,20 +318,31 @@ export function reconcileDraft(previous: Visible[], shown: Visible[], values: Va
     const { code, kind, dictionary, active } = item.field;
     const before = old.get(code);
     if (!before || !active || before.kind !== kind || before.dictionary !== dictionary) continue;
+    if (!creating && !personValuesVisible(item, initial[code])) continue;
     if (!creating && Object.hasOwn(initial, code)) baseline[code] = [...initial[code]];
-    if (editable && (creating ? item.create : item.edit) && Object.hasOwn(changes, code)) kept[code] = [...changes[code]];
+    if (editable && (creating ? item.create : item.edit) && Object.hasOwn(changes, code) && personValuesVisible(item, changes[code])) {
+      kept[code] = [...changes[code]];
+    }
+  }
+  // changedValues 会提前剔除人员不可见的值，但 discarded 须统计全部未保留的草稿差异，避免静默丢草稿或不应用清理结果。
+  const dirty: string[] = [];
+  for (const { field, create, edit } of previous) {
+    if (!(creating ? create : edit) || !Object.hasOwn(values, field.code)) continue;
+    if (JSON.stringify(values[field.code] ?? []) !== JSON.stringify(initial[field.code] ?? [])) dirty.push(field.code);
   }
   const count = Object.keys(kept).length;
-  return { initial: baseline, values: { ...structuredClone(baseline), ...kept }, count, discarded: Object.keys(changes).length - count };
+  const discarded = dirty.filter((code) => !Object.hasOwn(kept, code)).length;
+  return { initial: baseline, values: { ...structuredClone(baseline), ...kept }, count, discarded };
 }
 
 // 查询条件按当前授权重新构造。只整理查询文本，保留编辑草稿和原始数值精度。
 export function filterValues(fields: Visible[], values: Values) {
   const active: Values = {};
-  for (const { field } of fields) {
+  for (const item of fields) {
+    const { field } = item;
     if (!field.active || !field.searchable) continue;
     const selected = values[field.code]?.map(value => value.trim()).filter(Boolean);
-    if (selected?.length) active[field.code] = selected;
+    if (selected?.length && personValuesVisible(item, selected, true)) active[field.code] = selected;
   }
   return active;
 }
@@ -543,6 +571,7 @@ export function provideDesign(resource: Resource, workspace = false) {
       // 直接从业务详情复制时也只带入当前表单能填写的主表字段。保留原档和列表各自的显示规则。
       ? Object.fromEntries(fields.value
           .filter(({ field, create }) => create && field.active && !schema.value?.appearance?.formHidden.includes(field.code))
+          .filter(item => personValuesVisible(item, source[item.field.code]))
           .map(({ field }) => [field.code, [...(source[field.code] ?? [])]]))
       : { ...source };
   }

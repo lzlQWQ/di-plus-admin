@@ -2,12 +2,13 @@
   <a-select
     v-if="item.field.dictionary || personField(item.field)"
     :class="{ 'field-readonly': readonlyField }"
-    :value="multi ? value : value?.[0]"
+    :key="unavailable ? 'missing' : 'current'"
+    :value="unavailable ? (multi ? [] : undefined) : (multi ? value : value?.[0])"
     :mode="multi ? 'multiple' : undefined"
     :options="options"
     show-search
     option-filter-prop="label"
-    :placeholder="emptyHint ?? (filter ? '全部' : '请选择或搜索')"
+    :placeholder="unavailable && !disabled ? '人员范围已变化，请重新选择' : emptyHint ?? (filter ? '全部' : '请选择或搜索')"
     allow-clear
     :disabled="disabled"
     :max-tag-count="filter ? 1 : 2"
@@ -47,16 +48,21 @@
 <script setup lang="ts">
   import { Input as AInput, InputNumber as AInputNumber, DatePicker as ADatePicker, Select as ASelect } from 'ant-design-vue';
   import { computed } from 'vue';
-  import { personField, type Visible } from './page-design';
+  import { personField, personValuesVisible, type Visible } from './page-design';
   const props = defineProps<{ item: Visible; value?: string[]; disabled?: boolean; filter?: boolean }>();
   const emit = defineEmits<{ 'update:value': [value: string[]] }>();
   // 来源投影、审核锁和权限只读都沿用控件的禁用条件。筛选框保留当前筛选语义。
   const readonlyField = computed(() => props.disabled && !props.filter);
   const emptyHint = computed(() => readonlyField.value ? '—' : undefined);
   const multi = computed(() => props.filter || ['MULTI','USERS'].includes(props.item.field.kind));
+  const unavailable = computed(() => !personValuesVisible(props.item, props.value, props.filter));
   const options = computed(() => {
+    if (personField(props.item.field)) {
+      const people = props.item.options.filter(o => !!o.label?.trim()).map(o => ({ value: o.id, label: o.label }));
+      if (props.filter) people.unshift({ value: '@me', label: '本人' });
+      return people;
+    }
     const options = props.item.options.map((o) => ({ value: o.id, label: o.label === o.code ? o.label : o.label + ' · ' + o.code }));
-    if (props.filter && personField(props.item.field)) options.unshift({value:'@me', label:'本人'});
     const stale = (props.value ?? []).filter((v) => !options.some((o) => o.value === v));
     return [...options, ...stale.map((value) => ({ value, label: '已失效', disabled: true }))];
   });

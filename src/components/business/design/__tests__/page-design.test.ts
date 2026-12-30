@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { activePreset, changedValues, filterValues, missingRequired, type Visible } from '../page-design';
+import { activePreset, changedValues, extensionLabel, fieldIssue, filterValues, missingRequired, reconcileDraft, type Visible } from '../page-design';
 
 vi.mock('/@/lib/axios', () => ({}));
 vi.mock('/@/store/modules/system/user', () => ({}));
@@ -27,6 +27,49 @@ describe('动态字段增量提交', () => {
     expect(activePreset(hidden,[person])).toEqual({pins:['ext_1'],values:{},base:{}});
     expect(activePreset(hidden,[]).pins).toEqual([]);
     expect(activePreset({pins:[],values:{ext_1:['@me',id]}},[person]).values.ext_1).toEqual(['@me',id]);
+  });
+  it('多人单元只要有一项不可见就不回显、不复制、不提交旧选择或部分清空，保留其他字段修改', () => {
+    const staff: Visible = { ...fields[0], edit: true, field: { ...fields[0].field, kind: 'USERS', dictionary: undefined },
+      options: [{ id: '1', label: '甲', code: '甲' }, { id: '2', label: '乙', code: '乙' }] };
+    const reduced = { ...staff, options: staff.options.slice(0, 1) };
+    const mixed = { ext_1: ['2', '1'], ext_2: ['草稿'] };
+    expect(extensionLabel(staff, mixed)).toBe('乙、甲');
+    expect(extensionLabel(reduced, mixed)).toBe('');
+    expect(extensionLabel({ ...staff, options: [...reduced.options, { id: '2', label: ' ', code: '乙' }] }, mixed)).toBe('');
+    expect(changedValues([reduced], mixed, {}, true)).toEqual({});
+    expect(changedValues([reduced], mixed, mixed, false)).toEqual({});
+    expect(changedValues([reduced], { ext_1: [] }, mixed, false)).toEqual({ ext_1: [] });
+    expect(changedValues([reduced], { ext_1: ['1'] }, mixed, false)).toEqual({ ext_1: ['1'] });
+    expect(changedValues([reduced], { ext_1: ['2'] }, mixed, false)).toEqual({});
+    expect(changedValues([staff], { ext_1: [] }, mixed, false)).toEqual({ ext_1: [] });
+    expect(fieldIssue([reduced], mixed, {}, true)?.message).toContain('人员范围');
+    expect(fieldIssue([reduced], mixed, mixed, false)).toBeUndefined();
+    expect(fieldIssue([reduced], { ext_1: ['1'] }, mixed, false)).toBeUndefined();
+    expect(fieldIssue([reduced], { ext_1: [] }, mixed, false)).toBeUndefined();
+    expect(fieldIssue([reduced], { ext_1: ['2'] }, mixed, false)?.message).toContain('人员范围');
+    const requiredReduced = { ...reduced, field: { ...reduced.field, required: true } };
+    expect(fieldIssue([requiredReduced], { ext_1: [] }, mixed, false)?.message).toContain('请填写');
+    expect(filterValues([reduced], mixed)).toEqual({});
+    expect(filterValues([reduced], { ext_1: ['@me', '1'] })).toEqual({ ext_1: ['@me', '1'] });
+    const draft = reconcileDraft([staff, fields[1]], [reduced, fields[1]], mixed, { ext_1: ['1'] }, false, true);
+    expect(draft).toEqual({ values: { ext_1: ['1'], ext_2: ['草稿'] }, initial: { ext_1: ['1'] }, count: 1, discarded: 1 });
+    expect(mixed.ext_1).toEqual(['2', '1']);
+  });
+  it('人员失权改动被丢弃时仍计入 discarded，旧选项缺姓名或旧基线先收窄均不漏计，未改旧值不误报', () => {
+    const staff: Visible = { ...fields[0], edit: true, field: { ...fields[0].field, kind: 'USERS', dictionary: undefined },
+      options: [{ id: '91', label: '甲', code: '甲' }, { id: '92', label: '乙', code: '乙' }] };
+    const noLabel = { ...staff, options: staff.options.map(({ id }) => ({ id, label: '', code: id })) };
+    const reduced = { ...staff, options: staff.options.slice(0, 1) };
+    expect(changedValues([noLabel], { ext_1: ['91', '92'] }, {}, true)).toEqual({});
+    expect(reconcileDraft([noLabel], [reduced], { ext_1: ['91', '92'] }, {}, true, true)).toEqual({
+      initial: {}, values: {}, count: 0, discarded: 1,
+    });
+    expect(reconcileDraft([staff], [reduced], { ext_1: ['91', '92'] }, { ext_1: ['92'] }, false, true)).toEqual({
+      initial: {}, values: {}, count: 0, discarded: 1,
+    });
+    expect(reconcileDraft([staff], [reduced], { ext_1: ['92'] }, { ext_1: ['92'] }, false, true)).toEqual({
+      initial: {}, values: {}, count: 0, discarded: 0,
+    });
   });
   const values = { ext_1: ['1', '2'], ext_2: ['编号'], ext_3: ['不可见'] };
   it('筛选按当前可查字段重建，排除停用、撤权和已关闭筛选的旧条件', () => {

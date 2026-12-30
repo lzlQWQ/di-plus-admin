@@ -97,6 +97,31 @@ describe('档案引用动态列', () => {
     expect(api.get).toHaveBeenCalledExactlyOnceWith('/admin/pageFields/productSize/references', { view: 'list' });
     expect(state.columns.value[0].companyDisplay({ sizeId: '14' })).toBe('—');
   });
+  it('多人引用显示值按服务端字符串原样返回，不拆分分隔符也不误用行内扩展数组', async () => {
+    const row = { sizeId: '14', rowExtensions: { ext_12: ['行内旧值甲', '行内旧值乙'] } };
+    testRows.value = [row];
+    api.get.mockResolvedValueOnce({
+      data: {
+        columns: [{ code: 'ext_12', label: '参与人' }],
+        rows: [{ id: '14', values: { ext_12: '张三、李四\n王五,赵六' } }],
+      },
+    });
+    const state = size();
+    await settle();
+    const column = state.columns.value[0]!;
+    expect(column.headerValue(row)).toBe('张三、李四\n王五,赵六');
+    expect(column.companyDisplay(row)).toBe('张三、李四\n王五,赵六');
+    expect(row.rowExtensions).toEqual({ ext_12: ['行内旧值甲', '行内旧值乙'] });
+
+    api.get.mockResolvedValueOnce({
+      data: { columns: [{ code: 'ext_12', label: '参与人' }], rows: [{ id: '14', values: { ext_12: ['非字符串不透传'] } }] },
+    });
+    await state.reload();
+    await settle();
+    const next = state.columns.value[0]!;
+    expect(next.headerValue(row)).toBe('');
+    expect(next.companyDisplay(row)).toBe('—');
+  });
   it('合并并发同源请求，每批不超过 100，分开列表和详情，跨控件不泄漏其他行', async () => {
     const ids = Array.from({ length: 205 }, (_, i) => String(BigInt('9007199254740999') + BigInt(i)));
     testRows.value = ids.map(sizeId => ({ sizeId }));
