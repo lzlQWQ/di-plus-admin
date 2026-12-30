@@ -49,7 +49,7 @@
     REJECTED: '拒发 · 检查权限和来源',
     PENDING: '待投递',
     SENDING: '发送中',
-    CANCELLED: '配置或页面有变，已取消',
+    CANCELLED: '已取消 · 请核对授权、配置和记录状态',
     TIMEOUT: '超时',
     FAILED: '连接或投递失败',
     EXPIRED: '已过期',
