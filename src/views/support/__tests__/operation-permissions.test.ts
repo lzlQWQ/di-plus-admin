@@ -23,6 +23,41 @@ function operation(file: string, name: string, dependencies: Record<string, unkn
 }
 
 describe('页面请求按当前操作权限执行', () => {
+  it.each(['sent', 'unknown'])('发站内信后保留面板并阻止重复发送，结果为 %s', async (status) => {
+    const result = { value: undefined };
+    const send = vi.fn();
+    if (status === 'unknown') send.mockRejectedValueOnce(new Error('timeout'));
+    const resetChanges = vi.fn();
+    const emits = vi.fn();
+    const visibleFlag = { value: true };
+    const form = { title: '测试', content: '仅模拟', receiverUserIdList: ['9'] };
+    const submit = operation('support/message/components/message-send-form.vue', 'onSubmit', {
+      form, visibleFlag, result, sequence: 1, emits,
+      panel: { value: { resetChanges } },
+      receiverModalRef: { value: undefined },
+      submitting: { value: false },
+      userStore: { hasPermission: () => true },
+      formRef: { value: { validateFields: vi.fn() } },
+      captureSession: () => ({}),
+      isCurrentSession: () => true,
+      readSaveFailure: () => ({}),
+      nextTick: vi.fn(),
+      USER_TYPE_ENUM: { ADMIN_USER: { value: 1 } },
+      Loading: { show: vi.fn(), hide: vi.fn() },
+      message: { warning: vi.fn(), success: vi.fn() },
+      messageApi: { send },
+      errorReporter: { captureError: vi.fn() },
+    });
+    await submit();
+    await submit();
+    expect(send).toHaveBeenCalledOnce();
+    expect(result.value).toBe(status);
+    expect(visibleFlag.value).toBe(true);
+    expect(form.content).toBe('仅模拟');
+    expect(resetChanges).toHaveBeenCalledTimes(status === 'sent' ? 1 : 0);
+    expect(emits).toHaveBeenCalledWith('reloadList');
+  });
+
   it.each([
     ['system/position/list.vue', 'queryData', 'system:position:query', 'positionApi', 'queryPage', { list: [], total: 0 }],
     ['support/change-log/list.vue', 'queryData', 'support:changeLog:query', 'changeLogApi', 'queryPage', { list: [], total: 0 }],
@@ -85,29 +120,56 @@ describe('页面请求按当前操作权限执行', () => {
   });
 
   it.each([
-    [undefined, 'system:position:add', 'add'],
-    ['123', 'system:position:update', 'update'],
-  ] as const)('职务保存按新建或编辑检查权限：%s', async (id, permission, method) => {
+    [undefined, 'system:position:add', 'add', false],
+    [undefined, 'system:position:add', 'add', true],
+    ['123', 'system:position:update', 'update', false],
+    ['123', 'system:position:update', 'update', true],
+  ] as const)('职务保存按操作权限 %s %s 调用 %s，查询权 %s 决定能否回填同一职务', async (id, permission, method, canQuery) => {
     const permissions = new Set<string>();
-    const add = vi.fn();
-    const update = vi.fn();
+    if (canQuery) permissions.add('system:position:query');
+    const add = vi.fn().mockResolvedValue({ data: '456' });
+    const update = vi.fn().mockResolvedValue({ data: null });
     const form = { id, positionName: '测试职务', sort: 0 };
+    const latest = { ...form, id: id ?? '456', positionName: '服务器职务' };
+    const queryList = vi.fn().mockResolvedValue({ data: [{ ...latest, id: '789' }, latest] });
+    const fill = vi.fn();
+    const onClose = vi.fn();
+    const emits = vi.fn();
+    const state = {
+      current: () => true,
+      async accept(read: () => Promise<unknown>, apply: (row: unknown) => void, allowed: () => boolean) {
+        if (!allowed()) return false;
+        const row = await read();
+        if (row) apply(row);
+        return !!row;
+      },
+    };
     const save = operation('system/position/form.vue', 'save', {
       useUserStore: () => ({ hasPermission: (value: string) => permissions.has(value) }),
       form,
-      positionApi: { add, update },
+      positionApi: { add, update, queryList },
       Loading: { show: vi.fn(), hide: vi.fn() },
       message: { success: vi.fn() },
-      emits: vi.fn(),
-      onClose: vi.fn(),
+      emits,
+      fill,
+      onClose,
+      guardFailure: vi.fn(),
       errorReporter: { captureError: vi.fn() },
     });
-    await save();
+    permissions.add(method === 'add' ? 'system:position:update' : 'system:position:add');
+    await save(state);
     expect(add).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
+    expect(queryList).not.toHaveBeenCalled();
     permissions.add(permission);
-    await save();
+    expect(await save(state)).toBe(canQuery);
     expect(method === 'add' ? add : update).toHaveBeenCalledWith(form);
+    expect(method === 'add' ? update : add).not.toHaveBeenCalled();
+    expect(queryList).toHaveBeenCalledTimes(canQuery ? 1 : 0);
+    if (canQuery) expect(fill).toHaveBeenCalledWith(latest);
+    else expect(fill).not.toHaveBeenCalled();
+    expect(emits).toHaveBeenCalledWith('reloadList');
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('只允许查看消息时仍可打开内容，标记已读单独检查更新权限', async () => {

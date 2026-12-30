@@ -28,6 +28,7 @@ import RecordPreview from '/@/components/framework/record-list/record-preview.vu
 import CopyRoleFieldModal from '../copy-role-field-modal.vue';
 import FieldSelection from '../field-selection.vue';
 import RoleFieldPermission from '../index.vue';
+import { captureFilters, captureRow, readFilters, restoreRow, type FieldPosition } from '../position';
 
 const permApiMocks = vi.hoisted(() => ({
   queryRoleFields: vi.fn(),
@@ -174,6 +175,7 @@ function mountFieldSelection(
     groups?: FieldPermissionCatalogGroup[];
     changedFields?: { resourceCode: string; fieldCode: string }[];
     defaultPageSize?: number;
+    position?: FieldPosition;
   } = {}
 ) {
   const model = ref<FieldPermission[]>([...initial]);
@@ -191,6 +193,7 @@ function mountFieldSelection(
             changedFields: options.changedFields,
             readonly,
             defaultPageSize: options.defaultPageSize,
+            position: options.position,
             'onUpdate:modelValue': (val: FieldPermission[]) => {
               emitSpy(val);
               model.value = val;
@@ -261,6 +264,7 @@ async function mountRoleFieldPage(
     'a-form-item',
     'a-select',
     'a-radio-group',
+    'a-radio-button',
     'a-radio',
     'a-pagination',
   ]) {
@@ -298,6 +302,73 @@ async function mountRoleFieldPage(
 }
 
 describe('字段权限选择控件 FieldSelection', () => {
+  it('按新目录恢复模块、筛选与展开位置，勾选仅取服务器结果，不恢复原草稿', async () => {
+    const view = mountFieldSelection();
+    await view.expandGroup('systemUser');
+    view.findBox('phone', 'edit')!.props.onChange({ target: { checked: true } });
+    all(view.root).find((item) => item.type === 'a-input')!.props['onUpdate:value']('用户 手机');
+    all(view.root).find((item) => item.type === 'a-select')!.props['onUpdate:value'](['systemUser']);
+    await settle();
+    expect(view.findBox('phone', 'edit')!.props.checked).toBe(true);
+    const position = view.selectionRef.value!.capturePosition();
+    expect(JSON.stringify(position)).not.toMatch(/用户|手机|canView|canEdit|modelValue|previous/);
+    const latest = mountFieldSelection([{ resourceCode: 'systemUser', fieldCode: 'phone', canView: true, canEdit: false }], false, { position });
+    await settle();
+    expect(all(latest.root).find((item) => item.type === 'a-input')!.props.value).toBe('用户 手机');
+    expect(all(latest.root).find((item) => item.type === 'a-select')!.props.value).toEqual(['systemUser']);
+    expect(latest.findBox('phone', 'view')!.props.checked).toBe(true);
+    expect(latest.findBox('phone', 'edit')!.props.checked).toBe(false);
+    expect(latest.findBox('remark', 'view')).toBeUndefined();
+    expect(latest.emitSpy).not.toHaveBeenCalled();
+    const other = mountFieldSelection([], true, {
+      position, groups: [{ resourceCode: 'other', resourceName: '其他', fields: [{ fieldCode: 'other', fieldName: '其他', editable: false }] }],
+    });
+    await settle();
+    expect(other.selectionRef.value!.capturePosition().modules).toEqual([]);
+    expect(other.selectionRef.value!.capturePosition().expanded).toEqual([]);
+    expect(all(other.root).find((item) => item.type === 'a-input')!.props.value).toBe('');
+    expect(other.findBox('phone', 'view')).toBeUndefined();
+  });
+
+  it('字段状态和翻页按当前目录校准，撤销及未提交的勾选不进入恢复对象', async () => {
+    const groups = Array.from({ length: 13 }, (_, i) => ({ ...catalogGroups[0], resourceCode: 'item' + i }));
+    const view = mountFieldSelection([], false, { groups, defaultPageSize: 5 });
+    all(view.root).find((item) => item.type === 'a-radio-group')!.props['onUpdate:value']('unauthorized');
+    await settle();
+    all(view.root).find((item) => item.type === 'a-pagination')!.props.onChange(3, 5);
+    await settle();
+    const position = view.selectionRef.value!.capturePosition();
+    expect(position).toMatchObject({ status: 'unauthorized', page: 3, size: 5 });
+    const latest = mountFieldSelection([], false, { groups: groups.slice(0, 7), position });
+    await settle();
+    expect(latest.selectionRef.value!.capturePosition()).toMatchObject({ status: 'unauthorized', page: 2, size: 5 });
+  });
+
+  it('忽略任意用户输入，表头筛选只按重新可见的字段还原', () => {
+    const query = captureFilters(catalogGroups, '任意敏感输入', {
+      systemUser: { headerFilters: [{ field: 'fieldName', value: '备注' }, { field: 'canView', value: '是' }] },
+    });
+    expect(JSON.stringify(query)).not.toMatch(/任意敏感输入|备注/);
+    const position: FieldPosition = { ...query, page: 1, size: 10, related: false, modules: [], expanded: [], collapsed: [], status: 'all' };
+    const restored = readFilters(catalogGroups, position);
+    expect(restored.keyword).toBe('');
+    expect(restored.headers.systemUser.headerFilters).toEqual([{ field: 'fieldName', value: '备注' }, { field: 'canView', value: '是' }]);
+    expect(Object.keys(readFilters([], position).headers)).toEqual([]);
+  });
+
+  it('按可见字段位置恢复滚动，不使用勾选值或角色名，字段消失时定位到当前模块', () => {
+    const field = { dataset: { field: 'phone' }, getBoundingClientRect: () => ({ top: 85, bottom: 103 }) };
+    const group = { dataset: { resourceGroup: 'systemUser' }, getBoundingClientRect: () => ({ top: 24, bottom: 190 }), querySelectorAll: () => [field] };
+    const list = { scrollTop: 18, getBoundingClientRect: () => ({ top: 50, bottom: 200 }), querySelectorAll: () => [group] } as unknown as HTMLElement;
+    const row = captureRow(list);
+    expect(row).toEqual({ resource: 'systemUser', field: 'phone', top: 35 });
+    field.getBoundingClientRect = () => ({ top: 142, bottom: 160 });
+    restoreRow(list, row);
+    expect(list.scrollTop).toBe(75);
+    group.querySelectorAll = () => [];
+    restoreRow(list, row);
+    expect(list.scrollTop).toBe(49);
+  });
   it('没有新增权限定义时仅展示查看和修改，并保留尚未载入的授权', async () => {
     const resourceCode = 'srmReview';
     const previous = { resourceCode, fieldCode: 'ext_456_new', canView: true, canEdit: true };
@@ -364,6 +435,51 @@ describe('字段权限选择控件 FieldSelection', () => {
     await settle();
     view.findBox('ext_mapping','view')!.props.onChange({target:{checked:false}});
     await settle();
+    expect(view.model.value).toEqual([]);
+  });
+
+  it.each([
+    ['生产订单', '业务单据·生产订单', 'productionOrder', 'orderNo'],
+    ['款号', '款号主档', 'productItem', 'name'],
+  ])('模块选择和跨页字段搜索优先命中 %s，清空后保留原目录、授权和同级顺序', async (query, resourceName, resourceCode, fieldCode) => {
+    const fields = [
+      { fieldCode: 'other' + fieldCode, fieldName: '引用', editable: true },
+      { fieldCode, fieldName: '本项', editable: true },
+    ];
+    const children = Array.from({ length: 9 }, (_, i) => ({
+      resourceName: query + '明细' + i,
+      resourceCode: resourceCode + 'Line' + i,
+      fields,
+    }));
+    const groups = [...children, { resourceName, resourceCode, fields }];
+    const original = groups.map(group => group.resourceCode);
+    const view = mountFieldSelection([], false, { groups, defaultPageSize: 1 });
+    const selector = () => all(view.root).find(item => item.props.placeholder === '全部模块')!.props;
+    const options = () => selector().options.map((option: { value: string }) => option.value);
+    const input = all(view.root).find(item => item.type === 'a-input')!;
+    const firstGroup = () => all(view.root).find(item => item.props['data-resource-group'])?.props['data-resource-group'];
+    expect(options()).toEqual(original);
+    selector().onSearch('  ' + query + ' ');
+    await settle();
+    expect(options()).toEqual([resourceCode, ...original.slice(0, -1)]);
+    expect(firstGroup()).toBe(original[0]);
+    const filter = selector()['filter-option'] ?? selector().filterOption;
+    expect(filter(resourceCode.toUpperCase(), selector().options[0])).toBe(true);
+    expect(filter('无关编码', selector().options[0])).toBe(false);
+    selector().onSearch(resourceCode.toUpperCase());
+    await settle();
+    expect(options()[0]).toBe(resourceCode);
+    selector().onBlur();
+    input.props['onUpdate:value'](resourceCode.toUpperCase() + ' ' + fieldCode);
+    await settle();
+    expect(options()).toEqual(original);
+    expect(firstGroup()).toBe(resourceCode);
+    const visible = all(view.root).filter(item => item.props['data-action'] === 'view').map(item => item.props['data-field']);
+    expect(visible).toEqual([fieldCode, 'other' + fieldCode]);
+    input.props['onUpdate:value']('   ');
+    await settle();
+    expect(firstGroup()).toBe(original[0]);
+    expect(groups.map(group => group.resourceCode)).toEqual(original);
     expect(view.model.value).toEqual([]);
   });
 
@@ -712,6 +828,50 @@ describe('字段权限选择控件 FieldSelection', () => {
 });
 
 describe('角色字段权限页与角色设置按权加载', () => {
+  it.each([true, false])('重建后仅恢复仍可见的字段页签，字段可见 %s', async (allowed) => {
+    userState.permissions = new Set(allowed ? ['system:role:field:update', 'system:role:menu:update'] : ['system:role:menu:update']);
+    const root = node('root');
+    const app = renderer.createApp(RoleSetting, { resume: { roleId: '20', tab: 'field' } });
+    app.provide(ssrContextKey, { modules: new Set() });
+    app.provide('selectRoleId', ref<Id>('20'));
+    for (const name of ['a-card', 'a-tab-pane', 'a-button', 'a-alert', 'a-empty']) app.component(name, container(name));
+    app.component('a-tabs', defineComponent({
+      inheritAttrs: false,
+      setup: (_props, { attrs }) => () => h('a-tabs', { ...attrs }),
+    }));
+    app.mount(root);
+    cleanups.push(() => app.unmount());
+    await settle();
+    const attrs = all(root).find((item) => item.type === 'a-tabs')!.props;
+    expect(attrs.activeKey ?? attrs['active-key']).toBe(allowed ? 'field' : 'menu');
+  });
+  it('回读角色标识不一致时不显示他人授权，不允许继续提交', async () => {
+    permApiMocks.queryRoleFields.mockResolvedValueOnce({ data: makeRoleFieldVo('20', true, true) });
+    const view = await mountRoleFieldPage(ref<Id | null>('10'));
+    expect(all(view.root).some((item) => item.props['data-group-toggle'] === 'systemUser')).toBe(false);
+    expect(all(view.root).some((item) => item.props.message === '角色字段权限加载失败，请刷新后重试')).toBe(true);
+    expect(permissionApi.updateRoleFields).not.toHaveBeenCalled();
+  });
+
+  it.each([['20', '20'], ['30', null]])('刷新权限后只恢复原角色 %s，失去可见性则不改选首个角色', async (target, expected) => {
+    userState.permissions = new Set(['system:role:field:update']);
+    roleApiMocks.queryAll.mockResolvedValueOnce({ data: [{ id: '10', roleName: '第一组' }, { id: '20', roleName: '第二组' }] });
+    const listRef = ref<InstanceType<typeof RoleList>>();
+    const root = node('root');
+    const app = renderer.createApp(defineComponent({
+      setup: () => () => h(RoleList, { ref: listRef, resumeRoleId: target! }),
+    }));
+    app.provide(ssrContextKey, { modules: new Set() });
+    app.directive('privilege', () => {});
+    for (const name of ['a-card', 'a-space', 'a-button', 'a-input', 'SearchOutlined', 'a-modal', 'a-form']) {
+      app.component(name, container(name));
+    }
+    app.component('a-table', PermissionTableStub);
+    app.mount(root);
+    cleanups.push(() => app.unmount());
+    await settle();
+    expect(listRef.value?.selectRoleId).toBe(expected);
+  });
   it('只有字段写权限时，角色设置仅加载字段权限栏，不请求菜单、范围和成员接口', async () => {
     userState.permissions = new Set(['system:role:field:update']);
     permApiMocks.queryRoleFields.mockResolvedValue({ data: makeRoleFieldVo('10') });
@@ -738,6 +898,7 @@ describe('角色字段权限页与角色设置按权加载', () => {
       'a-form-item',
       'a-select',
       'a-radio-group',
+      'a-radio-button',
       'a-radio',
       'a-pagination',
     ]) {

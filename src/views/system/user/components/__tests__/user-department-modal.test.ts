@@ -196,7 +196,7 @@ describe('批量调整用户所属部门弹窗', () => {
     expect(userApi.batchUpdateUserDepartment).not.toHaveBeenCalled();
     expect(okBtn.props.loading).toBe(false);
 
-    // 正常 30039：报告清理未完成并关闭刷新，不重发
+    // 正常 30039：报告清理未完成，刷新且留在原目标部门，不重发
     validateDelay = undefined;
     userApiMocks.batchUpdateUserDepartment.mockRejectedValueOnce({
       data: { code: 30039, data: { failedUserIds: ['101'] } },
@@ -207,7 +207,9 @@ describe('批量调整用户所属部门弹窗', () => {
       expect.objectContaining({ mode: 'saved' })
     );
     expect(onRefresh).toHaveBeenCalledTimes(1);
-    expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
+    expect(all(root).find((item) => item.type === 'record-panel')?.props.dirty).toBe(false);
+    expect(all(root).find((item) => item.type === 'a-button' && content(item).trim() === '确定')?.props.disabled).toBe(true);
+    instance.closeModal();
 
     // 30038 冲突锁定并刷新
     instance.showModal(['101']);

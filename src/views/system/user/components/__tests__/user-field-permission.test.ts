@@ -590,6 +590,61 @@ describe('员工 API 与表单字段权限、差异提交与防重', () => {
     });
   });
 
+  it('新建后用完整账号定位并回读唯一员工，下一次提交只更新此员工', async () => {
+    const { root, instance } = await mountUserForm();
+    await instance.showDrawer();
+    await settle();
+    const model = () => all(root).find(item => item.type === 'form')!.props.model;
+    Object.assign(model(), { realName: sampleUser.realName, username: sampleUser.username, phone: sampleUser.phone, departmentId: '10' });
+    vi.mocked(postRequest).mockResolvedValueOnce({ data: null } as never);
+    vi.mocked(getRequest).mockImplementation(async (url) => {
+      if (url === '/admin/user/page') return { data: { list: [sampleUser], total: 1 } } as never;
+      if (url === '/admin/user/' + sampleUser.id) return { data: sampleUser } as never;
+      return { data: [] } as never;
+    });
+    await settle();
+    await click(root, '保存');
+    expect(model().id).toBe(sampleUser.id);
+    expect(model().remark).toBe('原备注');
+    expect(all(root).find(item => item.type === 'record-panel')?.props.dirty).toBe(false);
+    model().remark = '二次编辑';
+    await settle();
+    await click(root, '保存');
+    expect(postRequest).toHaveBeenCalledTimes(1);
+    expect(putRequest).toHaveBeenCalledWith('/admin/user', { id: sampleUser.id, remark: '二次编辑' });
+  });
+
+  it.each(['未查全', '匹配不唯一', '详情账号不匹配'])('新增成功但%s时保留回执，旧按钮也不能重复创建', async (reason) => {
+    const { root, instance } = await mountUserForm();
+    await instance.showDrawer();
+    await settle();
+    const model = all(root).find(item => item.type === 'form')!.props.model;
+    Object.assign(model, { realName: sampleUser.realName, username: sampleUser.username, phone: sampleUser.phone, departmentId: '10' });
+    vi.mocked(postRequest).mockResolvedValueOnce({ data: null } as never);
+    const detail = vi.fn();
+    vi.mocked(getRequest).mockImplementation(async (url) => {
+      if (url === '/admin/user/page') {
+        const list = reason === '匹配不唯一' ? [sampleUser, { ...sampleUser, id: '567' }] : [sampleUser];
+        return { data: { list, total: reason === '未查全' ? 2 : list.length } } as never;
+      }
+      if (url === '/admin/user/' + sampleUser.id) {
+        detail();
+        return { data: { ...sampleUser, username: 'other' } } as never;
+      }
+      return { data: [] } as never;
+    });
+    await settle();
+    const submit = all(root).find(item => item.type === 'a-button' && content(item).trim() === '保存')!.props.onClick;
+    await submit();
+    await settle();
+    expect(detail).toHaveBeenCalledTimes(reason === '详情账号不匹配' ? 1 : 0);
+    expect(all(root).find(item => item.type === 'record-panel')?.props.dirty).toBe(false);
+    expect(all(root).find(item => item.type === 'form')!.props.disabled).toBe(true);
+    await submit();
+    expect(postRequest).toHaveBeenCalledTimes(1);
+    expect(putRequest).not.toHaveBeenCalled();
+  });
+
   it('专号登录名和姓名由平台维护，未填手机号也能独立修改角色', async () => {
     vi.mocked(putRequest).mockResolvedValue({ data: null } as never);
     const { root, instance } = await mountUserForm();
@@ -751,7 +806,11 @@ describe('员工 API 与表单字段权限、差异提交与防重', () => {
     await Promise.all([p1, p2]);
     await settle();
     expect(putRequest).toHaveBeenCalledTimes(1);
-    expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
+    // 缺少查询权时保留成功回执，不盲目重发。
+    expect(all(root).find((item) => item.type === 'record-panel')?.props.dirty).toBe(false);
+    expect(all(root).find(item => item.type === 'form')!.props.disabled).toBe(true);
+    instance.onClose();
+    await settle();
 
     // 再次打开表单时 loading 已无条件复位，且发生超时（结果未知）时提示核对、锁定并刷新
     validateDelay = undefined;
@@ -785,7 +844,7 @@ describe('员工 API 与表单字段权限、差异提交与防重', () => {
     await settle();
     expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
 
-    // 新增收到 30039：不弹密码窗、不重发、带 passwordUnavailable: true 报告清理未完成并关闭刷新
+    // 新增收到 30039：不弹密码窗、不重发、带 passwordUnavailable: true 报告清理未完成并保留回执
     vi.mocked(postRequest).mockRejectedValueOnce({
       data: { code: 30039, data: { failedUserIds: ['9001'] } },
     });
@@ -804,7 +863,8 @@ describe('员工 API 与表单字段权限、差异提交与防重', () => {
       ['9001'],
       expect.objectContaining({ passwordUnavailable: true, mode: 'saved' })
     );
-    expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
+    expect(all(root).find((item) => item.type === 'record-panel')?.props.dirty).toBe(false);
+    expect(all(root).find(item => item.type === 'form')!.props.disabled).toBe(true);
     expect(onRefresh).toHaveBeenCalledTimes(4);
   });
 });

@@ -554,6 +554,38 @@ describe('用户分组列表、表单防连点与成员列表', () => {
     expect(cols.some((c) => c.dataIndex === 'action')).toBe(false);
   });
 
+  it('保存新组后留在同组，继续修改只更新原主键，失去回读结果时不重建', async () => {
+    userState.allow = (key) => key !== 'system:userGroup:member';
+    vi.mocked(postRequest).mockResolvedValueOnce({ data: sampleGroup.id } as never);
+    vi.mocked(getRequest).mockResolvedValueOnce({ data: { list: [sampleGroup], total: 1 } } as never)
+      .mockRejectedValueOnce(new Error('read failed'));
+    vi.mocked(putRequest).mockResolvedValueOnce({ data: null } as never);
+    const root = node('root');
+    const app = renderer.createApp(UserGroupForm);
+    registerAntStubs(app);
+    const instance = app.mount(root) as unknown as { showModal: () => void };
+    cleanups.push(() => app.unmount());
+    instance.showModal();
+    await settle();
+    const form = () => all(root).find(item => item.type === 'form')!.props;
+    const save = () => all(root).find(item => item.type === 'a-button' && content(item).trim() === '保存');
+    form().model.groupName = sampleGroup.groupName;
+    await settle();
+    await save()!.props.onClick();
+    await settle();
+    expect(form().model.id).toBe(sampleGroup.id);
+    expect(form().model.sortOrder).toBe(sampleGroup.sortOrder);
+    expect(all(root).find(item => item.type === 'record-panel')?.props.dirty).toBe(false);
+    form().model.remark = '再次更新';
+    await settle();
+    await save()!.props.onClick();
+    await settle();
+    expect(postRequest).toHaveBeenCalledTimes(1);
+    expect(putRequest).toHaveBeenCalledWith('/admin/system/user-groups', expect.objectContaining({ id: sampleGroup.id, remark: '再次更新' }));
+    expect(form().disabled).toBe(true);
+    expect(save()).toBeUndefined();
+  });
+
   it('表单校验异步期置位 loading 防连点，校验失败无条件复位', async () => {
     let release!: () => void;
     let calls = 0;

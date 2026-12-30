@@ -18,6 +18,7 @@ import { roleMenuApi } from '/@/api/system/role-menu-api';
 import { errorReporter } from '/@/lib/error-reporter';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import type { Id } from '/@/types/id';
+import type { MenuPosition } from '../../../permission-position';
 import SearchMenu from '../search-menu.vue';
 import SearchCheckbox from '../search-checkbox.vue';
 import RoleTree from '../index.vue';
@@ -195,9 +196,9 @@ function mountTreeMenu(initialSelected: Id[] = [], readonly = false) {
   };
 }
 
-async function mountRoleTree(roleIdRef = ref<Id | null>('100')) {
+async function mountRoleTree(roleIdRef = ref<Id | null>('100'), position?: MenuPosition) {
   const root = node('root');
-  const app = renderer.createApp(RoleTree);
+  const app = renderer.createApp(RoleTree, { position });
   app.use(createPinia());
   for (const name of ['a-input', 'a-select', 'a-pagination', 'a-radio-group', 'a-radio-button', 'SearchOutlined']) {
     app.component(name, container(name));
@@ -205,7 +206,7 @@ async function mountRoleTree(roleIdRef = ref<Id | null>('100')) {
   app.provide(ssrContextKey, { modules: new Set() });
   app.provide('selectRoleId', roleIdRef);
   app.directive('privilege', () => {});
-  for (const name of ['a-space', 'a-button', 'a-alert', 'a-spin', 'a-checkbox', 'a-empty']) {
+  for (const name of ['a-space', 'a-button', 'a-alert', 'a-spin', 'a-checkbox', 'a-empty', 'a-tag']) {
     app.component(name, container(name));
   }
   app.mount(root);
@@ -277,6 +278,62 @@ describe('角色功能权限树与单选不联动', () => {
 });
 
 describe('角色功能权限保存、竞态与异常处理', () => {
+  it('换权后按最新菜单和授权定位，保存回读不跳回第一页，不保留勾选草稿', async () => {
+    const menuTreeList = Array.from({ length: 12 }, (_, index) => ({
+      id: String(index + 1), parentId: null, menuName: '工序' + (index + 1), menuType: 2,
+    }));
+    menuMocks.querySelected
+      .mockResolvedValueOnce({ data: { roleId: '100', menuTreeList, selectedMenuId: ['11'] } })
+      .mockResolvedValueOnce({ data: { roleId: '100', menuTreeList, selectedMenuId: ['12'] } });
+    menuMocks.update.mockResolvedValueOnce({ code: 0 });
+    const view = await mountRoleTree(ref('100'), {
+      modules: ['999'], words: [{ id: '11', start: 0, length: 2 }], state: 'all', showCode: false, expand: false,
+      disclosures: [], size: 5, page: 2, row: { key: '11', top: 0 }, scroll: 0,
+    });
+    const input = () => all(view.root).find(item => item.type === 'a-input')!;
+    const pager = () => all(view.root).find(item => item.type === 'a-pagination')!;
+    const box = (id: Id) => all(view.root).find(item => item.type === 'a-checkbox' && item.props.value === id)!;
+    expect(input().props.value).toBe('工序');
+    expect(pager().props.current).toBe(3);
+    expect(box('11').props.checked).toBe(true);
+    await view.toggle('12');
+    await click(view.root, '保存');
+    await settle();
+    expect(roleMenuApi.update).toHaveBeenCalledOnce();
+    expect(pager().props.current).toBe(3);
+    expect(input().props.value).toBe('工序');
+    expect(box('11').props.checked).toBe(false);
+    expect(box('12').props.checked).toBe(true);
+  });
+
+  it.each([true, false])('功能权限写入后按同一角色回读，保存回调返回 %s', async (refreshed) => {
+    const data = { roleId: '100', menuTreeList: sampleTree, selectedMenuId: ['3'] };
+    menuMocks.querySelected.mockResolvedValueOnce({ data });
+    menuMocks.update.mockResolvedValueOnce({ code: 0 });
+    const view = await mountRoleTree();
+    await click(view.root, '清空全部功能');
+    const button = () => all(view.root).find((item) => item.type === 'a-button' && content(item).trim() === '保存');
+    const save = button()!.props.onClick;
+    expect(button()!.props.disabled).not.toBe(true);
+    if (refreshed) menuMocks.querySelected.mockResolvedValueOnce({ data: { ...data, selectedMenuId: [] } });
+    else menuMocks.querySelected.mockRejectedValueOnce(new Error('功能回读失败'));
+    expect(await save()).toBe(refreshed);
+    await settle();
+    if (refreshed) {
+      expect(message.success).toHaveBeenCalledWith('功能权限已保存');
+      expect(message.warning).not.toHaveBeenCalled();
+      expect(button()!.props.disabled).toBe(true);
+    } else {
+      expect(message.warning).toHaveBeenCalledWith('功能权限已保存，未能读取最新配置，请刷新后核对');
+      expect(message.success).not.toHaveBeenCalled();
+      expect(button()).toBeUndefined();
+      await save();
+    }
+    expect(roleMenuApi.update).toHaveBeenCalledExactlyOnceWith({ roleId: '100', beforeMenuIdList: ['3'], menuIdList: [] });
+    expect(menuMocks.querySelected.mock.calls).toEqual([['100'], ['100']]);
+    expect(menuMocks.update.mock.invocationCallOrder[0]).toBeLessThan(menuMocks.querySelected.mock.invocationCallOrder[1]);
+  });
+
   it('仅查询权只读查看无保存按钮；有写权限时整栏替换传打开原值，清空整栏仍传两组数组', async () => {
     permissionState.permissions = new Set(['system:role:query']);
     menuMocks.querySelected.mockResolvedValue({

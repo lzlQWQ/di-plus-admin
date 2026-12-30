@@ -322,10 +322,27 @@ describe('管理端外部已办记录', () => {
     field('关联单号')['onUpdate:value'](undefined);
     await settle();
     expect(nodes('record-panel')[0].props.dirty).toBe(true);
+    get.mockResolvedValueOnce({ data: { list: [first, second], total: 2 } })
+      .mockResolvedValueOnce({ data: { ...second, title: '已更正', referenceNo: '', version: 1 } });
     await click(root, '保存');
     expect(put).toHaveBeenCalledWith(rootPath + '/order/local', { id: second.id, version: 0, title: '已更正', referenceNo: '' });
-    expect(nodes('record-panel')).toHaveLength(0);
-    expect(get).toHaveBeenLastCalledWith(rootPath + '/order/page', expect.anything());
+    expect(nodes('record-panel')).toHaveLength(1);
+    expect(nodes('record-panel')[0].props.dirty).toBe(false);
+    expect(get).toHaveBeenNthCalledWith(get.mock.calls.length - 1, rootPath + '/order/page', expect.anything());
+    expect(field('标题').value).toBe('已更正');
+    field('标题')['onUpdate:value']('继续更正');
+    await settle();
+    get.mockResolvedValueOnce({ data: { list: [first, second], total: 2 } })
+      .mockResolvedValueOnce({ data: { ...second, title: '已更正', referenceNo: '', version: 1 } });
+    await click(root, '保存');
+    expect(put).toHaveBeenLastCalledWith(rootPath + '/order/local', { id: second.id, version: 1, title: '继续更正' });
+    expect(content(root)).toContain('更正已保存');
+    expect(content(root)).not.toContain('请求结果未知');
+    expect(save()).toBeUndefined();
+    get.mockResolvedValueOnce({ data: { ...second, title: '继续更正', referenceNo: '', version: 2 } });
+    await click(root, '重新读取');
+    expect(content(root)).toContain('无需再次提交');
+    expect(put).toHaveBeenCalledTimes(2);
     app.unmount();
   });
 
@@ -609,7 +626,8 @@ describe('管理端外部已办记录', () => {
     expect(put).toHaveBeenCalledTimes(2);
     await click(root, '保存');
     expect(put).toHaveBeenLastCalledWith(rootPath + '/order/local', { id: second.id, version: 3, title: '待核对' });
-    expect(get).toHaveBeenLastCalledWith(rootPath + '/order/page', expect.anything());
+    expect(get).toHaveBeenNthCalledWith(get.mock.calls.length - 1, rootPath + '/order/page', expect.anything());
+    expect(nodes('record-panel')).toHaveLength(1);
     app.unmount();
   });
 

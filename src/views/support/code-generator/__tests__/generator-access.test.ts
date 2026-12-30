@@ -4,7 +4,9 @@ import { node, renderer, settle } from '/@/test-utils/renderer';
 import List from '../list.vue';
 import Editor from '../components/form/code-generator-table-config-form.vue';
 import Preview from '../components/preview/code-generator-preview-modal.vue';
-import type { GeneratorTable } from '../generator-model';
+import { refreshGeneratorRows, type GeneratorTable, type GeneratorConfig } from '../generator-model';
+import JsonEditor from '../components/form/code-generator-json-field-config-modal.vue';
+import QueryEditor from '../components/form/code-generator-table-config-form-query-field.vue';
 
 const api = vi.hoisted(() => ({
   queryColumns: vi.fn(),
@@ -14,13 +16,23 @@ const api = vi.hoisted(() => ({
   preview: vi.fn(),
   download: vi.fn(),
   success: vi.fn(),
+  warning: vi.fn(),
   info: vi.fn(),
   error: vi.fn(),
 }));
 const state = reactive({ granted: true, session: 1 });
 const row = { tableName: 'demo_item', tableComment: '测试表', createTime: '' };
-const selected = reactive({ single: row });
-const config = { data: { basic: { frontLanguage: 'ts' }, fields: [{ columnName: 'id' }] } };
+const selected = reactive({ single: row, closePreview: vi.fn(), clear: vi.fn(), locate: vi.fn() });
+const config = {
+  data: {
+    basic: { frontLanguage: 'ts' },
+    fields: [{ columnName: 'id' }],
+    insertAndUpdate: { fieldList: [{ columnName: 'id' }], isSupportInsertAndUpdate: true },
+    deleteInfo: { isSupportDelete: false },
+    queryFields: [],
+    tableFields: [{ columnName: 'id' }],
+  },
+};
 vi.mock('/@/api/support/code-generator-api', () => ({ codeGeneratorApi: api }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({ hasPermission: (key: string) => key === 'support:codeGenerator:manage' && state.granted }),
@@ -36,6 +48,8 @@ vi.mock('highlight.js', () => ({ default: { registerLanguage: vi.fn() } }));
 vi.mock('ant-design-vue', () => ({ message: api }));
 vi.mock('/@/components/framework/record-list', () => ({ useRecordList: () => selected }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({ default: {} }));
+vi.mock('/@/components/framework/record-list/record-preview.vue', () => ({ default: {} }));
+vi.mock('/@/components/framework/enum-select/index.vue', () => ({ default: {} }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: {} }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: {} }));
 vi.mock('/@/components/framework/copy-icon/index.vue', () => ({ default: {} }));
@@ -43,13 +57,12 @@ vi.mock('../components/form/code-generator-table-config-form-basic.vue', () => (
 vi.mock('../components/form/code-generator-table-config-form-field.vue', () => ({ default: {} }));
 vi.mock('../components/form/code-generator-table-config-form-insert-and-update.vue', () => ({ default: {} }));
 vi.mock('../components/form/code-generator-table-config-form-delete.vue', () => ({ default: {} }));
-vi.mock('../components/form/code-generator-table-config-form-query-field.vue', () => ({ default: {} }));
 vi.mock('../components/form/code-generator-table-config-form-table-field.vue', () => ({ default: {} }));
 
 // 运行原组件的 setup 与挂载/卸载钩子，独立控制接口和子表单校验的完成顺序。
 const unmounts: (() => void)[] = [];
-function mount<T>(component: Component) {
-  const app = renderer.createApp({ ...component, render: () => null });
+function mount<T>(component: Component, listeners: Record<string, unknown> = {}) {
+  const app = renderer.createApp({ ...component, render: () => null }, listeners);
   app.provide(ssrContextKey, { modules: new Set() });
   const vm = app.mount(node('root'));
   unmounts.push(() => app.unmount());
@@ -74,11 +87,29 @@ interface PreviewState extends Panel {
   download: () => Promise<void>;
 }
 function editor() {
-  const form = mount<Panel & { submitOnce: () => Promise<void>; unknownResult: boolean; submitting: boolean }>(Editor);
+  const reload = vi.fn();
+  const resetChanges = vi.fn();
+  const restore = vi.fn();
+  const form = mount<Panel & {
+    submitOnce: () => Promise<boolean>;
+    unknownResult: boolean;
+    readbackFailed: boolean;
+    submitting: boolean;
+    activeKey: string;
+    tableConfig: GeneratorConfig;
+  }>(Editor, { onReloadList: reload });
   const validateForm = vi.fn().mockResolvedValue(true);
-  const step = { validateForm, setData: vi.fn(), getBasicForm: () => ({}), getFieldsForm: () => [], getForm: () => ({}), getTaleFieldsForm: () => [] };
-  Object.assign(form, { basicRef: step, fieldRef: step, insertAndUpdateRef: step, deleteRef: step, queryRef: step, tableFieldRef: step });
-  return { form, step };
+  const step = { validateForm, setData: vi.fn(), getBasicForm: () => ({}) };
+  Object.assign(form, {
+    panel: { resetChanges, captureScroll: () => restore },
+    basicRef: step,
+    fieldRef: { ...step, getFieldsForm: () => config.data.fields },
+    insertAndUpdateRef: { ...step, getFieldsForm: () => config.data.insertAndUpdate },
+    deleteRef: { ...step, getForm: () => config.data.deleteInfo },
+    queryRef: { ...step, getFieldsForm: () => config.data.queryFields },
+    tableFieldRef: { ...step, getTaleFieldsForm: () => config.data.tableFields },
+  });
+  return { form, step, reload, restore, resetChanges };
 }
 
 beforeEach(() => {
@@ -86,8 +117,9 @@ beforeEach(() => {
   state.session = 1;
   selected.single = row;
   vi.resetAllMocks();
-  api.queryColumns.mockResolvedValue({ data: [] });
+  api.queryColumns.mockResolvedValue({ data: [{ columnName: 'id' }] });
   api.queryConfig.mockResolvedValue(config);
+  api.updateConfig.mockResolvedValue({ code: 0, data: null });
   api.queryPage.mockResolvedValue({ data: { list: [row], total: 1 } });
   api.preview.mockResolvedValue({ data: '新代码' });
 });
@@ -187,6 +219,121 @@ describe('代码生成器管理边界', () => {
     await save;
     expect(api.success).not.toHaveBeenCalled();
     expect(form.submitting).toBe(false);
+  });
+
+  it('首次保存按表名回读、重设干净基线，继续在当前页签修改同一份配置', async () => {
+    const { form, step, reload, resetChanges, restore } = editor();
+    api.queryConfig.mockResolvedValueOnce({ data: {} });
+    let description = '';
+    step.setData.mockImplementation((data: GeneratorConfig) => {
+      if (data.basic) description = data.basic.description ?? '';
+    });
+    step.getBasicForm = () => ({ description });
+    await form.showModal(row);
+    form.activeKey = '5';
+    description = '第一次';
+    const read = pending<object>();
+    api.queryConfig.mockReturnValueOnce(read.promise);
+    const saving = form.submitOnce();
+    await settle();
+    expect(resetChanges).not.toHaveBeenCalled();
+    expect(form.submitting).toBe(true);
+    expect(await form.submitOnce()).toBe(false);
+    read.resolve({ data: { ...config.data, basic: { description: '服务端配置' } } });
+    expect(await saving).toBe(true);
+    expect(description).toBe('服务端配置');
+    expect(form.visibleFlag).toBe(true);
+    expect(form.activeKey).toBe('5');
+    expect(api.queryConfig).toHaveBeenLastCalledWith(row.tableName);
+    expect(resetChanges).toHaveBeenCalledOnce();
+    expect(restore).toHaveBeenCalledOnce();
+    description = '第二次';
+    expect(await form.submitOnce()).toBe(true);
+    expect(api.updateConfig).toHaveBeenCalledTimes(2);
+    expect(api.updateConfig).toHaveBeenLastCalledWith(expect.objectContaining({ tableName: row.tableName, basic: { description: '第二次' } }));
+    expect(api.queryColumns).toHaveBeenCalledTimes(3);
+    expect(reload).toHaveBeenCalledTimes(2);
+    expect(form.activeKey).toBe('5');
+  });
+
+  it.each(['空配置', '缺少必填区', '列不匹配', '读取失败'])('写入已成功但%s时保留面板并阻止重发', async (reason) => {
+    const { form, reload, resetChanges } = editor();
+    await form.showModal(row);
+    if (reason === '空配置') api.queryConfig.mockResolvedValueOnce({ data: {} });
+    if (reason === '缺少必填区') api.queryConfig.mockResolvedValueOnce({ data: { ...config.data, deleteInfo: null } });
+    if (reason === '列不匹配') api.queryColumns.mockResolvedValueOnce({ data: [{ columnName: 'changed' }] });
+    if (reason === '读取失败') api.queryConfig.mockRejectedValueOnce(new Error('offline'));
+    expect(await form.submitOnce()).toBe(false);
+    expect(form.visibleFlag).toBe(true);
+    expect(form.readbackFailed).toBe(true);
+    expect(form.unknownResult).toBe(false);
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('已保存'));
+    expect(resetChanges).not.toHaveBeenCalled();
+    expect(reload).toHaveBeenCalledOnce();
+    await form.submitOnce();
+    expect(api.updateConfig).toHaveBeenCalledOnce();
+  });
+
+  it('回读过程中撤权，撤销界面且旧响应不回填', async () => {
+    const { form, step, reload, resetChanges } = editor();
+    await form.showModal(row);
+    step.setData.mockClear();
+    const read = pending<object>();
+    api.queryConfig.mockReturnValueOnce(read.promise);
+    const saving = form.submitOnce();
+    await settle();
+    state.granted = false;
+    read.resolve(config);
+    await saving;
+    expect(form.tableConfig).toEqual({});
+    expect(form.visibleFlag).toBe(false);
+    for (const action of [api.success, api.warning, reload, resetChanges, step.setData]) expect(action).not.toHaveBeenCalled();
+  });
+
+  it('JSON 子窗连续应用到父草稿，新的属性修改不会改变上次应用的数据', async () => {
+    const onSave = vi.fn();
+    const modal = mount<{
+      showModal: () => void;
+      formData: { scalarType: string };
+      save: () => Promise<boolean>;
+      visibleFlag: boolean;
+    }>(JsonEditor, { onSave });
+    const resetChanges = vi.fn();
+    Object.assign(modal, { panel: { resetChanges } });
+    modal.showModal();
+    expect(await modal.save()).toBe(true);
+    modal.formData.scalarType = 'Long';
+    expect(await modal.save()).toBe(true);
+    expect(modal.visibleFlag).toBe(true);
+    expect(onSave.mock.calls.map(([item]) => item.scalarType)).toEqual(['String', 'Long']);
+    expect(resetChanges).toHaveBeenCalledTimes(2);
+    expect(api.updateConfig).not.toHaveBeenCalled();
+    state.granted = false;
+    expect(modal.visibleFlag).toBe(false);
+    expect(await modal.save()).toBe(false);
+  });
+
+  it('同表查询条件回读不清除筛选和定位，不按位置关联更换的列', async () => {
+    const view = mount<{
+      setData: (columns: object[], source: object, afterSave?: boolean) => void;
+      tableData: { columnNameList: string; label: string }[];
+    }>(QueryEditor);
+    const field = { columnNameList: ['id'], fieldName: 'id', label: '编号', queryTypeEnum: 'EQUAL' };
+    const reset = vi.fn();
+    Object.assign(view, { queryTable: { reset, $el: {} } });
+    view.setData([], { queryFields: [field] });
+    const original = view.tableData[0];
+    view.setData([], { queryFields: [{ ...field, label: '已保存编号' }] }, true);
+    expect(view.tableData[0]).toBe(original);
+    expect(original.columnNameList).toBe('id');
+    expect(original.label).toBe('已保存编号');
+    expect(reset).toHaveBeenCalledOnce();
+    expect(selected.clear).toHaveBeenCalledOnce();
+    const rows = [{ columnName: 'id' }];
+    const changed = [{ columnName: 'code' }];
+    expect(refreshGeneratorRows(rows, changed, 'columnName')).toBe(changed);
+    expect(rows[0].columnName).toBe('id');
+    await settle();
   });
 
   it('业务失败允许修改重提，结果未明暂停写入，重新打开后才能再保存', async () => {

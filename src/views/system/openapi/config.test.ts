@@ -6,6 +6,7 @@ import { hooksApi } from '../webhook/hooks';
 import Apps from './list.vue';
 import Hooks from '../webhook/list.vue';
 
+vi.mock('ant-design-vue', async (importOriginal) => ({ ...(await importOriginal<typeof import('ant-design-vue')>()), message: { success: vi.fn(), warning: vi.fn() } }));
 const state = vi.hoisted(() => ({
   permissions: new Set<string>(),
   edits: new Set<string>(),
@@ -38,7 +39,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
     },
   },
 }));
-vi.mock('./components/endpoint-list.vue', () => ({ default: {} }));
+vi.mock('./components/endpoint-list.vue', async () => ({ default: (await import('/@/test-utils/renderer')).container('endpoints') }));
 vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn() }));
 vi.mock('./components/doc-code.vue', () => ({ default: {} }));
 vi.mock('../webhook/delivery-log.vue', () => ({ default: {} }));
@@ -101,6 +102,76 @@ beforeEach(() => {
 });
 
 describe('开放应用和 Webhook 统一详情入口', () => {
+  it('接入指南区分专用账号和可代办操作，并说明动态引用的独立授权', async () => {
+    state.permissions.add('open:app:catalog');
+    const { root, app, nodes } = await mount(Apps);
+    try {
+      nodes('a-tabs')[0].props['onUpdate:activeKey']('docs');
+      await settle();
+      const choose = nodes('a-radio-group').find((el) => el.props['aria-label'] === '接入指南')!.props['onUpdate:value'];
+      choose('auth');
+      await settle();
+      expect(content(root)).toContain('档案互通的接收与回执查询仅限应用自己的账号调用');
+      expect(content(root)).toContain('403 ENDPOINT_DENIED');
+      expect(content(root)).toContain('403 DELEGATE_DENIED');
+      choose('help');
+      await settle();
+      expect(content(root)).toContain('GET /openapi/pageFields/{kind}/references');
+      expect(content(root)).toContain('只授权字段定义无法读取引用值');
+      expect(platform.assign).not.toHaveBeenCalled();
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('编辑应用后保留本次应用，第二次提交采用回读版本；回读失败不能盲目重发', async () => {
+    state.permissions.add('open:app:update');
+    state.edits.add('rpm');
+    const { root, app, row, nodes } = await mount(Apps);
+    try {
+      row(0).onDblclick({});
+      await settle();
+      nodes('a-input-number')[0].props['onUpdate:value'](42);
+      await settle();
+      vi.mocked(platform.list).mockResolvedValueOnce({ data: [{ id: '1001', version: 4, name: '应用甲', rpm: 42, successDays: 3 }] } as never);
+      await click(root, '保存');
+      expect(platform.update).toHaveBeenCalledWith('1001', { version: 3, rpm: 42 });
+      expect(nodes('a-input-number')[0].props.value).toBe(42);
+      expect(nodes('a-button').find((el) => content(el) === '保存')?.props.disabled).toBe(true);
+      nodes('a-input-number')[0].props['onUpdate:value'](75);
+      await settle();
+      vi.mocked(platform.list).mockRejectedValueOnce(new Error('detail unavailable'));
+      await click(root, '保存');
+      expect(platform.update).toHaveBeenLastCalledWith('1001', { version: 4, rpm: 75 });
+      expect(nodes('a-alert').some((el) => el.props.message?.includes('已保存'))).toBe(true);
+      expect(nodes('a-button').map(content)).not.toContain('保存');
+      expect(state.close).not.toHaveBeenCalled();
+    } finally {
+      app.unmount();
+    }
+  });
+  it('Webhook 仅刷新当前配置，新版本作为下次保存的依据', async () => {
+    state.permissions.add('system:webhook:update');
+    const { app, root, row, nodes } = await mount(Hooks);
+    try {
+      row(0).onDblclick({});
+      await settle();
+      const rename = async (from: string, name: string, version: number) => {
+        nodes('a-input').find((el) => el.props.value === from)!.props['onUpdate:value'](name);
+        await settle();
+        vi.mocked(hooksApi.save).mockResolvedValueOnce('991');
+        vi.mocked(hooksApi.detail).mockResolvedValueOnce({ id: '991', name, category: '研发', version: version + 1, resource: 'productItem', disabled: true, mapping: [] });
+        await click(root, '保存');
+        expect(hooksApi.save).toHaveBeenLastCalledWith('991', expect.objectContaining({ name, version }));
+        expect(nodes('a-button').find((el) => content(el) === '保存')?.props.disabled).toBe(true);
+      };
+      await rename('款号通知', '新名称', 1);
+      await rename('新名称', '再修改', 2);
+      expect(hooksApi.status).not.toHaveBeenCalled();
+    } finally {
+      app.unmount();
+    }
+  });
   it('双击应用进入有权字段，切换应用须先通过离开检查，不触发密钥、日志或授权', async () => {
     state.permissions.add('open:app:update');
     state.edits.add('rpm');

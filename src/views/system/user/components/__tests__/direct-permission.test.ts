@@ -255,6 +255,7 @@ function mountModal() {
     'a-tab-pane',
     'a-checkbox',
     'a-radio-group',
+    'a-radio-button',
     'a-radio',
     'a-tag',
     'a-space',
@@ -296,6 +297,7 @@ describe('用户管理父页与个人授权弹窗', () => {
       'a-tab-pane',
       'a-checkbox',
       'a-radio-group',
+      'a-radio-button',
       'a-radio',
       'a-tag',
       'a-space',
@@ -458,9 +460,9 @@ describe('用户管理父页与个人授权弹窗', () => {
       ],
     });
 
-    // 保存会关闭窗口，重新打开时直接权限为空，角色授权仍生效。
+    // 保存后仍能查看刚提交的直接权限和有效权限，重新打开时角色授权仍生效。
     expect(permissionApi.queryDirect).toHaveBeenCalledTimes(1);
-    expect(all(view.root).find(item => item.type === 'record-panel')).toBeUndefined();
+    expect(all(view.root).some(item => item.type === 'record-panel' && !item.props.dirty)).toBe(true);
     permApiMocks.queryDirect.mockResolvedValueOnce({data: buildDirectVo('u-100', afterSave)});
     await view.modalRef.value!.showModal('u-100');
     await settle();
@@ -550,7 +552,7 @@ describe('用户管理父页与个人授权弹窗', () => {
     await Promise.all([s1, s2]);
     await settle();
 
-    expect(all(view.root).find(item => item.type === 'record-panel')).toBeUndefined();
+    expect(all(view.root).some(item => item.type === 'record-panel' && !item.props.dirty)).toBe(true);
     permApiMocks.queryDirect.mockResolvedValueOnce({
       data: buildDirectVo('u-2', { directPermissions: {
         menuIdList: ['102'], dataScopeItemList: [{ dataScopeType: 1, viewType: 0, departmentIds: [] }], fieldPermissions: []
@@ -594,9 +596,9 @@ describe('用户管理父页与个人授权弹窗', () => {
       expect.objectContaining({ mode: 'saved' })
     );
 
-    expect(all(view.root).find(item => item.type === 'record-panel')).toBeUndefined();
-    await view.modalRef.value!.showModal('u-2');
-    await settle();
+    expect(all(view.root).some(item => item.type === 'record-panel' && !item.props.dirty)).toBe(true);
+    expect(all(view.directPanel()).find(item => item.type === 'a-checkbox' && item.props.value === '101')?.props.checked).toBe(true);
+    expect(all(view.directPanel()).find(item => item.type === 'a-checkbox' && item.props.value === '102')?.props.checked).toBe(false);
 
     // 断网：提示结果未知不自动重发
     permApiMocks.updateDirect.mockRejectedValueOnce(new Error('Network Error'));

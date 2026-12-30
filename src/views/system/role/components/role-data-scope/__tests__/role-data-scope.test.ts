@@ -136,6 +136,57 @@ async function mount(roleIdRef = ref<string | undefined>('600'), types = [1, 2])
 }
 
 describe('角色部门数据范围', () => {
+  it('保存回读保留模块和页码，只读取服务器重新返回的授权', async () => {
+    const types = Array.from({ length: 12 }, (_, index) => 721 + index);
+    roleMocks.queryRoleScope
+      .mockResolvedValueOnce({ data: [] })
+      .mockResolvedValueOnce({ data: [{ dataScopeType: 731, viewType: 1, departmentIds: [] }] });
+    const view = await mount(ref('600'), [714, ...types, 733]);
+    const selector = () => all(view.root).find(item => item.type === 'a-select' && item.props.placeholder === '全部模块')!;
+    const pager = () => all(view.root).find(item => item.type === 'a-pagination')!;
+    selector().props['onUpdate:value'](['库存管理']);
+    await settle();
+    pager().props['onUpdate:current'](2);
+    await settle();
+    view.groups()[0].props['onUpdate:value'](0);
+    await settle();
+    await click(view.root, '保存');
+    await settle();
+    expect(roleApi.updateScope).toHaveBeenCalledOnce();
+    expect(selector().props.value).toEqual(['库存管理']);
+    expect(pager().props.current).toBe(2);
+    expect(view.groups()[0].props.value).toBe(1);
+    expect(content(view.root)).not.toContain('业务733');
+  });
+
+  it.each([true, false])('数据范围写入后按同一角色回读，保存回调返回 %s', async (refreshed) => {
+    const scope = { dataScopeType: 1, viewType: DATA_SCOPE_VIEW_TYPE_ENUM.DEPARTMENT.value, departmentIds: [] };
+    roleMocks.queryRoleScope.mockResolvedValueOnce({ data: [] });
+    const view = await mount(ref('600'), [1]);
+    view.groups()[0].props['onUpdate:value'](scope.viewType);
+    await settle();
+    const button = () => all(view.root).find((item) => item.type === 'a-button' && content(item).trim() === '保存')!;
+    const save = button().props.onClick;
+    expect(button().props.disabled).not.toBe(true);
+    if (refreshed) roleMocks.queryRoleScope.mockResolvedValueOnce({ data: [scope] });
+    else roleMocks.queryRoleScope.mockRejectedValueOnce(new Error('范围回读失败'));
+    expect(await save()).toBe(refreshed);
+    await settle();
+    if (refreshed) {
+      expect(message.success).toHaveBeenCalledWith('保存成功');
+      expect(message.warning).not.toHaveBeenCalled();
+      expect(view.groups()[0].props.value).toBe(scope.viewType);
+    } else {
+      expect(message.warning).toHaveBeenCalledWith('数据范围已保存，未能读取最新配置，请刷新后核对');
+      expect(message.success).not.toHaveBeenCalled();
+      expect(button().props.disabled).toBe(true);
+      await save();
+    }
+    expect(roleApi.updateScope).toHaveBeenCalledExactlyOnceWith({ roleId: '600', beforeDataScopeItemList: [], dataScopeItemList: [scope] });
+    expect(roleMocks.queryRoleScope.mock.calls).toEqual([['600'], ['600']]);
+    expect(roleMocks.updateScope.mock.invocationCallOrder[0]).toBeLessThan(roleMocks.queryRoleScope.mock.invocationCallOrder[1]);
+  });
+
   it('库存单据分开设置部门和本人范围，报表仓库授权另行维护', async () => {
     const types = Array.from({ length: 12 }, (_, index) => 721 + index);
     roleMocks.queryRoleScope.mockResolvedValueOnce({ data: [] });

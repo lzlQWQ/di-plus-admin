@@ -98,6 +98,25 @@ async function mount(routeFields: RouteFields[]) {
 }
 
 describe('开放应用逐接口授权', () => {
+  it('搜索模块优先精确命中，清空后仍按已限制优先展示，不改变当前接口或授权', async () => {
+    api.fieldResources.mockResolvedValueOnce({ data: [vendor, { resourceCode: 'itemCreate', resourceName: '款号档案·新增' }, item] });
+    api.resourceFields.mockResolvedValueOnce({ data: [{ ...vendor, fieldCode: 'code', fieldName: '供应商编码', editable: false }] });
+    const { nodes, field } = await mount([{ ...initial, resourceCode: 'vendor' }]);
+    const selector = () => nodes('a-select').find(el => el.props.placeholder === '搜索模块名称或编码')!.props;
+    const options = () => selector().options.map((option: { value: string }) => option.value);
+    expect(options()).toEqual(['vendor', 'itemCreate', 'item']);
+    selector().onSearch('款号');
+    await settle();
+    expect(options()).toEqual(['item', 'vendor', 'itemCreate']);
+    expect(selector().value).toBe('vendor');
+    selector().onBlur();
+    await settle();
+    expect(options()).toEqual(['vendor', 'itemCreate', 'item']);
+    expect(selector().value).toBe('vendor');
+    expect(field('code', 'view').checked).toBe(true);
+    expect(api.assign).not.toHaveBeenCalled();
+  });
+
   it('核对时可按多个词搜索或清空，保存仍提交完整变更', async () => {
     const { root, nodes, endpoints } = await mount([]);
     const routes = [get, 'POST /openapi/material', 'GET /openapi/material'];
@@ -159,6 +178,7 @@ describe('开放应用逐接口授权', () => {
     const { root, changeResource, mode, field } = await mount([]);
     expect(api.resourceFields).not.toHaveBeenCalled();
     expect(content(root)).toContain('所有接口均拒绝名单外人员代办');
+    expect(content(root)).toContain('档案互通的接收与回执查询仅限应用自己的账号调用');
     await changeResource('item');
     expect(api.resourceFields).toHaveBeenCalledWith('item');
     expect(mode().value).toBe(false);
