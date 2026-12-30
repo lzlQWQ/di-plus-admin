@@ -20,6 +20,7 @@
         <div class="table-operate-block">
           <a-button v-if="can('close')" type="primary" :disabled="!eligible('close')" @click="confirm('close')">月结</a-button>
           <a-button v-if="can('reopen')" danger :disabled="!eligible('reopen')" @click="confirm('reopen')">反月结</a-button>
+          <span role="status">{{ hint }}</span>
         </div>
       </div>
       <a-alert v-if="failed" message="送货期间读取失败，请核对当前权限或刷新重试" type="error" show-icon />
@@ -29,7 +30,7 @@
         <a-descriptions-item v-if="view('closed')" label="已结至">{{ status.latest || '尚未月结' }}</a-descriptions-item>
         <a-descriptions-item v-if="view('count')" label="有效送货单数">{{ status.count ?? '—' }}</a-descriptions-item>
       </a-descriptions>
-      <p>按面料和辅料送货单的业务日期整月结账。首次从最早有效送货月开始，草稿须先审核或作废。只可反结最后已结月。</p>
+      <p>按面料和辅料送货单的业务日期整月结账。有效单数包含草稿，月结前须先审核或作废。只能反结最后已结月。</p>
       <p>关期后禁止补录、改期、签收或冲销该期间的送货单。收货和实际入库仍按各自业务规则办理。</p>
       <template v-if="status && view('history') && view('closed')">
         <h4>最近送货月结记录</h4>
@@ -65,6 +66,17 @@
   const loading = ref(false);
   const saving = ref(false);
   const busy = computed(() => loading.value || saving.value);
+  const hint = computed(() => {
+    if (loading.value) return '正在核对送货期间…';
+    if (saving.value) return '正在更新送货期间…';
+    const row = status.value;
+    if (!row || row.month !== month.value || !view('closed')) return '';
+    if (row.month > defaultMonth()) return '本月仅可查询，次月起可月结';
+    if (row.closed) return can('reopen') && row.latest !== row.month ? '只能反结最后已结月' : '';
+    if (!can('close')) return '';
+    if (row.latest) return '下一结账月 ' + dayjs(row.latest + '-01').add(1, 'month').format('YYYY-MM');
+    return emptyFirstMonth(row) ? '本月无有效送货单，不能首次月结' : '首次月结请选择最早有有效送货单的月份';
+  });
   let generation = 0;
   let dialog: ReturnType<typeof Modal.confirm> | undefined;
 
@@ -98,11 +110,15 @@
       if (token === generation) loading.value = false;
     }
   }
+  function emptyFirstMonth(row: DeliveryStatus) {
+    return !row.latest && view('count') && row.count === 0;
+  }
   function eligible(action: Action) {
     const row = status.value;
     if (!row || row.month !== month.value || !can(action) || busy.value || row.month > defaultMonth()) return false;
     if (action === 'reopen') return row.closed === true && row.latest === row.month;
-    return row.closed === false && (!row.latest || dayjs(row.latest + '-01').add(1, 'month').format('YYYY-MM') === row.month);
+    return row.closed === false && !emptyFirstMonth(row) &&
+      (!row.latest || dayjs(row.latest + '-01').add(1, 'month').format('YYYY-MM') === row.month);
   }
   function confirm(action: Action) {
     if (dialog || !eligible(action) || !status.value) return;

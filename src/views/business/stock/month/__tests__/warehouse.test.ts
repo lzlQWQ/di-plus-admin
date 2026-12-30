@@ -121,9 +121,7 @@ describe.each(['finished', 'material'] as const)('月结关期 %s', (kind) => {
   });
 });
 
-it('送货关期独立于库存仓，反结只带月份和版本', async () => {
-  const target = dayjs().subtract(1, 'month').format('YYYY-MM');
-  mocks.get.mockResolvedValueOnce({ data: { month: target, version: 3, closed: true, latest: target, count: 2 } });
+async function mountDelivery() {
   const app = renderer.createApp(StockDeliveryMonthList);
   for (const name of ['alert', 'form', 'row', 'form-item', 'card', 'date-picker', 'button', 'space', 'descriptions', 'descriptions-item', 'empty'])
     app.component('a-' + name, container(name));
@@ -131,6 +129,40 @@ it('送货关期独立于库存仓，反结只带月份和版本', async () => {
   app.mount(root);
   cleanup = () => app.unmount();
   await settle();
+  return root;
+}
+
+it('送货月份首次无有效单时禁止关期，连续关期允许零单月份', async () => {
+  const month = dayjs().subtract(1, 'month').format('YYYY-MM');
+  const data = { month, version: 1, closed: false, count: 0 };
+  mocks.get.mockResolvedValueOnce({ data });
+  const root = await mountDelivery();
+  const close = () => all(root).find((n) => n.type === 'button' && content(n).trim() === '月结')!.props;
+  expect(close().disabled).toBe(true);
+  expect(content(root)).toContain('本月无有效送货单');
+  close().onClick();
+  expect(mocks.confirm).not.toHaveBeenCalled();
+  mocks.get.mockResolvedValueOnce({ data: { ...data, latest: dayjs(month + '-01').subtract(1, 'month').format('YYYY-MM') } });
+  await all(root).find((item) => item.type === 'form')!.props.onSubmit();
+  await settle();
+  expect(close().disabled).toBe(false);
+  expect(content(root)).toContain('下一结账月 ' + month);
+});
+
+it('无单数查看权限不按空月份推断送货状态', async () => {
+  mocks.denied.add('stockDeliveryMonth.count');
+  const month = dayjs().subtract(1, 'month').format('YYYY-MM');
+  mocks.get.mockResolvedValueOnce({ data: { month, version: 1, closed: false, count: 0 } });
+  const root = await mountDelivery();
+  expect(content(root)).not.toContain('本月无有效送货单');
+  await click(root, '月结');
+  expect(mocks.confirm).toHaveBeenCalledOnce();
+});
+
+it('送货关期独立于库存仓，反结只带月份和版本', async () => {
+  const target = dayjs().subtract(1, 'month').format('YYYY-MM');
+  mocks.get.mockResolvedValueOnce({ data: { month: target, version: 3, closed: true, latest: target, count: 2 } });
+  const root = await mountDelivery();
   expect(mocks.get).toHaveBeenCalledWith('/admin/stock/delivery-month/status', { month: target });
   const row = all(root).find((item) => item.props.class === 'query-form-row');
   expect(row?.children.filter((item) => item.props.class === 'query-form-item')).toHaveLength(2);
