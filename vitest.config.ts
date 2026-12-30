@@ -15,6 +15,7 @@ export default defineConfig({
         '**/options.test.ts',
         '**/payment/payment.spec.ts',
         '**/selection.test.ts',
+        '**/local-edit.test.ts',
         '**/detail-lines.test.ts',
         '**/variant-selection.test.ts',
         '**/finished-lots.test.ts',

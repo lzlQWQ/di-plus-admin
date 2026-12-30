@@ -4,6 +4,27 @@ import { captureSession, isCurrentSession } from '/@/lib/session-response';
 import { provideHeaderFilters } from './header-filters';
 
 type Key = string | number;
+export interface RecordTableHandle {
+  readonly hasQuery: boolean;
+  readonly allColumnsHidden: boolean;
+  reset(): void;
+  focusRow(key: Key, field?: string, focus?: boolean): Promise<boolean>;
+}
+export type RecordView = (owner: symbol, items?: readonly object[]) => void;
+
+function flattenRows<T extends object>(items: readonly T[]) {
+  const result: T[] = [];
+  const collect = (rows: readonly T[]) => {
+    for (const row of rows) {
+      result.push(row);
+      const children = (row as { children?: T[] }).children;
+      if (Array.isArray(children)) collect(children);
+    }
+  };
+  collect(items);
+  return result;
+}
+
 interface Options<T> {
   key?: (row: T) => Key;
   disabled?: () => boolean;
@@ -109,29 +130,59 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
     '--record-ink': token.value.colorTextBase,
     '--record-accent': token.value.colorPrimary,
   }));
+  const sourceRows = computed(() => flattenRows(records()));
+  // 本地表头筛选会生成树节点副本。仅接收键和显示次序，操作与详情始终使用调用方当前的原始记录。
+  const views = shallowReactive(new Map<symbol, Key[]>());
+  const recordView: RecordView = (owner, items) => {
+    if (!items) {
+      views.delete(owner);
+      return;
+    }
+    const order = flattenRows(items as readonly T[]).map(key);
+    const prior = views.get(owner);
+    if (prior && prior.length === order.length && prior.every((id, i) => id === order[i])) return;
+    views.set(owner, order);
+  };
+  const orders = computed(() => [...views.values()]);
   const rows = computed(() => {
-    const result: T[] = [];
-    const collect = (items: readonly T[]) => {
-      for (const row of items) {
-        result.push(row);
-        const children = (row as { children?: T[] }).children;
-        if (Array.isArray(children)) collect(children);
+    let result = sourceRows.value;
+    for (const order of orders.value) {
+      const available = new Map(result.map((row) => [key(row), row]));
+      result = [];
+      for (const id of order) {
+        const row = available.get(id);
+        if (id != null && row) result.push(row);
       }
-    };
-    collect(records());
+    }
     return result;
   });
-  const current = computed(() => rows.value.find((row) => key(row) === currentKey.value));
+  const current = computed(() => currentKey.value == null ? undefined : rows.value.find((row) => key(row) === currentKey.value));
+  const isCurrent = (row: T) => !!current.value && currentKey.value === key(row);
   const selected = computed(() => {
     const keys = new Set(checked.value);
     return rows.value.filter((row) => keys.has(key(row)));
   });
   const targets = computed(() => (selected.value.length ? selected.value : current.value ? [current.value] : []));
   function clear() {
-    checked.value = [];
+    if (checked.value.length) checked.value = [];
   }
+  function visibleSelection(keys: Key[]) {
+    if (!keys.length || !views.size) return keys;
+    const allowed = new Set(rows.value.map(key));
+    return keys.filter((id) => allowed.has(id));
+  }
+  // 有些页面把 rows-change 回传的同一批对象用作列表来源。仅在本地查排引起的回写中保留原对象的勾选。
+  // 换页或重新加载数据仍旧清空，返回了同键的新版本也不沿用勾选。
+  watch([sourceRows, orders], ([next, scope], [old, before]) => {
+    if (next === old || !checked.value.length) return;
+    if (scope === before) return clear();
+    const previous = new Set(old);
+    const retained = new Set(next.filter((row) => previous.has(row)).map(key));
+    checked.value = checked.value.filter((id) => retained.has(id));
+  }, { flush: 'post' });
   watch(rows, () => {
-    clear();
+    const next = visibleSelection(checked.value);
+    if (next.length !== checked.value.length) checked.value = next;
     if (!current.value) {
       currentKey.value = undefined;
       preview.value = false;
@@ -188,21 +239,25 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
   }
   async function select(row: T | undefined, explicit = false) {
     if (!row || disabled()) return;
-    if (current.value === row && !explicit) return;
+    const targetKey = key(row);
+    if (targetKey == null) return;
+    let target = rows.value.find((entry) => key(entry) === targetKey);
+    // 旧表体事件可能晚于筛选、收起节点或隐藏列。不可见的行也不能触发离开当前编辑器。
+    if (!target) return;
+    if (isCurrent(row) && !explicit) return;
     const show = explicit || isOpen();
-    if (show && pending && opening.value === key(row)) return;
-    if (options.beforeLeave && (show || current.value !== row)) {
+    if (show && pending && opening.value === targetKey) return;
+    if (options.beforeLeave && (show || !isCurrent(row))) {
       switching.value = true;
       try {
-        if (!(await options.beforeLeave(row))) return;
+        if (!(await options.beforeLeave(target))) return;
       } finally {
         switching.value = false;
       }
+      // 保存可能触发重新分页并替换对象。只允许切到原目标对应的最新可见记录。
+      target = rows.value.find((entry) => key(entry) === targetKey);
+      if (!target) return;
     }
-    // 保存可能触发重新分页并替换对象。只允许切到原目标对应的最新可见记录。
-    const targetKey = key(row);
-    const target = rows.value.find((entry) => key(entry) === targetKey);
-    if (!target) return;
     currentKey.value = targetKey;
     if (show) await openTarget(target, targetKey);
   }
@@ -220,7 +275,7 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
     return { position: index < 0 ? undefined : `${index + 1} / ${rows.value.length}`, previous: neighbor(-1), next: neighbor(1) };
   });
   function customRow(row: T, index = 0) {
-    const active = current.value === row;
+    const active = isCurrent(row);
     function ignore(event: Event) {
       return (event.target as Element)?.closest?.(
         'a,button,input,textarea,select,label,[contenteditable=true],[role=button],.ant-select,.ant-switch,.ant-table-selection-column,.ant-table-row-expand-icon'
@@ -236,7 +291,7 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
         if (!ignore(event) && event.detail < 2) void select(row);
       },
       onDblclick(event: MouseEvent) {
-        if (!ignore(event) && !(isOpen() && active)) void open(row);
+        if (!ignore(event) && !(isOpen() && isCurrent(row))) void open(row);
       },
       onKeydown(event: KeyboardEvent) {
         if (event.target !== event.currentTarget || disabled()) return;
@@ -257,14 +312,14 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
   const rowSelection = computed(() => ({
     selectedRowKeys: checked.value,
     checkStrictly: true,
-    getCheckboxProps: () => ({ disabled: disabled() }),
+    getCheckboxProps: (row: T) => ({ disabled: disabled() || key(row) == null }),
     onChange(keys: Key[]) {
-      if (!disabled()) checked.value = keys;
+      if (!disabled()) checked.value = visibleSelection(keys.filter((id) => id != null));
     },
   }));
   return shallowReactive({
     get table() {
-      return { customRow, rowSelection: rowSelection.value };
+      return { customRow, rowSelection: rowSelection.value, recordView };
     },
     get current() {
       return current.value;

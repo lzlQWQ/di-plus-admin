@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { computed, defineAsyncComponent, defineComponent, getCurrentInstance, h, reactive, ref, resolveComponent, shallowRef, watch, type PropType } from 'vue';
+  import { computed, defineAsyncComponent, defineComponent, getCurrentInstance, h, nextTick, onScopeDispose, reactive, ref, resolveComponent, shallowRef, watch, type PropType } from 'vue';
+  import { focusTableRow } from './row-focus';
+  import { useLocalEdit } from './local-edit';
+  import type { RecordView } from './index';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { theme } from 'ant-design-vue';
   import { queryLocal, type HeaderQuery } from './header-query';
@@ -52,6 +55,7 @@
       query: Object,
       localPage: Object as PropType<{ current: number; pageSize: number }>,
       localValue: Function as PropType<(row: any, field: string) => unknown>,
+      recordView: Function as PropType<RecordView>,
       scroll: Object,
     },
     emits: ['queryChange', 'rowsChange', 'localTotal', 'localRows'],
@@ -101,6 +105,9 @@
           return [{ ...original, width: pref.width ?? original.width, personalOrder: true }];
         });
       });
+      // 只有已应用的个人设置确实隐藏了所有数据列时，才将操作范围置空。初载尚无列定义不等于用户隐藏了所有列。
+      const allColumnsHidden = computed(() => !!saved.value.length && !!settings.value.length &&
+        !visible.value.some((column) => !controls.has(column.dataIndex || column.key || '')));
       const columns = computed(() =>
         visible.value.map((column) => {
           const field = fieldOf(column);
@@ -137,14 +144,28 @@
       const localColumns = computed(() => new Map(
         visible.value.filter(c => fieldOf(c) && (c.headerQuery !== 'resize' || (!props.query && c.headerValue))).map(c => [fieldOf(c), c])
       ));
+      const editing = useLocalEdit(local, (row, field) => {
+        const read = localColumns.value.get(field)?.headerValue;
+        if (read) return read(row);
+        return props.localValue ? props.localValue(row, field) : Reflect.get(row, field);
+      });
+      const customRow = (row: object, index: number) => editing.bind(row, index,
+        (attrs['custom-row'] ?? attrs.customRow) as Parameters<typeof editing.bind>[2]);
+      function tableBindings() {
+        if (props.query || !hasQuery.value) return attrs;
+        // 模板和 v-bind 可能传入两种拼写，保留调用方的属性名，并让两者指向同一回调。
+        const bindings = { ...attrs };
+        if ('custom-row' in attrs) bindings['custom-row'] = customRow;
+        if (!('custom-row' in attrs) || 'customRow' in attrs) bindings.customRow = customRow;
+        return bindings;
+      }
+      watch([() => props.query, () => props.tableId, () => props.localPage?.current, () => props.localPage?.pageSize,
+        allColumnsHidden, () => local.headerFilters, () => local.headerSort], editing.finish);
       const filtered = computed(() => {
+        if (allColumnsHidden.value) return [];
         if (props.query) return props.dataSource;
-        if (!localColumns.value.size) return queryLocal(props.dataSource, local, props.localValue);
-        return queryLocal(props.dataSource, local, (row, field) => {
-          const read = localColumns.value.get(field)?.headerValue;
-          if (read) return read(row);
-          return props.localValue ? props.localValue(row, field) : Reflect.get(row, field);
-        }, (field, left, right) => localColumns.value.get(field)?.headerCompare?.(left, right));
+        return queryLocal(props.dataSource, local, editing.value,
+          (field, left, right) => localColumns.value.get(field)?.headerCompare?.(left, right), editing.sources);
       });
       watch(localColumns, (next, previous) => {
         const removed = (key: string) => previous.has(key) && !next.has(key);
@@ -158,6 +179,17 @@
         if (clearFilters) active.headerFilters = active.headerFilters!.filter(f => !staleFilter(f.field));
         emit('queryChange');
       });
+      // 同一记录列表可切换展示位置。各实例只登记本地查询后的全集，不能用当前页覆盖调用方的跨页勾选。
+      const owner = Symbol('record-table');
+      const hasQuery = computed(() => !!query.value.headerFilters?.length || !!query.value.headerSort);
+      watch(
+        [() => props.recordView, () => props.recordView && (allColumnsHidden.value || (!props.query && hasQuery.value)) ? filtered.value : undefined],
+        ([sync, items], [previous]) => {
+          if (previous && previous !== sync) previous(owner);
+          sync?.(owner, items);
+        }
+      );
+      onScopeDispose(() => props.recordView?.(owner));
       watch(() => props.query ? undefined : [...filtered.value], (value, prior) => {
         if (!value || (prior && value.length === prior.length && value.every((item, index) => item === prior[index]))) return;
         emit('localRows', value);
@@ -168,6 +200,7 @@
         return filtered.value.slice((current - 1) * pageSize, current * pageSize);
       });
       watch(rows, (value, prior) => {
+        editing.checkRows(value);
         // 内联 localPage 在父级更新后可被重新创建，避免向父级反复回写同一页。
         if (prior && value.length === prior.length && value.every((item,index)=>item===prior[index])) return;
         emit('rowsChange', value);
@@ -182,7 +215,12 @@
         emit('queryChange');
       }
       expose({
-        hasQuery: computed(() => !!query.value.headerFilters?.length || !!query.value.headerSort),
+        hasQuery,
+        allColumnsHidden,
+        async focusRow(key: string | number, field?: string, focus = true) {
+          await nextTick();
+          return !allColumnsHidden.value && focusTableRow(tableRef.value?.$el, key, field, focus);
+        },
         reset() {
           Object.assign(query.value, { headerFilters: [], headerSort: undefined });
         },
@@ -250,10 +288,15 @@
       }
       return () => {
         const { action, ...tableSlots } = slots;
+        // Ant 默认在触发 onChange 前丢掉当前 dataSource 之外的键。仅对共用列表的本地分页开启保留，筛选范围仍由 recordView 校准。
+        const selection = attrs.rowSelection as { preserveSelectedRowKeys?: boolean; type?: string } | undefined;
+        const preservePageKeys = props.localPage && !props.query && props.recordView && selection &&
+          selection.type !== 'radio' && selection.preserveSelectedRowKeys == null;
         const grid = h(
           table,
           {
-            ...attrs,
+            ...tableBindings(),
+            ...(preservePageKeys ? { rowSelection: { ...selection, preserveSelectedRowKeys: true } } : {}),
             ref: tableRef,
             class: ['record-table', attrs.class],
             style: [
@@ -298,8 +341,7 @@
         ]);
         if (!settings.value.length) return [tools, grid];
         // 所有数据列都被隐藏时仍保留齿轮，避免单独显示移除按钮或擅自还原个人偏好。
-        const hasData = visible.value.some(c => !controls.has(c.dataIndex || c.key || ''));
-        return [tools, hasData ? grid : h('div', { role: 'status' }, '所有列已隐藏，请在列设置中重新勾选')];
+        return [tools, allColumnsHidden.value ? h('div', { role: 'status' }, '所有列已隐藏，请在列设置中重新勾选') : grid];
       };
     },
   });

@@ -146,11 +146,18 @@ async function mount() {
   return { root, find, link, last };
 }
 it('余额→台账→原单全程只读，返回汇总恢复原页码及对象', async () => {
+  // 余额按往来档案和币种分组，名称相同不能当作同一条余额。
+  const firstPage = { ...sample, id: '9007199254741102', partnerId: '9007199254741112' };
+  const other = { ...sample, id: '9007199254741103', partnerId: '9007199254741113' };
+  api.page.mockResolvedValueOnce({ data: { total: 101, list: [firstPage] } });
   const { root, find, link, last } = await mount();
   expect(content(root)).toContain('120.01');
+  api.page.mockResolvedValueOnce({ data: { total: 101, list: [sample, other] } });
   find('a-pagination').props.onChange(2, last().pageSize);
   await settle();
   expect(last().pageNum).toBe(2);
+  const original = find('table').props['data-source'][0];
+  expect(original.partnerId).toBe(sample.partnerId);
   await link();
   expect(last()).toMatchObject({ view: 'DETAIL', pageNum: 1, partnerId: sample.partnerId, payable: false, currencyCode: 'CNY' });
   expect(content(root)).toContain('PRE-123');
@@ -158,11 +165,37 @@ it('余额→台账→原单全程只读，返回汇总恢复原页码及对象'
   expect(api.showModal).toHaveBeenCalledWith(sample.documentId);
   expect(find('preview').props.kind).toBe('advance');
   expect(find('preview').props).toHaveProperty('preview-only');
+  // 模拟返回后服务端重读并重排行。新响应不复用原 JS 对象。
+  api.page.mockResolvedValueOnce({ data: { total: 101, list: [{ ...other }, { ...sample, closing: '128.90' }] } });
   await click(root, '返回余额表');
   expect(last()).toMatchObject({ view: 'BALANCE', pageNum: 2 });
   expect(last().partnerId).toBeUndefined();
-  expect(find('table').props.customRow(sample)['aria-current']).toBeUndefined();
-  expect(find('table').props.customRow(find('table').props['data-source'][0])['aria-current']).toBe(true);
+  const table = find('table').props;
+  const [neighbor, restored] = table['data-source'];
+  expect(restored).not.toBe(original);
+  expect(restored).toMatchObject({ id: original.id, partnerId: original.partnerId, closing: '128.90' });
+  expect(neighbor.partnerName).toBe(restored.partnerName);
+  expect(neighbor.partnerId).not.toBe(restored.partnerId);
+  expect(table.customRow(firstPage)['aria-current']).toBeUndefined();
+  expect(table.customRow(neighbor)['aria-current']).toBeUndefined();
+  expect(table.customRow(restored)['aria-current']).toBe(true);
+  expect(table.customRow({ ...restored })['aria-current']).toBe(true);
+});
+it('返回余额表时原行已离开当前页，不能定位或打开同名的其他档案', async () => {
+  const { root, find, link, last } = await mount();
+  await link();
+  expect(last()).toMatchObject({ view: 'DETAIL', partnerId: sample.partnerId });
+  const other = { ...sample, id: '9007199254741104', partnerId: '9007199254741114' };
+  api.page.mockResolvedValueOnce({ data: { total: 1, list: [other] } });
+  await click(root, '返回余额表');
+  const table = find('table').props;
+  expect(last()).toMatchObject({ view: 'BALANCE', pageNum: 1 });
+  expect(table.customRow(sample)['aria-current']).toBeUndefined();
+  expect(table.customRow(table['data-source'][0])['aria-current']).toBeUndefined();
+  expect(api.showModal).not.toHaveBeenCalled();
+  // 用户再次明确打开的必须是新档案。
+  await link();
+  expect(last()).toMatchObject({ view: 'DETAIL', partnerId: other.partnerId });
 });
 it('未结核算时点进入导出，切换视图和重置后清除', async () => {
   const { find, last, root } = await mount();

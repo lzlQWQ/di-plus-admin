@@ -32,14 +32,15 @@ export function queryLocal<T extends object>(
   rows: readonly T[],
   query: HeaderQuery,
   getValue?: (row: T, field: string) => unknown,
-  compare?: (field: string, left: unknown, right: unknown) => number | undefined
+  compare?: (field: string, left: unknown, right: unknown) => number | undefined,
+  sources?: WeakMap<object, object>
 ): readonly T[] {
   const { headerFilters = [], headerSort } = query;
   if (!headerFilters.length && !headerSort) return rows;
   const value = (row: T, field: string) => (getValue ? getValue(row, field) : (row as Record<string, unknown>)[field]);
   const filtered = rows.flatMap<T>((row) => {
     const children = (row as { children?: T[] }).children;
-    const branch = children?.length ? queryLocal(children, query, getValue, compare) : undefined;
+    const branch = children?.length ? queryLocal(children, query, getValue, compare, sources) : undefined;
     if (
       !branch?.length &&
       !headerFilters.every(({ field, value: term }) => {
@@ -50,7 +51,10 @@ export function queryLocal<T extends object>(
       })
     )
       return [];
-    return [branch ? { ...row, children: branch } : row];
+    if (!branch) return [row];
+    const copy = { ...row, children: branch };
+    sources?.set(copy, row);
+    return [copy];
   });
   if (headerSort) {
     const { field, asc } = headerSort;
