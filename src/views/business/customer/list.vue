@@ -147,10 +147,11 @@
           <TableOperator
             v-if="userStore.permissionsReady && canSettings"
             :key="columnSignature"
-            :model-value="columns"
+            :model-value="referenceSettings"
             :table-id="tableId"
             :refresh="queryPage"
             @update:model-value="handleColumnsChange"
+            @columns-state="referenceSettingsChanged"
           />
           <a-button v-else :disabled="locked" @click="queryPage">
             <template #icon><ReloadOutlined /></template>
@@ -162,7 +163,7 @@
       <a-alert v-if="failed" type="error" show-icon message="客户档案列表加载失败，请刷新重试" style="margin-bottom: 12px" />
       <RecordTable
         v-else
-        :columns="companyTools?.arranged ?? columns"
+        :columns="displayColumns"
         :data-source="rows"
         :pagination="false"
         :loading="loading"
@@ -254,7 +255,7 @@
     </a-card>
 
     <!-- 客户档案侧边新建/详情面板 -->
-    <CustomerForm ref="formRef" :navigation="list.navigation" @reload-list="queryPage" />
+    <CustomerForm ref="formRef" :navigation="list.navigation" @reload-list="refreshSaved" />
 
     <!-- 普通 Excel 导入弹窗 -->
     <ExcelImport
@@ -302,6 +303,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useArchiveTable } from '/@/components/business/partner/archive-fields';
   import { PRODUCT_DICT } from '/@/constants/business/product/item/item-const';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
@@ -632,6 +634,10 @@
     })
   );
   const columns = ref<CustomerColumnDef[]>([]);
+  const { columns: displayColumns, settings: referenceSettings, changed: referenceSettingsChanged } = useArchiveTable(
+    RESOURCE_CODE, () => rows.value, () => columns.value, () => companyTools.value?.arranged ?? columns.value,
+    () => !loading.value && !failed.value && companyTools.value?.referencesReady === true
+  );
   const columnSignature = computed(() => allowedColumns.value.map((col) => col.dataIndex).join(','));
 
   const list = useRecordList<CustomerArchiveVO>(() => rows.value, {
@@ -806,6 +812,14 @@
   }
 
   async function queryPage() {
+    await readPage();
+  }
+
+  function refreshSaved(savedId?: Id) {
+    return list.refreshAfterSave(() => readPage(true), savedId);
+  }
+
+  async function readPage(afterSave = false) {
     if (!canQuery.value) return;
     const seq = ++querySeq;
     const session = captureSession();
@@ -816,7 +830,8 @@
       if (!mounted || seq !== querySeq || !isCurrentSession(session)) return;
       rows.value = Array.isArray(res.data?.list) ? res.data.list : [];
       total.value = Number(res.data?.total ?? 0);
-      list.clear();
+      if (!afterSave) list.clear();
+      return true;
     } catch (error) {
       if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
       failed.value = true;
@@ -869,6 +884,7 @@
   async function handleCreate() {
     if (locked.value || !canCreate.value) return;
     if (!(await leaveEditor())) return;
+    list.locate(undefined);
     await formRef.value?.showCreate();
   }
 

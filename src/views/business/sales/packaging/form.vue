@@ -3,16 +3,17 @@
     ref="panel"
     :open="visible"
     :navigation="original ? props.navigation : undefined"
-    :title="original ? '包装方案详情' : '新建包装方案'"
+    :title="original || notice ? '包装方案详情' : '新建包装方案'"
     :dirty="dirty"
     :busy="busy"
     :draft="tracked"
     :change-labels="titles"
-    :tracking-ready="extra.ready.value"
+    :tracking-ready="!notice && extra.ready.value"
     :save-changes="editable ? save : undefined"
     @close="reset"
   >
-    <div class="sheet">
+    <a-alert v-if="notice" type="warning" show-icon :message="notice" />
+    <div v-else class="sheet">
       <a-radio-group v-if="hasLines" v-model:value="tab" button-style="solid">
         <a-radio-button value="main">方案与箱规</a-radio-button>
         <a-radio-button value="lines">包装物</a-radio-button>
@@ -27,7 +28,16 @@
             :data-design-field="key"
             :class="{ wide: key === 'formula' || key === 'remark' }"
           >
-            <span v-if="!write(key)">{{ showValue(key) }}</span>
+            <template v-if="!write(key)">
+              <span>{{ showValue(key) }}</span>
+              <ReferenceValues
+                v-if="key === 'customerId' || key === 'supplierId'"
+                :source="key === 'customerId' ? 'customer' : 'partnerSupplier'"
+                :label="titles[key]"
+                :id="draft[key]"
+                :enabled="visible && tab === 'main' && shown(key)"
+              />
+            </template>
             <CommonSelect
               v-else-if="key === 'customerId'"
               type="customer"
@@ -83,6 +93,7 @@
             <a-button v-if="addLine" :disabled="busy" @click="picker?.openModal()">选择物料</a-button>
             <a-input v-model:value.trim="partFilter" allow-clear placeholder="按物料编码或名称筛选" style="width: 200px" />
             <RowSettings group="lines" :disabled="busy || dirty" />
+            <a-button v-if="fabric.failed.value || accessory.failed.value" type="link" @click="retryMaterials">物料字段加载失败，重试</a-button>
           </div>
           <div class="table-setting-block">
             <TableOperator
@@ -92,12 +103,13 @@
               :show-fullscreen="false"
               :refresh="clearFilter"
               @update:model-value="setLineColumns"
+              @columns-state="referenceSettingsChanged"
             />
           </div>
         </div>
         <RecordTable
           :data-source="filtered"
-          :columns="lineColumns"
+          :columns="personalListColumns"
           :row-key="(row: PackagingLine) => row.materialId"
           :pagination="false"
           bordered
@@ -129,7 +141,7 @@
             <template v-else>{{ display(column.dataIndex, text) }}</template>
           </template>
         </RecordTable>
-        <MaterialPicker ref="picker" @confirm="picked" />
+        <MaterialPicker ref="picker" reference-context="salesPackaging" @confirm="picked" />
       </RecordSection>
       <div v-show="tab === 'main'" class="main-fields">
         <InlineFields :disabled="!editable || busy" :unsaved="dirty || busy" />
@@ -138,7 +150,8 @@
     </div>
     <template #footer="{ close }">
       <a-space>
-        <a-button :disabled="busy" @click="close">{{ editable ? '取消' : '关闭' }}</a-button>
+        <a-button :disabled="busy" @click="close">{{ editable && (!original || dirty) ? '取消' : '关闭' }}</a-button>
+        <a-button v-if="retryId && can('query')" :loading="busy" @click="retryDetail">重新读取方案</a-button>
         <a-button v-if="editable" type="primary" :loading="busy" :disabled="!!original && !dirty" data-design-button="保存" @click="save"
           >保存</a-button
         >
@@ -147,10 +160,11 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, ref, watch } from 'vue';
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
@@ -160,6 +174,8 @@
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -194,7 +210,7 @@
   } from '/@/constants/business/sales/packaging/packaging-const';
 
   const props = defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const { can, view, edit } = usePackagingAccess();
   const user = useUserStore();
   const extra = useInlineFields(resource);
@@ -204,9 +220,15 @@
     original = ref<Packaging>();
   const draft = ref<Partial<Packaging>>({}),
     initial = ref('');
+  const notice = ref(''),
+    retryId = ref<Id>();
+  let revision = 0;
+  let retryVersion = 0;
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
-  const dirty = computed(() => visible.value && (extra.dirty.value || draftValue(draft.value) !== initial.value));
-  const editable = computed(() => (original.value ? can('update') && view('disabledFlag') && original.value.disabledFlag === true : can('add')));
+  const dirty = computed(() => visible.value && !notice.value && (extra.dirty.value || draftValue(draft.value) !== initial.value));
+  const mayWrite = (row?: Packaging) =>
+    row ? can('update') && view('disabledFlag') && row.disabledFlag === true : can('add') && writable.filter(required).every((key) => edit(key, true));
+  const editable = computed(() => !notice.value && mayWrite(original.value));
   const write = (key: string) => editable.value && edit(key, !original.value);
   const tab = ref('main'),
     partFilter = ref('');
@@ -243,6 +265,36 @@
   const filtered = computed(() =>
     (draft.value.lines ?? []).filter((row) => !partFilter.value || [row.materialName, row.materialCode].some((v) => v?.includes(partFilter.value)))
   );
+  // 选料窗口给出的类别仅辅助分批，不写入方案。已存包装物只有物料主键，由两个原档入口分别核验真实类别和范围。
+  const pickedKinds = new Map<Id, number>();
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => lineColumns.value, undefined, () => visibleLineColumns.value,
+  );
+  function materialFields(accessoryFlag: 0 | 1) {
+    const source = accessoryFlag ? 'materialAccessory' : 'materialItem';
+    const permission = accessoryFlag ? 'material:accessory:query' : 'material:item:query';
+    return useReferenceFields<PackagingLine>({
+      source,
+      label: accessoryFlag ? '当前辅料' : '当前面料',
+      slot: 'packagingMaterial',
+      view: 'detail',
+      enabled: () =>
+        visible.value && !notice.value && tab.value === 'lines' && hasLines.value &&
+        referenceVisible('materialId') &&
+        user.hasPermission(permission) && ['code', 'name', 'disabledFlag'].every((key) => user.canViewField(source, key)),
+      rows: () => filtered.value,
+      id: (line) => line.id || pickedKinds.get(line.materialId) === accessoryFlag ? line.materialId : undefined,
+    });
+  }
+  const fabric = materialFields(0);
+  const accessory = materialFields(1);
+  const visibleLineColumns = computed(() => [
+    ...lineColumns.value,
+    ...[fabric, accessory].flatMap((fields) => fields.loading.value || fields.failed.value ? [] : fields.columns.value),
+  ]);
+  function retryMaterials() {
+    for (const fields of [fabric, accessory]) if (fields.failed.value) void fields.reload();
+  }
   function clearFilter() {
     partFilter.value = '';
   }
@@ -257,6 +309,7 @@
       message.warning('已存在相同物料，请重新选择');
       return;
     }
+    for (const item of items) pickedKinds.set(item.id, item.accessoryFlag);
     draft.value.lines = [
       ...existing,
       ...items.map((item) => ({ materialId: item.id, materialName: item.name ?? undefined, materialCode: item.code ?? undefined, usageQty: '1' })),
@@ -264,7 +317,9 @@
     clearFilter();
   }
   function removeLine(record: PackagingLine) {
-    if (removeAllowed.value && !busy.value) draft.value.lines = draft.value.lines?.filter((item) => item.materialId !== record.materialId);
+    if (!removeAllowed.value || busy.value) return;
+    pickedKinds.delete(record.materialId);
+    draft.value.lines = draft.value.lines?.filter((item) => item.materialId !== record.materialId);
   }
   function lineCost(row: PackagingLine) {
     if (row.unitPrice == null || row.usageQty == null || !view('lineAmount')) return '—';
@@ -297,58 +352,133 @@
   function setDecimal(key: string, value: string | null) {
     Reflect.set(draft.value, key, value ?? undefined);
   }
-  function reset() {
-    visible.value = false;
+  function clearRecord() {
+    pickedKinds.clear();
+    extra.discardLoad();
+    extra.design.reset({}, false);
     original.value = undefined;
     draft.value = {};
     initial.value = '';
   }
-  async function requestClose() {
-    return !visible.value || !!(await panel.value?.requestClose());
+  function reset() {
+    revision++;
+    visible.value = false;
+    busy.value = false;
+    notice.value = '';
+    retryId.value = undefined;
+    clearRecord();
+    clearFilter();
   }
-  async function showModal(id?: Id) {
-    if (busy.value || !can('query') || !(await requestClose())) return;
-    busy.value = true;
+  async function requestClose() {
+    return !busy.value && (!visible.value || !!(await panel.value?.requestClose()));
+  }
+  // 所有回填都以详情的版本、包装物行键和动态字段为准。等值更新时服务端可保留原版本。
+  async function loadRecord(id: Id | undefined, current: () => boolean, savedVersion?: number, replacedVersion?: number) {
+    if (!current() || !can('query') || (id === undefined && !mayWrite())) return false;
+    const row = id === undefined ? undefined : (await packagingApi.detail(id)).data;
+    if (!current() || !can('query')) return false;
+    if (
+      id !== undefined &&
+      (!row ||
+        row.id !== id ||
+        !Number.isSafeInteger(row.version) ||
+        row.version < (savedVersion ?? 0) ||
+        (replacedVersion != null && row.version <= replacedVersion) ||
+        row.lines?.some((line) => !line.id))
+    ) return false;
+    await extra.load(row?.id, row?.version, false, row, mayWrite(row), savedVersion !== undefined);
+    if (!current() || !can('query') || !extra.ready.value || extra.problem.value || extra.recordId.value !== id) return false;
+    original.value = row;
+    draft.value = row
+      ? { ...row, lines: row.lines?.map((item) => ({ ...item, rowExtensions: item.rowExtensions ? { ...item.rowExtensions } : undefined })) }
+      : { lines: [] };
+    initial.value = draftValue(draft.value);
+    retryId.value = undefined;
+    notice.value = '';
+    if (!hasLines.value) {
+      tab.value = 'main';
+      clearFilter();
+    }
+    return true;
+  }
+  async function showModal(id?: Id, replacedVersion?: number) {
     const session = captureSession();
+    const permission = user.permissionVersion;
+    if (!can('query') || !(await requestClose()) || busy.value || !isCurrentSession(session) || permission !== user.permissionVersion) return false;
+    const token = ++revision;
+    const current = () => token === revision && isCurrentSession(session);
+    busy.value = true;
     try {
-      const row = id ? (await packagingApi.detail(id)).data : undefined;
-      if (!isCurrentSession(session)) return;
-      original.value = row;
-      await extra.load(row?.id, row?.version, false, row, editable.value);
-      if (!isCurrentSession(session)) return;
-      if (!extra.ready.value || extra.problem.value) {
-        message.warning(extra.problem.value || '页面设置已变化，请重新打开');
-        return;
+      if (!(await loadRecord(id, current, undefined, replacedVersion)) || !current()) {
+        if (current()) message.warning(extra.problem.value || '未能读取最新方案，请核对权限后重试');
+        return false;
       }
       tab.value = 'main';
       clearFilter();
-      draft.value = row
-        ? { ...row, lines: row.lines?.map((item) => ({ ...item, rowExtensions: item.rowExtensions ? { ...item.rowExtensions } : undefined })) }
-        : { lines: [] };
-      initial.value = draftValue(draft.value);
       visible.value = true;
+      return true;
+    } catch {
+      return false;
     } finally {
-      busy.value = false;
+      if (token === revision) busy.value = false;
+    }
+  }
+  function lockRecord(text: string, id?: Id, version = 0) {
+    notice.value = text;
+    retryId.value = id;
+    retryVersion = version;
+    clearRecord();
+  }
+  async function readSaved(id: Id, minVersion: number, current: () => boolean) {
+    try {
+      if (await loadRecord(id, current, minVersion)) {
+        await nextTick();
+        if (!current()) return false;
+        panel.value?.resetChanges();
+        return true;
+      }
+    } catch {
+      // 写入已确认，读取失败仅允许重新读取，不能重发保存。
+    }
+    if (current()) lockRecord('方案已保存，未能读取最新详情。请重新读取方案或在列表中核对。', id, minVersion);
+    return false;
+  }
+  async function retryDetail() {
+    if (!visible.value || busy.value || !retryId.value || !can('query')) return;
+    const token = revision;
+    const session = captureSession();
+    busy.value = true;
+    try {
+      await readSaved(retryId.value, retryVersion, () => token === revision && isCurrentSession(session));
+    } finally {
+      if (token === revision) busy.value = false;
     }
   }
   async function save() {
-    if (!editable.value || busy.value) return false;
+    if (!visible.value || !editable.value || busy.value || (original.value && !dirty.value)) return false;
     const session = captureSession();
+    const token = revision;
+    const current = () => token === revision && visible.value && isCurrentSession(session);
     busy.value = true;
     try {
       for (const key of writable.filter(write)) {
         const value = draft.value[key];
         if (mandatory(key) && (!original.value || required(key) || original.value[key] != null) && (value == null || value === '')) {
+          tab.value = 'main';
           message.warning('请填写' + titles[key]);
           return false;
         }
       }
       const issue = mainViolation(extra.design.schema.value?.appearance, draft.value, original.value, write);
       if (issue) {
+        tab.value = 'main';
         message.warning(titles[issue.key] + issue.message);
         return false;
       }
-      if (!extra.validate()) return false;
+      if (!extra.validate()) {
+        tab.value = 'main';
+        return false;
+      }
       const body = changes(draft.value, original.value, write);
       if (write('lines') && hasLines.value && draftValue(draft.value.lines ?? []) !== draftValue(original.value?.lines ?? [])) {
         const invalid = rowFields.missing(draft.value, original.value, (key) => key === 'lines' && write('lines'));
@@ -362,17 +492,40 @@
         rowFields.prepare('lines', draft.value, original.value, patch);
         body.lines = patch;
       }
-      await packagingApi.save(extra.attach(body));
-      if (!isCurrentSession(session)) return false;
-      message.success('方案已保存，请核对后启用');
-      reset();
-      emit('reloadList');
+      if (!current() || !editable.value) return false;
+      const payload = extra.attach(body);
+      const before = original.value;
+      const restore = panel.value?.captureScroll?.();
+      let id: Id;
+      try {
+        id = (await packagingApi.save(payload)).data;
+      } catch (error) {
+        if (!current()) return false;
+        const { code } = readSaveFailure(error);
+        if (code == null || code === 30004) lockRecord('请求结果未知，请刷新列表核对后再操作。');
+        else if (code === 30038 || code === 30005 || code === 403) lockRecord('权限或方案已变化，请重新打开核对。');
+        return false;
+      }
+      if (!current()) return false;
+      if (typeof id !== 'string' || !/^[1-9]\d*$/.test(id) || (before && before.id !== id)) {
+        lockRecord('方案已保存，未取得正确的方案标识，请在列表中核对。');
+        emit('reloadList');
+        return false;
+      }
+      emit('reloadList', id);
+      if (!(await readSaved(id, before?.version ?? 0, current)) || !current()) return false;
+      await restore?.();
+      if (!current()) return false;
+      message.success('方案已保存');
       return true;
     } finally {
-      busy.value = false;
+      if (token === revision) busy.value = false;
     }
   }
-  watch([() => user.loginStamp, () => user.permissionVersion], reset);
+  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => user.permissionsReady], reset, { flush: 'sync' });
+  onBeforeUnmount(() => {
+    revision++;
+  });
   defineExpose({ visible, busy, showModal, requestClose });
 </script>
 <style scoped>

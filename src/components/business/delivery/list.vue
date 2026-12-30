@@ -114,6 +114,7 @@
             :table-id="tableId"
             :refresh="requestRefresh"
             @update:model-value="changeColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -121,7 +122,7 @@
       <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
       <RecordTable
         v-else
-        :columns="companyTools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="displayRows"
         :pagination="false"
         :loading="loading"
@@ -174,6 +175,7 @@
   <a-result v-else status="403" :title="resource === 'partnerSupplierAddress' ? '请检查档案查询权、供应商查询权及关联字段权限' : '请检查档案查询权限'" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { message } from 'ant-design-vue';
   import { useRecordAction } from '/@/components/business/record-action';
   import FreightQuote from '/@/views/business/basic/freight/components/freight-quote.vue';
@@ -185,6 +187,8 @@
   import { shallowRef as companyRef } from 'vue';
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import CategoryTreeSelect from '../product/category-tree-select/index.vue';
+  import { useArchiveTable } from '/@/components/business/basic/archive-reference';
+  import { canReadDeliverySource, deliveryId, deliverySource } from './reference';
   import { useCategorySidebar } from '../product/category-tree-select/sidebar';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import { computed, ref } from 'vue';
@@ -297,6 +301,18 @@
       (view('supplierId') && user.hasPermission('partner:supplier:query') && user.canViewField('partnerSupplier', 'name'))
   );
   const categoryVisible = computed(() => user.hasPermission('basic:deliverycategory:query') && user.canViewField('basicDeliveryCategory', 'name'));
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => archiveColumns.value,
+  );
+  const archiveColumns = useArchiveTable(() => companyTools.value?.arranged ?? columns.value, () => displayRows.value, fields.flatMap((field) => {
+    const source = deliverySource(field);
+    if (!source) return [];
+    return [{
+      source, label: field.title, slot: field.linkedId ?? field.key, ids: (row: CatalogRow) => deliveryId(field, row),
+      enabled: () => can('query') && ownerVisible.value && !loading.value && !failed.value && view(field.key) && canReadDeliverySource(user, field) &&
+        referenceVisible(field.label ?? field.key),
+    }];
+  }));
   query.supplierId = props.supplierId;
   onMounted(() => {
     if (ownerVisible.value) void refresh();

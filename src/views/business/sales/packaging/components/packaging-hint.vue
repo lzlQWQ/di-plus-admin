@@ -8,6 +8,7 @@
     </a-space>
     <a-alert v-if="failed" message="试算失败，请检查订单、规格与方案权限" type="warning" show-icon />
     <a-spin v-else :spinning="loading">
+      <ReferenceValues source="salesOrder" label="销售订单" :id="props.orderId" :enabled="permitted && !!props.orderId && !loading" />
       <a-empty v-if="!loading && !rows.length" description="当前客户和订单数量没有可用包装方案" />
       <a-card v-for="row in rows" :key="row.id" size="small" :title="row.name">
         <template #extra>
@@ -18,6 +19,9 @@
         <a-descriptions size="small" :column="{ xs: 1, sm: 2, md: 3 }">
           <a-descriptions-item v-for="key in visible(row)" :key="key" :label="titles[key]">{{ display(key, row[key]) }}</a-descriptions-item>
         </a-descriptions>
+        <ReferenceValues source="salesPackaging" label="包装方案" :id="row.id" :enabled="permitted && view('name')" />
+        <ReferenceValues v-if="row.customerId" source="customer" label="客户" :id="row.customerId" :enabled="permitted && view('customerId')" />
+        <ReferenceValues v-if="row.supplierId" source="partnerSupplier" label="箱材供应商" :id="row.supplierId" :enabled="permitted && view('supplierId')" />
       </a-card>
     </a-spin>
   </a-modal>
@@ -31,6 +35,7 @@
   import { packagingApi } from '/@/api/business/sales/packaging/packaging-api';
   import { display, titles, tolerance, usePackagingAccess } from '/@/constants/business/sales/packaging/packaging-const';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
 
   const props = defineProps<{ orderId?: Id; disabled?: boolean }>();
   const user = useUserStore();

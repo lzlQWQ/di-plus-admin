@@ -2,7 +2,7 @@ import { getDownload, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { Id } from '/@/types/id';
 import type { ExcelImportApi, ExcelImportColumn, ExcelImportResultVO } from '/@/components/support/excel-import/types';
-import type { Action, LineAction, ProductionLink, Query, Reference, SalesDelivery, SalesImport, SalesLine, SalesOrder } from './order-model';
+import type { Action, LineAction, ProductionLink, Query, Reference, SalesDelivery, SalesImport, SalesLine, SalesOrder, SalesPieceCode } from './order-model';
 
 const base = '/admin/sales/order';
 const response = <T>(request: unknown) => request as Promise<ResponseModel<T>>;
@@ -23,7 +23,7 @@ const importer: ExcelImportApi<SalesImport> = {
 export const salesApi = {
   issueCodes: ({ id, version }: SalesOrder) => response<Id>(postRequest('/admin/sales/order/issue-codes', { id, version })),
   discardCodes: ({ id, version }: SalesOrder) => response<Id>(postRequest('/admin/sales/order/discard-codes', { id, version })),
-  pieceCodes: (id: Id) => response<{ seq: number; sku: string; pieceCode: string }[]>(getRequest(`${base}/${id}/piece-codes`)),
+  pieceCodes: (id: Id) => response<SalesPieceCode[]>(getRequest(`${base}/${id}/piece-codes`)),
   page: (params: Query) => response<{ list: SalesOrder[]; total: number }>(getRequest(`${base}/page`, params)),
   detail: (id: Id) => response<SalesOrder>(getRequest(`${base}/${id}`)),
   quotas: (id: Id) => response<SalesLine[]>(getRequest(`${base}/${id}/quotas`)),

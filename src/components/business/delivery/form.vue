@@ -6,7 +6,7 @@
     :draft="trackedDraft"
     :change-labels="changeLabels"
     :tracking-ready="!loading"
-    :save-changes="currencyBusy || uploading || readOnly || blocked ? undefined : save"
+    :save-changes="currencyBusy || uploading || readOnly || blocked || unavailable ? undefined : save"
     :title="panelTitle"
     :navigation="loading || original.id ? navigation : undefined"
     :dirty="dirty"
@@ -14,11 +14,12 @@
     @close="close"
   >
     <template #sections>
-      <ArchiveTabBar v-if="open && !loading && tabs.length > 1" v-model="tab" :tabs="tabs" />
+      <ArchiveTabBar v-if="open && !loading && !unavailable && tabs.length > 1" v-model="tab" :tabs="tabs" />
     </template>
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
-      <a-form v-if="open && !loading" class="basic-form" ref="formRef" :model="draft" layout="vertical" :disabled="saving || readOnly">
+      <a-form v-if="open && !loading && !unavailable" class="basic-form" ref="formRef" :model="draft" layout="vertical"
+        :disabled="saving || readOnly" :inert="saving || undefined">
         <div class="basic-grid delivery-grid">
           <a-form-item
             v-for="field in visibleFields"
@@ -71,6 +72,7 @@
               v-else-if="field.linkedId"
               :kind="field.linkedId === 'voucherSubjectId' ? 'subject' : 'covenant'"
               link-mode
+              :reference-active="field.group === tab && view(field.key) && mayReadSources"
               :linked-id="draft[field.linkedId]"
               :context="draft"
               :value="text(field.key)"
@@ -167,16 +169,25 @@
               :placeholder="field.key === 'code' && !original.id ? '留空自动生成，也可输入历史编码' : undefined"
               @update:value="set(field.key, $event)"
             />
+            <ReferenceValues
+              v-if="field.group === tab && field.source && (!writable(field.key) || (field.key === 'supplierId' && supplierId))
+                && mayReadSources && canReadDeliverySource(user, field)"
+              :source="deliverySource(field) ?? ''"
+              :label="field.title"
+              :id="field.key === 'supplierId' && supplierId ? supplierId : deliveryId(field, draft)"
+              :enabled="view(field.key)"
+              inline
+            />
           </a-form-item>
         </div>
       </a-form>
-      <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
-      <template v-if="open && !loading">
+      <InlineFields :unsaved="dirty" v-if="open && !loading && !unavailable" :disabled="saving || readOnly" />
+      <template v-if="open && !loading && !unavailable">
         <ArchiveSummary v-if="(!tabs.length || tab === tabs[0]) && original.id && audit.length" :fields="audit" />
       </template>
     </a-spin>
     <a-modal
-      v-if="replacement && open"
+      v-if="replacement && open && !unavailable"
       open
       title="同步币种档案"
       ok-text="确认替换"
@@ -185,17 +196,32 @@
       @cancel="replacement = undefined"
     >
       {{ replacement.labels.join('、') }}已有值，是否按所选币种更新？
+      <div v-if="replacement.rate && writable('exchangeRate') && user.canViewField('basicCurrency', 'exchangeRate')">
+        汇率 {{ draft.exchangeRate }} → {{ replacement.rate }}
+      </div>
+      <div v-if="replacement.money && allowStandard">本位币 {{ draft.standardMoney }} → {{ replacement.money }}</div>
+      <ReferenceValues
+        source="basicCurrency" label="所选币种" :id="draft.currencyId"
+        :enabled="mayReadSources && writable('currencyId')" inline
+      />
+      <ReferenceValues
+        v-if="replacement.standardId" source="basicCurrency" label="所属本位币" :id="replacement.standardId"
+        :enabled="mayReadSources && allowStandard" inline
+      />
     </a-modal>
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
-        <a-button :disabled="saving || uploading || currencyBusy" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
-        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="currencyBusy || uploading || loading || !!blocked" data-design-button="保存" @click="save">保存</a-button>
+        <a-button :disabled="saving || uploading || currencyBusy" @click="closePanel()">{{ readOnly || unavailable || (original.id && !dirty) ? '关闭' : '取消' }}</a-button>
+        <a-button v-if="!readOnly && !unavailable" type="primary" :loading="saving" :disabled="currencyBusy || uploading || loading || !!blocked || (!!original.id && !dirty)" data-design-button="保存" @click="save">保存</a-button>
       </a-space>
     </template>
   </RecordPanel>
 </template>
 <script setup lang="ts">
   import InlineFields from '/@/components/business/design/inline-fields.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { modules } from '/@/components/business/design/modules';
+  import { canReadDeliverySource, deliveryId, deliverySource } from './reference';
   import ArchiveText from '/@/components/business/archive-text.vue';
   import { decimalControlValue, decimalInput } from '/@/lib/decimal';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
@@ -227,6 +253,7 @@
     changeLabels,
     trackedDraft,
     blocked,
+    unavailable,
     formRef,
     tab,
     tabs,
@@ -247,6 +274,7 @@
   } = useCatalogEditor(props.resource, fields, (id) => emit('reloadList', id));
 
   const user = useUserStore();
+  const mayReadSources = computed(() => user.permissionsReady && user.hasPermission(modules[props.resource].permission + ':query'));
   function linkArchive(field: DeliveryField, id: Id | null, label?: string | null) {
     if (!field.linkedId || !writable(field.key) || saving.value) return;
     if (id && !canSelectArchive(user, field.linkedId)) return;
@@ -272,7 +300,13 @@
   }
   let rateSequence = 0;
   const readingCurrency = ref(false);
-  const replacement = shallowRef<{ labels: string[]; apply: () => void }>();
+  const replacement = shallowRef<{
+    labels: string[];
+    rate?: string | null;
+    money?: string | null;
+    standardId?: Id | null;
+    apply: () => void;
+  }>();
   const currencyBusy = computed(() => readingCurrency.value || !!replacement.value);
   const allowStandard = computed(() => writable('standardMoney') && canReadStandardMoney(user));
   watch([open, draft, () => writable('currencyId'), () => writable('exchangeRate'), allowStandard], () => {
@@ -310,6 +344,9 @@
       if (!labels.length) return;
       replacement.value = {
         labels,
+        rate: occupied.exchangeRate,
+        money: occupied.standardMoney,
+        standardId: occupied.standardMoney && data.baseFlag === false ? data.standardId : undefined,
         apply: () => {
           if (valid()) Object.assign(current, occupied);
         },

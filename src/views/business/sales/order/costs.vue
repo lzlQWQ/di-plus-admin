@@ -12,6 +12,7 @@
   </div>
   <p v-if="props.write('costs')">按整单录入实际用量和本单单价。普通费用留空物料。预计利润按销售总额减已录成本计算。</p>
   <RecordTable
+    @column-visibility="rowAnchors.changed"
     ref="detailTable"
     :table-id="TABLE_ID_CONST.EMBEDDED.SALES_ORDER_COST"
     :columns="columns"
@@ -55,6 +56,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, ref } from 'vue';
   import { message } from 'ant-design-vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -67,6 +69,8 @@
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import RowCell from '/@/components/business/design/row-cell.vue';
   import { useRowColumns } from '/@/components/business/design/row-columns';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import { useUserStore } from '/@/store/modules/system/user';
   import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import { costKeys, numeric, subtotal, titles } from './access';
 
@@ -93,7 +97,21 @@
   function select(ids: string[]) {
     if (!props.busy && props.write('costs')) checked.value = ids;
   }
-  const { detailTable, page, size, matched, hasPages, localPage, switchPage, syncRows, queryChanged, reveal } = useDetailPage(rows, checked, key);
+  const { detailTable, page, size, offset, matched, hasPages, localPage, switchPage, syncRows, queryChanged, reveal } = useDetailPage(rows, checked, key);
+  const user = useUserStore();
+  // 成本行只存物料主键。两类档案共表，按各自可见范围投影，手工费用不使用费用名称推断物料。
+  const rowAnchors = useReferenceAnchors();
+  function materialFields(source: 'materialItem' | 'materialAccessory', label: string) {
+    return useReferenceFields<SalesCost>({
+      source, label, slot: 'costMaterialId', view: 'detail',
+      enabled: () => props.view('costs') && props.view('costMaterialId') && rowAnchors.visible('costMaterialId') &&
+        ['code', 'name'].every((key) => user.canViewField(source, key)),
+      rows: () => matched.value.slice(offset.value, offset.value + size.value),
+      id: (row) => row.costMaterialId,
+    }).columns;
+  }
+  const fabricFields = materialFields('materialItem', '面料');
+  const accessoryFields = materialFields('materialAccessory', '辅料');
   const mayAdd = computed(() => ['costs', 'costItem', 'costQuantity', 'costPrice'].every(props.write));
   const labels = (row: SalesCost) => row.costMaterialId && row.costMaterialName ? { [row.costMaterialId]: row.costMaterialName } : {};
   function display(field: string, row: SalesCost) {
@@ -106,6 +124,8 @@
       dataIndex: field, title: titles[field], width: field === 'costMaterialId' ? 270 : numeric.has(field) ? 148 : 210,
       ...detailHeader(numeric.has(field), (row: SalesCost) => display(field, row)),
     })),
+    ...fabricFields.value,
+    ...accessoryFields.value,
     ...custom.columns('costs'),
   ]);
   function append() {

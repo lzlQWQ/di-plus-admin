@@ -12,8 +12,15 @@
             tree-node-filter-prop="title"
             placeholder="通用 / 客户 / 方案"
             style="width: 240px"
+            @dropdown-visible-change="treeOpen = $event"
             @change="selectTree"
-          />
+          >
+            <template #title="{ value, title }">
+              {{ title }}
+              <ReferenceValues v-if="treeOpen" v-bind="treeReference(value)" view="list" inline />
+            </template>
+          </a-tree-select>
+          <ReferenceValues v-if="treeValue" v-bind="treeReference(treeValue)" inline />
         </a-form-item>
         <a-form-item v-if="view('name')" label="方案" class="query-form-item">
           <a-input v-model:value.trim="query.keyword" placeholder="搜索方案名称" allow-clear :maxlength="100" />
@@ -49,7 +56,7 @@
           <a-button v-if="canCreate" type="primary" :disabled="blocked" @click="editor?.showModal()"><PlusOutlined />新建</a-button>
           <a-button :disabled="blocked || !list.single" @click="list.open(list.single)">详情</a-button>
           <a-button v-if="can('history')" :disabled="blocked || !list.single" @click="history">启用历史</a-button>
-          <a-button v-if="canCreate && can('copy') && edit('customerId', true)" :disabled="blocked || !list.single" @click="copy">复制方案</a-button>
+          <a-button v-if="canCopy" :disabled="blocked || !list.single" @click="copy">复制方案</a-button>
           <template v-if="can('disabled') && edit('disabledFlag')">
             <a-button :disabled="blocked || list.single?.disabledFlag !== true" @click="change('enable')">启用</a-button>
             <a-button :disabled="blocked || list.single?.disabledFlag !== false" @click="change('disable')">停用</a-button>
@@ -67,9 +74,9 @@
             :columns="columns"
             :rows="rows"
             :targets="list.targets"
-            :unsaved="!!editor?.visible || busy"
+            :unsaved="!!editor?.visible || busy || copyOpen"
             inline-values
-            @changed="refresh"
+            @changed="refreshSaved()"
           />
         </div>
         <div class="table-setting-block">
@@ -78,17 +85,20 @@
             :table-id="TABLE_ID_CONST.BUSINESS.SALES_PACKAGING"
             :model-value="columns"
             :refresh="refresh"
+            @columns-state="referenceSettingsChanged"
             @update:model-value="setColumns"
           />
         </div>
       </div>
+      <a-button v-if="customers.failed.value || suppliers.failed.value" type="link" @click="retryReferences">关联档案字段加载失败，重试</a-button>
       <a-alert v-if="failed" message="加载失败，请刷新重试" type="error" show-icon />
       <RecordTable
         v-else
+        ref="table"
         v-bind="list.table"
         row-key="id"
         :query="query"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :loading="loading"
         :pagination="false"
@@ -119,7 +129,7 @@
         />
       </div>
     </a-card>
-    <PackagingForm ref="editor" :navigation="list.navigation" @reload-list="refresh" />
+    <PackagingForm ref="editor" :navigation="list.navigation" @reload-list="reloadScheme" />
     <a-modal v-if="historyOpen" open title="方案启用历史" :footer="null" width="min(890px,95vw)" @cancel="historyOpen = false">
       <a-empty v-if="!versions.length" description="此方案尚未启用" />
       <a-collapse v-else>
@@ -157,9 +167,14 @@
         </a-collapse-panel>
       </a-collapse>
     </a-modal>
-    <a-modal v-if="source" open title="复制包装方案" :closable="!busy" :mask-closable="false" @cancel="source = undefined">
-      <a-form layout="vertical">
-        <a-form-item v-if="can('update') && edit('lines') && view('disabledFlag')" label="替换已有方案的包装物">
+    <a-modal v-if="copyOpen" open title="复制包装方案" :closable="!copyBusy" :keyboard="!copyBusy" :mask-closable="false" @cancel="closeCopy">
+      <template v-if="copyReceipt">
+        <a-alert :type="copyReceipt.warning ? 'warning' : 'success'" show-icon :message="copyReceipt.text" />
+        <ReferenceValues v-if="copyReceipt.id" :source="resource" label="已保存方案" :id="copyReceipt.id" :enabled="view('name')" />
+      </template>
+      <a-form v-else layout="vertical">
+        <ReferenceValues v-if="source" :source="resource" label="来源方案" :id="source.id" :enabled="canCopy && view('name')" />
+        <a-form-item v-if="canReplace" label="替换已有方案的包装物">
           <a-tree-select
             v-model:value="targetKey"
             :tree-data="targetTree"
@@ -167,41 +182,53 @@
             tree-node-filter-prop="title"
             show-search
             allow-clear
-            :disabled="busy"
+            :disabled="copyBusy"
             placeholder="留空则新建方案，仅可选择已停用的目标"
-          />
+            @dropdown-visible-change="targetOpen = $event"
+          >
+            <template #title="{ value, title }">
+              {{ title }}
+              <ReferenceValues v-if="targetOpen" v-bind="treeReference(value, true)" view="list" inline />
+            </template>
+          </a-tree-select>
+          <ReferenceValues v-if="target" :source="resource" label="目标方案" :id="target.id" :enabled="canReplace && view('name')" />
         </a-form-item>
         <a-alert v-if="target" type="warning" show-icon message="将替换目标全部包装物，保留原方案名称、客户和箱规。" />
-        <a-form-item v-if="!target" label="新方案名称" required><a-input v-model:value.trim="name" :maxlength="100" :disabled="busy" /></a-form-item>
+        <a-form-item v-if="!target" label="新方案名称" required><a-input v-model:value.trim="name" :maxlength="100" :disabled="copyBusy" /></a-form-item>
         <a-form-item v-if="!target" label="目标客户"
-          ><CommonSelect type="customer" v-model:value="customerId" placeholder="留空为通用方案" :disabled="busy"
+          ><CommonSelect type="customer" v-model:value="customerId" placeholder="留空为通用方案" :disabled="copyBusy"
         /></a-form-item>
       </a-form>
       <template #footer>
         <a-space wrap>
-          <a-button :disabled="busy" @click="source = undefined">取消</a-button>
-          <a-popconfirm v-if="target" title="确认替换目标方案的全部包装物？" @confirm="saveCopy">
-            <a-button danger :loading="busy">替换包装物</a-button>
+          <a-button :disabled="copyBusy" @click="closeCopy">{{ copyReceipt ? '关闭' : '取消' }}</a-button>
+          <template v-if="copyReceipt">
+            <a-button v-if="copyReceipt.id && can('query')" type="primary" :loading="copyBusy" @click="openSavedCopy">打开已保存方案</a-button>
+          </template>
+          <a-popconfirm v-else-if="target" title="确认替换目标方案的全部包装物？" @confirm="saveCopy(true)">
+            <a-button danger :disabled="!canReplace" :loading="copyBusy">替换包装物</a-button>
           </a-popconfirm>
-          <a-button v-else type="primary" :disabled="!name || !!targetKey" :loading="busy" @click="saveCopy">复制为停用方案</a-button>
+          <a-button v-else type="primary" :disabled="!canCopy || !name || !!targetKey" :loading="copyBusy" @click="saveCopy(false)">复制为停用方案</a-button>
         </a-space>
       </template>
     </a-modal>
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { treeScrollProps } from '/@/utils/tree-select';
   import { computed, ref, reactive, watch, onBeforeUnmount } from 'vue';
-  import { message } from 'ant-design-vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
+  import { useRecordList, runRecordBatch, type RecordTableHandle } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import FilterSettings from '/@/components/business/design/filter-settings.vue';
   import FilterPins from '/@/components/business/design/filter-pins.vue';
@@ -236,6 +263,8 @@
     busy = ref(false),
     failed = ref(false);
   const company = ref<InstanceType<typeof CompanyTools>>();
+  const table = ref<RecordTableHandle>();
+  let savedRefresh: Promise<void> | undefined;
   const editor = ref<InstanceType<typeof PackagingForm>>();
   const rows = ref<Packaging[]>([]),
     total = ref(0);
@@ -243,27 +272,58 @@
   const source = ref<Packaging>(),
     customerId = ref<Id>(),
     name = ref('');
+  const copyReceipt = ref<{ text: string; warning?: boolean; id?: Id; replacedVersion?: number }>();
+  const copyOpen = computed(() => !!source.value || !!copyReceipt.value);
+  const copyBusy = ref(false);
+  let copySequence = 0;
   const canCreate = computed(() => can('add') && writable.filter(required).every((key) => edit(key, true)));
-  const blocked = computed(() => loading.value || busy.value || !!editor.value?.visible || !!editor.value?.busy);
+  const canCopy = computed(() => canCreate.value && can('copy') && edit('customerId', true));
+  const canReplace = computed(() => canCopy.value && can('update') && edit('lines') && view('disabledFlag'));
+  const blocked = computed(() => copyOpen.value || loading.value || busy.value || !!editor.value?.visible || !!editor.value?.busy);
   const list = useRecordList<Packaging>(() => rows.value, {
-    disabled: () => loading.value || busy.value || !!editor.value?.busy,
+    disabled: () => copyOpen.value || loading.value || busy.value || !!editor.value?.busy,
     open: (row) => editor.value?.showModal(row.id),
     isOpen: () => !!editor.value?.visible,
-    beforeLeave: async () => !editor.value?.visible || !!(await editor.value.requestClose()),
+    beforeLeave: async () => {
+      if (editor.value?.visible && !(await editor.value.requestClose())) return false;
+      await savedRefresh;
+      return true;
+    },
   });
   const treeRows = ref<Packaging[]>([]);
+  const treeOpen = ref(false),
+    targetOpen = ref(false);
   const treeValue = ref<string>(),
     targetKey = ref<string>();
   const tree = computed(() => schemeTree(treeRows.value));
+  const targets = computed(() => treeRows.value.filter((row) => row.disabledFlag === true && row.id !== source.value?.id));
   const targetTree = computed(() =>
-    schemeTree(treeRows.value.filter((row) => row.disabledFlag === true && row.id !== source.value?.id)).map((group) => ({
+    schemeTree(targets.value).map((group) => ({
       ...group,
       selectable: false,
     }))
   );
-  const target = computed(() =>
-    treeRows.value.find((row) => 'scheme:' + row.id === targetKey.value && row.disabledFlag === true && row.id !== source.value?.id)
-  );
+  const target = computed(() => targets.value.find((row) => 'scheme:' + row.id === targetKey.value));
+  // 节点编码只定位当前树上的真实记录，通用分组、旧值和越权目标没有可读取的档案。
+  function indexTree(records: Packaging[]) {
+    const entries = new Map<string, { source: string; label: string; id: Id }>();
+    for (const row of records) {
+      entries.set('scheme:' + row.id, { source: resource, label: '包装方案', id: row.id });
+      if (row.customerId) entries.set('customer:' + row.customerId, { source: 'customer', label: '客户', id: row.customerId });
+    }
+    return entries;
+  }
+  const treeIndex = computed(() => indexTree(treeRows.value));
+  const targetIndex = computed(() => indexTree(targets.value));
+  function treeReference(key: string, replace = false) {
+    const entry = (replace ? targetIndex : treeIndex).value.get(key);
+    return {
+      source: entry?.source,
+      id: entry?.id,
+      label: entry?.label ?? '',
+      enabled: !!entry && !loading.value && !failed.value && view('name') && view('customerId') && (!replace || canReplace.value),
+    };
+  }
   const historyOpen = ref(false),
     versions = ref<Packaging[]>([]);
   const versionKeys = [
@@ -368,28 +428,112 @@
   );
   const columnKey = computed(() => baseColumns.value.map((col) => col.dataIndex).join(','));
   const columns = ref([...baseColumns.value]);
+  const arranged = computed(() => company.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => visibleColumns.value,
+  );
+  function referenceFields(key: 'customerId' | 'supplierId') {
+    return useReferenceFields<Packaging>({
+      source: key === 'customerId' ? 'customer' : 'partnerSupplier',
+      label: titles[key],
+      slot: key,
+      view: 'list',
+      enabled: () => !failed.value && rows.value.length > 0 && view(key) && referenceVisible(labelKey(key)),
+      rows: () => rows.value,
+      id: (row) => row[key],
+    });
+  }
+  const customers = referenceFields('customerId');
+  const suppliers = referenceFields('supplierId');
+  const visibleColumns = computed(() => [
+    ...arranged.value,
+    ...[customers, suppliers].flatMap((fields) => fields.loading.value || fields.failed.value ? [] : fields.columns.value),
+  ]);
+  function retryReferences() {
+    for (const fields of [customers, suppliers]) if (fields.failed.value) void fields.reload();
+  }
   function setColumns(next: typeof columns.value) {
     columns.value = permittedColumns(next, (c) => baseColumns.value.some((col) => col.dataIndex === c.dataIndex));
   }
   function copy() {
-    if (blocked.value || !list.single) return;
+    if (blocked.value || !canCopy.value || !list.single) return;
+    copySequence++;
     source.value = list.single;
     customerId.value = source.value.customerId;
     name.value = '';
     targetKey.value = undefined;
   }
-  async function saveCopy() {
-    if (!source.value || (!name.value && !target.value) || busy.value) return;
+  function clearCopyDraft() {
+    targetOpen.value = false;
+    source.value = undefined;
+    customerId.value = undefined;
+    name.value = '';
+    targetKey.value = undefined;
+  }
+  function resetCopy() {
+    copySequence++;
+    copyBusy.value = false;
+    copyReceipt.value = undefined;
+    clearCopyDraft();
+  }
+  function closeCopy() {
+    if (!copyBusy.value) resetCopy();
+  }
+  function reloadScheme(id?: Id) {
+    savedRefresh = refreshSaved(id);
+    return savedRefresh;
+  }
+  async function refreshSaved(id?: Id) {
+    const restore = table.value?.captureScroll?.();
     const session = captureSession();
-    busy.value = true;
+    const refreshed = await list.refreshAfterSave(() => refresh(), id);
+    if (refreshed && isCurrentSession(session)) await restore?.();
+  }
+  async function saveCopy(replace: boolean) {
+    const from = source.value;
+    const to = target.value;
+    if (!from || copyBusy.value || copyReceipt.value || !canCopy.value) return;
+    if (replace ? !to || !canReplace.value : !!targetKey.value || !!to || !name.value) return;
+    const session = captureSession();
+    const token = copySequence;
+    const current = () => token === copySequence && isCurrentSession(session) && can('query');
+    copyBusy.value = true;
     try {
-      await api.copy(source.value, target.value?.name || name.value, customerId.value, target.value);
-      if (!isCurrentSession(session)) return;
-      source.value = undefined;
-      message.success('已复制，请核对后启用');
-      search();
+      let id: Id;
+      try {
+        id = (await api.copy(from, to?.name || name.value, customerId.value, to)).data;
+      } catch (error) {
+        if (!current()) return;
+        const { code } = readSaveFailure(error);
+        if (code == null || code === 30004) copyReceipt.value = { text: '请求结果未知，请刷新列表核对后再操作。', warning: true };
+        else if (code === 30038 || code === 30005 || code === 403) copyReceipt.value = { text: '权限或方案已变化，请重新打开核对。', warning: true };
+        if (copyReceipt.value) clearCopyDraft();
+        return;
+      }
+      if (!current() || source.value !== from) return;
+      const valid = typeof id === 'string' && /^[1-9]\d*$/.test(id) && id !== from.id && (!to || to.id === id);
+      copyReceipt.value = valid
+        ? { text: to ? '目标方案的包装物已替换，请核对后启用。' : '已复制为停用方案，请核对后启用。', id, replacedVersion: to?.version }
+        : { text: '方案已保存，未取得正确的方案标识，请在列表中核对。', warning: true };
+      clearCopyDraft();
+      await refreshSaved(copyReceipt.value.id);
     } finally {
-      busy.value = false;
+      if (token === copySequence) copyBusy.value = false;
+    }
+  }
+  async function openSavedCopy() {
+    const saved = copyReceipt.value;
+    if (!saved?.id || copyBusy.value || !can('query') || !editor.value) return;
+    const token = copySequence;
+    const session = captureSession();
+    copyBusy.value = true;
+    try {
+      const opened = await editor.value.showModal(saved.id, saved.replacedVersion);
+      if (token !== copySequence || !isCurrentSession(session) || copyReceipt.value !== saved) return;
+      if (opened) resetCopy();
+      else copyReceipt.value = { ...saved, text: '方案已保存，未能读取最新详情。请核对权限后重试。', warning: true };
+    } finally {
+      if (token === copySequence) copyBusy.value = false;
     }
   }
   async function change(action: 'enable' | 'disable' | 'delete') {
@@ -439,12 +583,12 @@
     applied = { ...query, headerFilters: query.headerFilters?.map((item) => ({ ...item })), headerSort: query.headerSort && { ...query.headerSort } };
     void refresh();
   }
-  async function refresh() {
+  async function refresh(): Promise<boolean> {
     const token = ++generation,
       session = captureSession();
     if (!can('query')) {
       loading.value = false;
-      return;
+      return false;
     }
     loading.value = true;
     failed.value = false;
@@ -453,35 +597,37 @@
         api.page({ ...applied, pageNum: query.pageNum, pageSize: query.pageSize }),
         view('customerId') && view('name') ? api.tree() : Promise.resolve({ data: [] }),
       ]);
-      if (token !== generation || !isCurrentSession(session)) return;
+      if (token !== generation || !isCurrentSession(session)) return false;
       treeRows.value = nodes.data;
       total.value = Number(data.total);
       const last = Math.max(1, Math.ceil(total.value / query.pageSize));
       if (query.pageNum > last) {
         query.pageNum = last;
-        await refresh();
-        return;
+        return await refresh();
       }
       rows.value = data.list;
+      return true;
     } catch {
       if (token === generation) {
         rows.value = [];
         total.value = 0;
         failed.value = true;
       }
+      return false;
     } finally {
       if (token === generation) loading.value = false;
     }
   }
   watch(
-    [() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, columnKey],
+    [() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => user.permissionsReady, columnKey],
     () => {
       treeRows.value = [];
+      treeOpen.value = false;
       versions.value = [];
       historyOpen.value = false;
       columns.value = [...baseColumns.value];
       rows.value = [];
-      source.value = undefined;
+      resetCopy();
       total.value = 0;
       reset();
     },
@@ -489,6 +635,7 @@
   );
   onBeforeUnmount(() => {
     generation++;
+    copySequence++;
   });
 </script>
 <style scoped>

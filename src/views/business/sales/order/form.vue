@@ -14,7 +14,8 @@
     save-label="保存草稿"
     @close="reset"
   >
-    <div class="sales-sheet">
+    <p v-if="saveIssue" role="alert">{{ saveIssue }}</p>
+    <div v-else class="sales-sheet">
       <RecordSection class="sheet-card" title="单据信息">
         <template #meta>
           <a-tag v-if="status" :color="colors[status]">{{ states[status] }}</a-tag>
@@ -38,6 +39,10 @@
             >
               <template v-if="!write(key)">
                 <span class="readonly">{{ key === 'customerId' ? draft.customerName || '—' : draft[key] || '—' }}</span>
+                <ReferenceValues
+                  v-if="key === 'customerId' && draft.customerId"
+                  source="customer" label="客户" :id="draft.customerId" :enabled="visible && !collapsed && shown('customerId')"
+                />
                 <span v-if="editable" class="blocked">无修改权限</span>
               </template>
               <CommonSelect
@@ -128,6 +133,7 @@
           <p v-else-if="status === 'SUBMITTED' && reviews.length" class="hint">勾选任一明细即审核同款全部颜色、尺码及 PO。全部款通过后，按公司设置执行转产与配货。</p>
           <p v-else-if="transferable" class="hint">未勾选时带入筛选结果内的可配明细。配货草稿会占用余量，销售出库承接同一额度。</p>
           <RecordTable
+            @column-visibility="lineAnchors.changed"
             :table-id="TABLE_ID_CONST.EMBEDDED.SALES_LINES"
             :row-key="rowKey"
             :columns="columns"
@@ -228,6 +234,7 @@
           </div>
         </div>
         <RecordTable
+          @column-visibility="partAnchors.changed"
           v-if="tab === 'subItems' && canSeeParts"
           :table-id="TABLE_ID_CONST.BUSINESS.SALES_ORDER_SUBITEM"
           :columns="partColumns"
@@ -288,7 +295,7 @@
             >转配货{{ checked.length ? '（' + checked.length + ' 行）' : '' }}</a-button
           >
         </a-space>
-        <a-space wrap class="summary">
+        <a-space v-if="!saveIssue" wrap class="summary">
           <span v-if="view('totalQuantity')"
             >数量 <strong>{{ displayDecimal(totals.totalQuantity) }}</strong></span
           >
@@ -304,6 +311,7 @@
     open
     :title="correction.key === 'quantity' ? '审核后调量' : '审核后调价'"
     ok-text="确认调整"
+    :ok-button-props="{ disabled: !correctionChanged }"
     :confirm-loading="busy"
     :cancel-button-props="{ disabled: busy }"
     :closable="!busy"
@@ -311,10 +319,16 @@
     @ok="saveCorrection"
     @cancel="!busy && (correction = undefined)"
   >
-    <p>{{ correction.line.skuLabel }} · 原{{ titles[correction.key] }} {{ displayDecimal(correction.line[correction.key]) }}</p>
-    <p v-if="correction.key === 'quantity'">已占用 {{ displayDecimal(correction.line.used) }}</p>
-    <DecimalNumber v-model:value="correction.value" :controls="false" :disabled="busy" :aria-label="'新' + titles[correction.key]" />
-    <p>确认后按公司设置联动关联生产单。任一环节失败，本次调整将全部撤回。</p>
+    <p v-if="saveIssue || !correction.line.id || !canCorrect(correction.key)" role="alert">
+      {{ saveIssue || '当前明细不可继续调整，请关闭后核对订单状态和权限。' }}
+    </p>
+    <template v-else>
+      <p>{{ correction.line.skuLabel }} · 原{{ titles[correction.key] }} {{ displayDecimal(correction.line[correction.key]) }}</p>
+      <ReferenceValues source="productBarcode" label="销售规格" :id="correction.line.skuId" :enabled="visible && shown('skuId')" />
+      <p v-if="correction.key === 'quantity'">已占用 {{ displayDecimal(correction.line.used) }}</p>
+      <DecimalNumber v-model:value="correction.value" :controls="false" :disabled="busy" :aria-label="'新' + titles[correction.key]" />
+      <p>确认后按公司设置联动关联生产单。任一环节失败，本次调整将全部撤回。</p>
+    </template>
   </a-modal>
   <SalesDelivery v-if="delivery && mayDeliver" :rows="delivery" :lines="lines" @close="delivery = undefined" />
   <a-modal v-if="production && canTrace" open title="关联生产单" width="min(820px, 96vw)" :footer="null" @cancel="production = undefined">
@@ -328,11 +342,15 @@
           <a-button v-if="track.view('orderNo') && canTrack(item)" size="small" @click="openTarget(item, 'track')">交付进度与齐料</a-button>
           <a-button v-if="tasks.view('productionId')" size="small" @click="openTarget(item, 'tasks')">订单任务</a-button>
         </a-space>
+        <ReferenceValues source="productionOrder" label="生产订单" :id="item.id" :enabled="visible && canTrace" />
         <p v-for="row in linkedRows(item)" :key="row.id">
           {{ row.skuLabel }}<span v-if="view('po') && row.po"> · PO {{ row.po }}</span>
           <span v-if="view('quantity')"> · 订单数量 {{ displayDecimal(row.quantity) }}</span>
           <span v-if="view('used')"> · 已占用 {{ displayDecimal(row.used) }}</span>
           <span v-if="view('available')"> · 可配 {{ displayDecimal(row.available) }}</span>
+          <span v-for="field in linkedSkuFields" :key="field.key" class="linked-field">
+            {{ field.title }} {{ field.companyDisplay(row) }}
+          </span>
         </p>
       </section>
     </div>
@@ -348,6 +366,7 @@
   <StockForm v-if="withStock" ref="stock" kind="allocate" @saved="allocated" />
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { nextTick, ref, computed, watch, onBeforeUnmount, inject } from 'vue';
   import { routerKey } from 'vue-router';
   import { access as trackAccess, canTrack, trackPath } from '/@/api/business/track/track-model';
@@ -368,11 +387,13 @@
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import { useRowColumns, provideRowSheet } from '/@/components/business/design/row-columns';
   import { useInlineFields } from '/@/components/business/design/inline';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
 
   import { mainViolation } from '/@/components/business/design/value-rule';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
-  import { displayDecimal } from '/@/lib/decimal';
+  import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import { useUserStore } from '/@/store/modules/system/user';
 
   import CommonSelect from '/@/components/system/common-select/index.vue';
@@ -413,7 +434,7 @@
   import SaleQuote from '/@/components/business/stock/components/sale-quote.vue';
   import StockForm from '/@/components/business/stock/form.vue';
   const props = defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore();
   const router = inject(routerKey, null);
   const track = trackAccess(user);
@@ -434,6 +455,8 @@
     original = ref<SalesOrder>();
   const stock = ref<InstanceType<typeof StockForm>>();
   const withStock = ref(false);
+  const allocationSource = ref<Id>();
+  const saveIssue = ref('');
   const correction = ref<{ key: 'quantity' | 'price'; value?: string; line: Line }>();
   const quote = ref<{ itemId: Id; skuId: Id; colorName: string; sizeName: string; customerId: Id; effectiveDate: string; po?: string }>();
   const locked = computed(() => busy.value || !!correction.value || !!quote.value || !!production.value ||
@@ -458,15 +481,15 @@
   }
   const selected = computed(() => lines.value.filter((row) => checked.value.includes(rowKey(row))));
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
-  const dirty = computed(() => visible.value && (extra.dirty.value || initial.value !== draftValue(draft.value)));
+  const dirty = computed(() => !saveIssue.value && visible.value && (extra.dirty.value || initial.value !== draftValue(draft.value)));
   const title = computed(
-    () => meta.title + (original.value ? (view('number') && original.value.number ? ' · ' + original.value.number : '') : ' · 新建')
+    () => meta.title + (original.value ? (view('number') && original.value.number ? ' · ' + original.value.number : '') : saveIssue.value ? '' : ' · 新建')
   );
   const status = computed(() => (view('status') ? original.value?.status : undefined));
   const available = computed(() => operations.filter((op) => allowed(original.value, op)));
   const reviews = computed(() => (Object.keys(lineActions) as LineAction[]).filter((op) => mayReview(original.value, op)));
   const editable = computed(
-    () => can('query') && (original.value ? status.value === 'DRAFT' && can('update') && hasSources(original.value) : can('add'))
+    () => !saveIssue.value && can('query') && (original.value ? status.value === 'DRAFT' && can('update') && hasSources(original.value) : can('add'))
   );
   const canSeeCosts = computed(() => view('costs') && (!original.value || Array.isArray(original.value.costs)));
   const write = (key: string) => editable.value && (!key.startsWith('cost') || canSeeCosts.value) && canWrite(key, !original.value);
@@ -478,11 +501,33 @@
   const shown = (key: string) => view(key) && (required(key) || extra.design.shown(key));
   const mainFields = computed(() => meta.headers.filter((key) => key !== 'remark' && shown(key)));
   const canSeeParts = computed(() => !!original.value?.subItems?.length && view('subItems') && view('skuId') && view('quantity'));
-  const partColumns = [
+  type SubItem = NonNullable<SalesOrder['subItems']>[number];
+  // 服务端仅在历史套装与已授权的原销售行仍匹配时返回成对规格键。缺键的历史名称不能借用当前行的规格。
+  const linkedPart = (row: SubItem) => !!row.parentSkuId && !!row.childSkuId &&
+    prior.value.get(row.salesLineId)?.skuId === row.parentSkuId;
+  const showPartFields = () => visible.value && tab.value === 'subItems' && canSeeParts.value && shown('skuId') &&
+    ['parts', 'mappings'].every((key) => user.canViewField('productItem', key)) && !!original.value?.subItems?.some(linkedPart);
+  const lineAnchors = useReferenceAnchors();
+  const partAnchors = useReferenceAnchors();
+  const { columns: parentFields } = useReferenceFields<SubItem>({
+    source: 'productBarcode', label: '销售套装', slot: 'parentSku', view: 'detail',
+    enabled: () => showPartFields() && partAnchors.visible('parent'),
+    rows: () => original.value?.subItems ?? [],
+    id: (row) => linkedPart(row) ? row.parentSkuId : undefined,
+  });
+  const { columns: childFields } = useReferenceFields<SubItem>({
+    source: 'productBarcode', label: '子款规格', slot: 'childSku', view: 'detail',
+    enabled: () => showPartFields() && partAnchors.visible('child'),
+    rows: () => original.value?.subItems ?? [],
+    id: (row) => linkedPart(row) ? row.childSkuId : undefined,
+  });
+  const partColumns = computed(() => [
     { title: '销售套装', dataIndex: 'parent', width: 270 },
     { title: '子款规格', dataIndex: 'child', width: 270 },
     { title: '换算件数', dataIndex: 'quantity', width: 140 },
-  ];
+    ...parentFields.value,
+    ...childFields.value,
+  ]);
   const tabs = computed(() => [
     ...(canSeeParts.value ? [{ key: 'subItems', title: '已保存子款明细' }] : []),
     ...(view('lines') ? [{ key: 'lines', title: '单据明细（' + lines.value.length + '）' }] : []),
@@ -508,6 +553,15 @@
   const costTotals = computed(() => editable.value && write('costs') ? costSummary(draft.value.costs ?? [], totals.value.totalAmount) : draft.value);
   const labels = (id?: Id, label?: string) => (id && label ? { [id]: label } : {});
   const mayAppend = computed(() => write('lines') && lineKeys.filter(required).every(write));
+  // 只渲染当前页的控件，勾选、校验、提交始终以整单为准。
+  const { detailTable, page, size, offset, rowNumber, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
+    useDetailPage(lines, checked, rowKey);
+  const { columns: skuFields } = useReferenceFields<Line>({
+    source: 'productBarcode', label: '销售规格', slot: 'skuId', view: 'detail',
+    enabled: () => visible.value && !saveIssue.value && tab.value === 'lines' && view('lines') && shown('skuId') && lineAnchors.visible('skuId'),
+    rows: () => matched.value.slice(offset.value, offset.value + size.value),
+    id: (row) => row.skuId,
+  });
   const widths: Record<string, number> = { skuId: 355, po: 148, styleApproved: 116, styleFinanceApproved: 132, lineClosed: 116, quantity: 132, price: 135, amount: 152, used: 120, available: 120, lineRemark: 200 };
   const columns = computed(() => [
     { dataIndex: 'idx', title: '行', width: 50, headerQuery: false },
@@ -525,6 +579,7 @@
           return Reflect.get(row, key);
         }),
       })),
+    ...skuFields.value,
     ...rows.columns('lines'),
   ]);
   provideRowSheet(
@@ -533,9 +588,6 @@
     (group) => write(group) && !busy.value,
     () => original.value
   );
-  // 仅渲染当前页的控件，勾选、校验、提交始终以整单为准。
-  const { detailTable, page, size, rowNumber, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
-    useDetailPage(lines, checked, rowKey);
   function ask(title: string, action: () => void | Promise<void>, danger = false) {
     if (confirm || busy.value) return;
     const token = epoch;
@@ -587,6 +639,9 @@
   function reset() {
     detailTable.value?.reset?.();
     epoch++;
+    saveIssue.value = '';
+    withStock.value = false;
+    allocationSource.value = undefined;
     confirm?.destroy();
     confirm = undefined;
     visible.value = false;
@@ -605,6 +660,11 @@
   async function requestClose() {
     if (locked.value || confirm) return false;
     return !visible.value || !!(await panel.value?.requestClose());
+  }
+  function fillOrder(record: SalesOrder) {
+    original.value = record;
+    draft.value = JSON.parse(JSON.stringify(record));
+    initial.value = draftValue(draft.value);
   }
   async function showModal(id?: Id, copy = false) {
     if (locked.value || !can('query') || (visible.value && !(await requestClose()))) return;
@@ -635,9 +695,9 @@
         message.warning(extra.problem.value || '页面设置更新中，请稍后重新打开');
         return;
       }
-      original.value = creating ? undefined : record;
-      if (record && !creating) draft.value = JSON.parse(JSON.stringify(record));
+      if (record && !creating) fillOrder(record);
       else {
+        original.value = undefined;
         draft.value = { date: dayjs().format('YYYY-MM-DD'), lines: [] };
         if (record) {
           for (const key of meta.headers.filter(write)) {
@@ -646,9 +706,9 @@
           draft.value.lines = (record.lines ?? []).map(copyLine);
         }
         if (!lines.value.length) draft.value.lines = [{}];
+        initial.value = draftValue(draft.value);
       }
       tab.value = tabs.value[0]?.key ?? '';
-      initial.value = draftValue(draft.value);
       visible.value = true;
     } catch {
       if (token === epoch) reset();
@@ -748,10 +808,74 @@
     }
     return extra.attach(patch);
   }
-  function writeFailed(error: unknown) {
-    const e = error as { data?: { code?: number }; response?: { status?: number } };
-    const code = e?.data?.code;
-    if (code === 30004 || code === 30038 || (code == null && e?.response?.status !== 403)) {
+  function blockOrder(text: string) {
+    saveIssue.value = text;
+    const id = original.value?.id;
+    original.value = undefined;
+    draft.value = {};
+    checked.value = [];
+    if (correction.value) correction.value = { key: correction.value.key, line: {} };
+    extra.design.reset({}, false);
+    emit('reloadList', id);
+    return false;
+  }
+  function hasSavedKeys(rows: readonly { id?: Id }[]) {
+    const ids = new Set(rows.map((item) => item.id));
+    return ids.size === rows.length && rows.every((item) => typeof item.id === 'string' && !!item.id.trim());
+  }
+  // 保存草稿和已审调量、调价共用回读，配货可能只改变占用量，不推进销售订单版本。
+  async function readOrder(
+    id: Id | undefined,
+    token: number,
+    restore: (() => Promise<void>) | undefined,
+    mode: 'draft' | 'adjust' | 'allocation'
+  ) {
+    const active = () => token === epoch && isCurrentSession(session) && visible.value;
+    const missing = () => blockOrder(mode === 'allocation'
+      ? '未能核对配货后的订单状态，请关闭后重新查询销售订单。'
+      : '订单已保存，未能读取最新详情。请关闭后重新查询。');
+    if (!active()) return false;
+    const old = original.value;
+    if (typeof id !== 'string' || !/^[1-9]\d*$/.test(id) || (old && old.id !== id) || !can('query')) return missing();
+    try {
+      const { data } = await api.detail(id);
+      if (!active()) return false;
+      if (!can('query') || data?.id !== id || !Number.isSafeInteger(data.version) || data.version < 0 ||
+        (old && (data.version < old.version || (mode !== 'allocation' && data.version === old.version)))) return missing();
+      if ((view('lines') && (!data.lines?.length || !hasSavedKeys(data.lines))) ||
+        (view('costs') && data.costs && !hasSavedKeys(data.costs))) return missing();
+      await extra.load(id, data.version, false, undefined, undefined, true);
+      if (!active()) return false;
+      if (!can('query') || !extra.ready.value || extra.problem.value) return missing();
+      fillOrder(data);
+      // 仅按持久化行键保留勾选，重复规格、同一 PO 都不能作为新行主键。
+      const retained = new Set(lines.value.map((line) => line.id));
+      checked.value = checked.value.filter((key) => retained.has(key));
+      if (correction.value) {
+        const { line, key } = correction.value;
+        const updated = lines.value.find((item) => item.id && item.id === line.id);
+        correction.value = { key, line: updated ?? {}, value: updated?.[key] };
+      }
+      await nextTick();
+      if (!active()) return false;
+      panel.value?.resetChanges?.();
+      await restore?.();
+      if (!active()) return false;
+      if (mode !== 'allocation') message.success(mode === 'draft' ? '已保存草稿' : '调整已保存');
+      emit('reloadList', id);
+      return true;
+    } catch {
+      return active() ? missing() : false;
+    }
+  }
+  function writeFailed(error: unknown, keep = false) {
+    const { code } = readSaveFailure(error);
+    if (code === 30005 || (error as { response?: { status?: number } })?.response?.status === 403) {
+      return blockOrder('销售订单权限已变化，请关闭后重新查询。');
+    }
+    if (keep && code === 30038) return blockOrder('销售订单已变化，请关闭后重新查询。');
+    if (code === 30004 || code === 30038 || code == null) {
+      if (keep) return blockOrder('保存结果待核对，请关闭后重新查询销售订单。');
       if (code === 30004) message.warning('请求结果未知，请刷新核对后再操作');
       reset();
       emit('reloadList');
@@ -769,13 +893,12 @@
       const body = payload();
       if (!body || !editable.value || !isCurrentSession(session)) return;
       try {
-        await api.save(body, extra.design.actionConfig());
-        if (token !== epoch || !isCurrentSession(session)) return;
-        message.success('已保存草稿');
-        reset();
-        emit('reloadList');
+        const restore = panel.value?.captureScroll?.();
+        const result = await api.save(body, extra.design.actionConfig());
+        return await readOrder(result?.data, token, restore, 'draft');
       } catch (error) {
-        if (token === epoch && isCurrentSession(session)) writeFailed(error);
+        if (token === epoch && isCurrentSession(session)) writeFailed(error, true);
+        return false;
       }
     } finally {
       if (token === epoch) busy.value = false;
@@ -915,6 +1038,12 @@
     const ids = new Set(item.lineIds);
     return lines.value.filter((row) => row.id && ids.has(row.id));
   }
+  const { columns: linkedSkuFields } = useReferenceFields<Line>({
+    source: 'productBarcode', label: '销售规格', slot: 'linkedSku', view: 'detail',
+    enabled: () => visible.value && !!production.value?.length && canTrace.value && shown('skuId'),
+    rows: () => production.value?.flatMap(linkedRows) ?? [],
+    id: (row) => row.skuId,
+  });
   async function openTarget(item: ProductionLink, target: 'order' | 'track' | 'tasks') {
     if (!router || !canTrace.value || dirty.value || !isCurrentSession(session) || !production.value?.includes(item)) return;
     if (target === 'track' && (!track.view('orderNo') || !canTrack(item))) return;
@@ -946,22 +1075,24 @@
   function beginCorrection(line: Line, key: 'quantity' | 'price') {
     if (line.id && !locked.value && canCorrect(key)) correction.value = { line, key, value: line[key] };
   }
+  const correctionChanged = computed(() => {
+    const current = correction.value;
+    return !!current?.line.id && canCorrect(current.key) && !!current.value && compareNumber(current.value, current.line[current.key]) !== 0;
+  });
   async function saveCorrection() {
     const current = correction.value;
     const order = original.value;
-    if (busy.value || !order || !current?.line.id || !canCorrect(current.key) || !isCurrentSession(session)) return;
+    if (busy.value || !order || !current?.line.id || !correctionChanged.value || !canCorrect(current.key) || !isCurrentSession(session)) return;
     const issue = numberIssue(current.value ?? '', current.key);
     if (issue || !current.value) return message.warning(issue || '请输入新单价');
     const token = epoch;
     busy.value = true;
     try {
-      await api.adjust(order, current.line.id, current.key, current.value);
-      if (token !== epoch || !isCurrentSession(session)) return;
-      message.success('调整已保存');
-      reset();
-      emit('reloadList');
+      const restore = panel.value?.captureScroll?.();
+      const result = await api.adjust(order, current.line.id, current.key, current.value);
+      await readOrder(result?.data, token, restore, 'adjust');
     } catch (error) {
-      if (token === epoch && isCurrentSession(session)) writeFailed(error);
+      if (token === epoch && isCurrentSession(session)) writeFailed(error, true);
     } finally {
       if (token === epoch) busy.value = false;
     }
@@ -984,6 +1115,8 @@
         message.warning(chosen.length ? '所选明细已无足够可配余量，请刷新后重选' : '当前订单没有可配货的明细');
         return;
       }
+      if (!visible.value) session = snapshot;
+      allocationSource.value = row.id;
       withStock.value = true;
       await nextTick();
       if (valid()) await stock.value?.open({ sales: { salesOrderId: row.id, version: row.version, lineIds } });
@@ -993,9 +1126,18 @@
       if (epoch === token) busy.value = false;
     }
   }
-  function allocated() {
-    if (visible.value) reset();
-    emit('reloadList');
+  async function allocated() {
+    const id = allocationSource.value;
+    if (!id || !isCurrentSession(session) || !can('query')) return;
+    if (!visible.value || original.value?.id !== id || dirty.value) return emit('reloadList', id);
+    // 配货保存、审核均会通知来源。保留配货单实例与销售订单窗口，只更新本单的最新可配量。
+    const token = ++epoch;
+    busy.value = true;
+    try {
+      await readOrder(id, token, panel.value?.captureScroll?.(), 'allocation');
+    } finally {
+      if (token === epoch) busy.value = false;
+    }
   }
   watch([() => user.loginStamp, () => user.permissionsReady, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query')], reset);
   onBeforeUnmount(reset);
@@ -1047,6 +1189,12 @@
     min-width: 0;
   }
   .readonly {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .linked-field {
+    display: block;
+    color: var(--di-secondary);
     overflow-wrap: anywhere;
     white-space: pre-wrap;
   }

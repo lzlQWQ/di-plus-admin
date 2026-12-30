@@ -26,7 +26,7 @@
     </template>
 
     <a-spin :spinning="loadingDetail" tip="正在加载客户资料">
-      <div class="customer-form-body" :class="{ pending: loadingDetail }">
+      <div class="customer-form-body" :class="{ pending: loadingDetail }" :inert="saving || undefined">
         <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
         <a-alert v-else-if="!loadingDetail && !loadFailed && businessLockBanner" type="warning" show-icon :message="businessLockBanner" />
         <a-alert v-if="loadFailed" type="error" show-icon message="客户档案详情加载失败，请关闭重试或刷新列表" />
@@ -144,6 +144,10 @@
                     placeholder="请选择所属国家地区"
                   />
                   <a-input v-else :value="original?.countryName || '—'" disabled />
+                  <ReferenceValues
+                    v-if="isFieldReadonly('countryId') && draft.countryId"
+                    source="basicCountry" label="国家地区" :id="draft.countryId" :enabled="showBaseReferences"
+                  />
                 </a-form-item>
               </a-col>
 
@@ -159,6 +163,10 @@
                     placeholder="请选择默认币种"
                   />
                   <a-input v-else :value="original?.defaultCurrencyName || '—'" disabled />
+                  <ReferenceValues
+                    v-if="isFieldReadonly('defaultCurrencyId') && draft.defaultCurrencyId"
+                    source="basicCurrency" label="默认币种" :id="draft.defaultCurrencyId" :enabled="showBaseReferences"
+                  />
                 </a-form-item>
               </a-col>
               <a-col v-if="canView('voucherSubjectId') && canUseSubject" :xs="24" :md="8">
@@ -173,6 +181,10 @@
                     placeholder="请选择凭证科目"
                   />
                   <a-input v-else :value="original?.voucherSubjectName || '—'" disabled />
+                  <ReferenceValues
+                    v-if="isFieldReadonly('voucherSubjectId') && draft.voucherSubjectId"
+                    source="supplySubject" label="凭证科目" :id="draft.voucherSubjectId" :enabled="showBaseReferences"
+                  />
                 </a-form-item>
               </a-col>
 
@@ -187,6 +199,10 @@
                     placeholder="仅可选启用态母公司"
                   />
                   <a-input v-else :value="parentCompanyDisplayText" disabled />
+                  <ReferenceValues
+                    v-if="isParentCompanyDisabled && draft.parentCompanyId && canView('name', 'customer')"
+                    source="customer" label="总公司" :id="draft.parentCompanyId" :enabled="showBaseReferences"
+                  />
                   <p v-if="showNoEditTip('parentCompanyId')" class="field-readonly-tip">【无修改权限】</p>
                 </a-form-item>
               </a-col>
@@ -203,6 +219,14 @@
                     :loading="loadingWarehouses"
                     :disabled="!isWritableField('warehouseId') || saving"
                     @dropdown-visible-change="loadWarehouses"
+                  >
+                    <template #option="{ value, label }">
+                      <ArchiveOption :label="label" :extra="warehouseText(value)" />
+                    </template>
+                  </a-select>
+                  <ReferenceValues
+                    v-if="draft.warehouseId" source="basicWarehouse" label="默认仓库"
+                    :id="draft.warehouseId" :enabled="showBaseReferences"
                   />
                   <p v-if="showNoEditTip('warehouseId')" class="field-readonly-tip">【无修改权限】</p>
                 </a-form-item>
@@ -295,6 +319,12 @@
                       @change="handleBrandsChange"
                     />
                     <a-input v-else :value="brandDisplayText" disabled />
+                    <ArchiveValues
+                      v-if="isFieldReadonly('brandIds') || activeDisabledBrands.length"
+                      source="productBrand" label="品牌"
+                      :ids="isFieldReadonly('brandIds') ? draft.brandIds : activeDisabledBrands.map((item) => item.id)"
+                      :enabled="showBaseReferences && canView('name', 'productBrand')"
+                    />
                     <div v-if="activeDisabledBrands.length" class="disabled-brand-list">
                       <span class="disabled-brand-label">历史停用品牌：</span>
                       <a-tag
@@ -1222,6 +1252,10 @@
 
             <a-descriptions-item v-if="canViewFactoryRef" label="关联加工厂">
               {{ factoryDisplayText }}
+              <ReferenceValues
+                v-if="original.factoryId" source="partnerFactory" label="关联加工厂" :id="original.factoryId"
+                :enabled="open && canQueryCustomer && !loadingDetail && !loadFailed"
+              />
             </a-descriptions-item>
 
             <a-descriptions-item v-if="canView('sourceTenantId') && original.sourceTenantId" label="来源企业标识">
@@ -1284,6 +1318,10 @@
 </template>
 
 <script setup lang="ts">
+  import ArchiveOption from '/@/components/business/partner/archive-option.vue';
+  import ArchiveValues from '/@/components/business/partner/archive-values.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
   import { PRODUCT_DICT } from '/@/constants/business/product/item/item-const';
   import { provideRowSheet, useRowColumns } from '/@/components/business/design/row-columns';
   import CustomerAddresses from './customer-addresses.vue';
@@ -1291,7 +1329,7 @@
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import Decimal from 'decimal.js';
-  import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import type { Rule } from 'ant-design-vue/es/form';
   import { HistoryOutlined, SwapOutlined } from '@ant-design/icons-vue';
@@ -1595,7 +1633,7 @@
   }>();
 
   const emit = defineEmits<{
-    reloadList: [];
+    reloadList: [savedId?: Id];
   }>();
 
   const userStore = useUserStore();
@@ -1605,6 +1643,7 @@
   const loadFailed = ref(false);
   const saving = ref(false);
   const blocked = ref('');
+  const savedLocked = ref(false);
   const extra = useInlineFields('customer');
   const logPanelOpen = ref(false);
 
@@ -1612,7 +1651,11 @@
   const imagePending2 = ref(false);
   const uploading = computed(() => imagePending1.value || imagePending2.value);
 
-  const panelRef = ref<{ requestClose: () => Promise<boolean>; resetChanges?: () => void }>();
+  const panelRef = ref<{
+    requestClose: () => Promise<boolean>;
+    resetChanges?: () => void;
+    captureScroll?: () => () => Promise<void>;
+  }>();
   const formRef = ref<FormInstance>();
 
   const original = shallowRef<CustomerArchiveVO | null>(null);
@@ -1838,6 +1881,7 @@
   });
 
   async function loadWarehouses(visible: boolean) {
+    warehouseOpen.value = visible;
     if (!visible || loadingWarehouses.value || !isWritableField('warehouseId')) return;
     const seq = openSeq;
     const session = captureSession();
@@ -1923,6 +1967,17 @@
     set: (value: string) => { selectedTab.value = value; },
   });
 
+  const showBaseReferences = computed(() => open.value && activeTab.value === 'base' && canQueryCustomer.value &&
+    !loadingDetail.value && !loadFailed.value);
+  const warehouseOpen = ref(false);
+  const warehouseText = useReferenceOptions({
+    source: 'basicWarehouse', label: '仓库',
+    rows: () => warehouseOptions.value,
+    enabled: () => warehouseOpen.value && showBaseReferences.value && canReadWarehouse.value &&
+      !loadingWarehouses.value && isWritableField('warehouseId'),
+  });
+  watch(showBaseReferences, (visible) => { if (!visible) warehouseOpen.value = false; });
+
   const canSubmit = computed(() => {
     if (formReadonly.value) return false;
     return extra.writable.value || shipping.value.editAddress || shipping.value.editPreferred ||
@@ -1931,6 +1986,7 @@
   });
 
   const panelTitle = computed(() => {
+    if (savedLocked.value) return '客户档案已保存';
     if (loadingDetail.value || loadFailed.value) return '客户档案详情';
     if (!original.value) return '新建客户档案';
     const title = canSubmit.value ? '编辑客户档案' : '客户档案详情';
@@ -2233,7 +2289,7 @@
     return { payload: payload as unknown as CustomerArchiveUpdateDTO, hasChange };
   }
 
-  const isPanelDirty = computed(() => mainDirty.value || (open.value && extra.dirty.value));
+  const isPanelDirty = computed(() => !savedLocked.value && (mainDirty.value || (open.value && extra.dirty.value)));
   const mainDirty = computed(() => {
     if (!open.value || loadFailed.value || loadingDetail.value) return false;
     if (addressChanges.value) return true;
@@ -2374,12 +2430,14 @@
 
   /** 打开新建面板前核查必填字段（客户名称）修改权，缺权直接拦截 */
   async function showCreate() {
-    if (!canCreate.value) return;
+    if (saving.value || !canCreate.value) return;
     if (!canEdit('name')) {
       message.warning('缺少必填字段修改权：客户名称');
       return;
     }
-    openSeq += 1;
+    const seq = ++openSeq;
+    const session = captureSession();
+    savedLocked.value = false;
     warehouses.value = [];
     loadingWarehouses.value = false;
     salesmanDeptSeq += 1;
@@ -2401,11 +2459,14 @@
     open.value = true;
     await extra.load(undefined, undefined);
     await nextTick();
+    if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
     panelRef.value?.resetChanges?.();
   }
 
   /** 打开已有客户详情面板，切换客户时递增请求序号丢弃迟到详情/部门/日志响应 */
   async function showDetail(id: Id) {
+    if (saving.value || !canQueryCustomer.value) return;
+    savedLocked.value = false;
     const seq = ++openSeq;
     warehouses.value = [];
     loadingWarehouses.value = false;
@@ -2439,11 +2500,16 @@
   }
 
   async function handleSave(): Promise<boolean> {
-    if (saving.value || uploading.value || formReadonly.value) return false;
+    if (!open.value || saving.value || uploading.value || !canSubmit.value) return false;
     // 防连点：在表单异步校验前立即置位 saving，并在 finally 无条件复位
     saving.value = true;
     const seq = openSeq;
     const session = captureSession();
+    const current = () => mounted && open.value && seq === openSeq && isCurrentSession(session);
+    const before = original.value;
+    const restore = panelRef.value?.captureScroll?.();
+    let targetId = before?.id;
+    let committed = false;
     try {
       if (!extra.validate()) {
         selectedTab.value = 'base';
@@ -2465,7 +2531,7 @@
       }
       const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
       if (!onlyExtra) await formRef.value?.validate();
-      if (!mounted || seq !== openSeq || !isCurrentSession(session)) return false;
+      if (!current() || original.value !== before || !canSubmit.value) return false;
 
       if (!onlyExtra && draft.value.imageFileId1 && draft.value.imageFileId2 && draft.value.imageFileId1 === draft.value.imageFileId2) {
         selectedTab.value = 'media';
@@ -2473,30 +2539,51 @@
         return false;
       }
 
-      if (!original.value) {
-        const payload = buildCreatePayload();
-        await customerApi.create(extra.attach(payload));
-        if (!mounted || seq !== openSeq || !isCurrentSession(session)) return false;
-        message.success('客户档案已创建');
-        emit('reloadList');
-        close();
-        return true;
+      if (!before) {
+        const result = await customerApi.create(extra.attach(buildCreatePayload()));
+        targetId = result?.data;
+      } else {
+        const { payload, hasChange } = buildUpdatePayload();
+        if (!hasChange && !extra.dirty.value) {
+          message.info('当前没有未保存的修改');
+          return true;
+        }
+        if (hasChange) await customerApi.update(extra.attach(payload));
+        else await extra.saveOnly();
       }
-
-      const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange && !extra.dirty.value) {
-        message.info('当前没有未保存的修改');
-        return true;
+      if (!current()) return false;
+      committed = true;
+      message.success(before ? '客户档案已保存' : '客户档案已创建');
+      emit('reloadList', targetId);
+      if (typeof targetId !== 'string' || !targetId.trim() || targetId === '0' || !canQueryCustomer.value) {
+        throw new Error('无可用的客户主键或查询权限');
       }
-      if (hasChange) await customerApi.update(extra.attach(payload));
-      else await extra.saveOnly();
-      if (!mounted || seq !== openSeq || !isCurrentSession(session)) return false;
-      message.success('客户档案已保存');
-      emit('reloadList');
-      close();
+      const { data } = await customerApi.queryDetail(targetId);
+      if (!current()) return false;
+      if (!canQueryCustomer.value || data?.id !== targetId || !Number.isSafeInteger(data.version) || data.version < 0 ||
+          (before && (data.version < before.version || (!onlyExtra && data.version === before.version)))) {
+        throw new Error('客户详情版本不可用');
+      }
+      // 保留页签及收货地址表，回读生成的编码、地址行主键、字段权与扩展资料。
+      ++salesmanDeptSeq;
+      hydrateFromDetail(data);
+      await extra.load(targetId, data.version, false, undefined, undefined, true);
+      if (!current()) return false;
+      if (!extra.ready.value || extra.problem.value) throw new Error('客户扩展资料不可用');
+      await nextTick();
+      if (!current()) return false;
+      panelRef.value?.resetChanges?.();
+      await restore?.();
       return true;
     } catch (error) {
       if (!mounted || seq !== openSeq || !isCurrentSession(session) || isStaleSessionError(error)) return false;
+      if (committed) {
+        savedLocked.value = true;
+        blocked.value = '客户档案已保存，未能读取最新资料。请关闭窗口并刷新核对。';
+        await nextTick();
+        if (current()) panelRef.value?.resetChanges?.();
+        return false;
+      }
       if (error && typeof error === 'object' && 'errorFields' in error) {
         const key = (error.errorFields as { name?: string[] }[])?.[0]?.name?.[0];
         if (key) selectedTab.value = sections.find((section) => section.fields.includes(key))?.key ?? 'base';
@@ -2511,7 +2598,7 @@
       }
       return false;
     } finally {
-      if (mounted) {
+      if (mounted && seq === openSeq) {
         saving.value = false;
       }
     }
@@ -2553,6 +2640,9 @@
 
   function close() {
     openSeq += 1;
+    saving.value = false;
+    loadingDetail.value = false;
+    savedLocked.value = false;
     warehouses.value = [];
     loadingWarehouses.value = false;
     salesmanDeptSeq += 1;
@@ -2572,6 +2662,10 @@
     imageFileList1.value = [];
     imageFileList2.value = [];
   }
+
+  watch(() => [userStore.loginStamp, userStore.permissionVersion] as const, () => {
+    if (open.value) close();
+  });
 
   onBeforeUnmount(() => {
     mounted = false;

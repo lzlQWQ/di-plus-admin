@@ -23,9 +23,16 @@ export interface SalesDelivery {
   kind: 'allocate' | 'sale' | 'salereturn';
   date?: string;
   number: string;
+  warehouseId?: Id;
   warehouseName: string;
   quantity: string;
   status: string;
+}
+export interface SalesPieceCode {
+  seq: number;
+  sku: string;
+  skuId?: Id;
+  pieceCode: string;
 }
 export interface ProductionLink {
   id: Id;
@@ -60,7 +67,7 @@ export interface SalesLine {
 }
 
 export interface SalesOrder {
-  subItems?: { id: Id; salesLineId: Id; parent: string; child: string; quantity: string }[];
+  subItems?: { id: Id; salesLineId: Id; parentSkuId?: Id; childSkuId?: Id; parent: string; child: string; quantity: string }[];
   id: Id;
   version: number;
   number?: string;

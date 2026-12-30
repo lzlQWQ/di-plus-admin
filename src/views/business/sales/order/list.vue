@@ -60,7 +60,7 @@
           >
           <PackagingHint :order-id="list.single?.id" :disabled="blocked || editing || !list.single" />
           <a-button v-if="canHistory" :disabled="blocked || !list.single" :loading="historyLoading" @click="history">变更记录</a-button>
-          <SalesPieceCodes :order="list.single" :disabled="blocked || editing" @reload-list="refresh" />
+          <SalesPieceCodes :order="list.single" :disabled="blocked || editing" @reload-list="reloadOrder" />
           <a-button v-if="canImport" v-privilege="meta.permission + 'import'" :disabled="blocked || editing" :loading="opening" @click="openImport"
             >导入</a-button
           >
@@ -84,16 +84,24 @@
           />
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="columnKey" :table-id="meta.tableId" :model-value="columns" :refresh="refresh" @update:model-value="setColumns" />
+          <TableOperator
+            :key="columnKey"
+            :table-id="meta.tableId"
+            :model-value="columns"
+            :refresh="refresh"
+            @columns-state="referenceSettingsChanged"
+            @update:model-value="setColumns"
+          />
         </div>
       </div>
       <a-alert v-if="failed" message="加载失败，请刷新重试" type="error" show-icon />
       <RecordTable
+        ref="table"
         v-else
         v-bind="list.table"
         row-key="id"
         :query="query"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :loading="loading"
         :pagination="false"
@@ -130,7 +138,7 @@
         />
       </div>
     </a-card>
-    <SalesForm ref="editor" :navigation="list.navigation" @reload-list="refresh" />
+    <SalesForm ref="editor" :navigation="list.navigation" @reload-list="reloadOrder" />
     <ExcelImport
       v-if="canImport"
       :key="epoch"
@@ -158,13 +166,15 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { DownOutlined, UpOutlined, SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { useUserStore } from '/@/store/modules/system/user';
   import { displayDecimal } from '/@/lib/decimal';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
+  import { useRecordList, runRecordBatch, type RecordTableHandle } from '/@/components/framework/record-list';
   import { useUsageLink } from '/@/components/business/product/usage-link';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -250,6 +260,8 @@
     busy = ref(false);
   const company = ref<InstanceType<typeof CompanyTools>>();
   const editor = ref<InstanceType<typeof SalesForm>>();
+  const table = ref<RecordTableHandle>();
+  let savedRefresh: Promise<void> | undefined;
   const editing = computed(() => !!editor.value?.visible);
   const blocked = computed(() => !!(busy.value || loading.value || editor.value?.busy || !can('query')));
   const list = useRecordList<SalesOrder>(() => rows.value, {
@@ -279,7 +291,9 @@
       : ''
   );
   async function leave() {
-    return !editor.value?.visible || !!(await editor.value.requestClose());
+    if (editor.value?.visible && !(await editor.value.requestClose())) return false;
+    await savedRefresh;
+    return true;
   }
   async function create(row?: SalesOrder) {
     const session = captureSession();
@@ -338,6 +352,18 @@
   const baseKeys = computed(() => new Set(baseColumns.value.map((column) => column.dataIndex)));
   const columnKey = computed(() => Array.from(baseKeys.value).join(','));
   const columns = ref([...baseColumns.value]);
+  const arranged = computed(() => company.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => salesColumns.value,
+  );
+  const { columns: customerColumns } = useReferenceFields<SalesOrder>({
+    source: 'customer', label: '客户', slot: 'customerId',
+    enabled: () => !loading.value && !failed.value && view('customerId') &&
+      referenceVisible(labelKey('customerId')),
+    rows: () => rows.value,
+    id: (row) => row.customerId,
+  });
+  const salesColumns = computed(() => [...arranged.value, ...customerColumns.value]);
   function setColumns(next: typeof columns.value) {
     columns.value = permittedColumns(next, (column) => baseKeys.value.has(column.dataIndex));
   }
@@ -427,6 +453,17 @@
   }
   function refresh() {
     return load(applied.value ?? conditions());
+  }
+  function reloadOrder(id?: SalesOrder['id']) {
+    if (!id) return refresh();
+    const restore = table.value?.captureScroll?.();
+    const session = captureSession();
+    const pending = list.refreshAfterSave(refresh, id);
+    const token = generation;
+    savedRefresh = pending.then(async () => {
+      if (token === generation && isCurrentSession(session) && !failed.value) await restore?.();
+    });
+    return savedRefresh;
   }
   function page(num: number, size: number) {
     query.pageNum = query.pageSize === size ? num : 1;
