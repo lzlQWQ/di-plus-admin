@@ -77,7 +77,7 @@
             :disabled="!writable('name')"
             :maxlength="100"
             allow-clear
-            placeholder="请输入加工类型名称"
+            :placeholder="!writable('name') ? '—' : '请输入加工类型名称'"
           />
           <div v-if="!edit('name')" class="field-readonly-tip">【无修改权限】</div>
         </a-form-item>
@@ -94,7 +94,7 @@
             :min="0"
             :max="2147483647"
             :precision="0"
-            placeholder="默认为 0，越小越靠前"
+            :placeholder="!writable('sortOrder') ? '—' : '默认为 0，越小越靠前'"
             style="width: 100%"
           />
           <div v-if="!edit('sortOrder')" class="field-readonly-tip">【无修改权限】</div>
@@ -107,7 +107,7 @@
             :maxlength="500"
             :rows="3"
             show-count
-            placeholder="请输入备注"
+            :placeholder="!writable('remark') ? '—' : '请输入备注'"
           />
           <div v-if="!edit('remark')" class="field-readonly-tip">【无修改权限】</div>
         </a-form-item>

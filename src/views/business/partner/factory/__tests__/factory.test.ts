@@ -1149,6 +1149,11 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     await formExposed!.showDetail('1933058779095905001', true);
     await settle();
     const readonlyItems = findNodes(readonlyRoot, (item) => item.type === 'a-form-item');
+    const shortNamePlaceholder = (root: TestNode) => {
+      const item = findNode(root, (n) => n.type === 'a-form-item' && n.props.name === 'shortName');
+      return findNode(item!, (n) => n.type === 'a-input')?.props.placeholder;
+    };
+    expect(shortNamePlaceholder(readonlyRoot)).toBe('—');
     for (const fieldName of requiredFields) {
       const itemNode = readonlyItems.find((item) => item.props.name === fieldName);
       expect(itemNode?.props.rules).toEqual([]);
@@ -1158,6 +1163,7 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     await formExposed!.showDetail('1933058779095905001', false);
     await settle();
     const editableItems = findNodes(readonlyRoot, (item) => item.type === 'a-form-item');
+    expect(shortNamePlaceholder(readonlyRoot)).toBe('请输入加工厂简称');
     for (const fieldName of requiredFields) {
       const itemNode = editableItems.find((item) => item.props.name === fieldName);
       const rules = (itemNode?.props.rules ?? []) as Array<{ required?: boolean }>;
@@ -1185,8 +1191,10 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     );
     noUpdateApp.mount(noUpdateRoot);
     await settle();
+    queryDetailMock.mockResolvedValueOnce(ok({ ...SAMPLE_FACTORY, shortName: null }));
     await noUpdateExposed!.showDetail('1933058779095905001', false);
     await settle();
+    expect(shortNamePlaceholder(noUpdateRoot)).toBe('—');
     const noUpdateItems = findNodes(noUpdateRoot, (item) => item.type === 'a-form-item');
     for (const fieldName of requiredFields) {
       const itemNode = noUpdateItems.find((item) => item.props.name === fieldName);

@@ -42,7 +42,7 @@
                       :disabled="isFieldReadonly('code') || saving"
                       :maxlength="original ? 64 : undefined"
                       allow-clear
-                      :placeholder="original ? '请输入加工厂编码' : '留空自动生成 PF 编号'"
+                      :placeholder="isFieldReadonly('code') ? '—' : original ? '请输入加工厂编码' : '留空自动生成 PF 编号'"
                     />
                     <p v-if="customerCodeLocked" class="field-readonly-tip">修改关联客户编码需要客户档案编辑权和编码修改权</p>
                     <p v-else-if="original?.codeWritable === false" class="field-readonly-tip">当前档案不能直接修改编码</p>
@@ -57,7 +57,7 @@
                       :disabled="isFieldReadonly('externalCode') || saving"
                       :maxlength="100"
                       allow-clear
-                      placeholder="选填"
+                      :placeholder="isFieldReadonly('externalCode') ? '—' : '选填'"
                     />
                     <p v-if="isFieldReadonly('externalCode')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -81,7 +81,7 @@
                       :disabled="isNameFieldReadonly('name') || saving"
                       :maxlength="160"
                       allow-clear
-                      placeholder="请输入加工厂名称（不可重名）"
+                      :placeholder="isNameFieldReadonly('name') ? '—' : '请输入加工厂名称（不可重名）'"
                     />
                     <p v-if="isNameFieldReadonly('name')" class="field-readonly-tip">
                       {{ customerNameLocked || original?.nameWritable === false ? '当前档案不能直接修改名称' : !canEdit('name') ? '【无修改权限】' : '【无改名权限】' }}
@@ -96,7 +96,7 @@
                       :disabled="isNameFieldReadonly('shortName') || saving"
                       :maxlength="100"
                       allow-clear
-                      placeholder="请输入加工厂简称"
+                      :placeholder="isNameFieldReadonly('shortName') ? '—' : '请输入加工厂简称'"
                     />
                     <p v-if="isNameFieldReadonly('shortName')" class="field-readonly-tip">
                       {{ !canEdit('shortName') ? '【无修改权限】' : '【无改名权限】' }}
@@ -114,7 +114,7 @@
                       option-filter-prop="label"
                       :options="factoryTypeOptions"
                       :disabled="isFieldReadonly('typeIds') || saving"
-                      placeholder="请选择加工类型（按选择顺序保存）"
+                      :placeholder="isFieldReadonly('typeIds') ? '—' : '请选择加工类型（按选择顺序保存）'"
                     />
                     <p v-if="isFieldReadonly('typeIds')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -132,7 +132,7 @@
                       :tree-data="categoryTreeOptions"
                       v-bind="treeScrollProps(categoryTreeOptions)"
                       :disabled="isFieldReadonly('categoryIds') || saving || !categoryTreeOptions.length"
-                      placeholder="请选择加工厂分类（可多选）"
+                      :placeholder="isFieldReadonly('categoryIds') ? '—' : '请选择加工厂分类（可多选）'"
                       style="width: 100%"
                     />
                     <p v-if="isFieldReadonly('categoryIds')" class="field-readonly-tip">【无修改权限】</p>
@@ -146,7 +146,7 @@
                       allow-clear
                       :options="handoverSelectOptions"
                       :disabled="isFieldReadonly('handoverPoint') || saving"
-                      placeholder="手工可选：裁片加工 / 外发加工 / 洗水 / 成衣外购"
+                      :placeholder="isFieldReadonly('handoverPoint') ? '—' : '手工可选：裁片加工 / 外发加工 / 洗水 / 成衣外购'"
                     />
                     <p v-if="isFieldReadonly('handoverPoint')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -192,7 +192,7 @@
                       :disabled="isFieldReadonly('email') || saving"
                       :maxlength="255"
                       allow-clear
-                      placeholder="必填，与主联系人邮箱独立"
+                      :placeholder="isFieldReadonly('email') ? '—' : '必填，与主联系人邮箱独立'"
                     />
                     <p v-if="isFieldReadonly('email')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -205,7 +205,7 @@
                       :disabled="isFieldReadonly('contactName') || saving"
                       :maxlength="100"
                       allow-clear
-                      placeholder="请输入主联系人姓名"
+                      :placeholder="isFieldReadonly('contactName') ? '—' : '请输入主联系人姓名'"
                     />
                     <p v-if="isFieldReadonly('contactName')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -218,7 +218,7 @@
                       :disabled="isFieldReadonly('contactPhone') || saving"
                       :maxlength="64"
                       allow-clear
-                      placeholder="请输入主联系人电话"
+                      :placeholder="isFieldReadonly('contactPhone') ? '—' : '请输入主联系人电话'"
                     />
                     <p v-if="isFieldReadonly('contactPhone')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -231,7 +231,7 @@
                       :disabled="isFieldReadonly('contactEmail') || saving"
                       :maxlength="255"
                       allow-clear
-                      placeholder="选填"
+                      :placeholder="isFieldReadonly('contactEmail') ? '—' : '选填'"
                     />
                     <p v-if="isFieldReadonly('contactEmail')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -244,7 +244,7 @@
                       :disabled="isFieldReadonly('contactPosition') || saving"
                       :maxlength="100"
                       allow-clear
-                      placeholder="选填"
+                      :placeholder="isFieldReadonly('contactPosition') ? '—' : '选填'"
                     />
                     <p v-if="isFieldReadonly('contactPosition')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -257,7 +257,7 @@
                       :disabled="isFieldReadonly('contactRemark') || saving"
                       :maxlength="500"
                       allow-clear
-                      placeholder="选填"
+                      :placeholder="isFieldReadonly('contactRemark') ? '—' : '选填'"
                     />
                     <p v-if="isFieldReadonly('contactRemark')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -270,7 +270,7 @@
                       :disabled="isFieldReadonly('address') || saving"
                       :maxlength="500"
                       allow-clear
-                      placeholder="请输入联系地址"
+                      :placeholder="isFieldReadonly('address') ? '—' : '请输入联系地址'"
                     />
                     <p v-if="isFieldReadonly('address')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -283,7 +283,7 @@
                       :disabled="isFieldReadonly('otherAddress') || saving"
                       :maxlength="255"
                       allow-clear
-                      placeholder="选填"
+                      :placeholder="isFieldReadonly('otherAddress') ? '—' : '选填'"
                     />
                     <p v-if="isFieldReadonly('otherAddress')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -299,14 +299,14 @@
                         :exclude-values="['1']"
                         :historical-label="original?.countryName"
                         :disabled="isFieldReadonly('countryRegion') || saving"
-                        placeholder="选择地区档案"
+                        :placeholder="isFieldReadonly('countryRegion') ? '—' : '选择地区档案'"
                         @change="chooseRegion"
                     /></a-form-item-rest>
                     <a-input
                       v-if="!draft.countryId"
                       v-model:value="draft.countryRegion"
                       :style="{ marginTop: regionSource ? '8px' : '0' }"
-                      placeholder="或填写历史地区文字"
+                      :placeholder="isFieldReadonly('countryRegion') ? '—' : '或填写历史地区文字'"
                       :maxlength="200"
                       :disabled="isFieldReadonly('countryRegion') || saving"
                     />
@@ -353,35 +353,40 @@
                       v-model:value="contact.name"
                       :disabled="!canEditContact('otherContactName') || formReadonly || saving"
                       :maxlength="100"
-                      placeholder="姓名"
+                      aria-label="姓名"
+                      :placeholder="formReadonly || !canEditContact('otherContactName') ? '—' : '姓名'"
                     />
                     <a-input
                       v-if="canViewContact('otherContactPhone')"
                       v-model:value="contact.phone"
                       :disabled="!canEditContact('otherContactPhone') || formReadonly || saving"
                       :maxlength="64"
-                      placeholder="电话"
+                      aria-label="电话"
+                      :placeholder="formReadonly || !canEditContact('otherContactPhone') ? '—' : '电话'"
                     />
                     <a-input
                       v-if="canViewContact('otherContactEmail')"
                       v-model:value="contact.email"
                       :disabled="!canEditContact('otherContactEmail') || formReadonly || saving"
                       :maxlength="255"
-                      placeholder="邮箱"
+                      aria-label="邮箱"
+                      :placeholder="formReadonly || !canEditContact('otherContactEmail') ? '—' : '邮箱'"
                     />
                     <a-input
                       v-if="canViewContact('otherContactPosition')"
                       v-model:value="contact.position"
                       :disabled="!canEditContact('otherContactPosition') || formReadonly || saving"
                       :maxlength="100"
-                      placeholder="职务"
+                      aria-label="职务"
+                      :placeholder="formReadonly || !canEditContact('otherContactPosition') ? '—' : '职务'"
                     />
                     <a-input
                       v-if="canViewContact('otherContactRemark')"
                       v-model:value="contact.remark"
                       :disabled="!canEditContact('otherContactRemark') || formReadonly || saving"
                       :maxlength="500"
-                      placeholder="备注"
+                      aria-label="备注"
+                      :placeholder="formReadonly || !canEditContact('otherContactRemark') ? '—' : '备注'"
                     />
                     <a-button v-if="canEditContact('otherContactSlot') && !formReadonly" danger :disabled="saving" @click="handleRemoveContact(idx)">
                       删除
@@ -455,6 +460,7 @@
                       type="basicCovenant"
                       :value="draft.covenantId ?? undefined"
                       :historical-label="original?.covenantName"
+                      :placeholder="isFieldReadonly('covenantId') ? '—' : undefined"
                       :disabled="formReadonly || !canEdit('covenantId') || saving"
                       @update:value="draft.covenantId = Array.isArray($event) ? undefined : $event"
                     />
@@ -466,6 +472,7 @@
                       type="basicCurrency"
                       :value="draft.currencyId ?? undefined"
                       :historical-label="original?.currencyName"
+                      :placeholder="isFieldReadonly('currencyId') ? '—' : undefined"
                       :disabled="formReadonly || !canEdit('currencyId') || saving"
                       @update:value="draft.currencyId = Array.isArray($event) ? undefined : $event"
                       @change="selectMoney"
@@ -479,7 +486,7 @@
                       :disabled="formReadonly || !canEdit('exchangeRate') || saving || loadingRate"
                       :min="0"
                       style="width: 100%"
-                      placeholder="选币种带入，可调整"
+                      :placeholder="isFieldReadonly('exchangeRate') ? '—' : '选币种带入，可调整'"
                     />
                   </a-form-item>
                 </a-col>
@@ -489,6 +496,7 @@
                       type="basicCompany"
                       :value="draft.orderCompanyIds ?? undefined"
                       :historical-label="original?.orderCompanyNames"
+                      :placeholder="isFieldReadonly('orderCompanyIds') ? '—' : undefined"
                       :disabled="formReadonly || !canEdit('orderCompanyIds') || saving"
                       multiple
                       @update:value="draft.orderCompanyIds = Array.isArray($event) ? $event : []"
@@ -501,6 +509,7 @@
                       type="basicCompany"
                       :value="draft.payCompanyId ?? undefined"
                       :historical-label="original?.payCompanyName"
+                      :placeholder="isFieldReadonly('payCompanyId') ? '—' : undefined"
                       :disabled="formReadonly || !canEdit('payCompanyId') || saving"
                       @update:value="draft.payCompanyId = Array.isArray($event) ? undefined : $event"
                     />
@@ -514,7 +523,7 @@
                       :use-id="true"
                       width="100%"
                       :disabled="isFieldReadonly('payTypeId') || saving"
-                      placeholder="请选择付款方式"
+                      :placeholder="isFieldReadonly('payTypeId') ? '—' : '请选择付款方式'"
                     />
                     <p v-if="isFieldReadonly('payTypeId')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -528,7 +537,7 @@
                       :use-id="true"
                       width="100%"
                       :disabled="isFieldReadonly('invoiceTypeId') || saving"
-                      placeholder="请选择发票类型"
+                      :placeholder="isFieldReadonly('invoiceTypeId') ? '—' : '请选择发票类型'"
                     />
                     <p v-if="isFieldReadonly('invoiceTypeId')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -557,7 +566,7 @@
                       :formatter="decimalInput"
                       :precision="4"
                       :disabled="isFieldReadonly('taxRate') || saving"
-                      placeholder="如 13"
+                      :placeholder="isFieldReadonly('taxRate') ? '—' : '如 13'"
                       style="width: 100%"
                     />
                     <p v-if="isFieldReadonly('taxRate')" class="field-readonly-tip">【无修改权限】</p>
@@ -573,7 +582,7 @@
                       :formatter="decimalInput"
                       :precision="4"
                       :disabled="isFieldReadonly('invoiceTax') || saving"
-                      placeholder="如 13"
+                      :placeholder="isFieldReadonly('invoiceTax') ? '—' : '如 13'"
                       style="width: 100%"
                     />
                     <p v-if="isFieldReadonly('invoiceTax')" class="field-readonly-tip">【无修改权限】</p>
@@ -602,7 +611,7 @@
                       enum-name="PARTNER_FACTORY_YES_NO_ENUM"
                       :options="PARTNER_FACTORY_YES_NO_OPTIONS"
                       :disabled="isFieldReadonly('isInvoice') || saving"
-                      placeholder="请选择"
+                      :placeholder="isFieldReadonly('isInvoice') ? '—' : '请选择'"
                     />
                     <p v-if="isFieldReadonly('isInvoice')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -616,7 +625,7 @@
                       show-search
                       :options="tradeOptions"
                       :disabled="isFieldReadonly('trade') || saving"
-                      placeholder="请选择贸易条件"
+                      :placeholder="isFieldReadonly('trade') ? '—' : '请选择贸易条件'"
                     />
                     <p v-if="isFieldReadonly('trade')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -630,7 +639,7 @@
                       show-search
                       :options="payTaxTypeOptions"
                       :disabled="isFieldReadonly('payTaxType') || saving"
-                      placeholder="请选择纳税类型"
+                      :placeholder="isFieldReadonly('payTaxType') ? '—' : '请选择纳税类型'"
                     />
                     <p v-if="isFieldReadonly('payTaxType')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -650,7 +659,7 @@
                       :formatter="decimalInput"
                       :precision="2"
                       :disabled="isFieldReadonly('produceEfficiency') || saving"
-                      placeholder="大于 0 且不超过 2"
+                      :placeholder="isFieldReadonly('produceEfficiency') ? '—' : '大于 0 且不超过 2'"
                       style="width: 100%"
                     />
                     <p v-if="isFieldReadonly('produceEfficiency')" class="field-readonly-tip">【无修改权限】</p>
@@ -678,7 +687,7 @@
                       show-search
                       :options="produceUnitOptions"
                       :disabled="isFieldReadonly('produceUnit') || saving"
-                      placeholder="按字典显示文字存储"
+                      :placeholder="isFieldReadonly('produceUnit') ? '—' : '按字典显示文字存储'"
                     />
                     <p v-if="isFieldReadonly('produceUnit')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -758,7 +767,7 @@
                       enum-name="PARTNER_FACTORY_OUTSOURCE_TYPE_ENUM"
                       :options="PARTNER_FACTORY_OUTSOURCE_TYPE_OPTIONS"
                       :disabled="isFieldReadonly('outsourceType') || saving"
-                      placeholder="CMT / FOB"
+                      :placeholder="isFieldReadonly('outsourceType') ? '—' : 'CMT / FOB'"
                     />
                     <p v-if="isFieldReadonly('outsourceType')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -771,7 +780,7 @@
                       enum-name="PARTNER_FACTORY_YES_NO_ENUM"
                       :options="PARTNER_FACTORY_YES_NO_OPTIONS"
                       :disabled="isFieldReadonly('isMaterial') || saving"
-                      placeholder="请选择"
+                      :placeholder="isFieldReadonly('isMaterial') ? '—' : '请选择'"
                     />
                     <p v-if="isFieldReadonly('isMaterial')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -785,7 +794,7 @@
                       allow-clear
                       :options="certRequireOptions"
                       :disabled="isFieldReadonly('certificationRequire') || saving"
-                      placeholder="可多选认证要求"
+                      :placeholder="isFieldReadonly('certificationRequire') ? '—' : '可多选认证要求'"
                     />
                     <p v-if="isFieldReadonly('certificationRequire')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -799,7 +808,7 @@
                       allow-clear
                       :options="qualityReqOptions"
                       :disabled="isFieldReadonly('qualityRequirement') || saving"
-                      placeholder="可多选品质情况"
+                      :placeholder="isFieldReadonly('qualityRequirement') ? '—' : '可多选品质情况'"
                     />
                     <p v-if="isFieldReadonly('qualityRequirement')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
@@ -812,7 +821,7 @@
                       :min="0"
                       :precision="0"
                       :disabled="isFieldReadonly('scheduleCount') || saving"
-                      placeholder="新档可空"
+                      :placeholder="isFieldReadonly('scheduleCount') ? '—' : '新档可空'"
                       style="width: 100%"
                     />
                     <p v-if="isFieldReadonly('scheduleCount')" class="field-readonly-tip">【无修改权限】</p>
@@ -826,7 +835,7 @@
                       :min="0"
                       :precision="0"
                       :disabled="isFieldReadonly('apsIdx') || saving"
-                      placeholder="新档默认 0"
+                      :placeholder="isFieldReadonly('apsIdx') ? '—' : '新档默认 0'"
                       style="width: 100%"
                     />
                     <p v-if="isFieldReadonly('apsIdx')" class="field-readonly-tip">【无修改权限】</p>
@@ -839,6 +848,7 @@
                       v-model:value="draft.isAutoAps"
                       enum-name="PARTNER_FACTORY_YES_NO_ENUM"
                       :options="PARTNER_FACTORY_YES_NO_OPTIONS"
+                      :placeholder="isFieldReadonly('isAutoAps') ? '—' : undefined"
                       :disabled="isFieldReadonly('isAutoAps') || saving"
                     />
                     <p v-if="isFieldReadonly('isAutoAps')" class="field-readonly-tip">【无修改权限】</p>
@@ -851,6 +861,7 @@
                       v-model:value="draft.sendRefuse"
                       enum-name="PARTNER_FACTORY_YES_NO_ENUM"
                       :options="PARTNER_FACTORY_YES_NO_OPTIONS"
+                      :placeholder="isFieldReadonly('sendRefuse') ? '—' : undefined"
                       :disabled="isFieldReadonly('sendRefuse') || saving"
                     />
                     <p v-if="isFieldReadonly('sendRefuse')" class="field-readonly-tip">【无修改权限】</p>
@@ -863,6 +874,7 @@
                       v-model:value="draft.returnRefuse"
                       enum-name="PARTNER_FACTORY_YES_NO_ENUM"
                       :options="PARTNER_FACTORY_YES_NO_OPTIONS"
+                      :placeholder="isFieldReadonly('returnRefuse') ? '—' : undefined"
                       :disabled="isFieldReadonly('returnRefuse') || saving"
                     />
                     <p v-if="isFieldReadonly('returnRefuse')" class="field-readonly-tip">【无修改权限】</p>
