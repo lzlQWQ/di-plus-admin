@@ -825,4 +825,13 @@
       padding-inline: 8px;
     }
   }
+  @container (max-width: 520px) {
+    /* 停靠单据时查询和批量操作均会换行，给表体与两行分页留出空间。 */
+    .finance-list > .query-form {
+      max-height: clamp(144px, 22dvh, 268px);
+    }
+    .table-btn-block > .table-operate-block {
+      max-height: 152px;
+    }
+  }
 </style>
