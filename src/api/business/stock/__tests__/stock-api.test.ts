@@ -51,7 +51,8 @@ describe('库存单据 API 与 Excel', () => {
     const reports = [
       'FINISHED', 'SUMMARY', 'REPORT', 'WARNING', 'EVENTS', 'SUMMARY_LOTS', 'REPORT_LOTS', 'WARNING_LOTS',
       'MONTH', 'MATERIAL_MONTH', 'WARNING_PURCHASE', 'TOOL', 'CONSUME', 'TOOL_LOTS', 'CONSUME_LOTS', 'INCOMING',
-      'PACKING', 'PACKING_LABELS', 'PACKING_CODES', 'TRANSPORT', 'TRANSPORT_LINES', 'MOVEMENT',
+      'PACKING', 'PACKING_LABELS', 'PACKING_CODES', 'TRANSPORT', 'TRANSPORT_LINES', 'TRANSPORT_SOURCE', 'TRANSPORT_SELECTED',
+      'MOVEMENT', 'BATCH_NOTE',
     ];
     expect(ids.map(([key]) => key).sort()).toEqual([...documents, ...reports].map(key => 'STOCK_' + key.toUpperCase()).sort());
     expect(ids).toContainEqual(['STOCK_WARNING_PURCHASE', 31050]);
