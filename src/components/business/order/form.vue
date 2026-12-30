@@ -837,7 +837,6 @@
   } from '/@/components/business/order/components/po-grid';
   import PoInput from '/@/components/business/order/components/po-input.vue';
   import VariantInput from '/@/components/business/order/components/variant-input.vue';
-  import { MATERIAL_COLOR } from '/@/constants/support/dict-const';
   import PoMatrix from './components/po-matrix.vue';
   import Settlement from './components/settlement.vue';
   import Adjustment from './components/adjustment.vue';
@@ -2439,7 +2438,7 @@
               : undefined,
         };
       }
-      Object.assign(detail, materialVariants(data, dict.getDictData(MATERIAL_COLOR), orderVariantAccess, lineView));
+      Object.assign(detail, materialVariants(data, orderVariantAccess, lineView));
       if (orderVariantAccess('purchaseUnitId')) detail.unitName = unit(data.purchaseUnitId);
       if (orderVariantAccess('purchasePrice') && lineView('price') && data.purchasePrice != null) detail.price = displayDecimal(data.purchasePrice);
     }

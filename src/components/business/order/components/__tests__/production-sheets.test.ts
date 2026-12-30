@@ -372,17 +372,13 @@ describe('生产子表带入合并', () => {
     expect(['cm', 'CM', ' 厘米 ', '英寸', undefined, ''].map(centimeterUnit)).toEqual([true, true, true, false, false, false]);
   });
 
-  it('规格及颜色采用授权档案选项并过滤停用色，兼容旧编码', () => {
-    const data = { specifications: ['15mm', '20mm'], colors: ['01', '02', '旧色'] };
-    const dict = [
-      { dataValue: '01', dataLabel: '藏青' },
-      { dataValue: '02', dataLabel: '旧黄', disabledFlag: true },
-    ];
-    expect(materialChoices(data, dict, grant)).toEqual({
-      colorNumber: [{ value: '藏青 (01)' }, { value: '旧色' }],
+  it('规格及颜色采用已授权物料，同号异名逐项展示', () => {
+    const data = { specifications: ['15mm', '20mm'], colors: [{ code: '01', name: '藏青' }, { code: '01', name: '浅青' }, { code: '', name: '旧色' }] };
+    expect(materialChoices(data, grant)).toEqual({
+      colorNumber: [{ value: '藏青 (01)' }, { value: '浅青 (01)' }, { value: '旧色' }],
       specName: [{ value: '15mm' }, { value: '20mm' }],
     });
-    expect(materialChoices(data, dict, () => false)).toEqual({ colorNumber: [], specName: [] });
+    expect(materialChoices(data, () => false)).toEqual({ colorNumber: [], specName: [] });
   });
 
   it('重带快照时忽略小数尾零，保留极小差值', () => {

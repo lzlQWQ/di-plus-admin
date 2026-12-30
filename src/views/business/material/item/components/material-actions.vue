@@ -13,12 +13,13 @@
     <p v-if="mode !== 'merge'">{{ label(row) }}</p>
     <template v-if="mode === 'barcodes' && readableCodes">
       <a-alert message="按档案色号与规格组合补发缺少的条码。已发码的色号和规格不能移除或改名。" type="info" show-icon />
+      <a-alert v-if="colorIssue" :message="colorIssue" type="warning" show-icon />
       <a-input v-model:value.trim="search" allow-clear placeholder="搜索条码、色号或规格" class="code-search" />
       <a-list :data-source="matching" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }" :locale="{ emptyText: '没有匹配的条码' }">
         <template #renderItem="{ item }">
           <a-list-item>
             <a-typography-text copyable>{{ item.barcode }}</a-typography-text>
-            <span>色号 {{ item.colorCode || '—' }} · 规格 {{ item.spec || '—' }}</span>
+            <span>颜色及色号 {{ colorLabels.get(item.colorCode) || item.colorCode || '—' }} · 规格 {{ item.spec || '—' }}</span>
           </a-list-item>
         </template>
       </a-list>
@@ -56,7 +57,7 @@
       <a-space style="display: flex" wrap>
         <a-button :disabled="working" @click="cancel">取消</a-button>
         <a-button v-if="mode === 'merge' && mergeAllowed" type="primary" danger :disabled="!keep" :loading="working" @click="submit('merge')">确认合并</a-button>
-        <a-button v-if="mode === 'barcodes' && readableCodes && can('barcode')" type="primary" :loading="working" @click="submit('barcode')">补齐条码</a-button>
+        <a-button v-if="mode === 'barcodes' && readableCodes && can('barcode')" :disabled="!!colorIssue" type="primary" :loading="working" @click="submit('barcode')">补齐条码</a-button>
         <template v-if="mode === 'change' && view('changeState')">
           <a-button v-if="revokeAllowed && !amending" danger :disabled="working" @click="submit('revoke')">{{ pending ? '撤销申请' : '撤审并恢复原值' }}</a-button>
           <a-button v-if="canAmend && !amending" :disabled="working" @click="amend">修改申请</a-button>
@@ -71,7 +72,7 @@
   import { computed, ref, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
-  import type { MaterialItemVO, MaterialBarcode, MaterialChange } from '/@/api/business/material/item/item-model';
+  import { materialColorOptions, type MaterialItemVO, type MaterialBarcode, type MaterialChange } from '/@/api/business/material/item/item-model';
   import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -99,7 +100,14 @@
   const draft = ref<Partial<MaterialChange>>({});
   const codes = ref<MaterialBarcode[]>([]);
   const search = ref('');
-  const matching = computed(() => codes.value.filter((item) => [item.barcode, item.colorCode, item.spec].some((s) => s.includes(search.value))));
+  const options = computed(() => materialColorOptions(row.value?.colors));
+  const colorLabels = computed(() => new Map(options.value.map((o) => [o.value, o.label])));
+  const colorIssue = computed(() => {
+    if (options.value.some((o) => o.disabled)) return '同一色号对应多种颜色，请核对物料档案后再补齐条码';
+    if (row.value?.colors?.some((o) => !o.code.trim())) return '部分颜色未填色号，请补充色号后再补齐条码';
+    return '';
+  });
+  const matching = computed(() => codes.value.filter((item) => [item.barcode, colorLabels.value.get(item.colorCode) || item.colorCode, item.spec].some((s) => s.includes(search.value))));
   const open = ref(false);
   const working = ref(false);
   const pending = computed(() => row.value?.changeState === 'PENDING');
@@ -153,8 +161,9 @@
     row.value = first;
     if (type === 'barcodes') {
       if (!readableCodes.value) return;
-      const result = await api.barcodes(first.id);
+      const [result, detail] = await Promise.all([api.barcodes(first.id), api.queryDetail(first.id)]);
       if (!isCurrentSession(session) || !readableCodes.value) return;
+      row.value = detail.data;
       codes.value = result.data;
     }
     if (type === 'merge') {
@@ -176,7 +185,7 @@
         });
       } else if (action === 'approve' && approveAllowed.value) await api.approveChange({ id, version });
       else if (action === 'revoke' && revokeAllowed.value) await api.revokeChange({ id, version });
-      else if (action === 'barcode' && readableCodes.value) await api.generateBarcodes({ id, version });
+      else if (action === 'barcode' && readableCodes.value && !colorIssue.value) await api.generateBarcodes({ id, version });
       else if (action === 'merge' && mergeAllowed.value) {
         const target = pair.value.find((item) => item.id === keep.value);
         const [source, ...others] = pair.value.filter((item) => item.id !== keep.value);
@@ -192,7 +201,7 @@
       if (action === 'barcode' && readableCodes.value) {
         const result = await api.barcodes(id);
         if (isCurrentSession(session) && readableCodes.value) codes.value = result.data;
-        if (row.value) row.value = { ...row.value, version: (await api.queryDetail(id)).data.version };
+        if (row.value) row.value = (await api.queryDetail(id)).data;
       } else clear();
     } catch (error) {
       if (isCurrentSession(session)) {

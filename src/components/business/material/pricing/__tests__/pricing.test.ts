@@ -23,6 +23,10 @@ const permission = (denied: string[] = []) =>
   });
 const id = '900719925474099312';
 describe('阶梯损耗与采购价权限', () => {
+  it('保留物料档案原色号，改其他字段时不重复提交色号', () => {
+    expect(pricingPatch({ colorCode: ' 01 ' }, {}, () => true)).toEqual({ colorCode: ' 01 ' });
+    expect(pricingPatch({ colorCode: ' 01 ', price: '12' }, { colorCode: ' 01 ' }, () => true)).toEqual({ price: '12' });
+  });
   it('保留长主键和 8 位小数，只上送授权且变化的字段', () => {
     const patch = pricingPatch(
       { materialId: id, unitName: ' 米 ', lossRate: '0.00000001', price: '100', minQty: '0', validTo: '' },

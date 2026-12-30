@@ -1,6 +1,37 @@
 import type { Id } from '/@/types/id';
 import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
 
+export interface MaterialColor {
+  id?: Id;
+  code: string;
+  name: string;
+}
+
+export function materialColorLabel({ name, code }: { name?: string; code?: string }) {
+  return name && code && name !== code ? name + ' (' + code + ')' : name || code || '';
+}
+
+export function materialColorIssue(colors: MaterialColor[] = []) {
+  const seen = new Set<string>();
+  for (const { code, name } of colors) {
+    if (!code.trim() && !name.trim()) return '请填写色号或颜色名称，或移除空行';
+    const key = JSON.stringify([code, name]);
+    if (seen.has(key)) return '颜色及色号重复：' + materialColorLabel({ code, name });
+    seen.add(key);
+  }
+}
+
+// 货位和价格只记录色号，不能从同号的多个名称里代选。
+export function materialColorOptions(colors?: MaterialColor[] | null) {
+  const options = new Map<string, { value: string; label: string; disabled: boolean }>();
+  for (const { code, name } of colors ?? []) {
+    if (!code.trim()) continue;
+    const disabled = options.has(code);
+    options.set(code, { value: code, disabled, label: disabled ? code + '（同号多色，请核对物料档案）' : materialColorLabel({ code, name }) });
+  }
+  return [...options.values()];
+}
+
 export interface MaterialElement {
   levelName?: string | null;
   name?: string | null;
@@ -129,7 +160,7 @@ export interface MaterialItemVO {
   name?: string | null;
   categoryId?: Id | null;
   specifications?: string[] | null;
-  colors?: string[] | null;
+  colors?: MaterialColor[] | null;
   elements?: MaterialElement[];
   attributes?: MaterialAttribute[];
   risks?: MaterialRisk[];

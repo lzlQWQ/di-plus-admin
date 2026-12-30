@@ -125,11 +125,11 @@
   import type { Id } from '/@/types/id';
   import type { PageParamModel } from '/@/api/base-model/page-param-model';
   import type { StyleMaterial } from '/@/api/business/product/item/item-model';
-  import type { MaterialItemVO, MaterialSpec } from '/@/api/business/material/item/item-model';
+  import { materialColorLabel, type MaterialItemVO, type MaterialSpec } from '/@/api/business/material/item/item-model';
   import { materialAccessoryApi, materialItemApi } from '/@/api/business/material/item/item-api';
   import { useUserStore } from '/@/store/modules/system/user';
   import { useDictStore } from '/@/store/modules/system/dict';
-  import { MATERIAL_YEAR, MATERIAL_SEASON, MATERIAL_UNIT, MATERIAL_COLOR } from '/@/constants/support/dict-const';
+  import { MATERIAL_YEAR, MATERIAL_SEASON, MATERIAL_UNIT } from '/@/constants/support/dict-const';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useRecordList } from '/@/components/framework/record-list';
@@ -315,11 +315,10 @@
     warning.value = '';
   }
 
-  type Option = { id: Id; dataValue: string; dataLabel: string };
-  const labels = (code: string, key: 'id' | 'dataValue' = 'id') =>
-    computed(() => new Map((dict.getDictData(code) as Option[]).map((item) => [item[key], item.dataLabel])));
+  type Option = { id: Id; dataLabel: string };
+  const labels = (code: string) =>
+    computed(() => new Map((dict.getDictData(code) as Option[]).map((item) => [item.id, item.dataLabel])));
   const units = labels(MATERIAL_UNIT);
-  const colors = labels(MATERIAL_COLOR, 'dataValue');
   const years = labels(MATERIAL_YEAR);
   const seasons = labels(MATERIAL_SEASON);
   const specFields = [
@@ -356,12 +355,7 @@
         composition: view('composition') ? r.composition ?? undefined : undefined,
         gramWeight: view('gramWeight') ? r.gramWeight ?? undefined : undefined,
         fabricWidth: view('fabricWidth') ? r.fabricWidth ?? undefined : undefined,
-        colors: view('colors')
-          ? r.colors?.map((v) => {
-              const name = colors.value.get(v);
-              return name && name !== v ? name + ' (' + v + ')' : v;
-            })
-          : undefined,
+        colors: view('colors') ? r.colors?.map(materialColorLabel) : undefined,
         purchaseUnit,
         purchasePrice: view('purchasePrice') ? r.purchasePrice ?? undefined : undefined,
         processUnit: view('processUnitId') && r.processUnitId ? units.value.get(r.processUnitId) : undefined,

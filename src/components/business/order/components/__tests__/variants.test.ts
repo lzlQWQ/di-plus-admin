@@ -14,7 +14,7 @@ const dictionary = [
   { dataValue: '02', dataLabel: '停用色', disabledFlag: true },
 ];
 const material = {
-  colors: ['01'],
+  colors: [{ code: '01', name: '藏青' }],
   specifications: ['145', '150'],
   specs: [
     { name: '145', code: 'A', defaultSpec: true, specPrice: '0.00000011', specWeight: '120' },
@@ -22,7 +22,7 @@ const material = {
   ],
   gramWeight: '125',
 };
-const purchase: ArchiveVariant = { ...materialVariants(material, dictionary, all, all), unitName: [], sizes: [], sizeName: [], price: '22' };
+const purchase: ArchiveVariant = { ...materialVariants(material, all, all), unitName: [], sizes: [], sizeName: [], price: '22' };
 describe('单据颜色、规格、尺码和常用 PO', () => {
   it('按色号带入色名及客户色，换色后清除已失效的来源信息', () => {
     const l: Line = { supplierColorCode: 'OLD', supplierColor: '旧色' };
@@ -34,6 +34,16 @@ describe('单据颜色、规格、尺码和常用 PO', () => {
     changeVariant(l, 'color', '旧色', product, all);
     expect(l.colorCode).toBeUndefined();
   });
+  it('采购用料同号异名时不自动推断，需明确选中颜色', () => {
+    const catalog = { ...purchase, ...materialVariants({ colors: [{ code: '01', name: '蓝' }, { code: '01', name: '青' }] }, all, all) };
+    const line: Line = {};
+    changeVariant(line, 'colorCode', '01', catalog, all);
+    expect(line.color).toBeUndefined();
+    changeVariant(line, 'colorCode', '01', catalog, all, variantChoices(catalog, 'colorCode')[1].row);
+    expect(line.color).toBe('青');
+    const masked = { ...catalog, colors: [{ code: '01' }, { code: '01' }] };
+    expect(variantChoices(masked, 'colorCode')).toEqual([expect.objectContaining({ label: expect.stringContaining('核对'), disabled: true })]);
+  });
   it('停用款色不作为新增选项，保留历史文本', () => {
     expect(product.color).toEqual(['蓝色', '红色']);
     const l: Line = { color: '黑色', colorCode: '003' };
@@ -43,7 +53,6 @@ describe('单据颜色、规格、尺码和常用 PO', () => {
   it('无权色号、规格单价与克重均不能带入，也不覆盖原值', () => {
     const sec = materialVariants(
       material,
-      dictionary,
       (k) => !['specPrice', 'specWeight', 'gramWeight'].includes(k),
       (k) => k !== 'colorCode'
     );
@@ -56,7 +65,7 @@ describe('单据颜色、规格、尺码和常用 PO', () => {
     expect(line.color).toBeUndefined();
     changeVariant(line, 'color', '藏青', purchase, (k) => k !== 'colorCode');
     expect(line).toMatchObject({ color: '藏青', colorCode: 'old' });
-    expect(materialVariants(material, [], all, (k) => k !== 'colorCode').colors).toEqual([]);
+    expect(materialVariants(material, () => false, (k) => k !== 'colorCode').colors).toEqual([]);
     expect(productVariants({ colors }, () => false, all).colors).toEqual([]);
   });
   it('默认规格给出单价克重，切换规格不覆盖手工单价', () => {

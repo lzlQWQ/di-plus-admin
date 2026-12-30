@@ -8,8 +8,8 @@ import type {
 } from '/@/api/business/order/order-api';
 import type { Id } from '/@/types/id';
 import { displayDecimal } from '/@/lib/decimal';
-import { materialVariants, type DictRecord } from './po-grid';
-import type { MaterialItemVO } from '/@/api/business/material/item/item-model';
+import { materialVariants } from './po-grid';
+import { materialColorLabel, type MaterialItemVO } from '/@/api/business/material/item/item-model';
 import type { SetPart } from '/@/api/business/product/item/item-model';
 
 export const sheets = {
@@ -448,15 +448,11 @@ export function centimeterUnit(unit?: string) {
 
 export function materialChoices(
   data: Pick<MaterialItemVO, 'colors' | 'specs' | 'specifications'>,
-  dictionary: DictRecord[],
   allowed: (k: string) => boolean
 ) {
   const source = (k: string) => (k === 'colors' ? allowed('colorNumber') : k === 'specifications' && allowed('specName'));
-  const variants = materialVariants(data, dictionary, source, (k) => ['spec', 'color', 'colorCode'].includes(k));
-  const disabled = new Set(dictionary.filter((row) => row.disabledFlag || row.dictDisabledFlag).map((row) => row.dataValue));
-  const values = variants.colors
-    .filter((row) => row.code && !disabled.has(row.code))
-    .map(({ name, code }) => (name && name !== code ? name + ' (' + code + ')' : code!));
+  const variants = materialVariants(data, source, (k) => ['spec', 'color', 'colorCode'].includes(k));
+  const values = variants.colors.map(materialColorLabel);
   return {
     specName: variants.spec.map((value) => ({ value })),
     colorNumber: [...new Set(values)].map((value) => ({ value })),

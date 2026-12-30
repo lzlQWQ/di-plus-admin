@@ -150,8 +150,11 @@ export function pricingPatch(row: PricingInput, initial: PricingInput, allowed: 
   const patch: PricingPatch = {};
   for (const key of inputKeys) {
     if (!allowed(key)) continue;
-    const normalized = (value?: string | null) =>
-      value == null || value === '' ? null : decimalKeys.includes(key) ? displayDecimal(value) : String(value).trim() || null;
+    const normalized = (value?: string | null) => {
+      if (value == null || value === '') return null;
+      if (key === 'colorCode') return value.trim() ? value : null;
+      return decimalKeys.includes(key) ? displayDecimal(value) : String(value).trim() || null;
+    };
     const value = normalized(row[key]);
     if (value !== normalized(initial[key])) patch[key] = value;
   }

@@ -127,7 +127,7 @@ async function mount(tab: string, accessory = false) {
           'onUpdate:units': (value: typeof data.units) => { data.units = value; },
         }),
         h(MaterialDetails, {
-          ...editor, ref: details, resource: profile, specs: data.specs, colors: ['白', '黑'],
+          ...editor, ref: details, resource: profile, specs: data.specs, colors: [{ code: '白', name: '白' }, { code: '黑', name: '黑' }],
           elements: data.elements, risks: data.risks, attributes: data.attributes, locations: data.locations,
           'onUpdate:elements': (value?: typeof data.elements) => { data.elements = value ?? []; },
           'onUpdate:attributes': (value?: typeof data.attributes) => { data.attributes = value ?? []; },

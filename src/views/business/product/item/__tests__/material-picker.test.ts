@@ -30,7 +30,6 @@ vi.mock('/@/store/modules/system/dict', () => ({
         ],
         material_year: [{ id: '3', dataLabel: '2026' }],
         product_season: [{ id: '4', dataLabel: '春季' }],
-        material_color: [{ dataValue: '01', dataLabel: '雪白' }],
       })[code] ?? [],
   }),
 }));
@@ -161,7 +160,7 @@ describe('款号引用面辅料', () => {
         processUnitId: '2',
         units: [{ purchaseQty: '1.000', unitQty: '1.09361329833770780', unitId: '2' }],
         seasons: [{ yearId: '3', seasonId: '4' }],
-        colors: ['01', 'B'],
+        colors: [{ code: '01', name: '雪白' }, { code: 'B', name: '' }],
         specs: [{ defaultSpec: true, name: '直径 20', specWeight: '1.00', specPrice: '999', rowExtensions: { hidden: ['隐藏值'] } }],
       },
     });
