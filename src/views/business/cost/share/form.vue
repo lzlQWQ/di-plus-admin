@@ -87,7 +87,7 @@
                 <ReferenceValues v-if="sheet.wageId" source="workpaySheet" label="工资单" :id="sheet.wageId" :enabled="choosingWage" />
               </a-form-item>
             </a-col>
-            <a-col v-if="sheet.wageNumber && view('wageNumber') && view('wageAmount')" :xs="24" :md="12">
+            <a-col v-if="sheet.wageNumber && canReadWage" :xs="24" :md="12">
               <a-form-item label="工资单与金额">
                 {{ sheet.wageNumber }} · {{ displayDecimal(sheet.wageAmount) }} 元
                 <ReferenceValues
@@ -338,6 +338,8 @@
       view('wageNumber') &&
       view('wageAmount') &&
       user.hasPermission('workpay:sheet:query') &&
+      user.hasPermission('personnel:employee:query') &&
+      user.canViewField('personnelEmployee', 'name') &&
       ['number', 'month', 'status', 'amount', 'employeeId'].every((k) => user.canViewField('workpaySheet', k))
   );
   const canWage = computed(() => canReadWage.value && edit('wageId'));

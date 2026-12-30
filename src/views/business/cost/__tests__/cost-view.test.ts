@@ -388,6 +388,17 @@ async function newShare() {
   await settle();
   return { ...mounted, field };
 }
+it.each(['personnel:employee:query', 'personnelEmployee.name'])('没有 %s 时不提供工资选择，仍可生成普通待摊单', async (denied) => {
+  api.resources.add('workpaySheet');
+  api.denied.add(denied);
+  const { root, find } = await newShare();
+  expect(all(find('panel')).some((el) => el.type === 'a-form-item' && el.props.label === '本月已结转工资单')).toBe(false);
+  await click(root, '生成待摊单');
+  expect(share.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expense: sheet.expense }));
+  expect(share.create.mock.calls[0][0].wageId).toBeUndefined();
+  expect(api.wages).not.toHaveBeenCalled();
+  expect(api.references).not.toHaveBeenCalled();
+});
 it('工资单与已确认制单分别读取候选列表及已选详情，按制单主键展示项目，提交只保留引用键', async () => {
   api.resources.add('workpaySheet').add('mpsOrder');
   const wage = { id: '9007199254741689', number: 'GZ-01' };
@@ -411,6 +422,7 @@ it('工资单与已确认制单分别读取候选列表及已选详情，按制�
   await click(root, '生成待摊单');
   expect(share.create.mock.calls[0][0]).toMatchObject({ wageId: wage.id, extensions: {} });
   expect(JSON.stringify(share.create.mock.calls[0][0])).not.toContain('ext_1');
+  expect(content(find('panel'))).toContain(wage.number);
   expect(content(find('panel'))).toContain('workpaySheet/detail/' + wage.id);
   find('a-tabs').props.onChange('append');
   await settle();
@@ -486,14 +498,24 @@ it.each(['loading', 'stale', 'hidden'])('分摊单公司布局为 %s 时不展�
   expect(content(find('table'))).not.toContain(row.wageNumber);
   expect(api.references).not.toHaveBeenCalled();
 });
-it.each(['personnel:employee:query', 'personnelEmployee.name'])('没有 %s 时分摊列表不加载工资来源', async (denied) => {
+it.each(['personnel:employee:query', 'personnelEmployee.name'])('没有 %s 时分摊列表和详情均不显示工资来源', async (denied) => {
   api.resources.add('workpaySheet');
   api.denied.add(denied);
   const row = { ...sheet, wageId: '911', wageNumber: 'GZ-91' };
   share.page.mockResolvedValueOnce({ data: { list: [row], total: 1 } });
-  const { find } = await mount(true);
+  // 模拟权限改变前的旧详情，不能仅隐藏动态字段而保留工资单号和金额。
+  share.detail.mockResolvedValueOnce({ data: { ...row, wageAmount: '678.91' } });
+  const { root, select, find } = await mount(true);
   await settle();
   expect(content(find('table'))).not.toContain(row.wageNumber);
+  expect(api.references).not.toHaveBeenCalled();
+  await select([row]);
+  await click(root, '详情');
+  await settle();
+  expect(share.detail).toHaveBeenCalledWith(row.id);
+  expect(find('panel').props.open).toBe(true);
+  expect(content(find('panel'))).not.toContain(row.wageNumber);
+  expect(content(find('panel'))).not.toContain('678.91');
   expect(api.references).not.toHaveBeenCalled();
 });
 it.each(['workpay:sheet:query', 'workpaySheet.employeeId', 'costShare.wageId', 'costShare.wageNumber', 'costShare.wageAmount'])(
@@ -509,6 +531,7 @@ it.each(['workpay:sheet:query', 'workpaySheet.employeeId', 'costShare.wageId', '
     await click(root, '详情');
     await settle();
     expect(find('panel').props.open).toBe(true);
+    expect(content(find('panel'))).not.toContain(row.wageNumber);
     expect(api.references).not.toHaveBeenCalled();
   }
 );
