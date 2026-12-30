@@ -2,32 +2,40 @@
   <RecordPanel
     ref="panel"
     :open="visible"
-    :title="meta.title + (draft.number ? ' · ' + draft.number : '')"
-    :navigation="original ? navigation : undefined"
+    :title="meta.title + (!opening && draft.number ? ' · ' + draft.number : '')"
+    :navigation="!opening && original ? navigation : undefined"
     :busy="busy"
     :dirty="dirty"
     :draft="draft"
     :change-labels="labels"
-    :tracking-ready="extra.ready.value"
-    :save-changes="editable ? save : undefined"
+    :tracking-ready="!opening && extra.ready.value"
+    :save-changes="!opening && editable ? save : undefined"
     @close="close"
   >
-    <RecordSection title="基本信息">
+    <div v-if="opening" class="opening" role="status"><a-spin />正在加载{{ meta.title }}…</div>
+    <RecordSection v-else title="基本信息">
       <template #meta
         ><a-tag v-if="draft.status">{{ states[draft.status] }}</a-tag
         ><a-button type="link" @click="collapsed = !collapsed">{{ collapsed ? '展开' : '收起' }}</a-button></template
       >
-      <a-form v-show="!collapsed" layout="vertical" :disabled="busy">
+      <a-form v-show="!collapsed" :model="draft" layout="vertical" :disabled="busy">
         <div class="grid">
           <a-form-item v-if="kind !== 'voucher' && view('name')" label="名称" required
             ><a-input v-model:value="draft.name" :disabled="!write('name')" :maxlength="100"
           /></a-form-item>
-          <a-form-item v-if="kind !== 'book' && view('bookId') && mode !== 'generate'" label="账套" required>
-            <a-input :value="draft.bookName" readonly placeholder="选择启用的账套"
-              ><template #suffix
-                ><a-button v-if="write('bookId') && !generated && !draft.externalNo" size="small" @click="pick('book')">选择</a-button></template
-              ></a-input
-            >
+          <a-form-item
+            v-if="kind !== 'book' && view('bookId') && mode !== 'generate'"
+            label="账套"
+            :required="canPickBook"
+            name="bookId"
+            :extra="bookHint"
+          >
+            <a-input :value="draft.bookName" readonly :disabled="!canPickBook" :placeholder="canPickBook ? '选择启用的账套' : '—'">
+              <template #suffix>
+                <a-button v-if="canPickBook" size="small" :disabled="busy" @click="pick('book')">选择</a-button>
+              </template>
+            </a-input>
+            <a-typography-text v-if="editable && !write('bookId')" type="danger">【无修改权限】</a-typography-text>
           </a-form-item>
           <a-form-item v-if="kind === 'template' && view('sourceType')" label="来源类型" required>
             <a-select v-model:value="draft.sourceType" :disabled="!write('sourceType')"
@@ -84,10 +92,10 @@
                 }}</a-tag>
               </div>
             </a-form-item>
-            <a-form-item v-if="view('date') && mode !== 'generate'" label="记账日期" required
+            <a-form-item v-if="view('date') && mode !== 'generate'" label="记账日期" :required="!generated && write('date')"
               ><a-date-picker v-model:value="draft.date" :disabled="generated || !write('date')" value-format="YYYY-MM-DD"
             /></a-form-item>
-            <a-form-item v-if="view('externalNo') && (mode === 'external' || draft.externalNo)" label="外来凭证号" required
+            <a-form-item v-if="view('externalNo') && (mode === 'external' || draft.externalNo)" label="外来凭证号" :required="mode === 'external'"
               ><a-input v-model:value="draft.externalNo" :disabled="mode !== 'external' || !write('externalNo')" :maxlength="80"
             /></a-form-item>
             <a-form-item v-if="draft.amount" label="本币合计">{{ displayDecimal(draft.amount) }}</a-form-item>
@@ -100,13 +108,13 @@
       </a-form>
     </RecordSection>
     <a-alert
-      v-if="mode === 'generate'"
+      v-if="!opening && mode === 'generate'"
       type="info"
       show-icon
       message="同一业务日可合并最多 100 张原单。按原单逐笔取本币金额，负数反向，合计不超过 200 条分录。"
     />
-    <a-alert v-if="draft.failure" type="warning" :message="draft.failure" />
-    <RecordSection v-if="kind === 'voucher' && mode !== 'generate' && view('lines')" title="凭证分录">
+    <a-alert v-if="!opening && draft.failure" type="warning" :message="draft.failure" />
+    <RecordSection v-if="!opening && kind === 'voucher' && mode !== 'generate' && view('lines')" title="凭证分录">
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button v-if="canAppend" :disabled="busy" @click="append()">新增分录</a-button>
@@ -162,7 +170,7 @@
     <template #footer
       ><a-space
         ><a-button :disabled="busy" @click="requestClose">取消</a-button
-        ><a-button v-if="editable" type="primary" :disabled="!!original && !dirty" :loading="busy" @click="save">{{
+        ><a-button v-if="editable && !opening" type="primary" :disabled="!!original && !dirty" :loading="busy" @click="save">{{
           mode === 'generate' ? '生成草稿' : '保存'
         }}</a-button></a-space
       ></template
@@ -175,7 +183,7 @@
     :dirty="false"
     @close="picker = undefined"
   >
-    <a-form class="query-form" :model="selection" @finish="loadOrigins(1)">
+    <a-form v-if="showPickerNumber" class="query-form" :model="selection" @finish="loadOrigins(1)">
       <a-space
         ><a-input v-model:value="selection.keyword" placeholder="输入编号" allow-clear /><a-button
           html-type="submit"
@@ -246,6 +254,7 @@
     labels,
     states,
     sourceNames,
+    bookLockReason,
     linePatch,
     sourceIssue,
     sourcePayload,
@@ -268,6 +277,7 @@
   const subjectKeys = ['debitId', 'creditId'] as const;
   const panel = ref<InstanceType<typeof RecordPanel>>(),
     busy = ref(false),
+    opening = ref(false),
     visible = ref(false),
     collapsed = ref(false);
   const mode = ref<Save>('add'),
@@ -284,10 +294,21 @@
     () => can('query') && can(mode.value) && (original.value ? original.value.status === (kind === 'voucher' ? 'DRAFT' : 'DISABLED') : can('add'))
   );
   const write = (key: string) => editable.value && view(key) && user.canEditField(meta.resource + (original.value ? '' : 'Create'), key);
+  const canQueryBooks = computed(
+    () => user.hasPermission('finance:book:query') && user.canViewField('financeBook', 'name') && user.canViewField('financeBook', 'status')
+  );
+  const bookIssue = computed(() => bookLockReason(mode.value, original.value));
+  const canPickBook = computed(() => kind !== 'book' && write('bookId') && !bookIssue.value && canQueryBooks.value);
+  const bookHint = computed(() => {
+    if (!write('bookId')) return undefined;
+    if (bookIssue.value) return bookIssue.value;
+    if (!canQueryBooks.value) return '选择账套需有账套查询权及名称、状态查看权。';
+    return view('externalNo') && original.value?.externalNo ? '原账套保留外来号至凭证作废，期间可换回。' : undefined;
+  });
   const lineWrite = (key: string) => write('lines') && write(key) && (!generated.value || key === 'memo');
   const canAppend = computed(() => ['subjectId', 'debit', 'credit'].every(lineWrite));
   const initial = ref('');
-  const dirty = computed(() => visible.value && (extra.dirty.value || draftValue(draft.value) !== initial.value));
+  const dirty = computed(() => visible.value && !opening.value && (extra.dirty.value || draftValue(draft.value) !== initial.value));
   provideRowSheet(
     () => draft.value,
     () => write('lines') && !busy.value,
@@ -296,9 +317,9 @@
   const columns = computed(() => [
     ...['subjectId', 'debit', 'credit', 'memo']
       .filter(view)
-      .map((key) => ({ dataIndex: key, title: labels[key], width: key === 'subjectId' ? 250 : 165, headerQuery: 'resize' as const })),
+      .map((key) => ({ dataIndex: key, title: labels[key], width: key === 'subjectId' ? 184 : 132, headerQuery: 'resize' as const })),
     ...dynamic.columns('lines'),
-    ...(canAppend.value ? [{ dataIndex: 'operations', title: '操作', width: 142 }] : []),
+    ...(canAppend.value ? [{ dataIndex: 'operations', title: '操作', width: 128 }] : []),
   ]);
   const picker = ref<'book' | 'template' | 'source'>(),
     searching = ref(false),
@@ -313,9 +334,10 @@
       ? TABLE_ID_CONST.BUSINESS.ACCOUNTING_TEMPLATE_PICKER
       : TABLE_ID_CONST.BUSINESS.ACCOUNTING_SOURCE_PICKER
   );
+  const showPickerNumber = computed(() => picker.value !== 'book' || user.canViewField('financeBook', 'number'));
   const choices = computed(() =>
     [
-      ['number', '编号'],
+      ...(showPickerNumber.value ? [['number', '编号']] : []),
       ...(picker.value === 'source'
         ? [
             ['date', '日期'],
@@ -346,7 +368,7 @@
     draft.value.lines = draft.value.lines?.filter((item) => rowKey(item) !== rowKey(row));
   }
   function pick(type: typeof picker.value) {
-    if (searching.value || busy.value) return;
+    if (searching.value || busy.value || !isCurrentSession(session) || (type === 'book' && !canPickBook.value)) return;
     pending.value = type === 'source' ? [...selected.value] : [];
     picker.value = type;
     selection.keyword = '';
@@ -356,9 +378,9 @@
   async function loadOrigins(n: number) {
     const token = epoch,
       type = picker.value;
-    if (!type || searching.value) return;
+    if (!type || searching.value || !isCurrentSession(session) || (type === 'book' && !canPickBook.value)) return;
     searching.value = true;
-    const params = { pageNum: n, pageSize: PAGE_SIZE, keyword: selection.keyword };
+    const params = { pageNum: n, pageSize: PAGE_SIZE, keyword: showPickerNumber.value ? selection.keyword : undefined };
     try {
       const source = draft.value.sourceType;
       if (type === 'source' && (!source || !sourceNames[source])) return;
@@ -368,11 +390,11 @@
           : source === 'costshare'
           ? await costShareApi.page({ pageNum: n, pageSize: PAGE_SIZE, number: selection.keyword, status: 'POSTED' })
           : await financeApi(source as FinanceKind).page({ ...params, status: 'POSTED' });
-      if (token !== epoch || !isCurrentSession(session) || picker.value !== type) return;
+      if (token !== epoch || !isCurrentSession(session) || picker.value !== type || (type === 'book' && !canPickBook.value)) return;
       selection.pageNum = n;
       selection.total = Number(data.total);
       origins.value = (data.list ?? []).flatMap((r) =>
-        r.id && r.version != null && r.number
+        r.id && r.version != null && (type === 'book' ? 'name' in r && r.name : r.number)
           ? [
               {
                 id: r.id,
@@ -387,10 +409,11 @@
           : []
       );
     } catch (e) {
+      if (token !== epoch || !isCurrentSession(session) || picker.value !== type) return;
       origins.value = [];
       errorReporter.captureError(e);
     } finally {
-      searching.value = false;
+      if (token === epoch) searching.value = false;
     }
   }
   function isPicked(row: Origin) {
@@ -413,8 +436,8 @@
     picker.value = undefined;
   }
   function choose(row: Origin) {
-    if (!isCurrentSession(session)) return;
-    if (picker.value === 'book') Object.assign(draft.value, { bookId: row.id, bookName: row.name });
+    if (!isCurrentSession(session) || busy.value || searching.value || !origins.value.includes(row)) return;
+    if (picker.value === 'book' && canPickBook.value) Object.assign(draft.value, { bookId: row.id, bookName: row.name });
     if (picker.value === 'template') {
       if (!row.sourceType || !sourceNames[row.sourceType]) {
         message.warning('请核对模板来源类型及其查看权限');
@@ -438,6 +461,9 @@
   function close() {
     epoch++;
     visible.value = false;
+    opening.value = false;
+    busy.value = false;
+    searching.value = false;
     picker.value = undefined;
     draft.value = {};
     initial.value = '';
@@ -451,14 +477,20 @@
     return !visible.value || !!(await panel.value?.requestClose());
   }
   async function showModal(op: Save, id?: Id) {
-    if (busy.value || !can('query')) return;
+    if (busy.value || visible.value || !can('query')) return;
     const token = ++epoch;
     session = captureSession();
     mode.value = op;
     busy.value = true;
+    opening.value = true;
+    visible.value = true;
     try {
       const row = id ? (await api.detail(kind, id)).data : undefined;
-      if (token !== epoch || !isCurrentSession(session)) return;
+      if (token !== epoch || !isCurrentSession(session) || !can('query')) return;
+      if (id && (row?.id !== id || row.version == null)) {
+        message.warning('详情已变化，请刷新列表后重新打开');
+        return;
+      }
       selected.value = [];
       pending.value = [];
       original.value = row;
@@ -483,29 +515,43 @@
           message.warning('缺少新增权限 ' + missing.map((key) => labels[key]).join('、'));
           return;
         }
+        if (kind !== 'book' && op !== 'generate' && !canQueryBooks.value) {
+          message.warning('选择账套需有账套查询权及名称、状态查看权。');
+          return;
+        }
       }
-      if ((kind === 'template' && (subjectKeys.some(write) || write('adjustmentId'))) || (kind === 'voucher' && lineWrite('subjectId'))) {
-        const { data } = await api.subjects();
-        if (token !== epoch || !isCurrentSession(session)) return;
-        subjects.value = data;
+      const needSubjects =
+        (kind === 'template' && (subjectKeys.some(write) || write('adjustmentId'))) ||
+        (kind === 'voucher' && mode.value !== 'generate' && lineWrite('subjectId'));
+      const [options] = await Promise.all([
+        needSubjects ? api.subjects() : undefined,
+        extra.load(row?.id, row?.version, false, row, editable.value),
+      ]);
+      if (token !== epoch || !isCurrentSession(session) || !can('query')) return;
+      if (!extra.ready.value) {
+        message.warning(extra.problem.value || '请刷新列表后重新打开');
+        return;
       }
-      await extra.load(row?.id, row?.version, false, row, editable.value);
-      if (token !== epoch || !isCurrentSession(session)) return;
+      subjects.value = options?.data ?? [];
       if (kind === 'voucher' && !row && op !== 'generate') {
         append();
         append();
       }
       initial.value = draftValue(draft.value);
       collapsed.value = false;
-      visible.value = true;
+      opening.value = false;
     } catch (e) {
-      errorReporter.captureError(e);
+      if (token === epoch && isCurrentSession(session)) errorReporter.captureError(e);
     } finally {
-      busy.value = false;
+      if (token === epoch) {
+        busy.value = false;
+        if (opening.value) close();
+      }
     }
   }
   async function save() {
     if (!editable.value || busy.value || !isCurrentSession(session) || !visible.value || (!dirty.value && original.value)) return;
+    const token = epoch;
     busy.value = true;
     try {
       if (!extra.validate()) return;
@@ -513,6 +559,9 @@
         old = original.value;
       const body: Partial<Entry> = old ? { id: old.id, version: old.version } : {};
       for (const key of ['name', 'bookId', 'date', 'externalNo', 'remark', 'debitId', 'creditId', 'sourceType'] as const) {
+        if (key === 'bookId' && !canPickBook.value) continue;
+        if (key === 'externalNo' && mode.value !== 'external') continue;
+        if (key === 'date' && generated.value) continue;
         if (key === 'sourceType' && kind !== 'template') continue;
         if (write(key) && row[key] !== old?.[key]) body[key] = row[key];
       }
@@ -539,21 +588,30 @@
         body.lines = linePatch(row.lines, old?.lines ?? [], lineWrite);
         dynamic.prepare('lines', row, old, body.lines);
       }
+      if (old && !extra.dirty.value && Object.keys(body).length === 2) return;
       await api.save(kind, mode.value, extra.attach(body));
-      if (!isCurrentSession(session)) return;
+      if (token !== epoch || !isCurrentSession(session)) return;
       message.success('已保存');
       close();
       emit('reloadList');
     } catch (e) {
-      errorReporter.captureError(e);
+      if (token === epoch && isCurrentSession(session)) errorReporter.captureError(e);
     } finally {
-      busy.value = false;
+      if (token === epoch) busy.value = false;
     }
   }
   watch([() => user.loginStamp, () => user.permissionVersion], close);
   defineExpose({ showModal, requestClose, busy, visible });
 </script>
 <style scoped>
+  .opening {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-height: 140px;
+    color: var(--di-secondary);
+  }
   .source-list {
     display: flex;
     flex-wrap: wrap;

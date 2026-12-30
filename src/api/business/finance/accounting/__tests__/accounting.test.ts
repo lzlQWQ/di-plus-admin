@@ -1,6 +1,21 @@
 import { describe, it, expect } from 'vitest';
-import { subjectTree, linePatch, allowed, sourceIssue, sourcePayload } from '/@/api/business/finance/accounting/accounting-model';
+import { subjectTree, bookLockReason, linePatch, allowed, sourceIssue, sourcePayload } from '/@/api/business/finance/accounting/accounting-model';
 describe('账套和凭证', () => {
+  it('允许选择外来凭证和手工草稿的账套，模板生成凭证始终绑定', () => {
+    const draft = { id: '10001', version: 0, status: 'DRAFT' };
+    expect(bookLockReason('external')).toBe('');
+    expect(bookLockReason('update', { ...draft, bookLocked: false })).toBe('');
+    expect(bookLockReason('update', { ...draft, externalNo: 'A001', bookLocked: false })).toBe('');
+    expect(bookLockReason('update', { ...draft, templateId: '2', bookLocked: false })).toContain('制证模板');
+    expect(bookLockReason('generate')).toContain('制证模板');
+  });
+  it('兼容原服务的锁定标记，隐藏编号时不透露绑定来源', () => {
+    const draft = { id: '10001', version: 0, status: 'DRAFT' };
+    const hint = '此凭证已绑定账套，不能直接更换。';
+    expect(bookLockReason('update', { ...draft, externalNo: 'A001' })).toBe(hint);
+    expect(bookLockReason('update', { ...draft, bookLocked: true, externalNo: 'A001' })).toBe(hint);
+    expect(bookLockReason('update', { ...draft, bookLocked: true })).toBe(hint);
+  });
   it('科目按真实父键排列，同名也不串行', () => {
     const rows = [
       { id: 'C', parentId: 'B', name: '同名', version: 0, number: '03' },

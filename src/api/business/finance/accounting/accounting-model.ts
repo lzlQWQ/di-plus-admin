@@ -30,6 +30,8 @@ export type Entry = {
   date?: string;
   bookId?: Id;
   bookName?: string;
+  /** 仅供草稿详情判断是否可换账套，不提交或推断来源编号。 */
+  bookLocked?: boolean;
   debitId?: Id;
   debitName?: string;
   creditId?: Id;
@@ -134,6 +136,13 @@ export const allowed: Record<string, string[]> = {
   DISABLED: ['enable'],
   ENABLED: ['disable'],
 };
+
+/** 以服务端的绑定状态为准。旧版详情未声明可换账套时，保留已有外来号的防重限制。 */
+export function bookLockReason(mode: Save, original?: Entry) {
+  if (mode === 'generate' || original?.templateId) return '账套由制证模板确定。';
+  if (original?.bookLocked || (original?.bookLocked == null && original?.externalNo)) return '此凭证已绑定账套，不能直接更换。';
+  return '';
+}
 
 export function sourceIssue(selected: Origin[], next: Origin) {
   if (!next.number || !next.date) return '请核对原单编号和业务日期查看权';
