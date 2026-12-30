@@ -101,7 +101,7 @@
             >
               <a-button data-ignore-buttons :aria-expanded="moreOpen">更多<DownOutlined /></a-button>
               <template #content>
-                <div class="order-more-actions" @click="closeActions">
+                <div class="order-more-actions" @click.capture="closeActions">
                   <slot name="more" :target="target" :targets="list.targets" :blocked="blocked" :reload="load" />
                   <a-button
                     v-for="op in operations.more"
@@ -417,6 +417,7 @@
   // 让公司按钮设置仍能识别、改名和隐藏浮层中的原操作。
   const actionHost = (trigger: HTMLElement) => trigger.parentElement ?? document.body;
   function closeActions(event: MouseEvent) {
+    // 子按钮启动加载时会立即禁用，在捕获阶段识别原本可执行的操作。
     if (event.target instanceof Element && event.target.closest('button:not(:disabled)')) moreOpen.value = false;
   }
   const fields = [

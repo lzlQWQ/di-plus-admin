@@ -3,7 +3,7 @@ import { defineComponent, h, ref } from 'vue';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import Picker from '../../requisition-picker.vue';
 
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), saved: vi.fn(), showModal: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), saved: vi.fn(), showModal: vi.fn(), append: vi.fn() }));
 vi.mock('/@/lib/axios', () => ({ getRequest: api.get, postRequest: api.post }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true, readSaveFailure: () => ({}) }));
 vi.mock('/@/store/modules/system/user', () => ({
@@ -28,23 +28,16 @@ vi.mock('/@/components/business/srm/supplier-picker.vue', () => ({
   }),
 }));
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: container('quantity') }));
-vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
-  default: defineComponent({
-    setup:
-      (_, { attrs, slots }) =>
-      () =>
-        h(
-          'table',
-          attrs,
-          (attrs['data-source'] as object[]).map((record) =>
-            h(
-              'tr',
-              (attrs.columns as object[]).map((column) => h('td', slots.bodyCell?.({ column, record })))
-            )
-          )
-        ),
-  }),
-}));
+vi.mock('/@/components/framework/record-list/record-header.vue', () => ({ default: container('header') }));
+const TestTable = defineComponent({
+  setup: (_, { attrs, slots }) => () => {
+    const columns = attrs.columns as object[];
+    return h('table', attrs, [
+      ...columns.flatMap((column) => slots.headerCell?.({ column }) ?? []),
+      ...(attrs.dataSource as object[]).map((record) => h('tr', columns.map((column) => h('td', slots.bodyCell?.({ column, record }))))),
+    ]);
+  },
+});
 
 let unmount: () => void;
 afterEach(() => {
@@ -52,33 +45,136 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function openSplit(srm = false) {
+async function openSplit(srm = false, pickAll = true, responseId = '70', fixed = true) {
   const root = node('root');
-  const lines = ['1', '2', '3'].map((id) => ({ id, quantity: '8', itemId: '10', itemCode: 'MAT', purchasedQuantity: id === '3' ? '8' : '1.5' }));
+  const lines = ['1', '2', '3'].map((id) => ({ id, quantity: '8', itemId: '10', itemCode: 'MAT', spec: '幅宽' + id, purchasedQuantity: id === '3' ? '8' : '1.5' }));
   api.get.mockImplementation(async (url: string) => ({
-    data: url.endsWith('/selection/status') ? srm : { id: '70', orderNo: 'RQ', version: 4, status: 'APPROVED', lines },
+    data: url.endsWith('/selection/status') ? srm : { id: responseId, orderNo: 'RQ', version: 4, status: 'APPROVED', lines },
   }));
-  const app = renderer.createApp(Picker, { kind: 'fabricPurchase', draft: {}, creating: true, onSaved: api.saved });
+  const app = renderer.createApp(Picker, { kind: 'fabricPurchase', draft: {}, creating: true, onSaved: api.saved, onAppend: api.append });
+  app.component('a-table', TestTable);
   for (const name of ['a-select', 'a-alert', 'a-space', 'a-radio-group', 'a-radio-button', 'a-button'])
     app.component(name, container(name));
-  const instance = app.mount(root) as unknown as { open: (id: string) => void };
+  const instance = app.mount(root) as unknown as { open: (id?: string) => void };
   unmount = () => app.unmount();
   const find = (type: string, index = 0) => all(root).filter((n) => n.type === type)[index].props;
-  instance.open('70');
+  instance.open(fixed ? '70' : undefined);
   await settle();
+  const header = () => all(root).find((n) => n.type === 'header' && n.props.field === 'spec')!.props;
+  if (!fixed || responseId !== '70') return { root, find, header };
   find('a-radio-group')['onUpdate:value'](true);
   await settle();
   expect(all(root).filter((n) => n.type === 'quantity')).toHaveLength(2);
   expect(find('quantity').value).toBe('6.5');
+  expect(find('table')['row-selection'].selectedRowKeys).toEqual([]);
+  if (!pickAll) return { root, find, header };
+  find('table')['row-selection'].onChange(['1', '2']);
+  await settle();
   expect(content(root)).toContain('还有 2 条');
-  if (srm) return { root, find };
+  if (srm) return { root, find, header };
   find('supplier').onPick({ id: '41', name: '甲' });
   await settle();
   await click(root, '应用到勾选行');
-  return { root, find };
+  return { root, find, header };
 }
 
 describe('按供应商拆单窗口', () => {
+  it('非固定来源选申购单，远程候选变动后仍显示详情返回的申购单号', async () => {
+    const id = '2138130485476327425';
+    const { find } = await openSplit(false, false, id, false);
+    expect(find('a-select').options).toEqual([]);
+    await find('a-select').onSelect(id);
+    await settle();
+    expect(find('a-select').options).toEqual([{ value: id, label: 'RQ' }]);
+    expect(find('table')['row-selection'].selectedRowKeys).toEqual([]);
+  });
+  it('迟到或错单的详情不可勾选和转单', async () => {
+    const { root, find } = await openSplit(false, false, '71');
+    expect(find('table').dataSource).toEqual([]);
+    expect(find('a-alert').message).toContain('重新选择');
+    find('table')['row-selection'].onChange(['1', '2']);
+    await settle();
+    expect(content(root)).toContain('生成采购草稿（0）');
+    expect(api.append).not.toHaveBeenCalled();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+  it('手动改供方须提示未保存，但不会自动勾选，改回原值后也不误报', async () => {
+    const { find } = await openSplit(false, false);
+    expect(find('panel').dirty).toBe(false);
+    find('supplier', 1).onPick({ id: '31', name: '乙' });
+    await settle();
+    expect(find('panel').dirty).toBe(true);
+    expect(find('table')['row-selection'].selectedRowKeys).toEqual([]);
+    find('supplier', 1).onPick(undefined);
+    await settle();
+    expect(find('panel').dirty).toBe(false);
+  });
+  it('打开不预勾，填数量和改供方不会代替用户选择；只为筛选内勾选行统一选商并占量', async () => {
+    const { root, find, header } = await openSplit(false, false);
+    find('quantity')['onUpdate:value']('2.01');
+    find('supplier', 1).onPick({ id: '31', name: '乙' });
+    await settle();
+    expect(find('table')['row-selection'].selectedRowKeys).toEqual([]);
+    expect(content(root)).toContain('保存 0 张采购草稿（0 行）');
+    find('table')['row-selection'].onChange(['1', '2']);
+    header().onFilter('幅宽2');
+    await settle();
+    expect(find('table')['row-selection'].selectedRowKeys).toEqual(['2']);
+    find('table')['row-selection'].onChange(['1', '2']);
+    find('supplier').onPick({ id: '41', name: '甲' });
+    await settle();
+    await click(root, '应用到勾选行');
+    await click(root, '清除筛选与排序');
+    expect(find('table')['row-selection'].selectedRowKeys).toEqual(['2']);
+    expect(find('supplier', 1).value).toBe('31');
+    expect(find('quantity').value).toBe('2.01');
+    api.post.mockResolvedValueOnce({ data: ['1001'] });
+    await click(root, '保存 1 张采购草稿（1 行）');
+    expect(api.post).toHaveBeenCalledWith('/admin/order/fabric-requisition/purchases', {
+      id: '70', version: 4, lines: [{ id: '2', partyId: '41', quantity: '6.5', purchasedQuantity: '1.5' }],
+    });
+  });
+  it('仅将筛选后的勾选行带入采购编辑器，清除筛选不重新勾选', async () => {
+    const { root, find, header } = await openSplit();
+    find('a-radio-group')['onUpdate:value'](false);
+    header().onFilter('幅宽1');
+    await settle();
+    expect(find('table')['row-selection'].selectedRowKeys).toEqual(['1']);
+    await click(root, '清除筛选与排序');
+    await click(root, '生成采购草稿（1）');
+    expect(api.append).toHaveBeenCalledWith(expect.objectContaining({ lines: [expect.objectContaining({ requisitionLineId: '1' })] }));
+    expect(api.post).not.toHaveBeenCalled();
+  });
+  it('选商弹窗打开后筛掉一行，不把上一组交集的凭证套给现有行', async () => {
+    const { root, find, header } = await openSplit(true);
+    await click(root, '按勾选行交集选商');
+    header().onFilter('幅宽2');
+    await settle();
+    find('candidates').onSelect({
+      archiveId: '31', name: '乙', stamp: 'all',
+      lines: [1, 2].map((lineNo) => ({ lineNo, itemId: '10', state: 'FORMAL', stamp: 'line' })),
+    });
+    await settle();
+    expect(find('table')['row-selection'].selectedRowKeys).toEqual(['2']);
+    expect(find('table').dataSource[0].partyId).toBeUndefined();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+  it('候选交集还在加载时选择范围改变，迟到的结果不能带入任何行', async () => {
+    const { root, find, header } = await openSplit(true);
+    find('a-radio-group')['onUpdate:value'](false);
+    await settle();
+    let finish!: (value: object) => void;
+    api.post.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const pending = click(root, '生成采购草稿（2）');
+    header().onFilter('幅宽1');
+    await settle();
+    finish({ data: { enabled: true, candidates: [{}] } });
+    await pending;
+    expect(api.append).not.toHaveBeenCalled();
+    expect(find('panel').open).toBe(true);
+    expect(find('table')['row-selection'].selectedRowKeys).toEqual(['1']);
+  });
+
   it('单张转单无交集时原地切换拆单，保留已勾选来源和本次采购量，不写采购单', async () => {
     const { root, find } = await openSplit(true);
     find('a-radio-group')['onUpdate:value'](false);

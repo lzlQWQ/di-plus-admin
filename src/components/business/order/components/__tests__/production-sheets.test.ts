@@ -4,13 +4,7 @@
  * @author lzl
  * @since 2026-12-28
  */
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
-import ts from 'typescript';
-import * as VueRuntime from 'vue';
-import { defineComponent, h, ssrContextKey } from 'vue';
+import { defineComponent, h } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import {
@@ -128,6 +122,7 @@ vi.mock('/@/components/business/design/row-cell.vue', () => ({
 vi.mock('/@/components/business/order/item-picker.vue', () => ({
   default: defineComponent({ setup: () => () => h('item-picker') }),
 }));
+vi.mock('/@/components/business/material/pricing/preview.vue', () => ({ default: container('pricing-preview') }));
 vi.mock('/@/components/business/order/components/po-input.vue', () => ({
   default: defineComponent({ setup: () => () => h('po-input') }),
 }));
@@ -175,36 +170,13 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
 
 import ProductionSheets from '../production-sheets.vue';
 
-const testDir = dirname(fileURLToPath(import.meta.url));
-function ensureClientRender(component: Record<string, unknown>, relativeVuePath: string) {
-  if (!component.render && component.ssrRender) {
-    const filename = resolve(testDir, relativeVuePath);
-    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
-    const { bindings } = compileScript(descriptor, { id: relativeVuePath });
-    const compiled = compileTemplate({
-      source: descriptor.template!.content,
-      filename,
-      id: relativeVuePath,
-      ssr: false,
-      compilerOptions: {
-        mode: 'function',
-        bindingMetadata: bindings,
-        expressionPlugins: ['typescript'],
-        hoistStatic: false,
-      },
-    });
-    const jsCode = ts.transpileModule(compiled.code, {
-      compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.None },
-    }).outputText;
-    component.render = new Function('Vue', jsCode)(VueRuntime);
-  }
-}
-ensureClientRender(ProductionSheets as unknown as Record<string, unknown>, '../production-sheets.vue');
-
 const grant = () => true;
 
 const globalStubs = {
   'a-space': container('a-space'),
+  'a-space-compact': container('a-space-compact'),
+  'a-checkbox': container('a-checkbox'),
+  'a-pagination': container('a-pagination'),
   'a-tag': container('a-tag'),
   'a-alert': defineComponent({
     props: ['message', 'type'],
@@ -285,7 +257,6 @@ function mountSheets(props: Record<string, unknown>, listeners: Record<string, (
     },
   });
   const app = renderer.createApp(Wrapper);
-  app.provide(ssrContextKey, { modules: new Set() });
   for (const [name, comp] of Object.entries(globalStubs)) app.component(name, comp);
   app.mount(host);
   return { host, unmount: () => app.unmount() };

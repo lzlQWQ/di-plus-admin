@@ -4,28 +4,33 @@ import { groupLines, planEdits, quantityOf, ratioEdits, type EditContext, type M
 
 export const planKey = (r: SheetRow) => JSON.stringify([r.itemId, r.planName, r.po || '', r.color || '']);
 
-// 从已授权的款号尺码组补齐单内实际 PO 和颜色，不重排已有方案和行动态列。
-export function appendPlanSizes(itemId: string, sizes: string[], lines: Line[], existing: SheetRow[]) {
-  if (!sizes.length || new Set(sizes).size !== sizes.length || sizes.some((value) => !value || value.length > 100))
+// 浏览候选时同屏保留已有配比。只在实际带入时按所选新增行核对上限。
+export function appendPlanSizes(itemId: string, sizes: string[], lines: Line[], existing: SheetRow[], preview = false) {
+  const available = new Set(sizes);
+  if (!sizes.length || available.size !== sizes.length || sizes.some((value) => !value || value.length > 100))
     throw new Error('请核对已启用的款码，尺码名称不可为空或重复');
   const groups = new Map<string, SheetRow>();
   for (const line of lines) {
     if (line.itemId !== itemId) continue;
-    if (!line.color || (line.sizeName && !sizes.includes(line.sizeName))) throw new Error('请先核对单内款色和已启用尺码');
+    if (!line.color || (line.sizeName && !available.has(line.sizeName))) throw new Error('请先核对单内款色和已启用尺码');
     const row: SheetRow = { itemId, planName: '款号尺码组', po: line.po, color: line.color };
     groups.set(planKey(row), row);
   }
   if (!groups.size) throw new Error('未找到所选款号的配码明细');
-  const seen = new Set(existing.map((r) => JSON.stringify([planKey(r), r.sizeName])));
-  const added: SheetRow[] = [];
+  const seen = new Map(existing.map((r) => [JSON.stringify([planKey(r), r.sizeName]), r]));
+  const result: SheetRow[] = [];
   for (const [key, row] of groups) {
     for (const sizeName of sizes) {
-      if (seen.has(JSON.stringify([key, sizeName]))) continue;
-      added.push({ ...row, sizeName, ratio: '1' });
-      if (existing.length + added.length > 1000) throw new Error('生成后配比方案将超过 1000 行');
+      const current = seen.get(JSON.stringify([key, sizeName]));
+      if (current) {
+        if (preview) result.push(current);
+        continue;
+      }
+      result.push({ ...row, sizeName, ratio: '1' });
+      if (!preview && existing.length + result.length > 1000) throw new Error('生成后配比方案将超过 1000 行');
     }
   }
-  return added;
+  return result;
 }
 function planGroup(rows: SheetRow[], lines: Line[], key: string, poCodes: string[]) {
   const plan = rows.filter((r) => planKey(r) === key),

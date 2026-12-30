@@ -6,7 +6,7 @@
     :style="{ top: '4vh' }"
     :body-style="{ maxHeight: '74dvh', overflow: 'auto' }"
     :confirm-loading="working"
-    :ok-text="review ? '核对选中行' : '添加选中行（' + selection.length + '）'"
+    :ok-text="review ? '核对选中行' : '添加选中行（' + chosen.length + '）'"
     :ok-button-props="{ disabled: !canAppend }"
     :mask-closable="false"
     @ok="append"
@@ -121,6 +121,7 @@
       </div>
       <a-alert v-if="notice" type="warning" show-icon :message="notice" />
       <RecordTable
+        ref="detailTable"
         :table-id="TABLE_ID_CONST.EMBEDDED.ORDER_BOM"
         row-key="key"
         :loading="working"
@@ -131,7 +132,12 @@
         bordered
         :pagination="false"
         :scroll="{ y: 'clamp(220px, calc(100dvh - 480px), 46dvh)' }"
+        @local-rows="syncRows"
       >
+        <template #action>
+          <a-button v-if="detailTable?.hasQuery" :disabled="working" @click="detailTable.reset()">清除筛选与排序</a-button>
+          <span v-if="matched.length < rows.length" role="status">显示 {{ matched.length }} / {{ rows.length }} 行</span>
+        </template>
         <template #bodyCell="{ column, record: r }">
           <div v-if="column.key === 'material'" class="material">
             <strong>{{ r.code }}</strong
@@ -144,13 +150,13 @@
           <span v-else>{{ r[column.key] || '—' }}</span>
         </template>
         <template #emptyText>{{
-          style ? '暂无可导入的' + materialName : mode === 'style' ? '请选择款号，查看用料清单' : '请选择生产订单和款号'
+          rows.length ? '没有匹配的用料，请调整筛选条件' : style ? '暂无可导入的' + materialName : mode === 'style' ? '请选择款号，查看用料清单' : '请选择生产订单和款号'
         }}</template>
       </RecordTable>
       <div class="summary">
         <span v-if="review">原采购量 {{ displayDecimal(review.quantity) }} {{ review.unitName }} · 核对后仅更新本行</span>
-        <span v-else>已选 {{ selection.length }} 行 · 可添加 {{ remaining }} 行</span>
-        <span v-if="!review && selection.length > remaining" class="warn">超出单据明细上限，请减少选择</span>
+        <span v-else>已选 {{ chosen.length }} 行 · 可添加 {{ remaining }} 行</span>
+        <span v-if="!review && chosen.length > remaining" class="warn">超出单据明细上限，请减少选择</span>
         <strong v-else>{{ totals }}</strong>
       </div>
     </div>
@@ -255,7 +261,8 @@
   }
 </script>
 <script setup lang="ts">
-  import { ref, computed, onBeforeUnmount } from 'vue';
+  import { ref, computed, onBeforeUnmount, watch } from 'vue';
+  import { useDetailPage } from '/@/components/business/design/detail-page';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { useDictStore } from '/@/store/modules/system/dict';
@@ -403,7 +410,8 @@
     }
   });
   type TrialRow = {
-    key: number;
+    key: string;
+    originalIndex: number;
     code?: string;
     name?: string;
     scope?: string;
@@ -419,8 +427,13 @@
     price?: string;
   };
   const rows = ref<TrialRow[]>([]),
-    selection = ref<number[]>([]);
-  const chosen = computed(() => rows.value.filter((r) => !r.error && selection.value.includes(r.key)));
+    selection = ref<string[]>([]);
+  const { detailTable, matched, syncRows } = useDetailPage(rows, selection, (row) => row.key);
+  const selectable = computed(() => new Set(matched.value.filter((row) => !row.error).map((row) => row.key)));
+  const chosen = computed(() => {
+    const keys = new Set(selection.value);
+    return rows.value.filter((row) => keys.has(row.key) && selectable.value.has(row.key));
+  });
   const canAppend = computed(
     () =>
       allowed.value &&
@@ -440,8 +453,14 @@
   const rowSelection = computed(() => ({
     selectedRowKeys: selection.value,
     getCheckboxProps: (r: TrialRow) => ({ disabled: !!r.error || working.value }),
-    onChange: (keys: number[]) => (selection.value = keys),
+    onChange(keys: string[]) {
+      if (valid(generation) && !working.value) selection.value = keys.filter((key) => selectable.value.has(key));
+    },
   }));
+  // 查找保留界面上的单位，排序只比较前面的精确数值。
+  function compareUsage(left: unknown, right: unknown) {
+    return compareNumber(String(left).split(' ', 1)[0], String(right).split(' ', 1)[0]);
+  }
   const columns = computed(() =>
     [
       ['物料编码 · 名称', 'material', 185],
@@ -455,13 +474,13 @@
       ...(write('price') && materialView('purchasePrice') ? [['采购单价', 'price', 115]] : []),
       [props.kind.endsWith('Requisition') ? '申购量' : '采购量', 'quantity', 174],
     ].map(([title, key, width]) => ({
-      title, key, width,
+      title, key, width, configurable: key !== 'material',
       headerValue: (row: TrialRow) => {
         if (key === 'material') return [row.code, row.name].filter(Boolean).join(' ');
-        if (key === 'quantity') return row.error || displayDecimal(row.line.quantity);
+        if (key === 'quantity') return row.error || [displayDecimal(row.line.quantity), row.unit].filter(Boolean).join(' ');
         return Reflect.get(row, key) || '—';
       },
-      headerCompare: ['pieces', 'usage', 'price', 'loss', 'quantity'].includes(String(key)) ? compareNumber : undefined,
+      headerCompare: key === 'usage' || key === 'quantity' ? compareUsage : ['pieces', 'price', 'loss'].includes(String(key)) ? compareNumber : undefined,
     }))
   );
   let generation = 0,
@@ -481,6 +500,7 @@
     working.value = false;
   }
   function clear() {
+    detailTable.value?.reset();
     byExcess.value = loadingExcess.value = false;
     excess.value = undefined;
     options.value = [];
@@ -498,6 +518,7 @@
     clear();
   }
   onBeforeUnmount(close);
+  watch(() => user.permissionVersion, close);
   function open(previous?: Line) {
     if (!allowed.value) return message.warning('请核对款号、用料、款色款码、面辅料单位及采购明细新增权限');
     if (!previous && props.remaining < 1) return message.warning('单据明细已满');
@@ -562,6 +583,9 @@
         return;
       }
       order.value = data;
+      const option = orders.value.find((row) => row.value === id);
+      if (option) option.label = data.orderNo;
+      else orders.value.unshift({ value: id, label: data.orderNo });
       if (byExcess.value) {
         const source = data.lines?.find((line) => line.id === excess.value?.productionLineId);
         if (!canExcess.value || !source?.itemId || excess.value?.productionId !== id) {
@@ -685,8 +709,8 @@
     const checkLimit = mode.value === 'order' && !props.supplement && !previous;
     async function worker() {
       while (valid(seq) && current < list.length) {
-        const key = current++;
-        const m = list[key],
+        const originalIndex = current++;
+        const m = list[originalIndex],
           snapshot = m.snapshot!;
         if (!pending.has(m.materialId)) pending.set(m.materialId, api.queryDetail(m.materialId));
         const source = await pending.get(m.materialId)!.then(
@@ -704,7 +728,9 @@
           snapshot.name = source.name;
         }
         const row: TrialRow = {
-          key,
+          // 同料不同部位和色码可重复，按来源明细区分。无标识的试算行只在本轮有效。
+          key: m.sourceBomId ?? m.id ?? 'trial-' + seq + '-' + originalIndex,
+          originalIndex,
           code: view('itemCode') ? source.code : undefined,
           name: view('itemName') ? source.name : undefined,
           line: {},
@@ -828,7 +854,7 @@
       }
       await Promise.all(Array.from({ length: Math.min(4, list.length) }, worker));
       if (!valid(seq)) return;
-      rows.value = output.sort((a, b) => a.key - b.key);
+      rows.value = output.sort((a, b) => a.originalIndex - b.originalIndex);
       if (previous && rows.value.length === 1 && !rows.value[0].error) selection.value = [rows.value[0].key];
       if (unavailable) notice.value = '已跳过停用、不可见或无法读取的物料';
       else if (rows.value.some((r) => r.error)) notice.value = '部分行无法试算，请查看采购量栏说明';

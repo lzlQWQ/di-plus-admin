@@ -42,7 +42,7 @@ it.each([
     group, order: { lines: [{ itemId, itemCode: 'K12' }], sizeUnit: 'cm' }, rows: [], editable, busy: false, onChange,
   });
   for (const name of ['a-button', 'a-space', 'a-select', 'a-space-compact', 'a-input', 'a-alert', 'a-checkbox',
-    'a-date-picker', 'a-input-number', 'a-auto-complete']) app.component(name, container(name));
+    'a-date-picker', 'a-input-number', 'a-auto-complete', 'a-pagination', 'a-modal', 'a-list', 'a-list-item', 'a-tag']) app.component(name, container(name));
   app.mount(root);
   try {
     expect(content(root)).toContain(title);

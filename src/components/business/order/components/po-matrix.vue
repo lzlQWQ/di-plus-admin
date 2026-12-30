@@ -9,7 +9,7 @@
         >
       </div>
       <a-space wrap :size="8">
-        <RowSettings group="poRows" :po-groups="groups.map(g=>g.lines)" />
+        <RowSettings group="poRows" :po-groups="groups.map((g: PoGroup) => g.lines)" />
         <template v-if="editable">
         <a-button type="primary" v-if="canAdd" :disabled="locked || lines.length >= 500" data-design-button="配码·新增PO" data-design-trigger="saved" @click="add"><PlusOutlined />新增 PO</a-button>
         <a-button v-if="canAdd" :disabled="locked || !selected" data-design-button="配码·复制PO" data-design-trigger="saved" @click="copy">复制 PO</a-button>
@@ -58,7 +58,7 @@
             :show-code="lineView('itemCode')"
             :show-name="lineView('itemName')"
             :disabled="locked"
-            @pick="(id, code, name) => selectItem(group, id, code, name)"
+            @pick="(id: string, code: string, name: string) => selectItem(group, id, code, name)"
           />
           <span v-else class="cell-text" :title="itemText(group.lines[0])">{{ itemText(group.lines[0]) || '—' }}</span>
         </template>

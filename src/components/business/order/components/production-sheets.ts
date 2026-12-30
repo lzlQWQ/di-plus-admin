@@ -82,6 +82,13 @@ export const sheets = {
   },
 } as const;
 export type Sheet = keyof typeof sheets;
+export type PickSheet = Exclude<Sheet, 'milestones'>;
+export type SheetCandidate = {
+  key: string;
+  kind: '新增' | '更新' | '相同' | '已有' | '已审核';
+  before?: SheetRow;
+  row: SheetRow;
+};
 export const sheetKeys = Object.keys(sheets) as Sheet[];
 export type { SheetRow };
 export type OrderSheets = Partial<Record<Sheet, SheetRow[]>>;
@@ -395,6 +402,8 @@ export function mergeSheet(sheet: Sheet, existing: SheetRow[], incoming: SheetRo
   const replacement = new Map<SheetRow, SheetRow>();
   const appended: SheetRow[] = [];
   const arranged: SheetRow[] = [];
+  // 保留整批匹配结果。部分选择时不能用更小的来源集合重算同键行的对应关系。
+  const matches: { source: SheetRow; before?: SheetRow; row: SheetRow; kind: '新增' | '更新' | '相同' }[] = [];
   let unchanged = 0,
     updated = 0;
   for (const source of incoming) {
@@ -406,6 +415,7 @@ export function mergeSheet(sheet: Sheet, existing: SheetRow[], incoming: SheetRo
       if (identity.some((k) => normalized(source[k]) !== normalized(fresh[k]))) throw new Error('新增行缺少标识字段权限，无法安全带入');
       appended.push(fresh);
       arranged.push(fresh);
+      matches.push({ source, row: fresh, kind: '新增' });
       continue;
     }
     const equal = list.findIndex((row) => !updates.some((k) => different(row, source, k)));
@@ -418,11 +428,12 @@ export function mergeSheet(sheet: Sheet, existing: SheetRow[], incoming: SheetRo
     } else unchanged++;
     replacement.set(original, merged);
     arranged.push(merged);
+    matches.push({ source, before: original, row: merged, kind: equal < 0 ? '更新' : '相同' });
   }
   const retained = existing.filter((r) => !replacement.has(r));
   const rows = sheet === 'milestones' ? [...arranged, ...retained] : [...existing.map((row) => replacement.get(row) || row), ...appended];
   const reordered = sheet === 'milestones' && existing.some((row, i) => rows[i] !== (replacement.get(row) || row));
-  return { rows, updated, unchanged, reordered, added: appended.length, retained: retained.length };
+  return { rows, updated, unchanged, reordered, added: appended.length, retained: retained.length, matches };
 }
 
 type Stage = { dataLabel: string; sortOrder?: string | number; disabledFlag?: boolean; dictDisabledFlag?: boolean };

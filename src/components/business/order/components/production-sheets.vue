@@ -1,5 +1,5 @@
 <template>
-  <section class="sheet" :data-change-field="group">
+  <section ref="sheetHost" class="sheet" :data-change-field="group">
     <header>
       <RowSettings :group="group" />
       <strong>{{ def.title }} · {{ rows.length }} 行</strong>
@@ -75,19 +75,38 @@
     <span v-if="group === 'measurements' && unitVisible && order.sizeUnit" class="hint"
       >尺寸单位 · {{ order.sizeUnit }} {{ rows.length ? '（已有尺寸，单位已锁定）' : '' }}</span
     >
+    <SheetBrowser
+      v-if="browser"
+      :key="browser.sequence"
+      :group="browser.group"
+      :title="browser.title"
+      :caption="browser.caption"
+      :loading="browser.loading"
+      :rows="browser.rows"
+      :existing-count="rows.length"
+      :whole="browser.whole"
+      :visible="visible"
+      @confirm="browser.confirm"
+      @cancel="cancelBrowser"
+    />
     <RecordTable
+      ref="sheetTable"
+      class="sheet-table"
       :table-id="TABLE_ID_CONST.ORDER_SHEET[group]"
       :columns="columns"
       :data-source="rows"
+      :local-page="group !== 'milestones' ? localPage : undefined"
       :row-key="keyOf"
       :pagination="false"
       size="small"
       bordered
       :scroll="{ x: 'max-content', y: 'max(260px, 55dvh)' }"
+      @local-rows="syncRows"
+      @query-change="queryChanged"
     >
-      <template #bodyCell="{ column, record, index }">
+      <template #bodyCell="{ column, record }">
         <RowCell v-if="column.dynamic" :group="group" :item="column.dynamic" :rows="[record]" :editable="editable && !frozenMaterial(record) && !isRescheduleAdded(record)" />
-        <span v-else-if="column.dataIndex === 'idx'">{{ index + 1 }}</span>
+        <span v-else-if="column.dataIndex === 'idx'">{{ rowNumbers.get(record) }}</span>
         <a-space v-else-if="column.dataIndex === 'actions'" :size="4">
           <a-tag v-if="isRescheduleAdded(record)" color="processing">待保存重排</a-tag>
           <template v-else>
@@ -264,6 +283,19 @@
         />
       </template>
     </RecordTable>
+    <div v-if="group !== 'milestones' && hasPages" class="query-table-page">
+      <a-pagination
+        :total="matched.length"
+        :current="page"
+        :page-size="size"
+        :page-size-options="PAGE_SIZE_OPTIONS"
+        :show-total="showTableTotal"
+        show-size-changer
+        show-quick-jumper
+        show-less-items
+        @change="switchPage"
+      />
+    </div>
     <PricingPreview v-if="group === 'productionBom'" ref="pricingPreview" />
     <span v-if="group === 'productionBom' && visible('childItemId')" class="hint">
       拆单时，领料子款留空由主件按套数领料。指定子款后，只有该子款制单带入此行用料。
@@ -352,16 +384,18 @@
   </section>
 </template>
 <script setup lang="ts">
-  import { computed, ref, onBeforeUnmount, watch, reactive } from 'vue';
-  import { message, Modal } from 'ant-design-vue';
+  import { computed, ref, onBeforeUnmount, watch, reactive, nextTick, shallowRef, toRaw } from 'vue';
+  import { message } from 'ant-design-vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import ItemPicker from '/@/components/business/order/item-picker.vue';
   import PricingPreview from '/@/components/business/material/pricing/preview.vue';
   import { pricingAccess, lossMatch } from '/@/components/business/material/pricing/rules';
   import { itemApi } from '/@/api/business/product/item/item-api';
-  import { appendPlanSizes } from './plan-quantities';
+  import { appendPlanSizes, planKey } from '/@/components/business/order/components/plan-quantities';
+  import SheetBrowser from '/@/components/business/order/components/sheet-browser.vue';
   import PoInput from '/@/components/business/order/components/po-input.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import type { ApsPeriodRowVO } from '/@/api/business/aps/period/period-model';
@@ -384,6 +418,8 @@
     isRescheduleAddedRow,
     revertMilestonePreview,
     type MilestoneRescheduleSnapshot,
+    type PickSheet,
+    type SheetCandidate,
     type Sheet,
     type SheetRow,
   } from './production-sheets';
@@ -406,7 +442,7 @@
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import RowCell from '/@/components/business/design/row-cell.vue';
   import { useRowColumns } from '/@/components/business/design/row-columns';
-  import { detailHeader } from '/@/components/business/design/detail-page';
+  import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   const rowColumns = useRowColumns();
   const props = withDefaults(
     defineProps<{
@@ -444,7 +480,6 @@
   const user = useUserStore(),
     dict = useDictStore(),
     styleId = ref<string>(),
-    loading = ref(false),
     previewing = ref(false);
   const def = computed(() => sheets[props.group]);
   const lineView = (key: string) => user.canViewField('productionOrder', 'lines') && user.canViewField('productionOrderLine', key);
@@ -511,35 +546,75 @@
     user.hasPermission('product:item:query') && ['disabledFlag', 'sizes'].every((k) => user.canViewField('productItem', k)) &&
     ['name', 'disabledFlag'].every((k) => user.canViewField('productItemSize', k)) &&
     ['color', 'sizeName', 'po'].every(lineView) && ['color', 'po'].every((k) => writable(k, {})));
-  async function bringSizes() {
+  interface BrowseInput {
+    item: string;
+    title: string;
+    caption?: string;
+    action: string;
+    whole?: boolean;
+    allowed: () => boolean;
+    load: () => Promise<() => SheetCandidate[]>;
+  }
+  interface BrowserState {
+    sequence: number;
+    group: PickSheet;
+    title: string;
+    caption: string;
+    whole: boolean;
+    loading: boolean;
+    rows: SheetCandidate[];
+    confirm?: (keys: string[]) => void;
+  }
+  const browser = shallowRef<BrowserState>();
+  const loading = computed(() => !!browser.value?.loading);
+  const { detailTable: sheetTable, localPage, matched, page, size, offset: pageOffset, hasPages, switchPage, queryChanged, syncRows, reveal } =
+    useDetailPage(computed(() => props.rows));
+  const rowNumbers = computed(() => new Map(props.rows.map((row, index) => [row, index + 1])));
+  const sheetHost = ref<HTMLElement>();
+  let sourceSequence = 0;
+  function cancelBrowser() {
+    sourceSequence++;
+    browser.value = undefined;
+  }
+  function revealChanges(target: SheetRow) {
+    void nextTick(async () => {
+      const index = props.rows.findIndex((row) => toRaw(row) === toRaw(target));
+      if (index < 0) return;
+      reveal(props.group === 'milestones' ? 0 : index);
+      await nextTick();
+      const body = sheetHost.value?.querySelector?.('.sheet-table .ant-table-body');
+      const line = body?.querySelectorAll<HTMLElement>('tr.ant-table-row')[index - pageOffset.value];
+      if (!body || !line) return;
+      body.scrollLeft = 0;
+      const offset = line.getBoundingClientRect().top - body.getBoundingClientRect().top;
+      if (offset < 0 || offset + line.offsetHeight > body.clientHeight) body.scrollTop += offset - (body.clientHeight - line.offsetHeight) / 2;
+    });
+  }
+  function planCandidates(item: string, sizes: string[]) {
+    const existing = new Set(props.rows);
+    return appendPlanSizes(item, sizes, props.order.lines || [], props.rows, true).map((row): SheetCandidate => ({
+      key: JSON.stringify([planKey(row), row.sizeName]),
+      kind: existing.has(row) ? '已有' : '新增',
+      row,
+    }));
+  }
+  function bringSizes() {
     const item = styleId.value;
-    if (!item || !canBringSizes.value || props.busy || loading.value) return;
-    const before = () => JSON.stringify([props.rows, props.order.lines]);
-    const snapshot = before();
-    const ready = () => active && isCurrentSession(session) && !props.busy && canBringSizes.value &&
-      item === styleId.value && snapshot === before();
-    loading.value = true;
-    try {
-      const { data } = await itemApi.detail(item);
-      if (!ready()) return;
-      if (data?.id !== item || data.disabledFlag !== false) return message.warning('款号已停用或不可用');
-      const sizes = (data.sizes || []).filter((s) => s.disabledFlag === false).map((s) => s.name?.trim() || '');
-      const added = appendPlanSizes(item, sizes, props.order.lines || [], props.rows);
-      if (!added.length) return message.info('当前尺码组已完整');
-      Modal.confirm({
-        title: '补齐款号尺码组？',
-        content: '按本款现有 PO 和颜色新增 ' + added.length + ' 行，每码配比初始为 1。请核对配比、包数及动态列。已有方案不变。',
-        onOk() {
-          if (!ready()) return message.warning('单据或权限已变化，请重试');
-          emit('change', [...props.rows, ...added]);
-          onChange('按款号生成尺码组');
-        },
-      });
-    } catch (e) {
-      if (ready()) message.warning((e as Error).message || '尺码组不可用');
-    } finally {
-      loading.value = false;
-    }
+    if (!item || !canBringSizes.value) return;
+    return browse({
+      item,
+      title: '选择款号尺码',
+      action: '按款号生成尺码组',
+      allowed: () => canBringSizes.value,
+      async load() {
+        const { data } = await itemApi.detail(item);
+        return () => {
+          if (data?.id !== item || data.disabledFlag !== false) throw new Error('款号已停用或不可用');
+          const sizes = (data.sizes || []).filter((s) => s.disabledFlag === false).map((s) => s.name?.trim() || '');
+          return planCandidates(item, sizes);
+        };
+      },
+    });
   }
   const canPull = computed(
     () =>
@@ -814,6 +889,7 @@
     if (!r && props.group === 'productionBom') row.accessoryFlag = !canAddMaterial(false);
     const base = props.group === 'milestones' ? revertMilestonePreview(props.rows, props.rescheduleSnapshot) : props.rows;
     emit('change', [...base, row]);
+    revealChanges(row);
     if (props.group === 'milestones') emit('manualMilestoneEdit');
     onChange(r ? '复制' : '新增行');
   }
@@ -842,152 +918,203 @@
   onBeforeUnmount(() => {
     active = false;
   });
-  function propose(rows: SheetRow[], item?: string, action = '从款号带入', source?: string) {
-    if (rows.some(frozenMaterial)) return message.warning('带入内容包含已审核类别，请先撤审对应面料或辅料用料');
-    if (!rows.length) return message.warning('当前没有可带入的资料');
+  function sourceRows(rows: SheetRow[], item: string, child?: string, whole = false): SheetCandidate[] {
     const group = props.group;
-    // 子款带入只比对同一套装、同一领料子款，原有整套与其他子件用料不参与覆盖。
-    const child = group === 'productionBom' ? rows[0].childItemId : undefined;
-    const matches = (r: SheetRow) =>
-      group === 'milestones' || (r.itemId === item && (group !== 'productionBom' || (r.childItemId || undefined) === child));
-    if (group === 'productionBom' && !visible('childItemId') && props.rows.some(r => r.itemId === item))
-      return message.warning('请先确认已有用料的子款查看权限，避免跨子款更新');
-    const eligible = () =>
-      active &&
-      isCurrentSession(session) &&
-      canAdd.value &&
-      !props.busy &&
-      props.group === group &&
-      (!child || (canPullChild.value && sourceChild.value === child)) &&
-      (!source || (canSameStyle.value && sourceNo.value === source)) &&
-      (!item || (styleId.value === item && canPull.value && !sizeWarning.value)) &&
-      rows.every((r) => matches(r) && (group !== 'productionBom' || (!!r.materialId && canMaterial(r))));
-    if (!eligible()) return message.warning('请核对所选款号与物料的查看权限');
-    const preview = () => mergeSheet(group, props.rows.filter(matches), rows, allow, (r, k) => user.canViewField(r, k));
-    let change: ReturnType<typeof preview>;
-    try {
-      change = preview();
-    } catch (e) {
-      return message.warning((e as Error).message);
-    }
-    if (!change.added && !change.updated && !change.reordered) return message.info('内容一致，已保留当前草稿');
-    const snapshot = JSON.stringify(props.rows);
-    Modal.confirm({
-      title: '确认' + (item ? '带入' : '重排') + def.value.title + '？',
-      content:
-        (child ? '领料子款 ' + childLabel(rows[0]) + '，单耗已按当前档案的每套件数换算。请核对组成及订单色码。' : '') +
-        (source ? '来源为 ' + source + '。不带入原价、跟单备注及子款领料行。' : '') +
-        '本次新增 ' +
-        change.added +
-        ' 行，更新 ' +
-        change.updated +
-        ' 行，相同 ' +
-        change.unchanged +
-        ' 行。另保留未匹配的 ' +
-        change.retained +
-        ' 行和已有备注。' +
-        (group === 'milestones' ? '仅调整计划日期和顺序，保留完成日期。' : '') +
-        '请核对草稿后再保存。',
-      okText: item ? '确认带入' : '确认重排',
-      onOk() {
-        if (!active || !isCurrentSession(session)) return;
-        if (!eligible() || snapshot !== JSON.stringify(props.rows)) return message.warning('资料或权限已变化，请重新操作');
-        try {
-          const result = preview();
-          if (JSON.stringify(result) !== JSON.stringify(change)) return message.warning('权限已变化，请重新操作');
-          if (group === 'milestones') {
-            emit('change', result.rows);
-            onChange('按交期排节点');
-            return;
-          }
-          let index = 0;
-          const combined = props.rows.map((r) => (matches(r) ? result.rows[index++] : r));
-          emit('change', [...combined, ...result.rows.slice(index)]);
-          onChange(action);
-        } catch (e) {
-          message.warning((e as Error).message);
-        }
-      },
+    const bom = group === 'productionBom';
+    // 子款只与同一套装中同一领料子款核对，主件及其他子件用料不能被覆盖。
+    const matches = (row: SheetRow) => row.itemId === item && (!bom || (row.childItemId || undefined) === child);
+    if (rows.some((row) => !matches(row) || (bom && (!row.materialId || !canMaterial(row)))))
+      throw new Error('请核对所选款号、领料子款与物料的查看权限');
+    if (bom && !visible('childItemId') && props.rows.some((r) => r.itemId === item))
+      throw new Error('请先确认已有用料的子款查看权限，避免跨子款更新');
+    if (whole && rows.some(frozenMaterial)) throw new Error('审核版本含已审核的面料或辅料，请先撤审对应类别后整版带入');
+    const merged = mergeSheet(group, props.rows.filter(matches), rows.filter((row) => !frozenMaterial(row)), allow, (r, k) => user.canViewField(r, k));
+    const entries = new Map(merged.matches.map((match) => [match.source, match]));
+    return rows.map((source) => {
+      const key = 'source-' + keyOf(source);
+      const match = entries.get(source);
+      if (!match) return { key, kind: '已审核', row: source };
+      if (match.before && frozenMaterial(match.before)) throw new Error('已有用料已审核，请先撤审对应类别');
+      return { key, kind: match.kind, row: match.row, before: match.before };
     });
+  }
+
+  // 浏览阶段只读。确认时重算同一来源的整批匹配，逐项复核勾选键和修改前后值。
+  async function browse(input: BrowseInput) {
+    const group = props.group;
+    const style = styles.value.find((entry) => entry.value === input.item);
+    if (group === 'milestones' || !style || props.busy || !input.allowed() || browser.value || !active || !isCurrentSession(session)) return;
+    const seq = ++sourceSequence;
+    const original = props.order;
+    const basis = () => JSON.stringify([props.order.id, props.order.version, props.order.sizeUnit, props.order.lines, props.order.productionReview, props.rows]);
+    const snapshot = basis();
+    const current = () => active && isCurrentSession(session) && seq === sourceSequence;
+    const valid = () => current() && props.order === original && group === props.group && !props.busy &&
+      styleId.value === input.item && styles.value.some((entry) => entry.value === input.item) && input.allowed() && basis() === snapshot;
+    const opening: BrowserState = {
+      sequence: seq,
+      group,
+      title: input.title,
+      caption: [style.label, input.caption].filter(Boolean).join(' · '),
+      whole: !!input.whole,
+      loading: true,
+      rows: [],
+    };
+    browser.value = opening;
+    const fail = (reason = '资料或权限已变化，请重新操作') => {
+      if (!active || seq !== sourceSequence) return;
+      cancelBrowser();
+      if (isCurrentSession(session)) message.warning(reason);
+    };
+    let project: () => SheetCandidate[];
+    try {
+      project = await input.load();
+    } catch {
+      return fail('资料加载失败，请重新选择');
+    }
+    try {
+      if (!valid()) return fail();
+      const rows = project();
+      if (!rows.length) return fail('当前没有可带入的资料');
+      browser.value = {
+        ...opening,
+        loading: false,
+        rows,
+        confirm(keys) {
+          if (!valid()) return fail();
+          if (!keys.length) return;
+          try {
+            const fresh = group === 'ratioPlans' ? rows : project();
+            if (group !== 'ratioPlans' && JSON.stringify(fresh) !== JSON.stringify(rows)) return fail();
+            const requested = new Set(keys);
+            const changes = fresh.filter((entry) => entry.kind === '新增' || entry.kind === '更新');
+            const selected = changes.filter((entry) => requested.has(entry.key));
+            if (selected.length !== keys.length || (input.whole && selected.length !== changes.length)) return fail('选择范围已变化，请重新核对');
+            const additions = selected.filter((entry) => entry.kind === '新增').map((entry) => entry.row);
+            if (props.rows.length + additions.length > 1000) return message.warning('带入后不能超过 1000 行，请减少勾选数量');
+            const updates = new Map(selected.filter((entry) => entry.before).map((entry) => [entry.before, entry.row]));
+            const next = props.rows.map((row) => updates.get(row) || row);
+            cancelBrowser();
+            emit('change', [...next, ...additions]);
+            onChange(input.action);
+            revealChanges(selected[0].row);
+          } catch (error) {
+            fail((error as Error).message);
+          }
+        },
+      };
+    } catch (error) {
+      fail((error as Error).message || '资料加载失败，请重新选择');
+    }
   }
   const approved = supplyApi('Bom');
   const versions = ref<SupplyOption[]>([]), versionId = ref<string>();
-  const canVersion = computed(() => props.group==='productionBom' && canPull.value && user.hasPermission('supply:bom:query')
-    && user.hasPermission('supply:bom:transfer') && ['revision','name','styleId','number','status'].every(k=>user.canViewField('supplyBom',k)));
-  watch(styleId,()=>{versions.value=[];versionId.value=undefined});
-  async function loadVersions(show:boolean){
-    const item=styleId.value;
-    if(!show || !item || !canVersion.value)return;
-    const {data}=await approved.versions(item);
-    if(active && isCurrentSession(session) && item===styleId.value && canVersion.value)versions.value=data;
-  }
-  async function pullVersion(){
-    const item=styleId.value,choice=versionId.value;
-    if(!item||!choice||loading.value||props.busy||!canVersion.value)return;
-    const [id,substitute]=choice.split('/');
-    if(substitute && props.rows.some(r=>r.itemId===item))
-      return message.warning('该款已有用料，请先核对并移除原用料行，再按替代方案带入，避免重复计算。');
-    loading.value=true;
-    try{
-      const {data}=await approved.snapshot(id,item,substitute);
-      if(!active||!isCurrentSession(session)||item!==styleId.value||versionId.value!==choice||!canVersion.value)return;
-      propose(data.map(row=>({...row,accessoryFlag:row.accessoryFlag==='true',sourceVersion:row.sourceVersion?Number(row.sourceVersion):undefined})), item, '按版本带入');
-    }finally{loading.value=false}
-  }
+  const canVersion = computed(() => props.group === 'productionBom' && canPull.value && user.hasPermission('supply:bom:query')
+    && user.hasPermission('supply:bom:transfer') && ['revision', 'name', 'styleId', 'number', 'status'].every((k) => user.canViewField('supplyBom', k)));
   const sourceNo = ref('');
   const canSameStyle = computed(() => canPull.value && user.hasPermission('order:productionorder:transfer') &&
     ['orderNo', 'status'].every(k => user.canViewField('productionOrder', k)) &&
     (props.group === 'measurements' ? ['position', 'sizeCode'].every(visible) :
       lineView('po') && ['usageName', 'specName', 'colorNumber', 'styleColor', 'styleSize', 'po'].every(visible)));
-  async function pullSameStyle() {
+  let versionSequence = 0;
+  watch([styleId, canVersion, () => user.permissionVersion, () => user.fieldPermissionMap, () => props.order], () => {
+    versionSequence++;
+    versions.value = [];
+    versionId.value = undefined;
+  });
+  watch([styleId, sourceChild, sourceNo, versionId, () => props.group, () => props.order, () => props.editable, () => props.busy,
+    () => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap], cancelBrowser, { flush: 'sync' });
+  async function loadVersions(show: boolean) {
+    const item = styleId.value;
+    if (!show || !item || !canVersion.value || !isCurrentSession(session)) return;
+    const seq = ++versionSequence;
+    const { data } = await approved.versions(item);
+    if (active && isCurrentSession(session) && seq === versionSequence && item === styleId.value && canVersion.value) {
+      versions.value = data;
+      if (!data.some((version) => version.value === versionId.value)) versionId.value = undefined;
+    }
+  }
+  function pullVersion() {
+    const item = styleId.value, choice = versionId.value;
+    if (!item || !choice || !canVersion.value || loading.value || props.busy) return;
+    const revision = versions.value.find((entry) => entry.value === choice);
+    if (!revision) return message.warning('版本已变化，请重新选择');
+    const [id, substitute] = choice.split('/');
+    if (substitute && props.rows.some((r) => r.itemId === item))
+      return message.warning('该款已有用料，请先核对并移除原用料行，再按替代方案带入，避免重复计算。');
+    return browse({
+      item,
+      title: '核对审核版本用料',
+      caption: revision.label,
+      action: '按版本带入',
+      whole: true,
+      allowed: () => canVersion.value && versionId.value === choice && versions.value.some((entry) => entry.value === choice && entry.label === revision.label),
+      async load() {
+        const { data } = await approved.snapshot(id, item, substitute);
+        const rows = data.map((row) => ({ ...row, accessoryFlag: row.accessoryFlag === 'true', sourceVersion: row.sourceVersion ? Number(row.sourceVersion) : undefined }));
+        return () => sourceRows(rows, item, undefined, true);
+      },
+    });
+  }
+  function pullSameStyle() {
     const item = styleId.value, number = sourceNo.value, group = props.group;
-    if (!item || !number || loading.value || !canSameStyle.value || props.busy || sizeWarning.value) return;
+    if (!item || !number || !canSameStyle.value || props.busy || sizeWarning.value) return;
     if (group !== 'productionBom' && group !== 'measurements') return;
     if (number === props.order.orderNo) return message.warning('不能从本单带入');
-    loading.value = true;
-    try {
-      const { data } = await sameStyleOrder(number, item);
-      if (!active || !isCurrentSession(session) || !canSameStyle.value || item !== styleId.value || number !== sourceNo.value || data.orderNo !== number) return;
-      if (group === 'measurements' && !centimeterUnit(data.sizeUnit)) return message.warning('来源尺寸单位不是厘米，请核对后手工换算');
-      const rows = data[group] || [];
-      if (group === 'productionBom' && rows.some(r => r.po && !props.order.lines?.some(l => l.itemId === item && l.po === r.po)))
-        return message.warning('来源用料限定了本款不存在的 PO，请核对后再带入');
-      if (group === 'productionBom' && props.rows.some(r => r.itemId === item && (!visible('childItemId') || r.childItemId)))
-        return message.warning('已有用料的子款归属不明确，请逐行核对，避免跨子款更新');
-      propose(rows, item, '从同款单带入', number);
-    } finally {
-      loading.value = false;
-    }
+    return browse({
+      item,
+      title: '选择同款单' + def.value.title,
+      caption: '来源 ' + number + (group === 'productionBom' ? '，不带入原价、跟单备注和指定领料子款的行。' : '，尺寸单位为厘米。'),
+      action: '从同款单带入',
+      allowed: () => canSameStyle.value && !sizeWarning.value && sourceNo.value === number && number !== props.order.orderNo,
+      async load() {
+        const { data } = await sameStyleOrder(number, item);
+        return () => {
+          if (data.orderNo !== number) throw new Error('来源单据已变化，请重新选择');
+          if (group === 'measurements' && !centimeterUnit(data.sizeUnit)) throw new Error('来源尺寸单位不是厘米，请核对后手工换算');
+          const rows = data[group] || [];
+          if (group === 'productionBom' && rows.some(r => r.po && !props.order.lines?.some(l => l.itemId === item && l.po === r.po)))
+            throw new Error('来源用料限定了本款不存在的 PO，请核对后再带入');
+          if (group === 'productionBom' && props.rows.some(r => r.itemId === item && (!visible('childItemId') || r.childItemId)))
+            throw new Error('已有用料的子款归属不明确，请逐行核对，避免跨子款更新');
+          return sourceRows(rows, item);
+        };
+      },
+    });
   }
-  async function pullChild() {
+  function pullChild() {
     const item = styleId.value, child = sourceChild.value;
-    if (!item || !child || props.busy || loading.value || !canPullChild.value || !isCurrentSession(session)) return;
-    if (!children.get(item)?.some(part => part.value === child)) return message.warning('请重新选择该套装的子款');
-    const seq = childGeneration;
-    loading.value = true;
-    try {
-      const { data } = await fetchOrderSheets(item, child);
-      if (!active || !isCurrentSession(session) || seq !== childGeneration || item !== styleId.value || child !== sourceChild.value || !canPullChild.value) return;
-      const rows = data.productionBom || [];
-      if (rows.some(line => line.itemId !== item || line.childItemId !== child)) return message.warning('用料归属已变化，请重新核对套装');
-      propose(rows, item);
-    } finally {
-      loading.value = false;
-    }
+    if (!item || !child || !canPullChild.value || props.busy) return;
+    const part = children.get(item)?.find((option) => option.value === child);
+    if (!part) return message.warning('请重新选择该套装的子款');
+    const generation = childGeneration;
+    return browse({
+      item,
+      title: '选择子款用料',
+      caption: '领料子款 ' + part.label + '，单耗已按当前档案的每套件数换算。请核对组成及订单色码。',
+      action: '从款号带入',
+      allowed: () => canPullChild.value && generation === childGeneration && sourceChild.value === child,
+      async load() {
+        const { data } = await fetchOrderSheets(item, child);
+        return () => sourceRows(data.productionBom || [], item, child);
+      },
+    });
   }
-  async function pull() {
-    const item = styleId.value;
-    if (!item || loading.value || !canPull.value || props.busy) return;
-    if (props.group !== 'productionBom' && props.group !== 'measurements') return;
+  function pull() {
+    const item = styleId.value, group = props.group;
+    if (!item || !canPull.value || props.busy || (group !== 'productionBom' && group !== 'measurements')) return;
     if (sizeWarning.value) return message.warning(sizeWarning.value);
-    loading.value = true;
-    try {
-      const { data } = await fetchOrderSheets(item);
-      if (!active || !isCurrentSession(session) || !canPull.value || item !== styleId.value || sizeWarning.value) return;
-      propose(data[props.group] || [], item);
-    } finally {
-      loading.value = false;
-    }
+    return browse({
+      item,
+      title: group === 'productionBom' ? '选择款号用料' : '选择分码尺寸',
+      caption: group === 'measurements' ? '尺寸单位为厘米' : undefined,
+      action: '从款号带入',
+      allowed: () => canPull.value && !sizeWarning.value,
+      async load() {
+        const { data } = await fetchOrderSheets(item);
+        return () => sourceRows(data[group] || [], item);
+      },
+    });
   }
   const previewOpen = ref(false);
   const previewData = ref<ProductionMilestonePreviewVO | null>(null);

@@ -52,6 +52,7 @@
       </div>
       <div v-else class="hint">按申购行分批转入，同一行可分给不同供应商。保存采购单后才占用本次采购量。</div>
       <RecordTable
+        ref="detailTable"
         :table-id="TABLE_ID_CONST.EMBEDDED.ORDER_REQUISITION"
         row-key="id"
         :columns="columns"
@@ -62,7 +63,13 @@
         bordered
         :pagination="false"
         :scroll="{ y: 'min(48dvh, 460px)', x: 'max-content' }"
+        @local-rows="syncRows"
       >
+        <template #action>
+          <span v-if="rows.length" role="status">已选 {{ chosen.length }} 行 · 显示 {{ matched.length }} / {{ rows.length }} 行</span>
+          <span v-if="rows.length && !chosen.length" class="hint">请勾选要采购的明细，表头可全选当前结果。</span>
+          <a-button v-if="detailTable?.hasQuery" :disabled="loading || saving" @click="detailTable.reset()">清除筛选与排序</a-button>
+        </template>
         <template #bodyCell="{ column, record }">
           <a-button
             v-if="column.dataIndex === 'partyId' && split && srm"
@@ -95,7 +102,7 @@
             displayDecimal(record[column.dataIndex])
           }}</template>
         </template>
-        <template #emptyText>{{ current ? '没有可转的申购明细，请核对余量、已选行和物料权限' : '请选择一张已审核的申购单' }}</template>
+        <template #emptyText>{{ rows.length ? '没有匹配的申购行，请调整筛选条件' : current ? '没有可转的申购明细，请核对余量、已选行和物料权限' : '请选择一张已审核的申购单' }}</template>
       </RecordTable>
       <div v-if="invalid" class="warning">本次采购量须大于零且不超过可转量。</div>
       <div v-if="missingParty" class="warning">还有 {{ missingParty }} 条勾选明细未选择采购供应商。</div>
@@ -127,6 +134,7 @@
   import { message, theme } from 'ant-design-vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import PartnerSelect from '/@/components/business/partner/reference-select.vue';
@@ -176,8 +184,18 @@
   const saving = ref(false);
   const uncertain = ref(false);
   const rows = ref<PurchaseChoice[]>([]);
-  const dirty = computed(() => rows.value.some(r => r.take !== r.remaining || !!r.selection));
-  const chosen = computed(() => rows.value.filter((r) => selected.value.includes(r.id)));
+  const initialParties = new Map<Id, Id | undefined>();
+  const dirty = computed(() => rows.value.some(r => r.take !== r.remaining || !!r.selection || r.partyId !== initialParties.get(r.id)));
+  const { detailTable, matched, syncRows } = useDetailPage(rows, selected, (row) => row.id);
+  const inScope = computed(() => new Map(matched.value.map((row) => [row.id, row])));
+  // 按原申购行顺序绑定选商凭证。筛选隐藏的明细保留录入值，但不参与选商、带入或占量。
+  const chosen = computed(() => {
+    const ids = new Set(selected.value);
+    return rows.value.filter((row) => ids.has(row.id) && inScope.value.get(row.id) === row);
+  });
+  function selectionUnchanged(snapshot: PurchaseChoice[]) {
+    return snapshot.length === chosen.value.length && snapshot.every((row, i) => row === chosen.value[i]);
+  }
   const invalid = computed(() => chosen.value.some((r) => !validTransfer(r.take, r.remaining)));
   const missingParty = computed(() => (split.value ? chosen.value.filter((r) => !r.partyId).length : 0));
   const suppliers = ref<InstanceType<typeof SupplierPicker>>();
@@ -187,22 +205,27 @@
     user.canViewField(target === 'fabricPurchase' ? 'materialItem' : 'materialAccessory', 'categoryId'));
   const mayPick = computed(() => allowed.value && !saving.value && !uncertain.value && !loading.value && canReview.value);
   const mayWrite = (key: string) => user.canViewField(target, key) && user.canEditField(target + 'Create', key);
-  let picking: PurchaseChoice[] = [];
+  let picking: { lines: PurchaseChoice[]; batch: boolean } | undefined;
   function openSuppliers(row?: PurchaseChoice) {
-    if (!active() || !mayPick.value || !srm.value || !split.value) return;
-    picking = row ? [row] : chosen.value.slice();
-    if (!picking.length) return;
+    if (!active() || !mayPick.value || !srm.value || !split.value || (row && inScope.value.get(row.id) !== row)) return;
+    const lines = row ? [row] : chosen.value.slice();
+    if (!lines.length) return;
+    picking = { lines, batch: !row };
     suppliers.value?.showModal({
-      scene: 'PURCHASE', itemIds: picking.map(r => r.itemId).join(','),
+      scene: 'PURCHASE', itemIds: lines.map(r => r.itemId).join(','),
       canConfirm: mayWrite('selectionConfirmed'), canReason: mayWrite('selectionReason'),
     });
   }
   function applySupplier(choice: SupplierChoice) {
-    if (!active() || !mayPick.value || !srm.value || !split.value || !picking.length || picking.some(r => !rows.value.includes(r))) return;
+    const pending = picking;
+    picking = undefined;
+    if (!active() || !mayPick.value || !srm.value || !split.value || !pending) return;
+    if (pending.batch ? !selectionUnchanged(pending.lines) : !matched.value.includes(pending.lines[0])) {
+      message.warning('申购行选择已变化，请重新选商');
+      return;
+    }
     try {
-      assignSelection(picking, choice, mayWrite);
-      for (const row of picking) if (!selected.value.includes(row.id)) selected.value.push(row.id);
-      picking = [];
+      assignSelection(pending.lines, choice, mayWrite);
     } catch (error) {
       message.warning((error as Error).message);
     }
@@ -232,8 +255,12 @@
         dataIndex,
         title,
         width,
+        configurable: !['itemCode', 'itemName'].includes(dataIndex),
         headerQuery: !['take', 'partyId'].includes(dataIndex),
         fixed: dataIndex === 'take' ? 'right' : undefined,
+        ...(['quantity', 'purchasedQuantity', 'remaining'].includes(dataIndex)
+          ? detailHeader(true, (row: PurchaseChoice) => row[dataIndex])
+          : {}),
       }))
   );
 
@@ -257,9 +284,10 @@
     current.value = undefined;
     selected.value = [];
     rows.value = [];
+    initialParties.clear();
     failure.value = '';
     batchParty.value = undefined;
-    picking = [];
+    picking = undefined;
     srm.value = false;
     split.value = saving.value = uncertain.value = false;
   }
@@ -312,20 +340,25 @@
   async function pick(id: Id) {
     if (!active()) return;
     const token = ++seq;
+    detailTable.value?.reset?.();
+    picking = undefined;
     loading.value = true;
     current.value = undefined;
     selected.value = [];
     rows.value = [];
+    initialParties.clear();
     failure.value = '';
     try {
       const [{ data }, status] = await Promise.all([api.detail(id), fixed.value ? selectionApi.status('PURCHASE') : undefined]);
       if (!active() || seq !== token) return;
       srm.value = status?.data === true;
-      if (!['APPROVED', 'FINANCED'].includes(data.status || '') || !data.orderNo) {
+      if (data.id !== id || !['APPROVED', 'FINANCED'].includes(data.status || '') || !data.orderNo) {
         failure.value = '请重新选择已审核的申购单';
         return;
       }
       current.value = data;
+      // 详情返回前可能已搜索另一页，选中项仍必须显示授权的申购单号。
+      if (!fixed.value && !options.value.some((option) => option.value === id)) options.value.unshift({ value: id, label: data.orderNo });
       const entries: PurchaseChoice[] = [];
       const suggested = viewHeader('partyId') && data.partyId && data.partyName ? { partyId: data.partyId, partyName: data.partyName } : {};
       for (const row of data.lines || []) {
@@ -344,10 +377,10 @@
             ? { partyId: row.suggestedSupplierId, partyName: row.suggestedSupplierName }
             : suggested;
         entries.push({ ...row, ...party, id: row.id, remaining, take: remaining, selection: undefined, grade: undefined });
+        initialParties.set(row.id, party.partyId);
       }
       rows.value = entries;
       if (fixed.value && entries.some((row) => row.suggestedSupplierId && row.partyId !== data.partyId)) split.value = true;
-      if (fixed.value || entries.length === 1) selected.value = entries.map((r) => r.id);
     } catch {
       if (active() && token === seq) failure.value = '读取申购明细失败，请重试';
     } finally {
@@ -355,23 +388,21 @@
     }
   }
   function assign(row: PurchaseChoice, supplier?: Supplier) {
-    if (saving.value || uncertain.value || !split.value || !active()) return;
+    if (loading.value || saving.value || uncertain.value || !split.value || srm.value || !active() || inScope.value.get(row.id) !== row) return;
     row.partyId = supplier?.id;
     row.partyName = supplier?.name;
-    if (supplier && !selected.value.includes(row.id)) selected.value.push(row.id);
   }
   function assignBatch() {
     if (batchParty.value) for (const row of chosen.value) assign(row, batchParty.value);
   }
   function changeQty(row: PurchaseChoice, quantity: string | null) {
-    if (loading.value || saving.value || uncertain.value) return;
+    if (!active() || loading.value || saving.value || uncertain.value || inScope.value.get(row.id) !== row) return;
     row.take = quantity;
-    if (!selected.value.includes(row.id)) selected.value.push(row.id);
   }
   function selectRows(ids: Id[]) {
-    if (!loading.value && !saving.value && !uncertain.value) selected.value = ids;
+    if (active() && !loading.value && !saving.value && !uncertain.value) selected.value = ids.filter((id) => inScope.value.has(id));
   }
-  async function checkIntersection() {
+  async function checkIntersection(lines: PurchaseChoice[]) {
     if (!fixed.value || !srm.value) return true;
     if (!canReview.value) {
       message.warning('缺少选商或来源字段查看权限。');
@@ -380,9 +411,13 @@
     const token = seq;
     loading.value = true;
     try {
-      const itemIds = chosen.value.map(row => row.itemId).join(',');
+      const itemIds = lines.map(row => row.itemId).join(',');
       const { data } = await selectionApi.candidates({ scene: 'PURCHASE', itemIds });
       if (!active() || token !== seq || !canReview.value) return false;
+      if (!selectionUnchanged(lines)) {
+        message.warning('申购行选择已变化，请重新核对选商范围');
+        return false;
+      }
       if (!data.enabled) {
         failure.value = '选商配置已变化，请重新打开转单窗口。';
         return false;
@@ -442,12 +477,13 @@
       (props.creating ? !order.currencyId || user.canEditField(target + 'Create', 'currencyId') : props.draft.currencyId === order.currencyId);
     try {
       if (split.value) return await saveSplit(order);
-      if (fixed.value && srm.value && !await checkIntersection()) return;
-      if (!active() || current.value !== order) return;
-      const preferred = chosen.value[0];
-      const sameParty = chosen.value.every(r => r.partyId === preferred.partyId);
+      const picked = chosen.value;
+      if (fixed.value && srm.value && !await checkIntersection(picked)) return;
+      if (!active() || current.value !== order || split.value || !selectionUnchanged(picked)) return;
+      const preferred = picked[0];
+      const sameParty = picked.every(r => r.partyId === preferred.partyId);
       const targetParty = props.creating ? (sameParty ? preferred.partyId : undefined) : props.draft.partyId;
-      const lines = chosen.value.map((r) => transferLine(order, r, r.take!, view, write, canPrice, targetParty ?? null));
+      const lines = picked.map((r) => transferLine(order, r, r.take!, view, write, canPrice, targetParty ?? null));
       const sourceOrder = props.creating ? { ...order, partyId: targetParty, partyName: sameParty ? preferred.partyName : undefined } : order;
       emit('append', { source: sourceOrder, lines });
       close();
