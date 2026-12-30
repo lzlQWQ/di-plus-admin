@@ -4,7 +4,7 @@
       <a-row class="query-form-row">
         <a-form-item v-for="key in searchKeys" :key="key" :label="labels[key]" class="query-form-item">
           <a-input v-model:value.trim="query[key]" allow-clear :placeholder="'输入' + labels[key]" :maxlength="key === 'barcode' ? 64 : key === 'itemName' ? 200 : 160"
-            :style="{ width: key === 'barcode' ? '190px' : '132px' }" />
+            :style="{ width: price && key === 'itemCode' ? '220px' : key === 'barcode' ? '190px' : '132px' }" />
         </a-form-item>
         <a-form-item v-if="view('disabledFlag')" label="规格状态" class="query-form-item">
           <BooleanSelect v-model:value="query.disabledFlag" true-label="停用" false-label="启用" placeholder="全部" :disabled="locked" />
@@ -56,9 +56,10 @@
       </div>
       <a-alert v-if="failed" type="error" message="加载失败，请刷新重试" show-icon />
       <RecordTable v-else v-bind="list.table" :columns="tools?.arranged ?? columns" :data-source="rows" :loading="loading" :query="query"
-        :pagination="false" row-key="id" size="small" bordered :scroll="{ x: 'max-content' }" @query-change="search">
+        :pin-leading="price ? priceIdentity : undefined" :pagination="false" row-key="id" size="small" bordered :scroll="{ x: 'max-content' }" @query-change="search">
         <template #bodyCell="{ column, text }">
-          <template v-if="column.dataIndex === 'disabledFlag'">
+          <span v-if="price && column.dataIndex === 'itemCode'" style="white-space: normal; overflow-wrap: anywhere">{{ text }}</span>
+          <template v-else-if="column.dataIndex === 'disabledFlag'">
             <a-tag v-if="typeof text === 'boolean'" :color="text ? 'default' : 'success'">{{ text ? '停用' : '启用' }}</a-tag><span v-else>—</span>
           </template>
           <template v-else-if="column.dataIndex === 'priceApprovedFlag' || column.dataIndex === 'barcodeApprovedFlag'">
@@ -120,15 +121,24 @@
   const moreKeys = computed(() => barcodeDetails.filter(view));
   const extraCount = computed(() => moreKeys.value.filter((key) => !!query.value[key]).length);
   const visibleActions = computed(() => (Object.keys(actions) as SkuAction[]).filter(allowed));
+  const priceIdentity = ['itemCode', 'colorName', 'sizeName'] as const;
+  const priceWidths: Record<string, number> = { itemCode: 202, colorName: 126, sizeName: 114, itemName: 220 };
+  function columnWidth(key: string) {
+    if (price && priceWidths[key]) return priceWidths[key];
+    if (key.endsWith('Price')) return 132;
+    return key === 'barcode' ? 200 : key.endsWith('Time') || key.startsWith('item') ? 174 : 138;
+  }
   const base = computed(() => {
-    const keys = ['itemCode', 'barcode', 'subItemCode', 'itemName', 'colorName', 'sizeName', 'brandName', 'disabledFlag',
-      'barcodeApprovedFlag', 'priceApprovedFlag', ...(price ? [...amounts, ...periods] : []),
+    const leading = price
+      ? [...priceIdentity, ...amounts, 'itemName', 'barcode', 'subItemCode'] as const
+      : ['itemCode', 'barcode', 'subItemCode', 'itemName', 'colorName', 'sizeName'] as const;
+    const keys = [...leading, 'brandName', 'disabledFlag', 'barcodeApprovedFlag', 'priceApprovedFlag', ...(price ? periods : []),
       'subItemName', 'brandItemCode', 'oldBarcode', 'externalBarcode',
       ...(!price ? ['barcodeApproverName', 'barcodeApproveTime'] as const : []), 'createTime', 'updateTime'] as const;
     return keys.filter(view).map((key) => ({
-      title: labels[key], dataIndex: key, width: key === 'barcode' ? 200 : key.endsWith('Time') || key.startsWith('item') ? 174 : 138,
+      title: labels[key], dataIndex: key, width: columnWidth(key),
       headerQuery: key !== 'barcodeApproverName' && key !== 'barcodeApproveTime',
-      ellipsis: true, align: key.endsWith('Price') ? 'right' : 'left',
+      ellipsis: !(price && key === 'itemCode'), align: key.endsWith('Price') ? 'right' : 'left',
     }));
   });
   const signature = computed(() => base.value.map((c) => c.dataIndex).join(','));

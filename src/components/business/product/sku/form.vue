@@ -166,6 +166,12 @@
   function requestClose() {
     return panel.value?.requestClose() ?? Promise.resolve(!open.value);
   }
+  function hasVisiblePrice(row: SkuRecord) {
+    // 与 ProductSkuDao.queryPrices 的正式行条件一致。候选只含三价全空且未审核的规格。
+    const visible = (key: (typeof amounts)[number] | 'priceApprovedFlag') => view(key) && user.canViewField('productSku', key);
+    return amounts.some((key) => visible(key) && row[key] != null && row[key] !== '') ||
+      (visible('priceApprovedFlag') && row.priceApprovedFlag === true);
+  }
   async function showModal(row?: SkuRecord) {
     if (!can('query') || open.value || (!row && (!can('add') || missing().length))) return;
     session = captureSession();
@@ -174,8 +180,8 @@
     if (!row) return;
     loading.value = true;
     try {
-      // 由款号中的规格进入时先按精确主键确认是否尚未定价，避免把首次定价当作修改。
-      if (price && props.fixedItemId && can('add') && !missing().length) {
+      // 已能确认正式定价（含零价）时直接读最新详情。信息不足仍按精确主键核对首次定价。
+      if (price && props.fixedItemId && can('add') && !missing().length && !hasVisiblePrice(row)) {
         const result = await productPriceApi.candidates({ id: row.id, itemId: props.fixedItemId, pageNum: 1, pageSize: PAGE_SIZE });
         if (!current(token)) return;
         const candidate = result.data.list.find((option) => option.id === row.id && option.itemId === props.fixedItemId);

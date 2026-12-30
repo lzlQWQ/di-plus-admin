@@ -6,7 +6,9 @@ import * as runtime from 'vue';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import { canChoose, changes, invalidPrice, skuAccess } from '/@/components/business/product/sku/access';
-import type { SkuModule } from '/@/api/business/product/sku-model';
+import { pinLeadingColumns } from '/@/components/framework/record-list/table-space';
+import { mergeColumn, type TableColumn } from '/@/components/support/table-operator/table-column-merge';
+import type { SkuModule, SkuRecord } from '/@/api/business/product/sku-model';
 import SkuForm from '/@/components/business/product/sku/form.vue';
 import CreateFields from '/@/components/business/product/sku/create-fields.vue';
 import { designKey, type provideDesign, type Visible } from '/@/components/business/design/page-design';
@@ -57,7 +59,17 @@ vi.mock('@ant-design/icons-vue', () => ({ PlusOutlined: 'plus', ReloadOutlined: 
 vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: 'quick-filter' }));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({ __esModule: true, default: { render: () => null } }));
 vi.mock('/@/components/framework/boolean-select/index.vue', () => ({ default: 'boolean-select' }));
-vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: 'record-table' }));
+vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
+  const { defineComponent, h } = await import('vue');
+  return { default: defineComponent({
+    inheritAttrs: false,
+    setup: (_props, { attrs, slots }) => () => {
+      const price = (attrs.columns as TableColumn[] | undefined)?.find((c) => c.dataIndex === 'tagPrice');
+      const rows = attrs['data-change-field'] === 'skus' && price ? attrs['data-source'] as object[] : [];
+      return h('record-table', attrs, rows.map((record) => slots.bodyCell?.({ column: price, record, text: '0' })));
+    },
+  }) };
+});
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: 'table-operator' }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/lib/session-response', () => ({
@@ -212,7 +224,7 @@ function prepare(component: Record<string, unknown>, file: string) {
     component.render = new Function('Vue', outputText)(runtime);
   }
 }
-async function mount(module: SkuModule, create = false, fixedItemId?: string, linkedVersion?: number) {
+async function mount(module: SkuModule, create = false, fixedItemId?: string, linkedVersion?: number, source: SkuRecord = row) {
   prepare(SkuForm, '../form.vue');
   prepare(CreateFields, '../create-fields.vue');
   const root = node('root');
@@ -230,7 +242,7 @@ async function mount(module: SkuModule, create = false, fixedItemId?: string, li
   for (const name of ['a-spin', 'a-space', 'a-button', 'a-alert', 'a-form', 'a-form-item', 'a-date-picker', 'a-input']) app.component(name, container(name));
   const form = app.mount(root) as InstanceType<typeof SkuForm>;
   cleanup.push(() => app.unmount());
-  await form.showModal(create ? undefined : row);
+  await form.showModal(create ? undefined : source);
   await settle();
   const controls = (type: string) => all(root).filter((el) => el.type === type);
   return { root, controls, reload, form };
@@ -257,6 +269,45 @@ async function mountList(module: SkuModule, pricePage = false) {
 }
 
 describe('条码与价格列表', () => {
+  it('规格价格首屏连续展示款号、色码和三价，横向滚动按空间保留标识', async () => {
+    const { control } = await mountList('productPrice');
+    const table = control('record-table');
+    const columns: TableColumn[] = table.columns;
+    const keys = columns.map((c) => c.dataIndex);
+    expect(keys.slice(0, 6)).toEqual(['itemCode', 'colorName', 'sizeName', 'tagPrice', 'outPrice', 'costPrice']);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(columns.slice(0, 6).reduce((n, c) => n + (c.width ?? 0), 48)).toBeLessThan(1080);
+    expect(columns[0]).toMatchObject({ ellipsis: false });
+    const pinned = (width: number) => pinLeadingColumns(columns, table['pin-leading'], width, 48).filter((c) => c.fixed).map((c) => c.dataIndex);
+    expect(pinned(1100)).toEqual(['itemCode', 'colorName', 'sizeName']);
+    expect(pinned(450)).toEqual(['itemCode']);
+    expect(pinned(320)).toEqual([]);
+  });
+  it('个人可调序、隐藏标识及改列宽，旧设置不恢复撤权的款色和成本价', async () => {
+    hidden.add('productPrice.costPrice');
+    hidden.add('productItem.colors');
+    const { control } = await mountList('productPrice');
+    const table = () => control('record-table');
+    const initial: TableColumn[] = table().columns;
+    expect(initial.map((c) => c.dataIndex).slice(0, 4)).toEqual(['itemCode', 'sizeName', 'tagPrice', 'outPrice']);
+    const saved = initial.map((c, i) => ({
+      columnKey: c.dataIndex, sort: c.dataIndex === 'outPrice' ? 1 : i + 2, showFlag: c.dataIndex !== 'sizeName', width: 192,
+    }));
+    const { newColumns } = mergeColumn(initial.map((c) => ({ ...c })), saved);
+    control('table-operator')['onUpdate:modelValue']([...newColumns.filter((c) => c.showFlag), { dataIndex: 'colorName' }, { dataIndex: 'costPrice' }]);
+    await settle();
+    const result: TableColumn[] = table().columns;
+    expect(result[0]).toMatchObject({ dataIndex: 'outPrice', width: 192 });
+    expect(result.map((c) => c.dataIndex).join(' ')).not.toMatch(/sizeName|colorName|costPrice/);
+    expect(pinLeadingColumns(result, table()['pin-leading'], 1100, 48)).toBe(result);
+  });
+  it('条码页保留原条码顺序，独立于规格价格的固定列', async () => {
+    const { control } = await mountList('productBarcode');
+    const table = control('record-table');
+    expect(table['pin-leading']).toBeUndefined();
+    expect(table.columns.slice(0, 4).map((c: TableColumn) => c.dataIndex)).toEqual(['itemCode', 'barcode', 'subItemCode', 'itemName']);
+    expect(table.columns.some((c: TableColumn) => c.dataIndex.endsWith('Price'))).toBe(false);
+  });
   it('客户价页签独立授权，缺客户权限只保留原价格', async () => {
     blocked.add('customer:archive:query');
     const { root } = await mountList('productPrice', true);
@@ -365,7 +416,7 @@ describe('条码与价格列表', () => {
 });
 
 describe('款号内嵌货品规格', () => {
-  async function mountVariants(extra = {}) {
+  async function mountVariants(extra = {}, hasEdits = false, hiddenButtons?: string[]) {
     prepare(ItemSkus, '../../../../../views/business/product/item/detail.vue');
     prepare(SkuScope, '../../../../../views/business/product/item/components/sku-scope.vue');
     prepare(SkuForm, '../form.vue');
@@ -374,7 +425,14 @@ describe('款号内嵌货品规格', () => {
     const item = { id: row.itemId, version: 8, code: row.itemCode, disabledFlag: false, skuScopeSupported: true, skus, ...extra };
     const root = node('root');
     const refresh = vi.fn();
-    const app = renderer.createApp(ItemSkus, { item, colors: [], blocked: false, onRefresh: refresh });
+    const app = renderer.createApp(ItemSkus, { item, colors: [], blocked: hasEdits, onRefresh: refresh });
+    if (hiddenButtons) {
+      app.provide(designKey, {
+        rowFields: runtime.computed<Visible[]>(() => []),
+        designing: runtime.ref(false),
+        schema: runtime.ref({ appearance: { buttons: hiddenButtons } }),
+      } as ReturnType<typeof provideDesign>);
+    }
     app.provide(runtime.ssrContextKey, { modules: new Set() });
     for (const name of ['a-spin', 'a-space', 'a-button', 'a-alert', 'a-form', 'a-form-item', 'a-date-picker', 'a-input', 'a-input-search',
       'a-row', 'a-col', 'a-pagination', 'a-tag', 'a-popconfirm', 'a-select', 'a-select-option', 'a-checkbox', 'a-empty']) app.component(name, container(name));
@@ -392,6 +450,54 @@ describe('款号内嵌货品规格', () => {
     colors: [{ id: '21', code: 'R', name: '红', disabledFlag: false }],
     sizes: [{ id: '32', code: 'L', name: '大', disabledFlag: false }],
   };
+  it('款色图和分品牌同时存在时，首屏仍完整展示色码、条码及三价', async () => {
+    const { table } = await mountVariants({ ...variants, splitBrandFlag: true, colors: [{ ...variants.colors[0], imageFile: 'photo' }] });
+    const columns = table().columns as TableColumn[];
+    const fields = columns.map((c) => c.dataIndex);
+    expect(fields.slice(0, 8)).toEqual(['itemColorId', 'itemSizeId', 'itemBrandId', 'barcode', 'garmentFile', 'tagPrice', 'outPrice', 'costPrice']);
+    expect(columns.slice(0, 8).reduce((n, c) => n + (c.width ?? 0), 48)).toBeLessThan(1080);
+    const pinned = pinLeadingColumns(columns, table()['pin-leading'], 1100, 48);
+    expect(pinned.filter((c) => c.fixed).map((c) => c.dataIndex)).toEqual(fields.slice(0, 4));
+  });
+  it('多选时点击第二行零价直达该行，保持原选择，未改动不写入', async () => {
+    const { root, table, skus } = await mountVariants(variants);
+    const links = all(root).filter((el) => el.props.class === 'sku-price');
+    expect(links.map(content)).toEqual(['0', '0']);
+    api.getRequest.mockResolvedValueOnce({ data: { list: [] } }).mockResolvedValueOnce({ data: skus[1] });
+    await links[1].props.onClick({ stopPropagation: vi.fn() });
+    await settle();
+    expect(api.getRequest).toHaveBeenCalledWith('/admin/product/price/candidates', expect.objectContaining({ id: skus[1].id, itemId: row.itemId }));
+    expect(api.getRequest).toHaveBeenLastCalledWith('/admin/product/price/' + skus[1].id);
+    expect(table().rowSelection.selectedRowKeys).toEqual(skus.map((sku) => sku.id));
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(api.putRequest).not.toHaveBeenCalled();
+  });
+  it('已翻页的价格入口不能误开当前勾选行，款号未保存时移除入口', async () => {
+    const { root, table, skus } = await mountVariants(variants);
+    const old = all(root).find((el) => el.props.class === 'sku-price')!;
+    table().onRowsChange([skus[1]]);
+    table().rowSelection.onChange([skus[1].id]);
+    await settle();
+    await old.props.onClick({ stopPropagation: vi.fn() });
+    expect(api.getRequest).not.toHaveBeenCalled();
+    const edited = await mountVariants(variants, true);
+    expect(all(edited.root).some((el) => el.props.class === 'sku-price')).toBe(false);
+  });
+  it('缺价格款号查看权时保留可见零价且无直达入口', async () => {
+    hidden.add('productPrice.itemId');
+    const { root, table } = await mountVariants(variants);
+    expect(table().columns).toContainEqual(expect.objectContaining({ dataIndex: 'tagPrice' }));
+    expect(all(root).some((el) => el.props.class === 'sku-price')).toBe(false);
+  });
+  it('公司设计隐藏规格价格时，仅显示金额，不从表格恢复入口', async () => {
+    const { root, table } = await mountVariants(variants, false, ['详情·规格价格']);
+    expect(table().columns).toContainEqual(expect.objectContaining({ dataIndex: 'tagPrice' }));
+    expect(all(root).some((el) => el.props.class === 'sku-price')).toBe(false);
+    table().rowSelection.onChange([row.id]);
+    await settle();
+    await click(root, '规格价格');
+    expect(api.getRequest).not.toHaveBeenCalled();
+  });
   it('旧服务未确认支持选中范围时不发起整款写入，绕过禁用按钮也不能发起', async () => {
     const { root } = await mountVariants({ ...variants, splitBrandFlag: false, skuScopeSupported: undefined });
     expect(all(root).some((entry) => entry.props.message?.includes('避免整款写入'))).toBe(true);
@@ -604,6 +710,20 @@ describe('规格表单实际提交', () => {
       itemId: row.itemId, itemVersion: 8, itemColorId: '21', itemSizeId: '32', barcode: '000040.00',
     });
     expect(reload).toHaveBeenCalledWith(row.id);
+  });
+  it.each([{ tagPrice: '0' }, { outPrice: '0.0000' }, { costPrice: '10.50' }, { priceApprovedFlag: true }])(
+    '款号入口已有可见价格或已审核时只读最新详情 %o', async (known) => {
+      await mount('productPrice', false, row.itemId, undefined, { ...row, ...known });
+      expect(api.getRequest).toHaveBeenCalledExactlyOnceWith('/admin/product/price/' + row.id);
+    }
+  );
+  it.each(['productPrice', 'productSku'])('不依赖 %s 下不可见的金额和审核状态推断已定价', async (module) => {
+    hidden.add(module + '.tagPrice');
+    hidden.add(module + '.priceApprovedFlag');
+    api.getRequest.mockResolvedValueOnce({ data: { list: [] } });
+    await mount('productPrice', false, row.itemId, undefined, { ...row, tagPrice: '0', priceApprovedFlag: true });
+    expect(api.getRequest).toHaveBeenCalledWith('/admin/product/price/candidates', expect.objectContaining({ id: row.id, itemId: row.itemId }));
+    expect(api.getRequest).toHaveBeenLastCalledWith('/admin/product/price/' + row.id);
   });
   it('款号入口按本款和规格精确判断首次定价，保存走新增权限', async () => {
     api.getRequest.mockResolvedValueOnce({ data: { list: [row], total: 1 } });

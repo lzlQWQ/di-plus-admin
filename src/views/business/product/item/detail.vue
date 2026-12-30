@@ -10,7 +10,7 @@
           <a-tag v-else>{{ childName(part) }} × {{ part.quantity }}</a-tag>
         </template>
       </div>
-      <div class="sku-summary" :class="{ compact: dimensions.every((group) => group.items.length <= 4) }" aria-label="规格概览">
+      <div class="sku-summary" :class="{ compact: compactDimensions }" aria-label="规格概览">
         <div v-for="group in dimensions" :key="group.key" class="sku-line sku-dimension">
           <span>{{ group.label }} · {{ group.items.length }}</span>
           <div class="sku-choices">
@@ -49,7 +49,7 @@
       </div>
       <div class="table-btn-block sku-actions">
         <div class="table-operate-block">
-          <a-space wrap :size="8">
+          <a-space wrap :size="[6, 8]">
             <EnableSwitch
               v-if="item.ownerSetId && typeof item.disabledFlag === 'boolean' && statusAllowed('productItem')"
               :value="statusValue(item.disabledFlag)"
@@ -107,6 +107,7 @@
         @query-change="page = 1"
         :local-value="skuValue"
         :columns="columns"
+        :pin-leading="skuIdentity"
         :data-source="filtered"
         size="small"
         bordered
@@ -127,7 +128,12 @@
           <template v-else-if="column.dataIndex === 'disabledFlag' && typeof text === 'boolean'">
             <a-tag :color="text ? 'default' : 'green'">{{ text ? '停用' : '启用' }}</a-tag>
           </template>
-          <template v-else-if="column.dataIndex?.endsWith('Price')">{{ displayDecimal(text) }}</template>
+          <template v-else-if="amounts.includes(column.dataIndex)">
+            <button v-if="priceEntryAllowed && !blocked && !locked" type="button" class="sku-price"
+              :title="'打开规格价格 · ' + column.title" :aria-label="'打开规格价格，' + column.title + ' ' + displayDecimal(text)"
+              @click.stop="openSku('price', record)" @dblclick.stop>{{ displayDecimal(text) }}</button>
+            <template v-else>{{ displayDecimal(text) }}</template>
+          </template>
           <template v-else-if="periods.includes(column.dataIndex)">{{ text || '—' }}</template>
           <template v-else-if="(column.dataIndex === 'priceApprovedFlag' || column.dataIndex === 'barcodeApprovedFlag') && typeof text === 'boolean'">
             <a-tag :color="text ? 'green' : 'orange'">{{ text ? '已审核' : '未审核' }}</a-tag>
@@ -225,7 +231,7 @@
   import RowFields from '/@/components/business/design/row-fields.vue';
   import RowCell from '/@/components/business/design/row-cell.vue';
   import RowSettings from '/@/components/business/design/row-settings.vue';
-  import { extensionLabel } from '/@/components/business/design/page-design';
+  import { designKey, extensionLabel } from '/@/components/business/design/page-design';
   import { provideRowSheet, sheetKey, useRowColumns, type DetailRow } from '/@/components/business/design/row-columns';
   import { skuAccess } from '/@/components/business/product/sku/access';
   import { productBarcodeApi } from '/@/api/business/product/barcode/barcode-api';
@@ -243,7 +249,8 @@
   const view = (key: string, resource = 'productItem') => user.canViewField(resource, key);
   const edit = (key: string, resource = 'productItem') => user.canEditField(resource, key);
   const item = computed(() => props.item);
-  const rowColumns = useRowColumns();
+  const design = inject(designKey, undefined);
+  const rowColumns = useRowColumns(design);
   const skuFields = computed(() => new Map(rowColumns.fields('skus').map((entry) => [entry.field.code, entry])));
   const draftRows = computed(() => new Map(props.skuDrafts?.map((row) => [row.id, row])));
   const itemEnabled = computed(() => view('disabledFlag') && item.value.disabledFlag === false);
@@ -258,15 +265,19 @@
   const priceForm = shallowRef<InstanceType<typeof SkuForm>>();
   const canOpenBarcode = computed(() => !item.value.ownerSetId && barcodeAccess.view('itemId'));
   const canOpenPrice = computed(() => !item.value.ownerSetId && priceAccess.view('itemId'));
+  const priceEntryAllowed = computed(() => canOpenPrice.value && !design?.designing.value &&
+    !design?.schema.value?.appearance.buttons.includes('详情·规格价格'));
   const canReviewBarcode = (action: 'approve' | 'revoke') => canOpenBarcode.value && itemEnabled.value && barcodeAccess.allowed(action);
   const newBarcode = computed(() => canOpenBarcode.value && itemEnabled.value && barcodeAccess.can('add') && !barcodeAccess.missing().length);
-  async function openSku(action: 'barcode' | 'price' | 'add') {
+  async function openSku(action: 'barcode' | 'price' | 'add', target?: Sku) {
     if (props.blocked || locked.value) return;
     if (action === 'add') {
       if (newBarcode.value) await barcodeForm.value?.showModal();
       return;
     }
-    const row = list.single;
+    if (action === 'price' ? !priceEntryAllowed.value : !canOpenBarcode.value) return;
+    // 价格单元格始终进入所点规格，保留批量勾选。翻页或刷新后的旧行不能回退到勾选行。
+    const row = target ? pageRows.value.find((entry) => entry.id === target.id && entry.version === target.version) : list.single;
     if (!row || !item.value.skus?.includes(row)) return;
     if (action === 'barcode') await barcodeForm.value?.showModal(row);
     else await priceForm.value?.showModal(row);
@@ -292,6 +303,7 @@
         })),
       }))
   );
+  const compactDimensions = computed(() => dimensions.value.every((group) => group.items.length <= 4));
   function toggle(key: 'colors' | 'sizes', id?: string) {
     selected.value[key] = selected.value[key] === id ? undefined : id;
     page.value = 1;
@@ -406,25 +418,24 @@
     const used = new Set(item.value.skus?.map((sku) => sku.itemColorId));
     return [props.colors, item.value.colors].some((colors) => colors?.some((c) => c.id && used.has(c.id) && (c.garmentFile || c.imageFile)));
   });
+  const skuIdentity = ['itemColorId', 'itemSizeId', 'itemBrandId', 'barcode'] as const;
   const allowedColumns = computed(() =>
     [
-      { dataIndex: 'garmentFile', title: '款色图', width: 96, visible: showColorPhoto.value },
-      { dataIndex: 'barcode', title: '条码', width: 168, visible: barcodeVisible.value },
-      { dataIndex: 'subItemCode', title: labels.subItemCode, width: 152, visible: barcodeAccess.view('subItemCode') },
-      { dataIndex: 'itemColorId', title: '款色', width: 120, visible: view('colors') },
-      { dataIndex: 'itemSizeId', title: '款码', width: 100, visible: view('sizes') },
+      { dataIndex: 'itemColorId', title: '款色', width: 130, visible: view('colors') },
+      { dataIndex: 'itemSizeId', title: '款码', width: 108, visible: view('sizes') },
       {
         dataIndex: 'itemBrandId',
         title: '品牌',
         width: 120,
         visible: view('brands') && view('name', 'productBrand') && !!item.value?.splitBrandFlag,
       },
-      { dataIndex: 'barcodeApprovedFlag', title: labels.barcodeApprovedFlag, width: 128, visible: barcodeAccess.view('barcodeApprovedFlag') },
-      { dataIndex: 'priceApprovedFlag', title: '价格审核', width: 142, visible: priceVisible('priceApprovedFlag') },
+      { dataIndex: 'barcode', title: '条码', width: 182, visible: barcodeVisible.value },
+      { dataIndex: 'garmentFile', title: '款色图', width: 96, visible: showColorPhoto.value },
+      ...amounts.map((key) => ({ dataIndex: key, title: labels[key], width: 120, align: 'right' as const, visible: priceVisible(key) })),
       { dataIndex: 'disabledFlag', title: '状态', width: 100, visible: view('disabledFlag', 'productSku') },
-      { dataIndex: 'tagPrice', title: '吊牌价', width: 115, visible: priceVisible('tagPrice') },
-      { dataIndex: 'outPrice', title: '出货价', width: 115, visible: priceVisible('outPrice') },
-      { dataIndex: 'costPrice', title: '成本价', width: 115, visible: priceVisible('costPrice') },
+      { dataIndex: 'priceApprovedFlag', title: '价格审核', width: 128, visible: priceVisible('priceApprovedFlag') },
+      { dataIndex: 'barcodeApprovedFlag', title: labels.barcodeApprovedFlag, width: 128, visible: barcodeAccess.view('barcodeApprovedFlag') },
+      { dataIndex: 'subItemCode', title: labels.subItemCode, width: 152, visible: barcodeAccess.view('subItemCode') },
       { dataIndex: 'effectiveFrom', title: '生效日期', width: 138, visible: priceAccess.view('effectiveFrom') },
       { dataIndex: 'effectiveTo', title: '失效日期（含）', width: 154, visible: priceAccess.view('effectiveTo') },
       ...visibleDetails.value.filter((key) => key !== 'subItemCode').map((key) => ({ dataIndex: key, title: labels[key], width: 168, visible: true })),
@@ -675,12 +686,30 @@
   .sku-line :deep(.ant-btn-link) {
     padding: 0;
   }
+  .sku-price {
+    display: block;
+    width: 100%;
+    min-height: 22px;
+    padding: 0;
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    overflow-wrap: anywhere;
+    color: var(--record-primary);
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .sku-price:hover,
+  .sku-price:focus-visible {
+    text-decoration: underline;
+  }
   .sku-section .table-operate-block {
     flex: 1 1 220px;
     min-width: 0;
   }
   .sku-section .table-operate-block :deep(.ant-btn) {
-    padding-inline: 10px;
+    padding-inline: 8px;
     margin: 0;
   }
   @container (min-width: 610px) {
