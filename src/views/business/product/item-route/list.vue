@@ -137,6 +137,7 @@
   } from '/@/api/business/product/item-route/item-route-model';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { masterRow } from '/@/components/framework/record-list/master-row';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { permittedColumns } from '/@/components/business/design/company-order';
   import EnumTag from '/@/components/framework/enum-tag/index.vue';
@@ -288,12 +289,9 @@
   }
 
   function customItemRow(record: ProductItemRouteItemSummaryVO) {
-    return {
-      onClick: (event: MouseEvent) => {
-        if ((event.target as Element).closest('.ant-table-selection-column')) return;
-        void handleSelectItem(record);
-      },
-    };
+    return masterRow(selectedItemId.value === record.id, !selectedItemId.value && itemRows.value[0]?.id === record.id, () => {
+      if (!itemLoading.value) void handleSelectItem(record);
+    });
   }
 
   function itemRowClassName(record: ProductItemRouteItemSummaryVO) {
@@ -321,7 +319,7 @@
     min-width: 0;
   }
   :deep(.route-selected-item-row > td) {
-    background: var(--ant-control-item-bg-active) !important;
+    background: var(--di-selected) !important;
     font-weight: 500;
   }
   @container item-route (max-width: 990px) {

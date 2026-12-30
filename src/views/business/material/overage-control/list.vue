@@ -60,6 +60,17 @@
     <div class="overage-layout" :class="{ 'is-supplier-mode': isSupplierMode }">
       <!-- 左侧：供应商分页列表（仅「供应商」模式展示） -->
       <a-card v-if="isSupplierMode" size="small" :bordered="false" class="overage-left" title="供应商列表">
+        <template #extra>
+          <TableOperator
+            v-if="canLocateSupplier && userStore.permissionsReady"
+            :key="supplierColumnSignature"
+            :model-value="supplierColumns"
+            :table-id="TABLE_ID_CONST.BUSINESS.MATERIAL_OVERAGE_CONTROL_SUPPLIER"
+            :refresh="handleSupplierRefresh"
+            :show-fullscreen="false"
+            @update:model-value="handleSupplierColumnsChange"
+          />
+        </template>
         <template v-if="canLocateSupplier">
           <a-form class="query-form" :model="supplierQuery" @finish="handleSupplierSearch">
             <a-row class="query-form-row">
@@ -85,20 +96,6 @@
               </a-form-item>
             </a-row>
           </a-form>
-
-          <div class="table-btn-block">
-            <div class="table-setting-block">
-              <TableOperator
-                v-if="userStore.permissionsReady"
-                :key="supplierColumnSignature"
-                :model-value="supplierColumns"
-                :table-id="TABLE_ID_CONST.BUSINESS.MATERIAL_OVERAGE_CONTROL_SUPPLIER"
-                :refresh="handleSupplierRefresh"
-                :show-fullscreen="false"
-                @update:model-value="handleSupplierColumnsChange"
-              />
-            </div>
-          </div>
 
           <a-alert
             v-if="supplierFailed"
@@ -599,6 +596,7 @@
     type MaterialOverageSupplierVO,
   } from '/@/api/business/material/overage-control/overage-control-model';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { masterRow } from '/@/components/framework/record-list/master-row';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -668,7 +666,7 @@
   }
 
   const baseSupplierColumnDefs: SimpleColumn[] = [
-    { title: '供应商编码', dataIndex: 'code', key: 'code', width: 120, visible: () => canViewSupplierCode.value },
+    { title: '供应商编码', dataIndex: 'code', key: 'code', width: 176, visible: () => canViewSupplierCode.value },
     { title: '供应商名称', dataIndex: 'name', key: 'name', width: 160, visible: () => canViewSupplierName.value },
   ];
 
@@ -971,11 +969,9 @@
   }
 
   function customSupplierRow(record: MaterialOverageSupplierVO) {
-    return {
-      onClick: () => {
-        void handleSelectSupplier(record);
-      },
-    };
+    return masterRow(selectedSupplierId.value === record.id, !selectedSupplierId.value && supplierRows.value[0]?.id === record.id, () => {
+      if (!busy.value) void handleSelectSupplier(record);
+    });
   }
 
   function supplierRowClassName(record: MaterialOverageSupplierVO) {
@@ -1484,7 +1480,7 @@
     align-items: start;
   }
   .overage-layout.is-supplier-mode {
-    grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+    grid-template-columns: minmax(280px, 384px) minmax(0, 1fr);
   }
   .overage-left,
   .overage-main {
@@ -1494,7 +1490,7 @@
     padding: 36px 0;
   }
   :deep(.supplier-selected-row > td) {
-    background: var(--ant-control-item-bg-active) !important;
+    background: var(--di-selected) !important;
     font-weight: 500;
   }
   @container overage (max-width: 920px) {
