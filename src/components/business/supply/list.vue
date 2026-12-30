@@ -144,7 +144,7 @@
             v-for="key in (stock ? keys : meta.write).filter(shown)"
             :key="key"
             :label="names[key]"
-            :required="required(key)"
+            :required="write(key) && required(key)"
             :class="{ wide: wide(key) }"
           >
             <FileUpload
