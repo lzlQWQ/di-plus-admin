@@ -55,6 +55,24 @@ beforeEach(() => {
 afterEach(() => { scope.stop(); published.value = {}; });
 
 describe('档案引用动态列', () => {
+  it('同名业务字段、历史行值与当前档案分开，来源撤权后旧回调立即失效', async () => {
+    const row = { sizeId: '14', code: '历史尺码', rowExtensions: { ext_12: ['单据旧值'] } };
+    testRows.value = [row];
+    api.get.mockResolvedValueOnce(answer('14', '尺码', '当前档案'));
+    const state = size('code');
+    await settle();
+    const old = state.columns.value[0];
+    expect(old.dataIndex).toBe('reference.code.productSize.ext_12');
+    expect(old.companyDisplay(testRows.value[0])).toBe('当前档案14');
+    user.operations.delete('product:sizeGroup:query');
+    expect(state.columns.value).toEqual([]);
+    expect(old.headerValue(testRows.value[0])).toBe('');
+    await settle();
+    expect(api.get).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(JSON.stringify(testRows.value[0]))).toEqual({
+      sizeId: '14', code: '历史尺码', rowExtensions: { ext_12: ['单据旧值'] },
+    });
+  });
   it('带入按真实主键匹配，同名手填行仍空，档案值不混进业务数据', async () => {
     testRows.value.push({ code: 'M14' }, { sizeId: '14' });
     const original = JSON.stringify(testRows.value);
