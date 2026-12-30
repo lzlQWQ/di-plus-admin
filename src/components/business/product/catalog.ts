@@ -41,7 +41,7 @@ import type { MaterialCategoryVO } from '/@/api/business/material/category/categ
 import { materialConversionApi } from '/@/api/business/material/conversion/conversion-api';
 import type { MaterialConversionVO } from '/@/api/business/material/conversion/conversion-model';
 import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
-import type { MaterialItemVO, MaterialItemQueryDTO, MaterialItemInput } from '/@/api/business/material/item/item-model';
+import { materialColorLabel, type MaterialItemVO, type MaterialItemQueryDTO, type MaterialItemInput } from '/@/api/business/material/item/item-model';
 import { canReadMaterialLink, materialLinks } from '/@/constants/business/material/item/item-const';
 import { productApplicationApi } from '/@/api/business/product/application/application-api';
 import type { ProductApplicationVO } from '/@/api/business/product/application/application-model';
@@ -641,6 +641,10 @@ export function changes(fields: FieldSpec[], draft: Values, original: Values, wr
 
 // 整组提交时仅携带基础列和允许写入的扩展列。原档匹配用的规格行 ID 不可用于复制新增。
 export function writableMaterialRows(input: Values, existing: boolean, editable: (key: string) => boolean) {
+  if (input.colors) {
+    if (!editable('colors')) delete input.colors;
+    else input.colors = input.colors.map(({ id, code, name }) => ({ ...(existing && id ? { id } : {}), code, name }));
+  }
   if (input.locations) {
     if (!editable('locations')) delete input.locations;
     else input.locations = input.locations.map(({ id, specName, colorCode, locationId }) => ({
@@ -739,6 +743,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
           const label = record[link.label];
           text = (Array.isArray(label) ? label.join('、') : label) || '—';
         }
+        else if (key === 'colors') text = record.colors?.map(materialColorLabel).join('、') || '—';
         else if (key === 'currencyId') text = record.currencyName || '—';
         else if (key === 'settleCurrencyId') text = record.settleCurrencyName || '—';
         else if (key === 'multipleVouchers') text = value ? '多张' : '单张';

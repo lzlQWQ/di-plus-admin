@@ -167,16 +167,14 @@
                 <FieldSlot after="fabricWidth" :disabled="readOnly || busy || !!blocked" :full="true" />
                 <a-col v-if="view('colors') && design.shown('colors')" data-design-field="colors" :span="24">
                   <a-form-item name="colors" :required="companyRequired('colors')" label="颜色及色号">
-                    <DictSelect
-                      :value="draft.colors ?? []"
-                      @update:value="draft.colors = $event ?? []"
-                      mode="multiple"
-                      width="100%"
-                      :dict-code="MATERIAL_COLOR"
-                      :options="colorOptions"
-                      :disabled="!writable('colors') || busy"
-                      placeholder="选择颜色及色号"
-                    />
+                    <div v-for="(color, index) in draft.colors" :key="color.id ?? index" class="material-color-row">
+                      <a-input v-model:value="color.code" aria-label="色号" :maxlength="100" placeholder="色号" :disabled="!writable('colors') || busy" />
+                      <a-input v-model:value="color.name" aria-label="颜色名称" :maxlength="100" placeholder="颜色名称" :disabled="!writable('colors') || busy" />
+                      <a-button v-if="writable('colors')" :disabled="busy" type="link" danger @click="draft.colors?.splice(index, 1)">移除</a-button>
+                    </div>
+                    <a-button v-if="writable('colors')" :disabled="busy || (draft.colors?.length ?? 0) >= 100" type="dashed" @click="draft.colors = [...(draft.colors ?? []), { code: '', name: '' }]">
+                      添加颜色
+                    </a-button>
                   </a-form-item>
                 </a-col>
                 <FieldSlot after="colors" :disabled="readOnly || busy || !!blocked" :full="true" />
@@ -575,12 +573,12 @@
   import { computed, defineAsyncComponent, ref, watch } from 'vue';
   import type { MaterialConversionVO } from '/@/api/business/material/conversion/conversion-model';
   import ConversionChange from '../conversion/components/conversion-change.vue';
-  import type { MaterialElement } from '/@/api/business/material/item/item-model';
+  import { materialColorIssue, type MaterialElement } from '/@/api/business/material/item/item-model';
   import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
   import DictSelect from '/@/components/support/dict-select/index.vue';
   import MaterialVariants from '/@/views/business/material/item/components/material-variants.vue';
   import { useDictStore } from '/@/store/modules/system/dict';
-  import { MATERIAL_COLOR, MATERIAL_UNIT } from '/@/constants/support/dict-const';
+  import { MATERIAL_UNIT } from '/@/constants/support/dict-const';
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
@@ -608,12 +606,6 @@
   const supplier = ref<InstanceType<typeof MaterialSupplier>>();
   const emit = defineEmits<{ reloadList: [id?: Id, updated?: boolean] }>();
   const dict = useDictStore();
-  const colorOptions = computed(() =>
-    dict.getDictData(MATERIAL_COLOR).map((row: { id: string; dataValue: string; dataLabel: string; disabledFlag: boolean }) => ({
-      ...row,
-      dataLabel: row.dataLabel === row.dataValue ? row.dataLabel : row.dataLabel + ' · ' + row.dataValue,
-    }))
-  );
   const {
     panel,
     requestClose,
@@ -778,6 +770,11 @@
       return message.warning(invalidRow.message);
     }
     if (!onlyExtensions.value) {
+      const colorIssue = writable('colors') && materialColorIssue(draft.value.colors ?? []);
+      if (colorIssue) {
+        revealField('colors');
+        return message.warning(colorIssue);
+      }
       if ((await variants.value?.validate()) === false) return;
       if (detailEditor.value?.validate() === false) return;
       const values = draft.value.elements?.length ? { ...draft.value, composition: compositionSummary.value } : draft.value;
@@ -897,5 +894,10 @@
   }
   .denied {
     color: var(--di-danger);
+  }
+  .material-color-row {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 8px;
   }
 </style>

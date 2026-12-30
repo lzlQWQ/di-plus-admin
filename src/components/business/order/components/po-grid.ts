@@ -59,18 +59,15 @@ export function productVariants(data: Pick<Item, 'colors' | 'sizes'>, source: Vi
 }
 export function materialVariants(
   data: Pick<MaterialItemVO, 'colors' | 'specs' | 'specifications' | 'gramWeight'>,
-  dictionary: DictRecord[],
   source: View,
   view: View
 ) {
-  const names = activeDict(dictionary, 100);
   const colors =
     source('colors') && (view('color') || view('colorCode'))
       ? (data.colors || [])
-          .filter(Boolean)
-          .map((code) => ({
-            code: view('colorCode') ? code : undefined,
-            name: view('color') ? names.get(code) || (view('colorCode') ? code : undefined) : undefined,
+          .map(({ code, name }) => ({
+            code: view('colorCode') ? code || undefined : undefined,
+            name: view('color') ? name || (view('colorCode') ? code : undefined) : undefined,
           }))
           .filter((row) => row.name || row.code)
       : [];
@@ -97,13 +94,19 @@ export function materialVariants(
   };
 }
 export function variantChoices(catalog: ArchiveVariant | undefined, field: VariantField) {
-  const list = field === 'sizeName' ? catalog?.sizes : field === 'spec' ? catalog?.specs : catalog?.colors;
+  const list = (field === 'sizeName' ? catalog?.sizes : field === 'spec' ? catalog?.specs : catalog?.colors) ?? [];
   const key = field === 'colorCode' ? 'code' : 'name';
-  return (list || []).flatMap((row) => {
+  return list.flatMap((row) => {
     const value = row[key] || (key === 'name' ? row.code : undefined);
     if (!value) return [];
-    const label = row.code && row.name && row.name !== row.code ? row.code + ' · ' + row.name : value;
-    return [{ value: label, label, raw: value, row }];
+    const sharedCode = field === 'colorCode' && list.some((other) => other !== row && other.code === value);
+    if (sharedCode && !row.name) {
+      if (list.find((other) => other.code === value) !== row) return [];
+      const label = value + '（同号多色，请核对物料档案）';
+      return [{ value: label, label, raw: value, row, disabled: true }];
+    }
+    const label = row.code && row.name && (sharedCode || row.name !== row.code) ? row.code + ' · ' + row.name : value;
+    return [{ value: label, label, raw: value, row, disabled: false }];
   });
 }
 export function changeVariant(
@@ -117,7 +120,7 @@ export function changeVariant(
   if (!write(field, line)) return;
   const options = variantChoices(catalog, field);
   const matches = options.filter((o) => o.raw === value);
-  const found = selected || (matches.length === 1 ? matches[0].row : undefined);
+  const found = selected || (matches.length === 1 && !matches[0].disabled ? matches[0].row : undefined);
   const prior = line[field];
   if (prior === value && !selected) return;
   if (field === 'color' || field === 'colorCode') {

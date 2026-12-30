@@ -51,7 +51,7 @@
                   <a-input
                     v-model:value="draft.code"
                     :disabled="isCodeDisabled || saving"
-                    :maxlength="64"
+                    :maxlength="255"
                     allow-clear
                     :placeholder="original ? '请输入客户编码' : '留空由系统自动生成 CU 编号'"
                   />

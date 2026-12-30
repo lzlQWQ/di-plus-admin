@@ -233,6 +233,7 @@
             <ProductPhoto :file="record.imageFiles?.[1]" />
           </a-space>
           <span v-else-if="column.dataIndex === 'normalizeIssue'" class="issue">{{ text }}</span>
+          <span v-else-if="column.dataIndex === 'colors'">{{ (view('colors') && record.colors?.map(materialColorLabel).join('、')) || '—' }}</span>
           <span v-else-if="Array.isArray(text)">{{ text.join('、') || '—' }}</span
           ><span v-else-if="typeof text === 'boolean'">{{ text ? '是' : '否' }}</span>
         </template>
@@ -339,7 +340,7 @@
   import { computed, onMounted, ref, onBeforeUnmount, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { materialItemApi as fabricApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
-  import type { MaterialTarget, MaterialItemVO } from '/@/api/business/material/item/item-model';
+  import { materialColorLabel, type MaterialTarget, type MaterialItemVO } from '/@/api/business/material/item/item-model';
   import type { Id } from '/@/types/id';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -545,7 +546,7 @@
       busy.value = false;
       if (!copy.valid()) return;
       if (data.id !== current.id || data.version !== current.version) return message.warning('来源档案已变化，请刷新后重新选择');
-      await create(data, true);
+      await create({ ...data, colors: view('colors') ? data.colors?.map(({ code, name }) => ({ code, name })) : undefined }, true);
     } catch (e) {
       if (active()) errorReporter.captureError(e);
     } finally {

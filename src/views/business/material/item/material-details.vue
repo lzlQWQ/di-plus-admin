@@ -138,6 +138,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import type { Id } from '/@/types/id';
+  import { materialColorOptions, type MaterialColor } from '/@/api/business/material/item/item-model';
   import type { MaterialElement, MaterialAttribute, MaterialRisk, MaterialSpec, MaterialLocationView } from '/@/api/business/material/item/item-model';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { detailHeader } from '/@/components/business/design/detail-page';
@@ -146,7 +147,7 @@
   type Group = 'elements' | 'attributes' | 'risks';
   type Permission = 'locations' | 'composition' | 'attributes' | 'risks';
   const emit = defineEmits<{ switch: [tab: string] }>();
-  const props = defineProps<{ resource: 'materialItem' | 'materialAccessory'; specs?: MaterialSpec[]; colors?: string[] | null; tab: string; view: (key: Permission) => boolean; writable: (key: Permission) => boolean; busy: boolean }>();
+  const props = defineProps<{ resource: 'materialItem' | 'materialAccessory'; specs?: MaterialSpec[]; colors?: MaterialColor[] | null; tab: string; view: (key: Permission) => boolean; writable: (key: Permission) => boolean; busy: boolean }>();
   const elements = defineModel<MaterialElement[]>('elements');
   const attributes = defineModel<MaterialAttribute[]>('attributes');
   const risks = defineModel<MaterialRisk[]>('risks');
@@ -205,10 +206,10 @@
   const showColor = computed(() => user.canViewField(props.resource, 'colors') && user.canViewField(props.resource, 'locationColorCode'));
   const editColumn = (key: string) => props.view('locations') && props.writable('locations') && user.canViewField(props.resource, key) && user.canEditField(props.resource, key);
   const specNames = computed(() => props.specs?.flatMap(({ name }) => name?.trim() ? [{ value: name.trim() }] : []) ?? []);
-  const colorOptions = computed(() => props.colors?.map((value) => ({ value })));
+  const colorOptions = computed(() => materialColorOptions(props.colors));
   const mayAdd = computed(() => editColumn('locationId') &&
     (!specNames.value.length || (showSpec.value && editColumn('locationSpecName'))) &&
-    (!props.colors?.length || (showColor.value && editColumn('locationColorCode'))));
+    (!colorOptions.value.length || (showColor.value && editColumn('locationColorCode'))));
   const mayRemove = (row: MaterialLocationView) => !row.id || (editColumn('locationId')
     && (row.specName === '' || (showSpec.value && editColumn('locationSpecName')))
     && (row.colorCode === '' || (showColor.value && editColumn('locationColorCode'))));
@@ -216,7 +217,7 @@
   const locationFields = computed(() => [
     ...(showSpec.value && (specNames.value.length || locations.value?.some(row => row.specName))
       ? [{ dataIndex: 'specName', title: '规格', width: 198, permission: 'locationSpecName', options: specNames.value, configurable: false }] : []),
-    ...(showColor.value && (props.colors?.length || locations.value?.some(row => row.colorCode))
+    ...(showColor.value && (colorOptions.value.length || locations.value?.some(row => row.colorCode))
       ? [{ dataIndex: 'colorCode', title: '色号', width: 168, permission: 'locationColorCode', options: colorOptions.value, configurable: false }] : []),
     { dataIndex: 'warehouseName', title: '仓库', width: 222, configurable: false },
     { dataIndex: 'locationName', title: '库位 *', width: 292, headerValue: (row: MaterialLocationView) =>
@@ -346,7 +347,10 @@
         if (showSpec.value && editColumn('locationSpecName') && (specNames.value.length ? !specNames.value.some(s => s.value === row.specName) : row.specName)) {
           return invalid('locations', i, 'specName', '请按当前规格调整货位');
         }
-        if (showColor.value && editColumn('locationColorCode') && (props.colors?.length ? !props.colors.includes(row.colorCode ?? '') : row.colorCode)) {
+        if (showColor.value && editColumn('locationColorCode') && colorOptions.value.some((o) => o.disabled && o.value === row.colorCode)) {
+          return invalid('locations', i, 'colorCode', '货位色号对应多种颜色，请核对物料档案');
+        }
+        if (showColor.value && editColumn('locationColorCode') && (colorOptions.value.length ? !colorOptions.value.some((o) => o.value === row.colorCode) : row.colorCode)) {
           return invalid('locations', i, 'colorCode', '请按当前色号调整货位');
         }
         if (showSpec.value && showColor.value && (editColumn('locationSpecName') || editColumn('locationColorCode')) && seen.has(key)) {

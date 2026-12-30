@@ -435,7 +435,7 @@
   import { sameStyleOrder } from '/@/api/business/order/production-files';
   import { useUserStore } from '/@/store/modules/system/user';
   import { useDictStore } from '/@/store/modules/system/dict';
-  import { MATERIAL_UNIT, MATERIAL_COLOR } from '/@/constants/support/dict-const';
+  import { MATERIAL_UNIT } from '/@/constants/support/dict-const';
   import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
@@ -776,7 +776,6 @@
         key,
         materialChoices(
           data,
-          dict.getDictData(MATERIAL_COLOR),
           (field) => visible(field) && user.canViewField(materialResource(r), field === 'specName' ? 'specifications' : 'colors')
         )
       );

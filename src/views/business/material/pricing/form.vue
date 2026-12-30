@@ -164,7 +164,8 @@
   import { mainViolation } from '/@/components/business/design/value-rule';
   import { useUserStore } from '/@/store/modules/system/user';
   import { useDictStore } from '/@/store/modules/system/dict';
-  import { MATERIAL_COLOR, MATERIAL_UNIT } from '/@/constants/support/dict-const';
+  import { materialColorOptions } from '/@/api/business/material/item/item-model';
+  import { MATERIAL_UNIT } from '/@/constants/support/dict-const';
   import { materialVariants } from '/@/components/business/order/components/po-grid';
   import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
@@ -270,14 +271,15 @@
     draft.value.currencyName = label;
   }
   const specs = ref<string[]>([]),
-    colors = ref<string[]>([]);
+    colors = ref<ReturnType<typeof materialColorOptions>>([]);
   const units = computed(() =>
     (dict.getDictData(MATERIAL_UNIT) as { id: Id; dataLabel: string; disabledFlag?: boolean; dictDisabledFlag?: boolean }[]).filter(
       (u) => !u.disabledFlag && !u.dictDisabledFlag
     )
   );
   function options(key: Key) {
-    return (key === 'unitName' ? units.value.map((u) => u.dataLabel) : key === 'spec' ? specs.value : colors.value).map((value) => ({ value }));
+    if (key === 'colorCode') return user.canViewField(accessory.value ? 'materialAccessory' : 'materialItem', 'colors') ? colors.value : [];
+    return (key === 'unitName' ? units.value.map((u) => u.dataLabel) : specs.value).map((value) => ({ value }));
   }
   const optionsLoading = ref(false);
   let optionSeq = 0;
@@ -336,11 +338,9 @@
       if (!variantsReady) {
         const { data } = await (flag ? materialAccessoryApi : materialItemApi).queryDetail(id);
         if (!valid() || !editable.value || data?.id !== id || data.disabledFlag) return;
-        const variants = materialVariants(data, dict.getDictData(MATERIAL_COLOR), source, (k) =>
-          k === 'spec' ? writable('spec') : ['color', 'colorCode'].includes(k) && writable('colorCode')
-        );
+        const variants = materialVariants(data, source, (k) => k === 'spec' && writable('spec'));
         specs.value = variants.spec;
-        colors.value = variants.colors.flatMap((r) => (r.code ? [r.code] : []));
+        colors.value = source('colors') && writable('colorCode') ? materialColorOptions(data.colors) : [];
         if (fill && !busy.value && !row.unitName && writable('unitName') && source('purchaseUnitId'))
           row.unitName = units.value.find((u) => u.id === data.purchaseUnitId)?.dataLabel;
         sourceCategory = category(flag) ? data.categoryId ?? undefined : undefined;
@@ -407,6 +407,14 @@
       row = draft.value,
       old = initial.value;
     try {
+      if (writable('colorCode') && row.colorCode && optionsLoading.value) {
+        message.warning('正在核对物料色号，请稍后保存');
+        return;
+      }
+      if (writable('colorCode') && user.canViewField(accessory.value ? 'materialAccessory' : 'materialItem', 'colors') && colors.value.some((o) => o.disabled && o.value === row.colorCode)) {
+        message.warning('该色号对应多种颜色，请核对物料档案');
+        return;
+      }
       const key = fields.value.find((k) => writable(k) && required(k) && !String(row[k] ?? '').trim() && (!row.id || !!old[k]));
       const allowed = (k: string) => inputKeys.includes(k as Key) && writable(k as Key);
       const issue = mainViolation(appearance.value, row, old.id ? old : undefined, allowed);

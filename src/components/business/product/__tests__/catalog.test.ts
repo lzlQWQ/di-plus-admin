@@ -2,6 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { h, reactive } from 'vue';
 import type { FormInstance } from 'ant-design-vue';
 import { renderer, node, settle } from '/@/test-utils/renderer';
+import { materialColorIssue, materialColorLabel, materialColorOptions } from '/@/api/business/material/item/item-model';
 import { changes, writableMaterialRows, useCatalogEditor, useCatalogTable, type CatalogRow, type FieldSpec } from '../catalog';
 import { buildTree, filterCategories, selectableCategory } from '/@/components/business/product/category-tree-select/tree';
 
@@ -113,6 +114,30 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup.splice(0).forEach((fn) => fn());
+});
+
+it('面辅料按颜色行保留顺序和身份，复制不带原编号，未授权不能提交', () => {
+  const input = { colors: [{ id: '9007199254740993', code: ' 01 ', name: '蓝' }, { code: '01', name: ' 青 ' }] };
+  writableMaterialRows(input, true, () => true);
+  expect(input.colors).toEqual([{ id: '9007199254740993', code: ' 01 ', name: '蓝' }, { code: '01', name: ' 青 ' }]);
+  writableMaterialRows(input, false, () => true);
+  expect(input.colors).toEqual([{ code: ' 01 ', name: '蓝' }, { code: '01', name: ' 青 ' }]);
+  writableMaterialRows(input, true, () => false);
+  expect(input).not.toHaveProperty('colors');
+});
+
+it('同号异名可明确选择，仅保存色号时提示核对；名称和色号至少有一项，按原值校验重复', () => {
+  const rows = [{ code: '01', name: '蓝' }, { code: '01', name: '青' }, { code: '02', name: '' }, { code: '', name: '花色' }];
+  expect(materialColorIssue(rows)).toBeUndefined();
+  expect(rows.map(materialColorLabel)).toEqual(['蓝 (01)', '青 (01)', '02', '花色']);
+  expect(materialColorIssue([...rows, { code: '01', name: '蓝' }])).toContain('重复');
+  expect(materialColorIssue([...rows, { code: '01 ', name: ' 蓝' }])).toBeUndefined();
+  expect(materialColorIssue([{ code: '', name: ' ' }])).toContain('填写');
+  expect(materialColorOptions(rows)).toEqual([
+    { value: '01', label: expect.stringContaining('核对'), disabled: true },
+    { value: '02', label: '02', disabled: false },
+  ]);
+  expect(materialColorOptions([{ code: '01', name: '红' }])[0]).toMatchObject({ label: '红 (01)', disabled: false });
 });
 
 describe('产品基础档案', () => {
