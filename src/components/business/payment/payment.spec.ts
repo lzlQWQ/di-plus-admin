@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { defineComponent, h, ref } from 'vue';
 import { categoryTree, formatValue, patch, paymentPages } from '/@/constants/business/basic/pay-method/pay-method-const';
 import { all, container, node, renderer, settle } from '/@/test-utils/renderer';
 import type { PartnerAccountVO } from '/@/api/business/partner/account/account-model';
@@ -19,13 +20,15 @@ vi.mock('/@/components/support/file-upload/index.vue', () => ({ default: contain
 vi.mock('/@/components/framework/enum-select/index.vue', () => ({ default: container('enum') }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: container('inline') }));
 vi.mock('/@/components/business/archive-summary.vue', () => ({ default: container('summary') }));
+const extraDirty = ref(false);
 vi.mock('/@/components/business/design/inline', () => ({
-  useInlineFields: () => ({ load: vi.fn(), dirty: { value: false }, writable: { value: false }, patch: { value: {} } }),
+  useInlineFields: () => ({ load: vi.fn(), dirty: extraDirty, writable: { value: access.accountForm }, patch: { value: {} }, validate: () => true }),
 }));
 const access = vi.hoisted(() => ({
   update: true, code: true, queryDetail: vi.fn(), accounts: vi.fn(), supplier: vi.fn(), accountForm: false, hideAccount: false, denySupplier: false,
 }));
 vi.mock('/@/api/business/partner/account/account-api', () => ({ accountApi: { queryList: access.accounts } }));
+vi.mock('/@/api/business/partner/account-change/account-change-api', () => ({ partnerAccountChangeApi: { queryDetail: access.queryDetail } }));
 vi.mock('/@/api/business/partner/supplier/supplier-api', () => ({ supplierApi: { queryDetail: access.supplier } }));
 vi.mock('/@/api/business/basic/purpose/purpose-api', () => ({ basicPurposeApi: { queryDetail: access.queryDetail } }));
 vi.mock('/@/store/modules/system/user', () => ({
@@ -37,6 +40,73 @@ vi.mock('/@/store/modules/system/user', () => ({
 }));
 
 describe('结算与收款账户', () => {
+  it.each([
+    { update: false, approved: false, editable: false },
+    { update: true, approved: true, editable: false },
+    { update: true, approved: false, editable: true },
+  ])('收款账户变更按权限、状态和主表或扩展差异开放保存，校验中防重 %o', async ({ update, approved, editable }) => {
+    access.accountForm = true;
+    access.update = update;
+    const row = { id: '074', version: 1, approved, remark: '原原因', bankAccount: '****0004' };
+    access.queryDetail.mockResolvedValueOnce({ data: row });
+    let rejectValidation!: () => void;
+    const validate = vi.fn(() => new Promise<void>((_resolve, reject) => { rejectValidation = reject; }));
+    const root = node('root');
+    const app = renderer.createApp(Form, { resource: 'partnerAccountChange' });
+    app.component('a-form', defineComponent({
+      setup(_, { expose, slots }) {
+        expose({ validateFields: validate });
+        return () => h('form', slots.default?.() ?? []);
+      },
+    }));
+    for (const key of ['alert', 'form-item', 'row', 'col', 'space', 'spin', 'button', 'input', 'input-number', 'radio-group',
+      'tree-select', 'select', 'switch', 'textarea']) {
+      app.component('a-' + key, container(key));
+    }
+    const form = app.mount(root) as unknown as { showModal: (target: typeof row) => Promise<void> };
+    const saveButton = () => all(root).find((item) => item.type === 'button' && item.props.type === 'primary');
+    try {
+      await form.showModal(row);
+      await settle();
+      expect(all(root).some((item) => item.type === 'form')).toBe(true);
+      if (!editable) {
+        expect(saveButton()).toBeUndefined();
+        expect(all(root).find((item) => item.type === 'inline')?.props.disabled).toBe(true);
+        return;
+      }
+      const save = () => saveButton()!.props;
+      expect(save().disabled).toBe(true);
+      await save().onClick();
+      expect(validate).not.toHaveBeenCalled();
+      const changeReason = all(root).find((item) => item.type === 'textarea')!.props['onUpdate:value'];
+      changeReason('修改原因');
+      await settle();
+      expect(save().disabled).toBe(false);
+      changeReason(' 原原因 ');
+      await settle();
+      expect(save().disabled).toBe(true);
+      extraDirty.value = true;
+      await settle();
+      expect(save().disabled).toBe(false);
+      const pending = save().onClick();
+      await settle();
+      expect(save()).toMatchObject({ disabled: true, loading: true });
+      await save().onClick();
+      expect(validate).toHaveBeenCalledOnce();
+      rejectValidation();
+      await pending;
+      await settle();
+      expect(save()).toMatchObject({ disabled: false, loading: false });
+      extraDirty.value = false;
+      await settle();
+      expect(save().disabled).toBe(true);
+    } finally {
+      extraDirty.value = false;
+      access.accountForm = false;
+      access.update = true;
+      app.unmount();
+    }
+  });
   it.each([true, false])('收款账户变更可选同档同步户并保留脱敏显示，限定原账户为 %s', async (fixed) => {
     access.accountForm = true;
     const source = { id: '074', archiveId: '38', version: 7, externalSync: 1, bankAccount: '****0004', payee: '演示户' };
@@ -59,6 +129,7 @@ describe('结算与收款账户', () => {
     try {
       await form.showModal(undefined, false, fixed ? source : undefined, true);
       await settle();
+      expect(all(root).find((item) => item.type === 'button' && item.props.type === 'primary')?.props.disabled).toBe(false);
       if (!fixed) {
         await all(root).find((item) => item.type === 'reference')!.props.onPick(archive);
         await settle();

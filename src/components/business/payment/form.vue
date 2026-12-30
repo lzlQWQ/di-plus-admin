@@ -10,7 +10,7 @@
     :change-labels="labels"
     :dirty="dirty"
     :tracking-ready="!loading"
-    :save-changes="editable && !blocked && !uploading ? save : undefined"
+    :save-changes="canSave ? save : undefined"
     @close="close"
   >
     <a-spin :spinning="loading">
@@ -110,9 +110,7 @@
     <template #footer="{ close: leave }">
       <a-space style="margin-right: auto">
         <a-button :disabled="saving || uploading" @click="leave()">{{ editable ? '取消' : '关闭' }}</a-button>
-        <a-button v-if="editable" type="primary" :loading="saving" :disabled="loading || uploading || reading || !!blocked" @click="save"
-          >保存</a-button
-        >
+        <a-button v-if="editable" type="primary" :loading="saving" :disabled="!canSave" @click="save">保存</a-button>
       </a-space>
     </template>
   </RecordPanel>
@@ -246,6 +244,9 @@
         ? original.value.parentId !== draft.value.parentId || original.value.sortOrder !== draft.value.sortOrder
         : extra.dirty.value ||
           (creating.value ? shown.value.some((key) => draft.value[key] !== defaults.value[key]) : Object.keys(changes.value).length > 0))
+  );
+  const canSave = computed(
+    () => editable.value && !loading.value && !saving.value && !uploading.value && !reading.value && !blocked.value && (creating.value || dirty.value)
   );
   function text(key: PaymentField) {
     const value = draft.value[key];
@@ -422,7 +423,7 @@
     }
   }
   async function save() {
-    if (!editable.value || loading.value || saving.value || reading.value || blocked.value || uploading.value) return;
+    if (!canSave.value) return;
     saving.value = true;
     const session = captureSession();
     const ticket = epoch;
