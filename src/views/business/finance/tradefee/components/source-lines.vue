@@ -17,6 +17,7 @@
       </template>
     </template>
     <RecordTable
+      @column-visibility="rowAnchors.changed"
       ref="table"
       :table-id="
         itemized
@@ -48,6 +49,10 @@
           <a-button danger :disabled="busy || !checked.length" @click="remove"
             >移除所选{{ checked.length ? '（' + checked.length + '）' : '' }}</a-button
           >
+        </template>
+        <template v-if="itemized && visible.length">
+          <a-button class="price-jump" type="link" :disabled="busy" @click="jump('declarePrice')">定位申报价</a-button>
+          <a-button v-if="showRemark" class="price-jump" type="link" :disabled="busy" @click="jump('remark')">定位差异说明</a-button>
         </template>
         <a-button v-if="table?.hasQuery" @click="reset">查看全部并恢复原序</a-button>
       </template>
@@ -106,6 +111,7 @@
   </RecordSection>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, ref, shallowRef, watch } from 'vue';
   import Decimal from 'decimal.js';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -118,6 +124,7 @@
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { invoiceQuantityIssue, sourceKey, sourceLimit } from '/@/views/business/finance/tradefee/components/source-selection';
+  import { useTradeSources } from '/@/views/business/finance/tradefee/components/source-fields';
 
   type Line = InvoiceItem & { volume?: string };
   const props = defineProps<{
@@ -166,6 +173,11 @@
     if (key === 'declarePrice' ? !props.editPrice : !props.editRemark || !props.showRemark) return;
     emit('edit', row, key, value ?? undefined);
   }
+  const rowAnchors = useReferenceAnchors();
+  const referenceColumns = useTradeSources(
+    () => props.rows, () => props.invoice ? '出口发票' : '进口费用', () => !!props.itemized, false,
+    () => !!props.rows.length && rowAnchors.visible('sourceNumber')
+  );
   const columns = computed(() => [
     { title: '行号', dataIndex: 'seq', width: 54, align: 'center', headerQuery: false },
     { title: labels.sourceNumber, dataIndex: 'sourceNumber', width: 184, configurable: false },
@@ -213,6 +225,7 @@
             ...detailHeader<Line>(true, (row) => (snapshot.value ? snapshot.value.get(row.sourceId)?.allocation : props.shares.get(row.sourceId))),
           },
         ]),
+    ...referenceColumns.value,
   ]);
   function sync(rows: readonly Line[]) {
     visible.value = rows;
@@ -243,6 +256,14 @@
     snapshot.value = undefined;
   }
   const hidden = computed(() => visible.value.length < props.rows.length);
+  // 窄屏横向定位，不清掉用户正在使用的查排。优先定位可见范围内需核对的行。
+  function jump(field: 'declarePrice' | 'remark') {
+    if (props.busy || !props.itemized || (field === 'remark' && !props.showRemark)) return;
+    const target = [props.itemized.invalid, props.itemized.missing].find(
+      (issue) => issue?.field === field && visible.value.includes(issue.row)
+    )?.row ?? visible.value[0];
+    if (target) void table.value?.focusRow(keyOf(target), field, field === 'declarePrice' ? !!props.editPrice : !!props.editRemark);
+  }
   function locate(row: Line, field: string) {
     reset();
     void table.value?.focusRow(keyOf(row), field, field === 'declarePrice' ? props.editPrice : props.editRemark);
@@ -253,7 +274,11 @@
       if (count > previous || !count) reset();
     }
   );
-  watch(() => props.readonly, reset);
+  // 新建保存后来源不可增删，保留原有表头排序与筛选，清掉只在选源时有效的勾选。
+  watch(() => props.readonly, () => {
+    checked.value = [];
+    snapshot.value = undefined;
+  });
   defineExpose({ reset, hidden, locate });
 </script>
 <style scoped>
@@ -272,6 +297,14 @@
   .customer {
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+  .price-jump {
+    padding-inline: 4px;
+  }
+  @container (min-width: 1240px) {
+    .price-jump {
+      display: none;
+    }
   }
   .total {
     font-weight: 600;

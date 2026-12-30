@@ -63,9 +63,10 @@
           <TableOperator
             :key="columnKey"
             :table-id="TABLE_ID_CONST.BUSINESS.TRADE_FEE"
-            :model-value="columns"
+            :model-value="settings"
             :refresh="refresh"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -76,7 +77,7 @@
         :empty-hint="emptyHints[applied?.kind || '']"
         row-key="id"
         :query="query"
-        :columns="company?.arranged ?? columns"
+        :columns="displayColumns"
         :data-source="rows"
         :loading="loading"
         :pagination="false"
@@ -111,7 +112,7 @@
         />
       </div>
     </a-card>
-    <TradeFeeForm ref="editor" :navigation="list.navigation" @reload-list="refresh" />
+    <TradeFeeForm ref="editor" :navigation="list.navigation" :current-id="list.current?.id" @reload-list="refreshSaved" />
     <a-modal v-model:open="historyOpen" title="变更记录 · 最近 100 次操作" :footer="null">
       <a-list class="history-events" :data-source="events" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }">
         <template #renderItem="{ item }">
@@ -127,6 +128,7 @@
 
 <script setup lang="ts">
   import { computed, reactive, ref, watch, onBeforeUnmount } from 'vue';
+  import type { Id } from '/@/types/id';
   import { SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -137,6 +139,8 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { permittedColumns } from '/@/components/business/design/company-order';
+  import { usePartyTable } from '/@/components/business/partner/party-fields';
+  import { useTradeListReferences } from './components/trade-references';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import FilterPins from '/@/components/business/design/filter-pins.vue';
@@ -186,10 +190,11 @@
   const headers = new Set(['number', 'kind', 'status', 'remark', 'createTime', 'updateTime']);
   const base = computed(() =>
     Object.keys(labels)
-      .filter((key) => !key.endsWith('Id') && !['attachments', 'allocations', 'invoiceLines', 'invoiceItems'].includes(key) && view(key))
+      .filter((key) => (!key.endsWith('Id') || key === 'departurePortId' || key === 'arrivalPortId')
+        && !['attachments', 'allocations', 'invoiceLines', 'invoiceItems'].includes(key) && view(key))
       .map((key) => ({
         title: labels[key],
-        dataIndex: key,
+        dataIndex: key.replace(/PortId$/, 'PortName'),
         width: ['goods', 'sourceNumber', 'number', 'expenseNumber', 'remark', 'reason'].includes(key) ? 220 : 136,
         ellipsis: true,
         headerQuery: headers.has(key) ? true : 'resize',
@@ -197,6 +202,17 @@
   );
   const columnKey = computed(() => base.value.map((c) => c.dataIndex).join(','));
   const columns = ref([...base.value]);
+  const arranged = () => company.value?.arranged ?? columns.value;
+  const {
+    settings, columns: displayColumns, visible: referenceVisible, changed: referenceSettingsChanged,
+  } = usePartyTable(
+    () => columns.value, arranged, () => references.value,
+    () => company.value?.referencesReady === true
+  );
+  const references = useTradeListReferences(
+    () => rows.value,
+    (key) => !loading.value && can('query') && !failed.value && referenceVisible(key)
+  );
   function setColumns(next: typeof columns.value) {
     columns.value = permittedColumns(next, (c) => base.value.some((item) => item.dataIndex === c.dataIndex));
   }
@@ -242,6 +258,16 @@
   }
   function refresh() {
     return load({ ...(applied.value ?? query) });
+  }
+  async function refreshSaved(id?: Id) {
+    if (!id) return refresh();
+    // 新建记录在当前筛选和分页内才定位。慢请求不能覆盖新的查询或已经切换的单据。
+    await list.refreshAfterSave(async () => {
+      const pending = refresh();
+      const ticket = sequence;
+      await pending;
+      return ticket === sequence && !failed.value && can('query') && editor.value?.recordId === id;
+    }, id);
   }
   async function history() {
     if (!list.single || blocked.value) return;

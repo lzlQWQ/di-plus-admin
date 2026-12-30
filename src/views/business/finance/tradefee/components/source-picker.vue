@@ -19,6 +19,7 @@
         <a-button @click="reset">重置</a-button>
       </form>
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         ref="table"
         :table-id="TABLE_ID_CONST.BUSINESS.TRADE_FEE_SOURCE"
         :columns="columns"
@@ -104,6 +105,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import type { Id } from '/@/types/id';
@@ -120,6 +122,7 @@
   import { workshopApi } from '/@/api/business/quality/workshop/workshop-api';
   import type { Query } from '/@/api/business/quality/workshop/workshop-model';
   import { batchIssue, sameSource, sourceIssue, sourceKey, sourceLimit } from '/@/views/business/finance/tradefee/components/source-selection';
+  import { useTradeSources } from '/@/views/business/finance/tradefee/components/source-fields';
 
   const props = defineProps<{ kind: string; existing?: FeeSource[]; showUnit: boolean; itemized?: boolean }>();
   const emit = defineEmits<{ cancel: []; choose: [rows: FeeSource[]] }>();
@@ -147,6 +150,11 @@
   const current = () => active && isCurrentSession(session);
   const keyOf = (row: FeeSource) => sourceKey(row, invoice.value);
   const displayRows = computed(() => (reviewing.value ? selected.value : candidates.value));
+  const rowAnchors = useReferenceAnchors();
+  const referenceColumns = useTradeSources(
+    () => displayRows.value, () => props.kind, () => !!props.itemized, true,
+    () => current() && !failed.value && !loading.value, rowAnchors.visible
+  );
   const visibleKeys = computed(() => new Set(visible.value.map(keyOf)));
   const picked = computed(() => new Set(selected.value.map(keyOf)));
   const combined = computed(() => [...(props.existing ?? []), ...selected.value]);
@@ -171,6 +179,7 @@
     ...(batch.value || (invoice.value && candidates.value.some((row) => sourceIssue(row, true)))
       ? [{ dataIndex: 'choice', title: '可选状态', width: 136, headerQuery: false }]
       : []),
+    ...referenceColumns.value,
   ]);
 
   function syncRows(rows: readonly FeeSource[]) {

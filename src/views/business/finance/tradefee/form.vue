@@ -3,9 +3,9 @@
     ref="panel"
     :open="visible"
     :title="draft.number || '进出口发票与费用申请'"
-    :initial-dock-width="lines ? 1240 : undefined"
+    :initial-dock-width="lines && draft.itemized ? 1320 : lines || savedBatch ? 1240 : undefined"
     :busy="busy || uploading"
-    :navigation="old ? props.navigation : undefined"
+    :navigation="old && old.id === props.currentId ? props.navigation : undefined"
     :dirty="dirty"
     :draft="{ ...draft, extensions: extra.design.values.value }"
     :change-labels="labels"
@@ -13,11 +13,13 @@
     :save-changes="editable && !itemsBlocked && !submitIssue ? save : undefined"
     @close="close"
   >
-    <div class="trade-sheet">
+    <a-alert v-if="savedProblem" type="warning" show-icon :message="savedProblem" />
+    <div v-else class="trade-sheet">
       <RecordSection title="单据信息">
         <template #meta
-          ><a-tag v-if="view('status') && draft.status" color="processing">{{ draft.status }}</a-tag></template
+          ><a-tag v-if="view('status') && draft.status" :color="draft.status === '已作废' ? 'default' : 'processing'">{{ draft.status }}</a-tag></template
         >
+        <a-alert v-if="savedBatch" type="info" show-icon :message="'本次分摊生成 ' + savedBatch + ' 张费用单，当前显示首张。后续修改仅对当前费用单生效。'" />
         <a-alert v-if="itemsBlocked" type="warning" show-icon message="当前无法查看完整的分行计价明细，请核对客户、出库、币种及票价权限后重新打开" />
         <a-form layout="vertical" :model="draft" :disabled="locked">
           <a-row :gutter="16">
@@ -72,6 +74,7 @@
                     invoice ? '选择待开票' : draft.kind === '费用申请' ? '选择检验单' : '选择入库单'
                   }}</a-button>
                 </a-input-group>
+                <ReferenceValues v-if="origin" v-bind="origin" :id="draft.sourceId" :enabled="originVisible" />
               </a-form-item>
             </a-col>
             <a-col v-if="!draft.itemized && !draft.invoiceLines && !draft.allocations && view('goods') && draft.kind !== '费用申请'" :xs="24" :md="12" :xl="8"
@@ -88,12 +91,14 @@
                 <a-form-item label="起运港" required>
                   <CommonSelect v-if="canAllocate" v-model:value="draft.departurePortId" :disabled="locked" type="basicTrade" :params="{ tradeKind: '港口' }" />
                   <span v-else>{{ draft.departurePortName || '—' }}</span>
+                  <ReferenceValues v-if="!canAllocate" source="basicTrade" label="起运港" :id="draft.departurePortId" :enabled="tradeVisible" />
                 </a-form-item>
               </a-col>
               <a-col v-if="view('arrivalPortId')" :xs="24" :md="12" :xl="8">
                 <a-form-item label="到达港" required>
                   <CommonSelect v-if="canAllocate" v-model:value="draft.arrivalPortId" :disabled="locked" type="basicTrade" :params="{ tradeKind: '港口' }" />
                   <span v-else>{{ draft.arrivalPortName || '—' }}</span>
+                  <ReferenceValues v-if="!canAllocate" source="basicTrade" label="到达港" :id="draft.arrivalPortId" :enabled="tradeVisible" />
                 </a-form-item>
               </a-col>
               <a-col v-if="draft.allocationNumber && view('allocationNumber')" :xs="24" :md="12" :xl="8">
@@ -117,7 +122,7 @@
               </a-form-item>
             </a-col>
             <a-col v-if="invoice && !itemsBlocked && view('verified') && old" :xs="12" :md="8" :xl="6"
-              ><a-form-item label="核价">{{ itemChanges ? '保存后待核价' : draft.verified == null ? '—' : draft.verified ? '已核价' : '待核价' }}</a-form-item></a-col
+              ><a-form-item label="核价">{{ verification }}</a-form-item></a-col
             >
             <a-col v-if="view('feeName') && view('feeId')" :xs="24" :md="12" :xl="8">
               <a-form-item :required="!invoice" :label="feeLabel">
@@ -132,6 +137,7 @@
                   :placeholder="'请选择' + feeLabel"
                 />
                 <span v-else>{{ draft.feeName || '—' }}</span>
+                <ReferenceValues v-if="!write('feeId') || !canFee" source="basicTrade" label="费用项目" :id="draft.feeId" :enabled="tradeVisible" />
               </a-form-item>
             </a-col>
             <a-col v-if="view('feeAmount')" :xs="24" :md="12" :xl="8">
@@ -211,9 +217,12 @@
                   :placeholder="draft.itemized ? '填写整张发票的事由，价差请在对应行说明' : invoice ? '申报价与原价不同时请填写差异说明' : '填写申请事由'"
               /></a-form-item>
             </a-col>
-            <a-col v-if="view('expenseNumber') && draft.expenseNumber" :span="24"
-              ><a-form-item label="关联异常费用单">{{ draft.expenseNumber }}</a-form-item></a-col
-            >
+            <a-col v-if="view('expenseNumber') && draft.expenseNumber" :span="24">
+              <a-form-item label="关联异常费用单">
+                {{ draft.expenseNumber }}
+                <ReferenceValues source="financePayableexpense" label="异常费用" :id="draft.expenseId" :enabled="can('query') && canReadExpense()" />
+              </a-form-item>
+            </a-col>
             <a-col v-if="view('reason') && draft.reason" :span="24"><a-alert :message="'退回原因 ' + draft.reason" type="warning" show-icon /></a-col>
           </a-row>
           <InlineFields :disabled="!editable || locked" :unsaved="dirty || locked" />
@@ -223,7 +232,8 @@
     <template #footer>
       <a-alert v-if="submitIssue" type="warning" show-icon :message="submitIssue" />
       <a-space wrap>
-        <a-button :disabled="busy" @click="requestClose">{{ submitIssue ? '关闭' : '取消' }}</a-button>
+        <a-button :disabled="busy" @click="requestClose">{{ submitIssue || savedProblem || (old && !dirty) ? '关闭' : '取消' }}</a-button>
+        <a-button v-if="savedProblem && receipt && can('query')" :loading="busy" @click="retryRead">重新读取</a-button>
         <a-button v-if="editable" type="primary" :disabled="!!submitIssue || uploading || itemsBlocked || (!!old && !dirty)" :loading="busy" @click="save">保存</a-button>
         <a-button
           v-for="action in operations"
@@ -305,7 +315,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, ref, watch, onBeforeUnmount } from 'vue';
+  import { computed, nextTick, ref, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
@@ -320,6 +330,8 @@
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import SourceLines from '/@/views/business/finance/tradefee/components/source-lines.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { canReadExpense, canReadTrade, tradeOrigin } from './components/trade-references';
   import SourcePicker from '/@/views/business/finance/tradefee/components/source-picker.vue';
   import { batchIssue, invoiceQuantityIssue, sourceIssue, sourceKey, sourceLimit } from '/@/views/business/finance/tradefee/components/source-selection';
   import { itemWriteIssue, previewHeader, previewInvoice } from '/@/views/business/finance/tradefee/components/invoice-items';
@@ -343,8 +355,8 @@
     type FeeReview,
   } from '/@/api/business/finance/tradefee/tradefee-model';
 
-  const props = defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const props = defineProps<{ navigation?: RecordNavigation; currentId?: Id }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore();
   const extra = useInlineFields('financeTradeFee');
   const panel = ref<InstanceType<typeof RecordPanel>>();
@@ -356,7 +368,12 @@
     draft = ref<Partial<FeeRow>>({});
   const initial = ref('');
   const submitIssue = ref('');
-  const locked = computed(() => busy.value || uploading.value || !!submitIssue.value);
+  const savedProblem = ref('');
+  const savedBatch = ref(0);
+  type Receipt = { id: Id; previous?: number; kind?: string; itemized: boolean };
+  const receipt = ref<Receipt>();
+  const recordId = computed(() => visible.value ? old.value?.id : undefined);
+  const locked = computed(() => busy.value || uploading.value || !!submitIssue.value || !!savedProblem.value);
   const review = ref<Review>();
   const operation = ref<Partial<FeeReview>>({});
   const can = (key: string) => user.permissionsReady && user.hasPermission('finance:tradefee:' + key);
@@ -377,15 +394,15 @@
     user.hasPermission('basic:currency:query') && fields('basicCurrency', ['code', 'name', 'baseFlag', 'standardId', 'beginDate', 'endDate']) &&
     ['sourceId', 'sourceLineId', 'goods', 'sourceNumber', 'quantity', 'price', 'declarePrice', 'amount'].every(view)
   );
-  const itemsBlocked = computed(() => {
-    const row = old.value ?? draft.value;
+  function unavailableItems(row: Partial<FeeRow>, saved: boolean) {
     if (!row.itemized) return false;
     if (!itemAccess.value) return true;
-    if (!old.value) return !can('source') || !['sourceId', 'sourceLineId'].every((key) => user.canEditField('financeTradeFeeCreate', key));
+    if (!saved) return !can('source') || !['sourceId', 'sourceLineId'].every((key) => user.canEditField('financeTradeFeeCreate', key));
     // 旧单来源不可见时，不得退回单行界面或在空清单上继续核价、改价。
     return !row.invoiceItems || row.invoiceItems.length < 2 || !!batchIssue(row.invoiceItems, true, true) ||
       row.invoiceItems.some((item) => !item.declarePrice || !item.amount);
-  });
+  }
+  const itemsBlocked = computed(() => unavailableItems(old.value ?? draft.value, !!old.value));
   const inboundAccess = computed(() =>
     ['supply:inbound:query', 'supply:inbound:inventory', 'basic:warehouse:query'].every((key) => user.hasPermission(key)) &&
     fields('basicWarehouse', ['code', 'name']) && fields('supplyInbound', ['number', 'status', 'quantity', 'batch', 'warehouseId', 'materialId'])
@@ -394,18 +411,25 @@
     user.hasPermission('quality:workshop:query') && fields('qualityWorkshop', ['status', 'number', 'inspectionQty']) &&
     view('quantity') && (old.value ? !!draft.value.sourceId : can('source') && write('sourceId'))
   );
-  const canFee = computed(
-    () => user.hasPermission('basic:trade:query') && ['tradeKind', 'name', 'price', 'unit'].every((k) => user.canViewField('basicTrade', k))
-  );
-  const dirty = computed(() => visible.value && (initial.value !== draftValue(draft.value) || extra.dirty.value));
+  const canFee = computed(canReadTrade);
+  const tradeVisible = computed(() => visible.value && can('query') && canFee.value && view('feeName') && view('feeId'));
+  const origin = computed(() => tradeOrigin(draft.value.kind));
+  const originVisible = computed(() => visible.value && can('query') && !savedProblem.value && ['kind', 'sourceId', 'sourceNumber', 'quantity'].every(view)
+    && (draft.value.kind === '费用申请' ? canWorkshop.value : view('goods') && (draft.value.kind === '出口发票'
+      ? saleAccess.value && view('sourceLineId') && view('price') : draft.value.kind === '进口费用' && inboundAccess.value)));
+  const dirty = computed(() => visible.value && !savedProblem.value && (initial.value !== draftValue(draft.value) || extra.dirty.value));
   const itemChanges = computed(() => old.value?.itemized && draftValue(old.value.invoiceItems) !== draftValue(draft.value.invoiceItems));
-  const editable = computed(
-    () =>
-      can('query') &&
-      view('status') &&
-      view('kind') &&
-      (old.value ? !itemsBlocked.value && can('update') && ['草稿', '已退回'].includes(old.value.status ?? '') : can('add'))
-  );
+  const verification = computed(() => {
+    if (itemChanges.value) return '保存后待核价';
+    if (draft.value.verified == null) return '—';
+    if (draft.value.status === '已作废') return draft.value.verified ? '作废前已核价' : '作废前未核价';
+    return draft.value.verified ? '已核价' : '待核价';
+  });
+  function canEdit(row?: FeeRow) {
+    return can('query') && view('status') && view('kind') &&
+      (row ? !unavailableItems(row, true) && can('update') && ['草稿', '已退回'].includes(row.status ?? '') : can('add'));
+  }
+  const editable = computed(() => !savedProblem.value && canEdit(old.value));
   const write = (key: string) =>
     editable.value &&
     view(key) &&
@@ -586,9 +610,14 @@
   }
   function close() {
     ++epoch;
+    extra.discardLoad();
+    extra.design.reset({}, false);
     pendingChange.value = undefined;
     visible.value = false;
     submitIssue.value = '';
+    savedProblem.value = '';
+    savedBatch.value = 0;
+    receipt.value = undefined;
     initial.value = '';
     busy.value = false;
     uploading.value = false;
@@ -601,6 +630,12 @@
   async function requestClose() {
     return !visible.value || !!(await panel.value?.requestClose());
   }
+  function fillDraft(row?: FeeRow) {
+    old.value = row;
+    draft.value = row ? { ...row, ...(row.itemized && row.invoiceItems ? { invoiceItems: row.invoiceItems.map((item) => ({ ...item })) } : {}) }
+      : { kind: allowedKinds.value[0] };
+    initial.value = draftValue(draft.value);
+  }
   async function showModal(id?: Id) {
     if (busy.value || !can('query') || (visible.value && !(await requestClose()))) return;
     const token = ++epoch;
@@ -609,20 +644,21 @@
     try {
       const row = id ? await api.detail(id) : undefined;
       if (token !== epoch || !isCurrentSession(session)) return;
-      old.value = row;
+      if (id && (!row || row.id !== id)) {
+        message.warning('单据与当前选择不符，请刷新列表');
+        return;
+      }
       if (!id && (!write('kind') || !allowedKinds.value.length)) {
         message.warning('缺少业务类型、来源或费用项目的新增权限，请先核对授权');
         return;
       }
-      await extra.load(row?.id, row?.version, false, row, editable.value);
+      await extra.load(row?.id, row?.version, false, row, canEdit(row));
       if (token !== epoch || !isCurrentSession(session)) return;
       if (!extra.ready.value || extra.problem.value) {
         message.warning(extra.problem.value || '页面配置未就绪');
         return;
       }
-      draft.value = row ? { ...row, ...(row.itemized && row.invoiceItems ? { invoiceItems: row.invoiceItems.map((item) => ({ ...item })) } : {}) }
-        : { kind: allowedKinds.value[0] };
-      initial.value = draftValue(draft.value);
+      fillDraft(row);
       visible.value = true;
     } finally {
       if (token === epoch) busy.value = false;
@@ -765,9 +801,59 @@
       if (token === epoch) busy.value = false;
     }
   }
+  // 写入已经成功。读取失败时只保留回读依据，不让空白草稿重新走新增，也不混用旧权限或旧动态值。
+  function readFailed() {
+    extra.discardLoad();
+    extra.design.reset({}, false);
+    old.value = undefined;
+    draft.value = {};
+    initial.value = '';
+    savedProblem.value = receipt.value
+      ? '已保存，但未能读取最新单据或动态字段。请重新读取，切勿重复新建。'
+      : '已保存，但未取得有效的单据标识。请关闭后刷新列表核对，切勿重复新建。';
+    emit('reloadList');
+    return false;
+  }
+  async function readSaved(token: number) {
+    const target = receipt.value;
+    const current = () => token === epoch && visible.value && isCurrentSession(session) && can('query');
+    if (!current()) return false;
+    if (!target) return readFailed();
+    let row: FeeRow;
+    try {
+      row = await api.detail(target.id);
+      if (!current()) return false;
+      if (!row || row.id !== target.id || !Number.isSafeInteger(row.version) || row.version < 0 ||
+        (target.previous != null && row.version <= target.previous) || !row.status || row.kind !== target.kind ||
+        !view('kind') || !view('status') || !!row.itemized !== target.itemized) return readFailed();
+      await extra.load(row.id, row.version, false, row, canEdit(row));
+    } catch {
+      return current() ? readFailed() : false;
+    }
+    if (!current()) return false;
+    if (!extra.ready.value || extra.problem.value || !view('kind') || !view('status')) return readFailed();
+    fillDraft(row);
+    savedProblem.value = '';
+    receipt.value = undefined;
+    await nextTick();
+    if (!current()) return false;
+    panel.value?.resetChanges?.();
+    emit('reloadList', row.id);
+    return true;
+  }
+  async function retryRead() {
+    if (busy.value || !savedProblem.value || !receipt.value || !isCurrentSession(session)) return;
+    const token = epoch;
+    busy.value = true;
+    try {
+      if (await readSaved(token)) message.success('已读取最新单据');
+    } finally {
+      if (token === epoch) busy.value = false;
+    }
+  }
   async function save() {
     if (!editable.value || locked.value || sourceOpen.value || pendingChange.value || review.value ||
-      !visible.value || !isCurrentSession(session) || !checkItems('save')) return;
+      !visible.value || !isCurrentSession(session) || (old.value && !dirty.value) || !checkItems('save')) return false;
     const token = epoch;
     busy.value = true;
     try {
@@ -821,16 +907,26 @@
         return;
       }
       const body = extra.attach(patch(draft.value, old.value, write));
+      const restore = panel.value?.captureScroll?.();
+      const batch = draft.value.allocations?.length ?? 0;
+      const previous = old.value;
+      const { kind, itemized } = draft.value;
+      let id: Id;
       try {
-        await api.save(body);
+        id = await api.save(body);
       } catch (error) {
         if (token === epoch && isCurrentSession(session)) failed(error);
-        return;
+        return false;
       }
-      if (token !== epoch || !isCurrentSession(session)) return;
-      message.success(draft.value.allocations ? '已按体积分摊生成 ' + draft.value.allocations.length + ' 张费用单' : '已保存');
-      close();
-      emit('reloadList');
+      if (token !== epoch || !isCurrentSession(session)) return false;
+      message.success(batch ? '已按体积分摊生成 ' + batch + ' 张费用单' : '已保存');
+      if (batch) savedBatch.value = batch;
+      // 分摊接口返回首张费用单的真实主键。之后仅按当前单据 id 和最新版本更新。
+      receipt.value = typeof id === 'string' && /^[1-9]\d{0,18}$/.test(id) && (!previous || previous.id === id)
+        ? { id, previous: previous?.version, kind, itemized: !!itemized } : undefined;
+      if (!await readSaved(token)) return false;
+      await restore?.();
+      return token === epoch && isCurrentSession(session) && !dirty.value;
     } finally {
       if (token === epoch) busy.value = false;
     }
@@ -845,7 +941,7 @@
     if (submitIssue.value) close();
   });
   onBeforeUnmount(close);
-  defineExpose({ visible, busy, showModal, requestClose });
+  defineExpose({ visible, busy, recordId, showModal, requestClose });
 </script>
 <style scoped>
   .note {
