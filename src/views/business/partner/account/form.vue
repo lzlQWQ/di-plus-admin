@@ -19,16 +19,12 @@
     @close="close"
   >
     <a-alert v-if="blocked" type="warning" show-icon :message="blocked" style="margin-bottom: 12px" />
-    <a-alert
-      v-else-if="isExternalSync"
-      type="info"
-      show-icon
-      message="外部集成创建的收款账户禁止直接编辑、删除或启停"
-      style="margin-bottom: 12px"
-    />
-
     <a-alert v-else type="info" show-icon style="margin-bottom: 12px"
-      :message="original ? '银行资料、票税和启停请在本户的「变更与历史」中提交财务复核。' : '新账户默认停用。保存后，请从「变更与历史」提交启用申请。'" />
+      :message="original ? '户名、银行资料、票税和启停变更需提交财务复核。' : '新账户默认停用。保存后，请从「变更与历史」提交启用申请。'">
+      <template v-if="original && canReview" #action>
+        <a-button type="link" :disabled="saving" @click="original && emit('review', original.id)">变更与历史</a-button>
+      </template>
+    </a-alert>
     <a-space v-if="original && mayReveal" wrap>
       <a-button type="link" :loading="reading" @click="reveal">{{ plaintext ? '隐藏账号' : '查看账号原文' }}</a-button>
       <span>{{ plaintext }}</span>
@@ -48,7 +44,7 @@
               allow-clear
               placeholder="请输入收款方名称（户名）"
             />
-            <p v-if="isFieldReadonly('payee')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!original && isFieldReadonly('payee')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -66,7 +62,7 @@
               :disabled="isFieldReadonly('accountType') || saving"
               placeholder="请选择账户性质"
             />
-            <p v-if="isFieldReadonly('accountType')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!original && isFieldReadonly('accountType')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -95,7 +91,7 @@
                 选择银行
               </a-button>
             </a-input-group>
-            <p v-if="isFieldReadonly('bankName')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!original && isFieldReadonly('bankName')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -109,7 +105,7 @@
               placeholder="选填，保留前导零"
               @change="handleManualBankInput"
             />
-            <p v-if="isFieldReadonly('bankCode')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!original && isFieldReadonly('bankCode')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -123,7 +119,7 @@
               placeholder="选填，保留前导零"
               @change="handleManualBankInput"
             />
-            <p v-if="isFieldReadonly('bankNumber')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!original && isFieldReadonly('bankNumber')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -140,7 +136,7 @@
               allow-clear
               placeholder="请输入银行账号（保存时自动去除空白与连字符）"
             />
-            <p v-if="isFieldReadonly('bankAccount')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!original && isFieldReadonly('bankAccount')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -188,7 +184,7 @@
               allow-clear
               placeholder="选填"
             />
-            <p v-if="isFieldReadonly('taxpayerNumber')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!original && isFieldReadonly('taxpayerNumber')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -201,7 +197,7 @@
               allow-clear
               placeholder="选填"
             />
-            <p v-if="isFieldReadonly('swiftCode')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!original && isFieldReadonly('swiftCode')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -214,7 +210,7 @@
               allow-clear
               placeholder="选填"
             />
-            <p v-if="isFieldReadonly('phone')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!original && isFieldReadonly('phone')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -227,7 +223,7 @@
               allow-clear
               placeholder="选填"
             />
-            <p v-if="isFieldReadonly('address')" class="field-readonly-tip">【无修改权限】</p>
+            <p v-if="!original && isFieldReadonly('address')" class="field-readonly-tip">【无修改权限】</p>
           </a-form-item>
         </a-col>
 
@@ -360,11 +356,13 @@
     archiveVersion?: number;
     extensionVersion?: number;
     readonly?: boolean;
+    canReview?: boolean;
     navigation?: RecordNavigation;
   }>();
 
   const emit = defineEmits<{
     reloadList: [id?: Id];
+    review: [id: Id];
   }>();
 
   const userStore = useUserStore();
@@ -407,8 +405,7 @@
   const canCreate = computed(() => !props.readonly && userStore.hasPermission(`${permPrefix.value}accountCreate`));
   const canUpdate = computed(() => !props.readonly && userStore.hasPermission(`${permPrefix.value}accountUpdate`));
 
-  const isExternalSync = computed(() => original.value?.externalSync === PARTNER_ACCOUNT_EXTERNAL_SYNC_ENUM.EXTERNAL.value);
-  const hasActionWritePerm = computed(() => (original.value ? canUpdate.value && !isExternalSync.value : canCreate.value));
+  const hasActionWritePerm = computed(() => (original.value ? canUpdate.value : canCreate.value));
 
   const canView = (field: AccountField) => userStore.canViewField(RESOURCE_CODE, field.replace(/ByName$/, 'By'));
   const canEditField = (field: AccountField) => hasActionWritePerm.value && (!original.value || field === 'remark') && userStore.canEditField(RESOURCE_CODE, field);
@@ -458,9 +455,7 @@
     'remark',
   ];
 
-  const formReadonly = computed(
-    () => Boolean(props.readonly) || isExternalSync.value || (!editableFields.some((f) => canEditField(f)))
-  );
+  const formReadonly = computed(() => !editableFields.some(canEditField));
 
   const canSubmit = computed(() => !formReadonly.value && !blocked.value && Boolean(props.archiveId) && props.archiveVersion !== undefined);
 
@@ -565,9 +560,7 @@
       items.push({ key: field, label, text });
     };
     pushIfView('externalSync', '外部同步', (val) =>
-      val === PARTNER_ACCOUNT_EXTERNAL_SYNC_ENUM.EXTERNAL.value
-        ? PARTNER_ACCOUNT_EXTERNAL_SYNC_ENUM.EXTERNAL.desc
-        : PARTNER_ACCOUNT_EXTERNAL_SYNC_ENUM.LOCAL.desc
+      Object.values(PARTNER_ACCOUNT_EXTERNAL_SYNC_ENUM).find((option) => option.value === val)?.desc ?? '—'
     );
     pushIfView('erpId', '外部系统 ID');
     pushIfView('sourceTenantId', '来源企业标识');
@@ -763,7 +756,7 @@
 
   .field-readonly-tip {
     margin: 4px 0 0;
-    color: #ff4d4f;
+    color: var(--di-danger);
     font-size: 12px;
     line-height: 1.4;
   }

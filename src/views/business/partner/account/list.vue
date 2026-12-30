@@ -94,7 +94,7 @@
             <template #icon><EyeOutlined /></template>
             详情
           </a-button>
-          <a-button v-if="canReview" :disabled="locked || !list.single" @click="openChanges">变更与历史</a-button>
+          <a-button v-if="canReview" :disabled="locked || !list.single" @click="openChanges(list.single?.id)">变更与历史</a-button>
           <a-button v-if="canDelete" danger :disabled="locked || !deletableTargets.length" @click="handleDelete">
             <template #icon><DeleteOutlined /></template>
             删除
@@ -185,7 +185,9 @@
         :archive-version="archiveVersion"
         :extension-version="extensionVersion"
         :readonly="readonly"
+        :can-review="canReview"
         :navigation="list.navigation"
+        @review="openChanges"
         @reload-list="handleFormReload"
       />
     </template>
@@ -245,7 +247,7 @@
       extensionVersion?: number;
       /** manage 为页签维护模式；select 为供应商基本资料开户行单选本档账户模式 */
       mode?: 'manage' | 'select';
-      /** 父档是否处于只读受限状态（如外企业下发供应商） */
+      /** 父窗口是否限制直接维护账户 */
       readonly?: boolean;
       /** 供应商基本资料是否可编辑（仅 mode="select" 生效，默认取 !readonly） */
       archiveEditable?: boolean;
@@ -294,10 +296,13 @@
   const reviewList = shallowRef<{ requestClose: () => Promise<boolean> }>();
   const canReview = computed(() => canQuery.value && userStore.hasPermission('partner:accountChange:query')
     && userStore.canViewField('partnerAccountChange', 'accountId'));
-  async function openChanges() {
-    const row = list.single;
-    if (!row || !canReview.value || locked.value || !(await leaveForm())) return;
-    if (props.archiveId === row.archiveId && canReview.value) review.value = row;
+  async function openChanges(id?: Id) {
+    const session = captureSession();
+    if (!id || !canReview.value || locked.value || !(await leaveForm())) return;
+    if (!mounted || !isCurrentSession(session) || !canReview.value) return;
+    // 详情内按正在查看的账户定位，不受列表中其他勾选行影响。
+    const row = rows.value.find((item) => item.id === id && item.archiveId === props.archiveId);
+    if (row) review.value = row;
   }
   async function closeChanges() {
     return (await reviewList.value?.requestClose()) ?? true;
@@ -394,11 +399,9 @@
     return (row as unknown as Record<string, unknown>)[field];
   }
 
-  const isLocalRow = (row: PartnerAccountVO) => row.externalSync !== PARTNER_ACCOUNT_EXTERNAL_SYNC_ENUM.EXTERNAL.value;
-
   const deletableTargets = computed(() => {
-    if (!canDelete.value || !list.targets.length) return [];
-    return list.targets.every((row) => isLocalRow(row) && row.status === PARTNER_ACCOUNT_STATUS_ENUM.DISABLED.value) ? list.targets : [];
+    if (!canQuery.value || !canDelete.value || !list.targets.length) return [];
+    return list.targets.every((row) => row.status === PARTNER_ACCOUNT_STATUS_ENUM.DISABLED.value) ? list.targets : [];
   });
 
   const pickedAccountRow = computed<PartnerAccountVO | undefined>(() => {
@@ -503,22 +506,24 @@
 
   async function handleDelete() {
     const targets = deletableTargets.value;
-    if (!targets.length || busy.value) return;
+    if (!targets.length || locked.value) return;
     if (!props.archiveId || props.archiveVersion == null || props.extensionVersion == null) {
       message.warning('档案版本信息缺失，请刷新后重试');
       return;
     }
-    if (!(await leaveForm())) return;
-    const names = targets.slice(0, 5).map(rowLabel).join('、') + (targets.length > 5 ? ' 等' : '');
-    const confirmed = await confirmBatchAction(`确认删除选中的 ${targets.length} 条收款账户？`, names, '删除', true);
-    if (!confirmed) return;
-
     const reqSession = captureSession();
     const archiveId = props.archiveId;
     const archiveVersion = props.archiveVersion;
     const extensionVersion = props.extensionVersion;
+    const stillSelected = () => mounted && isCurrentSession(reqSession) && props.archiveId === archiveId &&
+      props.archiveVersion === archiveVersion && props.extensionVersion === extensionVersion &&
+      targets.length === deletableTargets.value.length && targets.every((row, index) => row === deletableTargets.value[index]);
     busy.value = true;
     try {
+      if (!(await leaveForm()) || !stillSelected()) return;
+      const names = targets.slice(0, 5).map(rowLabel).join('、') + (targets.length > 5 ? ' 等' : '');
+      const confirmed = await confirmBatchAction(`确认删除选中的 ${targets.length} 条收款账户？`, names, '删除', true);
+      if (!confirmed || !stillSelected()) return;
       await accountApi.delete(props.archiveType, {
         archiveId,
         version: archiveVersion,

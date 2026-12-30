@@ -28,6 +28,7 @@ import { PARTNER_ACCOUNT_STATUS_ENUM, PARTNER_ACCOUNT_TYPE_ENUM } from '/@/const
 vi.mock('../../../../../store/modules/system/app-config', () => ({
   useAppConfigStore: () => ({ startFullScreen: vi.fn(), exitFullScreen: vi.fn() }),
 }));
+vi.mock('/@/components/business/payment/list.vue', () => ({ __esModule: true, default: container('payment-list') }));
 
 vi.mock('../../../../../components/support/table-operator/index.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
@@ -78,7 +79,7 @@ vi.mock('../../../../../components/framework/record-panel/index.vue', async () =
   return {
     default: dc({
       name: 'RecordPanel',
-      props: ['open', 'title', 'dirty', 'busy', 'draft', 'saveChanges'],
+      props: { open: Boolean, title: String, dirty: Boolean, busy: Boolean, draft: Object, saveChanges: Function },
       emits: ['close'],
       setup(props, { slots, emit, expose }) {
         expose({
@@ -828,7 +829,7 @@ describe('往来单位收款账户与银行目录前端组件', () => {
     expect(reloaded).toHaveBeenCalledWith(undefined);
   });
 
-  it('TableOperator 无法恢复无查看权列、新建默认停用与账号归一化、外部同步户锁定禁止写操作', async () => {
+  it('无查看权列无法恢复，外部同步和本地账户都按删除权及停用状态办理，启停须复核', async () => {
     const factoryId: Id = '1933058779095904256';
     grantedPermissions.add('partner:factory:accountQuery');
     grantedPermissions.add('partner:factory:accountCreate');
@@ -861,6 +862,10 @@ describe('往来单位收款账户与银行目录前端组件', () => {
           status: PARTNER_ACCOUNT_STATUS_ENUM.DISABLED.value,
           externalSync: 1,
         },
+        {
+          id: '6003', archiveId: factoryId, version: 1, payee: '启用的同步户',
+          externalSync: 1, status: PARTNER_ACCOUNT_STATUS_ENUM.ENABLED.value,
+        },
       ])
     );
 
@@ -890,22 +895,121 @@ describe('往来单位收款账户与银行目录前端组件', () => {
     const colKeys = (tableNode!.props.columns as { dataIndex: string }[]).map((c) => c.dataIndex);
     expect(colKeys).toEqual(['payee']);
 
-    // 选中外部同步账户（第 2 行）：启用与删除按钮必须保持禁用
+    // 选中已停用的外部同步账户。不允许直接启用，删除需要原操作权和版本。
     const rowsEl = all(root).filter((el) => el.type === 'tr');
-    expect(rowsEl).toHaveLength(2);
+    expect(rowsEl).toHaveLength(3);
     rowsEl[1].props.onClick?.({ target: { closest: () => null }, detail: 1 });
     await settle();
 
     const enableBtnExternal = all(root).find((el) => el.type === 'a-button' && content(el).includes('启用'));
     const deleteBtnExternal = all(root).find((el) => el.type === 'a-button' && content(el).includes('删除'));
     expect(enableBtnExternal).toBeUndefined();
+    expect(deleteBtnExternal!.props.disabled).toBe(false);
+    await deleteBtnExternal!.props.onClick();
+    await settle();
+    expect(accountDeleteMock).toHaveBeenCalledWith('factory', {
+      archiveId: factoryId, version: 7, extensionVersion: 2, rows: [{ id: '6002', version: 2 }],
+    });
+
+    // 启用和停用混选不能删除。确认期间撤权必须阻止实际请求。
+    tableNode!.props.rowSelection.onChange(['6002', '6003']);
+    await settle();
     expect(deleteBtnExternal!.props.disabled).toBe(true);
+    tableNode!.props.rowSelection.onChange(['6001', '6002']);
+    await settle();
+    expect(deleteBtnExternal!.props.disabled).toBe(false);
+    modalConfirmMock.mockImplementationOnce(({ onOk }) => {
+      grantedPermissions.delete('partner:factory:accountDelete');
+      onOk?.();
+    });
+    await deleteBtnExternal!.props.onClick();
+    await settle();
+    expect(accountDeleteMock).toHaveBeenCalledTimes(1);
+    expect(all(root).some((el) => el.type === 'a-button' && content(el).includes('删除'))).toBe(false);
 
     // 本地账户也不允许直接启用，必须经财务复核。
     rowsEl[0].props.onClick?.({ target: { closest: () => null }, detail: 1 });
     await settle();
     expect(all(root).some((el) => el.type === 'a-button' && content(el).includes('启用'))).toBe(false);
     expect(accountChangeStatusMock).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 1, undefined])('双击来源标志为 %s 的账户时仅直接保存获授权的备注差异', async (externalSync) => {
+    const archiveId = '0612';
+    grantedPermissions.add('partner:supplier:accountQuery');
+    grantedPermissions.add('partner:supplier:accountUpdate');
+    grantAllAccountFields();
+    if (externalSync === undefined) viewFields.delete('partnerAccount.externalSync');
+    const source = {
+      id: '0723', archiveId, version: 3, payee: '演示户', bankAccount: '****1234', status: 0, externalSync,
+      sourceTenantId: 'T1', sourceId: 'X2', remark: '原备注',
+    };
+    accountQueryListMock.mockResolvedValue(okResponse([source]));
+    const root = node('root');
+    const app = renderer.createApp(AccountList, { archiveType: 'supplier', archiveId, archiveVersion: 4, extensionVersion: 2 });
+    registerStubs(app);
+    app.mount(root);
+    unmount = () => app.unmount();
+    await settle();
+    all(root).find((el) => el.type === 'tr')!.props.onDblclick({ target: { closest: () => null }, detail: 2 });
+    await settle();
+
+    const remark = all(root).find((el) => el.type === 'a-textarea')!;
+    const account = all(root).find((el) => el.type === 'a-input' && el.props.value === '****1234')!;
+    expect(remark.props.disabled).toBe(false);
+    expect(account.props.disabled).toBe(true);
+    expect(content(root)).not.toMatch(/无修改权限|查看账号原文|变更与历史/);
+    const save = () => all(root).find((el) => el.type === 'a-button' && content(el) === '保存');
+    await save()!.props.onClick();
+    expect(accountUpdateMock).not.toHaveBeenCalled();
+    remark.props['onUpdate:value'](' 新备注 ');
+    await settle();
+    editFields.delete('partnerAccount.remark');
+    await settle();
+    expect(remark.props.disabled).toBe(true);
+    expect(save()).toBeUndefined();
+    expect(content(root)).toContain('【无修改权限】');
+    editFields.add('partnerAccount.remark');
+    grantedPermissions.delete('partner:supplier:accountUpdate');
+    await settle();
+    expect(save()).toBeUndefined();
+    grantedPermissions.add('partner:supplier:accountUpdate');
+    await settle();
+    await save()!.props.onClick();
+    expect(accountUpdateMock).toHaveBeenCalledWith('supplier', {
+      archiveId, version: 4, extensionVersion: 2, rows: [{ id: source.id, version: 3, remark: '新备注' }],
+    });
+    expect(accountUpdateMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('从外部账户详情进入变更与历史，按详情定位，不使用其他勾选行，也不直接更新账户', async () => {
+    const archiveId = '033';
+    grantedPermissions.add('partner:factory:accountQuery');
+    grantedPermissions.add('partner:accountChange:query');
+    viewFields.add('partnerAccountChange.accountId');
+    grantAllAccountFields(false);
+    const external = { id: '042', archiveId, version: 2, externalSync: 1, payee: '同步户' };
+    accountQueryListMock.mockResolvedValue(okResponse([{ id: '51', archiveId, version: 0, payee: '其他户' }, external]));
+    const root = node('root');
+    const app = renderer.createApp(AccountList, { archiveType: 'factory', archiveId, archiveVersion: 1, extensionVersion: 2 });
+    registerStubs(app);
+    app.mount(root);
+    unmount = () => app.unmount();
+    await settle();
+    all(root).find((el) => el.type === 'a-table')!.props.rowSelection.onChange(['51']);
+    all(root).filter((el) => el.type === 'tr')[1].props.onDblclick({ target: { closest: () => null }, detail: 2 });
+    await settle();
+    const detail = all(root).find((el) => el.type === 'record-panel' && el.props.title === '收款账户详情')!;
+    const review = all(detail).find((el) => el.type === 'a-button' && content(el) === '变更与历史')!;
+    expect(content(detail)).not.toContain('保存');
+    review.props.onClick();
+    await settle();
+    await vi.dynamicImportSettled();
+    const target = all(root).find((el) => el.type === 'payment-list')!;
+    expect(target.props['source-account']).toEqual(external);
+    expect(target.props.resource).toBe('partnerAccountChange');
+    expect(target.props.supplier).toBe(false);
+    expect(accountUpdateMock).not.toHaveBeenCalled();
   });
 
   it('新建收款账户默认停用（无启用权仍可提交）且自动去除账号中的空白与连字符', async () => {
@@ -1137,7 +1241,7 @@ describe('往来单位收款账户与银行目录前端组件', () => {
     expect(getRules('bankAccount')).toEqual([]);
     expect(getRules('status')).toEqual([]);
 
-    // 3. 外部同步账户：全只读锁定，bankAccount 与 status 规则均为空数组不误标红星
+    // 3. 外部同步账户同样走复核，敏感字段不参与直接保存。
     formRef.value.showModal({ ...localRow, id: '8002', externalSync: 1 });
     await settle();
     expect(getRules('bankAccount')).toEqual([]);

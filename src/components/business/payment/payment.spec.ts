@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { categoryTree, formatValue, patch, paymentPages } from '/@/constants/business/basic/pay-method/pay-method-const';
 import { all, container, node, renderer, settle } from '/@/test-utils/renderer';
+import type { PartnerAccountVO } from '/@/api/business/partner/account/account-model';
 import Form from './form.vue';
 
 vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn(), putRequest: vi.fn(), deleteRequest: vi.fn(), postRequest: vi.fn() }));
@@ -21,17 +22,94 @@ vi.mock('/@/components/business/archive-summary.vue', () => ({ default: containe
 vi.mock('/@/components/business/design/inline', () => ({
   useInlineFields: () => ({ load: vi.fn(), dirty: { value: false }, writable: { value: false }, patch: { value: {} } }),
 }));
-const access = vi.hoisted(() => ({ update: true, code: true, queryDetail: vi.fn() }));
+const access = vi.hoisted(() => ({
+  update: true, code: true, queryDetail: vi.fn(), accounts: vi.fn(), supplier: vi.fn(), accountForm: false, hideAccount: false, denySupplier: false,
+}));
+vi.mock('/@/api/business/partner/account/account-api', () => ({ accountApi: { queryList: access.accounts } }));
+vi.mock('/@/api/business/partner/supplier/supplier-api', () => ({ supplierApi: { queryDetail: access.supplier } }));
 vi.mock('/@/api/business/basic/purpose/purpose-api', () => ({ basicPurposeApi: { queryDetail: access.queryDetail } }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
-    hasPermission: (key: string) => !key.endsWith(':update') || access.update,
-    canViewField: (_resource: string, key: string) => key === 'code',
-    canEditField: (_resource: string, key: string) => key === 'code' && access.code,
+    hasPermission: (key: string) => key === 'partner:supplier:accountQuery' ? !access.denySupplier : !key.endsWith(':update') || access.update,
+    canViewField: (_resource: string, key: string) => access.accountForm ? !(access.hideAccount && key === 'bankAccount') : key === 'code',
+    canEditField: (_resource: string, key: string) => access.accountForm || (key === 'code' && access.code),
   }),
 }));
 
 describe('结算与收款账户', () => {
+  it.each([true, false])('收款账户变更可选同档同步户并保留脱敏显示，限定原账户为 %s', async (fixed) => {
+    access.accountForm = true;
+    const source = { id: '074', archiveId: '38', version: 7, externalSync: 1, bankAccount: '****0004', payee: '演示户' };
+    const archive = { id: source.archiveId, name: '演示供应商' };
+    access.supplier.mockResolvedValue({ data: archive });
+    access.accounts.mockResolvedValueOnce({ data: [
+      source,
+      { ...source, id: '75', archiveId: '39' },
+      { ...source, id: '76', bankAccount: undefined },
+      { ...source, id: '77', payee: undefined },
+      { ...source, id: '78', externalSync: 0, payee: '本地户' },
+    ] });
+    const root = node('root');
+    const app = renderer.createApp(Form, { resource: 'partnerAccountChange' });
+    for (const key of ['alert', 'form', 'form-item', 'row', 'col', 'space', 'spin', 'button', 'input',
+      'input-number', 'tree-select', 'radio-group', 'select', 'switch', 'textarea']) app.component('a-' + key, container(key));
+    const form = app.mount(root) as unknown as {
+      showModal: (target?: undefined, move?: boolean, account?: PartnerAccountVO, supplier?: boolean) => Promise<void>;
+    };
+    try {
+      await form.showModal(undefined, false, fixed ? source : undefined, true);
+      await settle();
+      if (!fixed) {
+        await all(root).find((item) => item.type === 'reference')!.props.onPick(archive);
+        await settle();
+      }
+      expect(access.accounts).toHaveBeenCalledWith('supplier', archive.id);
+      const picker = all(root).find((item) => item.type === 'select')!;
+      expect(picker.props.options).toEqual([
+        { value: '074', label: '演示户 · ****0004' },
+        { value: '78', label: '本地户 · ****0004' },
+      ]);
+      expect(picker.props.disabled).toBe(fixed);
+      if (!fixed) {
+        picker.props.onChange(source.id);
+        await settle();
+      }
+      expect(picker.props.value).toBe(source.id);
+      const model = all(root).find((item) => item.type === 'form')!.props.model;
+      expect(model.beforeBankAccount).toBe('****0004');
+      expect(model.accountVersion).toBe(7);
+      expect(patch('partnerAccountChange', {}, { ...model, payee: '演示户乙' }, () => true)).toEqual({
+        supplier: true, archiveId: '38', accountId: '074', accountVersion: 7, payee: '演示户乙',
+      });
+    } finally {
+      access.accountForm = false;
+      app.unmount();
+    }
+  });
+  it.each(['无原账号查看权', '仅有加工厂账户查询权'])('%s 时，从已选同步供应商账户也不能请求原档案或账户列表', async (reason) => {
+    access.accountForm = true;
+    access.hideAccount = reason === '无原账号查看权';
+    access.denySupplier = reason === '仅有加工厂账户查询权';
+    access.accounts.mockClear();
+    access.supplier.mockClear();
+    const root = node('root');
+    const app = renderer.createApp(Form, { resource: 'partnerAccountChange' });
+    app.config.warnHandler = () => {};
+    const form = app.mount(root) as unknown as {
+      showModal: (target: undefined, move: boolean, account: PartnerAccountVO, supplier: boolean) => Promise<void>;
+    };
+    try {
+      await form.showModal(undefined, false, { id: '074', archiveId: '38', version: 7, externalSync: 1 }, true);
+      await settle();
+      expect(access.supplier).not.toHaveBeenCalled();
+      expect(access.accounts).not.toHaveBeenCalled();
+    } finally {
+      access.accountForm = false;
+      access.hideAccount = false;
+      access.denySupplier = false;
+      app.unmount();
+    }
+  });
   it.each([
     { editCode: true, update: true, preset: false, writable: true },
     { editCode: true, update: true, preset: true, writable: false },

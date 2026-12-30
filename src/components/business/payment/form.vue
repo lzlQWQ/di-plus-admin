@@ -280,7 +280,7 @@
     try {
       const { data } = await accountApi.queryList(kind.value, row.id);
       if (ticket === sourceSequence && isCurrentSession(session) && available(kind.value))
-        accounts.value = data.filter((a) => a.archiveId === row.id && a.payee && a.bankAccount && a.externalSync !== 1);
+        accounts.value = data.filter((a) => a.archiveId === row.id && a.payee && a.bankAccount);
     } catch (error) {
       if (!isStaleSessionError(error)) errorReporter.captureError(error);
     } finally {
@@ -360,7 +360,10 @@
         message.warning('缺少新增填写权：' + missing.map((key) => labels[key]).join('、'));
         return;
       }
-      if (resource === 'partnerAccountChange' && (partners.value.every((p) => p.disabled) || !user.hasPermission('support:file:upload'))) {
+      if (resource === 'partnerAccountChange' && (
+        !user.hasPermission('support:file:upload') ||
+        (source ? supplier == null || !available(supplier ? 'supplier' : 'factory') : partners.value.every((p) => p.disabled))
+      )) {
         message.warning('请检查原账户查询、户名账号及凭据上传权');
         return;
       }
