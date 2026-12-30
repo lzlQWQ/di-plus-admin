@@ -3,7 +3,7 @@
     <a-form class="query-form" :model="query" :disabled="locked" @finish="search">
       <a-row class="query-form-row">
         <a-form-item class="query-form-item" label="年月">
-          <a-space>
+          <div class="month-switch">
             <a-button aria-label="上个月" :disabled="query.yearMonth === '1000-01'" @click="step(-1)"
               ><template #icon><LeftOutlined /></template
             ></a-button>
@@ -19,7 +19,7 @@
               ><template #icon><RightOutlined /></template
             ></a-button>
             <a-button @click="switchMonth(nowMonth())">本月</a-button>
-          </a-space>
+          </div>
         </a-form-item>
         <a-form-item v-if="view('kind')" class="query-form-item" label="日类型">
           <EnumSelect :options="types" width="132px" v-model:value="selectedKind" placeholder="全部类型" @change="search" />
@@ -431,11 +431,40 @@
   .calendar-page :deep(.ant-alert) {
     margin-bottom: 12px;
   }
-  .calendar-page :deep(.table-btn-block) {
+  /* 停靠后给工作周、批量设置等操作留出空间，月历切换和列工具放不下时整体换行。 */
+  .calendar-page .table-btn-block > .table-operate-block {
+    flex-basis: min(240px, 100%);
+  }
+  .calendar-page .table-setting-block {
+    max-width: 100%;
+    justify-content: flex-end;
+  }
+  .month-switch {
+    display: flex;
     flex-wrap: wrap;
     gap: 8px;
   }
-  .calendar-page :deep(.query-form-item .ant-space) {
-    flex-wrap: wrap;
+  @container query (max-width: 320px) {
+    .month-switch :deep(.ant-picker) {
+      order: -1;
+      width: 100%;
+    }
+  }
+  @container query (max-width: 235px) {
+    .calendar-page :deep(.query-form-item .ant-btn:not(.ant-btn-icon-only)) {
+      padding-inline: 6px;
+    }
+    .calendar-page :deep(.query-form-item .ant-form-item-row) {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .calendar-page :deep(.query-form-item .ant-form-item-label) {
+      flex: auto;
+      text-align: start;
+      padding-bottom: 4px;
+    }
+    .calendar-page :deep(.query-form-item .ant-form-item-control) {
+      flex: auto;
+    }
   }
 </style>
