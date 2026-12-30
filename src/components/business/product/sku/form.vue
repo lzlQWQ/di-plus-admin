@@ -1,8 +1,9 @@
 <template>
   <RecordPanel ref="panel" :open="open" :title="title" :busy="saving" :navigation="loading || original ? navigation : undefined"
-    :draft="tracked" :change-labels="changeLabels" :dirty="dirty" :tracking-ready="!loading" :save-changes="editable && !blocked ? save : undefined" @close="close">
+    :draft="tracked" :change-labels="changeLabels" :dirty="dirty" :tracking-ready="!loading && !savedWithoutDetail" :save-changes="editable && !blocked ? save : undefined" @close="close">
     <a-spin :spinning="loading">
-      <div v-if="open && !loading" class="basic-form">
+      <a-alert v-if="savedWithoutDetail" type="warning" show-icon message="已保存，暂时无法核对最新资料。请关闭后刷新列表查看，无需重复提交。" />
+      <div v-else-if="open && !loading" class="basic-form">
         <a-alert v-if="blocked || lockReason" :message="blocked || lockReason" :type="blocked ? 'warning' : 'info'" show-icon />
         <div v-if="canPick" class="combination" data-change-field="selection">
           <a-button :type="draft.itemId ? 'default' : 'primary'" :disabled="saving || !!blocked" @click="picker?.showModal()">
@@ -16,11 +17,11 @@
         <a-form v-if="price || barcodeKeys.length" class="basic-grid" layout="vertical" :model="draft" :disabled="saving || !!blocked">
           <template v-if="price">
             <a-form-item v-for="key in priceKeys" :key="key" :label="labels[key]" :name="key">
-              <DecimalNumber v-model:value="draft[key]" :disabled="!write(key)" :controls="false" placeholder="非负数，最多 4 位小数" />
+              <DecimalNumber v-model:value="draft[key]" :disabled="saving || !!blocked || !write(key)" :controls="false" placeholder="非负数，最多 4 位小数" />
               <div v-if="!right(key)" class="denied">{{ denied }}</div>
             </a-form-item>
             <a-form-item v-for="key in dateKeys" :key="key" :label="labels[key]" :name="key">
-              <a-date-picker v-model:value="draft[key]" :disabled="!write(key)" value-format="YYYY-MM-DD"
+              <a-date-picker v-model:value="draft[key]" :disabled="saving || !!blocked || !write(key)" value-format="YYYY-MM-DD"
                 :placeholder="key === 'effectiveFrom' ? '不限起始日期' : '不限结束日期'" />
               <div v-if="!right(key)" class="denied">{{ denied }}</div>
             </a-form-item>
@@ -28,7 +29,7 @@
           <template v-else>
             <a-form-item v-for="key in barcodeKeys" :key="key" :label="labels[key]" :name="key"
               :required="write(key) && (key === 'barcode' || (key === 'subItemCode' && !!draft.subItemName?.trim()))">
-              <a-input v-model:value="draft[key]" :disabled="!write(key)" :maxlength="key === 'subItemName' ? 128 : 64" allow-clear
+              <a-input v-model:value="draft[key]" :disabled="saving || !!blocked || !write(key)" :maxlength="key === 'subItemName' ? 128 : 64" allow-clear
                 :placeholder="key === 'barcode' ? '扫描或输入条码' : '输入' + labels[key]" />
               <div v-if="!right(key)" class="denied">{{ denied }}</div>
               <div v-else-if="key === 'subItemCode' && !write(key) && !lockReason" class="period-hint">已有价格或引用，组合不可调整</div>
@@ -36,7 +37,7 @@
           </template>
         </a-form>
         <div v-if="price && editable" class="period-hint">至少填写一项价格。生效和失效日期均包含当日。</div>
-        <SourceFields v-if="original" :module="module" :id="original.id" />
+        <SourceFields v-if="original" :key="'source-' + original.version" :module="module" :id="original.id" />
         <CreateFields v-else-if="!price" ref="createFields" :row="draft" :editable="editable && !saving && !blocked" />
         <section v-if="linkedSku && skuFields.length">
           <strong>货品规格动态列</strong>
@@ -67,7 +68,7 @@
 </template>
 <script setup lang="ts">
   import '/@/components/business/product/catalog.less';
-  import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { productBarcodeApi } from '/@/api/business/product/barcode/barcode-api';
   import { productPriceApi } from '/@/api/business/product/price/price-api';
@@ -91,13 +92,14 @@
   import type { Id } from '/@/types/id';
 
   const props = defineProps<{ module: SkuModule; fixedItemId?: Id; skuRows?: SkuRecord[]; navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [id: Id] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore();
   const { can, price, view, write: writable, missing, locked } = skuAccess(props.module, user);
   const api = price ? productPriceApi : productBarcodeApi;
   const open = ref(false);
   const loading = ref(false);
   const saving = ref(false);
+  const savedWithoutDetail = ref(false);
   const blocked = ref('');
   const panel = shallowRef<InstanceType<typeof RecordPanel>>();
   const picker = shallowRef<InstanceType<typeof VariantPicker>>();
@@ -111,6 +113,7 @@
   const createFields = shallowRef<InstanceType<typeof CreateFields>>();
   const title = computed(() => {
     const name = price ? '价格' : '条码';
+    if (savedWithoutDetail.value) return name + '已保存';
     if (loading.value || !original.value) return loading.value ? name + '详情' : '新建' + name;
     const item = view('itemCode') && original.value.itemCode;
     return name + '详情' + (item ? ' · ' + item : '');
@@ -124,7 +127,7 @@
   const write = (key: SkuField) => !lockReason.value && right(key) &&
     (!original.value || (key !== 'subItemCode' && !dimensions.some((field) => field === key)) || original.value.combinationEditable === true);
   const canPick = computed(() => !original.value ? can('add') && !missing().length : !price && dimensions.some(write));
-  const editable = computed(() => open.value && !loading.value && can('query') &&
+  const editable = computed(() => open.value && !loading.value && !savedWithoutDetail.value && can('query') &&
     (price ? [...amounts, ...periods].some(write) : barcodeFields.some(write) || canPick.value));
   const patch = computed(() => changes(price, draft.value, original.value, write));
   const dirty = computed(() => editable.value && (Object.keys(patch.value).length > 0 ||
@@ -157,6 +160,7 @@
   function close() {
     epoch++;
     open.value = false;
+    savedWithoutDetail.value = false;
     original.value = undefined;
     draft.value = {};
     blocked.value = '';
@@ -171,6 +175,15 @@
     const visible = (key: (typeof amounts)[number] | 'priceApprovedFlag') => view(key) && user.canViewField('productSku', key);
     return amounts.some((key) => visible(key) && row[key] != null && row[key] !== '') ||
       (visible('priceApprovedFlag') && row.priceApprovedFlag === true);
+  }
+  async function loadRecord(token: number, id: Id, itemId?: Id, previous?: number) {
+    const { data } = await api.detail(id);
+    if (!current(token)) return;
+    if (!data || data.id !== id || !Number.isInteger(data.version) || data.version < 0 ||
+      (previous != null && data.version <= previous) || (itemId && itemId !== data.itemId) ||
+      (props.fixedItemId && props.fixedItemId !== data.itemId)) throw new Error('规格已变化，请刷新后重试');
+    original.value = data;
+    draft.value = { ...data };
   }
   async function showModal(row?: SkuRecord) {
     if (!can('query') || open.value || (!row && (!can('add') || missing().length))) return;
@@ -190,11 +203,7 @@
           return;
         }
       }
-      const { data } = await api.detail(row.id);
-      if (!current(token)) return;
-      if (!data || data.id !== row.id || data.version == null || (props.fixedItemId && props.fixedItemId !== data.itemId)) throw new Error('规格已变化，请刷新后重试');
-      original.value = data;
-      draft.value = { ...data };
+      await loadRecord(token, row.id);
     } catch (error) {
       if (!current(token) || isStaleSessionError(error)) return;
       errorReporter.captureError(error);
@@ -204,7 +213,7 @@
     }
   }
   function choose(row: SkuOption) {
-    if (!current(epoch) || !canPick.value || saving.value || blocked.value) return;
+    if (!current(epoch) || savedWithoutDetail.value || !canPick.value || saving.value || blocked.value) return;
     if (props.fixedItemId && props.fixedItemId !== row.itemId) return;
     if (!price && !canChoose(row, original.value, write)) return;
     const { itemId, itemVersion, itemCode, itemName, itemColorId, colorName, itemSizeId, sizeName, itemBrandId, brandName } = row;
@@ -232,23 +241,40 @@
           ('subItemCode' in patch.value || 'subItemName' in patch.value)) return message.warning('填写子款名时必须填写子款号');
         if (!old && (row.itemVersion == null || !canChoose(row, undefined, write))) return message.warning('请先选择款色码组合');
       }
-      let savedId: Id;
+      const restore = panel.value?.captureScroll?.();
+      let savedId: Id | undefined;
       if (old) {
         if (!old.itemId || row.itemId !== old.itemId) return message.warning('款号已变化，请重新打开');
         const { id, version, itemId } = old;
         await api.update({ ...patch.value, id, version, itemId });
         savedId = id;
       } else if (price && row.id && row.version != null) {
-        savedId = (await productPriceApi.create({ id: row.id, version: row.version, itemId: row.itemId, ...patch.value })).data;
+        savedId = (await productPriceApi.create({ id: row.id, version: row.version, itemId: row.itemId, ...patch.value }))?.data;
       } else if (!price) {
         const extra = createFields.value?.validate();
         if (!extra) return;
-        savedId = (await productBarcodeApi.create({ itemId: row.itemId, itemVersion: row.itemVersion, ...patch.value, ...extra })).data;
+        savedId = (await productBarcodeApi.create({ itemId: row.itemId, itemVersion: row.itemVersion, ...patch.value, ...extra }))?.data;
       } else return;
       if (!current(token)) return;
+      // 首次定价沿用所选规格的主键。新增条码只能使用创建接口返回的主键。
+      try {
+        if (typeof savedId !== 'string' || !savedId.trim() || (price && savedId !== row.id)) throw new Error('无法核对已保存规格');
+        await loadRecord(token, savedId, row.itemId, old?.version ?? (price ? row.version : undefined));
+      } catch (error) {
+        if (!current(token)) return false;
+        savedWithoutDetail.value = true;
+        original.value = undefined;
+        draft.value = {};
+        emit('reloadList');
+        if (!isStaleSessionError(error)) errorReporter.captureError(error);
+        return false;
+      }
+      await nextTick();
+      if (!current(token)) return false;
+      panel.value?.resetChanges?.();
       message.success('保存成功');
-      close();
       emit('reloadList', savedId);
+      await restore?.();
     } catch (error) {
       if (!current(token) || isStaleSessionError(error)) return;
       errorReporter.captureError(error);

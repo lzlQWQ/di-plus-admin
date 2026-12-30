@@ -42,6 +42,8 @@ vi.mock('/@/components/business/product/sku/customer-price.vue', async () => {
   }) };
 });
 const notices = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn() }));
+const resetPanel = vi.hoisted(() => vi.fn());
+const restoreScroll = vi.hoisted(() => vi.fn());
 const hidden = new Set<string>();
 const blocked = new Set<string>();
 const user = {
@@ -79,7 +81,10 @@ vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
 vi.mock('/@/components/framework/record-panel/index.vue', async () => {
   const { h, defineComponent } = await import('vue');
   return { default: defineComponent({
-    setup: (_props, { slots, attrs }) => () => h('panel', attrs, [...slots.default!(), ...slots.footer!({ close: vi.fn() })]),
+    setup(_props, { slots, attrs, expose }) {
+      expose({ resetChanges: resetPanel, captureScroll: () => restoreScroll });
+      return () => h('panel', attrs, [...slots.default!(), ...slots.footer!({ close: vi.fn() })]);
+    },
   }) };
 });
 vi.mock('/@/components/business/design/source-fields.vue', () => ({ default: 'source-fields' }));
@@ -248,12 +253,12 @@ async function mount(module: SkuModule, create = false, fixedItemId?: string, li
   return { root, controls, reload, form };
 }
 
-async function mountList(module: SkuModule, pricePage = false) {
+async function mountList(module: SkuModule, pricePage = false, records: SkuRecord[] = [row]) {
   prepare(SkuForm, '../form.vue');
   prepare(SkuList, '../list.vue');
   prepare(BatchPrices, '../components/batch-prices.vue');
   prepare(DispatchCharge, '../components/dispatch-charge.vue');
-  api.getRequest.mockResolvedValue({ data: { list: [row], total: 100 } });
+  api.getRequest.mockResolvedValue({ data: { list: records, total: 100 } });
   const root = node('root');
   if (pricePage) prepare(PricePage, '../../../../../views/business/product/price/list.vue');
   const app = pricePage ? renderer.createApp(PricePage) : renderer.createApp(SkuList, { module });
@@ -372,16 +377,56 @@ describe('条码与价格列表', () => {
     await click(root, '确认调价');
     expect(notices.warning).toHaveBeenCalledWith('请至少填写一项价格');
     control('decimal')['onUpdate:value']('0');
+    api.getRequest.mockResolvedValueOnce({ data: { list: [{ ...row, version: 5, tagPrice: '0.0000' }], total: 1 } });
     await settle();
     await click(root, '确认调价');
     expect(api.putRequest).toHaveBeenCalledWith('/admin/product/price/batch', {
       itemId: row.itemId, targets: [{ itemId: row.itemId, id: row.id, version: 0 }], tagPrice: '0',
     });
+    expect(control('a-modal').open).toBe(true);
+    expect(control('record-table').rowSelection.selectedRowKeys).toEqual([row.id]);
+    expect(all(root).find((el) => content(el) === '确认调价' && el.type === 'a-button')?.props.disabled).toBe(true);
+    control('decimal')['onUpdate:value']('3');
+    api.getRequest.mockResolvedValueOnce({ data: { list: [], total: 0 } });
+    await settle();
+    await click(root, '确认调价');
+    expect(api.putRequest).toHaveBeenLastCalledWith('/admin/product/price/batch', {
+      itemId: row.itemId, targets: [{ itemId: row.itemId, id: row.id, version: 5 }], tagPrice: '3',
+    });
+    expect(control('a-modal').open).toBe(true);
+    expect(control('a-alert').message).toContain('调价已保存');
+    expect(all(root).some((el) => el.type === 'decimal')).toBe(false);
   });
   it('只有普通价格修改权不允许批量调价', async () => {
     blocked.add('product:price:batchUpdate');
     const { root } = await mountList('productPrice');
     expect(content(root)).not.toContain('批量调价');
+  });
+  it('批量刷新后列表换序，未变更的等价金额保留原版本，次次按主键定位', async () => {
+    const one = { ...row, tagPrice: '8' };
+    const two = { ...row, id: '72', tagPrice: '0', version: 5 };
+    const { root, control } = await mountList('productPrice', false, [one, two]);
+    control('record-table').rowSelection.onChange([one.id, two.id]);
+    await settle();
+    await click(root, '批量调价');
+    control('decimal')['onUpdate:value']('0');
+    api.getRequest.mockResolvedValueOnce({ data: { list: [two, { ...one, tagPrice: '0.00', version: 9 }], total: 2 } });
+    await settle();
+    await click(root, '确认调价');
+    const before = control('record-table').rowSelection.selectedRowKeys;
+    expect([...before].sort()).toEqual([one.id, two.id].sort());
+    control('decimal')['onUpdate:value']('3');
+    api.getRequest.mockResolvedValueOnce({ data: { list: [{ ...two, version: 6, tagPrice: '3' }, { ...one, version: 10, tagPrice: '3' }], total: 2 } });
+    await settle();
+    await click(root, '确认调价');
+    expect(api.putRequest).toHaveBeenLastCalledWith('/admin/product/price/batch', {
+      itemId: row.itemId, tagPrice: '3', targets: [
+        { itemId: row.itemId, id: one.id, version: 9 },
+        { itemId: row.itemId, id: two.id, version: 5 },
+      ],
+    });
+    await click(root, '关闭');
+    expect(all(root).some((el) => el.type === 'a-modal')).toBe(false);
   });
   it('不能以计价反推出被隐藏的出货价', async () => {
     hidden.add('productPrice.outPrice');
@@ -701,15 +746,47 @@ describe('规格表单实际提交', () => {
     expect(api.putRequest).toHaveBeenCalledWith('/admin/product/barcode', { id: row.id, itemId: row.itemId, version: 0, itemColorId: '22' });
   });
   it('新增条码用款号版本且不回传价格或只读键', async () => {
-    const { root, controls, reload } = await mount('productBarcode', true);
+    const { root, controls, reload, form } = await mount('productBarcode', true);
     controls('picker')[0].props.onChoose(row);
     controls('a-input')[0].props['onUpdate:value']('000040.00');
     await settle();
+    api.getRequest.mockResolvedValueOnce({ data: { ...row, version: 7, barcode: '000040.00' } });
     await click(root, '保存');
     expect(api.postRequest).toHaveBeenCalledWith('/admin/product/barcode', {
       itemId: row.itemId, itemVersion: 8, itemColorId: '21', itemSizeId: '32', barcode: '000040.00',
     });
     expect(reload).toHaveBeenCalledWith(row.id);
+    expect(form.open).toBe(true);
+    expect(controls('panel')[0].props.dirty).toBe(false);
+    expect(controls('a-input')[0].props.value).toBe('000040.00');
+    expect(resetPanel).toHaveBeenCalledOnce();
+    expect(restoreScroll).toHaveBeenCalledOnce();
+    controls('a-input')[0].props['onUpdate:value']('000040.01');
+    await settle();
+    api.getRequest.mockResolvedValueOnce({ data: { ...row, version: 9, barcode: '000040.01' } });
+    await click(root, '保存');
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/product/barcode', {
+      id: row.id, itemId: row.itemId, version: 7, barcode: '000040.01',
+    });
+    expect(form.open).toBe(true);
+    expect(controls('panel')[0].props.dirty).toBe(false);
+  });
+  it('已保存条码但未返回主键时保留明确提示，拒绝再次按新建提交', async () => {
+    const { controls, form } = await mount('productBarcode', true);
+    controls('picker')[0].props.onChoose(row);
+    controls('a-input')[0].props['onUpdate:value']('0001');
+    await settle();
+    const save = controls('a-button').find((el) => content(el) === '保存')!.props.onClick;
+    api.postRequest.mockResolvedValueOnce({ data: null });
+    expect(await save()).toBe(false);
+    await settle();
+    expect(form.open).toBe(true);
+    expect(controls('a-alert')[0].props.message).toContain('已保存');
+    expect(controls('a-input')).toHaveLength(0);
+    await save();
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    expect(resetPanel).not.toHaveBeenCalled();
   });
   it.each([{ tagPrice: '0' }, { outPrice: '0.0000' }, { costPrice: '10.50' }, { priceApprovedFlag: true }])(
     '款号入口已有可见价格或已审核时只读最新详情 %o', async (known) => {
@@ -731,17 +808,43 @@ describe('规格表单实际提交', () => {
     expect(api.getRequest).toHaveBeenCalledWith('/admin/product/price/candidates', expect.objectContaining({ id: row.id, itemId: row.itemId }));
     controls('decimal')[0].props['onUpdate:value']('1.25');
     await settle();
+    api.getRequest.mockResolvedValueOnce({ data: { ...row, version: 2, tagPrice: '1.2500' } });
     await click(root, '保存');
     expect(api.postRequest).toHaveBeenCalledWith('/admin/product/price', { id: row.id, itemId: row.itemId, version: 0, tagPrice: '1.25' });
     expect(api.putRequest).not.toHaveBeenCalled();
+    expect(controls('panel')[0].props.open).toBe(true);
+    expect(controls('panel')[0].props.dirty).toBe(false);
+    controls('decimal')[1].props['onUpdate:value']('0');
+    await settle();
+    api.getRequest.mockResolvedValueOnce({ data: { ...row, version: 3, tagPrice: '1.2500', outPrice: '0', priceApprovedFlag: true } });
+    await click(root, '保存');
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/product/price', { id: row.id, itemId: row.itemId, version: 2, outPrice: '0' });
+    expect(controls('decimal')[1].props.disabled).toBe(true);
+    expect(controls('a-button').some((el) => content(el) === '保存')).toBe(false);
   });
   it('新增价格用已有规格键，金额为零也可提交', async () => {
     const { root, controls } = await mount('productPrice', true);
     controls('picker')[0].props.onChoose(row);
     controls('decimal')[0].props['onUpdate:value']('0');
     await settle();
+    api.getRequest.mockResolvedValueOnce({ data: { ...row, version: 1, tagPrice: '0' } });
     await click(root, '保存');
     expect(api.postRequest).toHaveBeenCalledWith('/admin/product/price', { id: row.id, itemId: row.itemId, version: 0, tagPrice: '0' });
+  });
+  it.each(['wrongItem', 'readDenied', 'staleVersion'])('定价更新成功但回读 %s 时清空旧稿并阻止重放', async (failure) => {
+    const { root, controls, form } = await mount('productPrice');
+    controls('decimal')[0].props['onUpdate:value']('10.25');
+    await settle();
+    if (failure === 'readDenied') api.getRequest.mockRejectedValueOnce({ code: 30002 });
+    else api.getRequest.mockResolvedValueOnce({ data: failure === 'wrongItem' ? { ...row, version: 4, itemId: '1' } : row });
+    const save = controls('a-button').find((el) => content(el) === '保存')!.props.onClick;
+    await click(root, '保存');
+    expect(form.open).toBe(true);
+    expect(controls('a-alert')[0].props.message).toContain('已保存');
+    expect(controls('decimal')).toHaveLength(0);
+    await save();
+    expect(api.putRequest).toHaveBeenCalledOnce();
   });
   it('明细只提交已变更值，结果未知时阻止重复保存', async () => {
     api.putRequest.mockRejectedValueOnce({ code: 30004 });
@@ -772,6 +875,29 @@ describe('规格表单实际提交', () => {
     expect(content(root)).not.toContain('保存');
   });
 });
+  it('回读期间连续点击不重发，旧窗口的回读不能覆盖后来打开的条码', async () => {
+    const { controls, form, reload } = await mount('productBarcode');
+    controls('a-input')[0].props['onUpdate:value']('AA003');
+    await settle();
+    let resolve!: (value: unknown) => void;
+    api.getRequest.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    const save = controls('a-button').find((el) => content(el) === '保存')!.props.onClick;
+    const pending = save();
+    await settle();
+    expect(form.saving).toBe(true);
+    await save();
+    expect(api.putRequest).toHaveBeenCalledOnce();
+    controls('panel')[0].props.onClose();
+    const next = { ...row, id: '111', barcode: '另一条' };
+    api.getRequest.mockResolvedValueOnce({ data: next });
+    await form.showModal(next);
+    resolve({ data: { ...row, barcode: 'AA003', version: 2 } });
+    await pending;
+    await settle();
+    expect(controls('a-input')[0].props.value).toBe(next.barcode);
+    expect(reload).not.toHaveBeenCalled();
+    expect(resetPanel).not.toHaveBeenCalled();
+  });
 
 describe('规格候选', () => {
   it('更换条码组合限定同一款号，价格新增支持按条码复核', async () => {

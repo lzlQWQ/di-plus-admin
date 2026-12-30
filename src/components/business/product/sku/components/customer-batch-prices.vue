@@ -1,6 +1,6 @@
 <template>
-  <a-modal open :title="'批量调整' + kindNames[kind]" :width="680" :mask-closable="false" :keyboard="!saving" :closable="!saving" @cancel="cancel">
-    <p>共选 {{ rows.length }} 条。逐行填写新单价，留空保留原价，零元有效。任一已选记录发生变化，整批取消。</p>
+  <a-modal :open="true" :title="'批量调整' + kindNames[kind]" :width="680" :mask-closable="false" :keyboard="!saving" :closable="!saving" @cancel="cancel">
+    <p v-if="rows.length">共选 {{ rows.length }} 条。逐行填写新单价，留空保留原价，零元有效。任一已选记录发生变化，整批取消。</p>
     <a-form layout="vertical" :model="draft" class="prices">
       <a-form-item v-for="row in rows" :key="row.id" :name="row.id">
         <template #label>
@@ -9,18 +9,18 @@
         <DecimalNumber v-model:value="draft[row.id]" :disabled="saving || blocked" :controls="false" :placeholder="'原价 ' + displayDecimal(row.price)" style="width: 100%" />
       </a-form-item>
     </a-form>
-    <a-alert v-if="blocked" type="warning" show-icon message="结果或记录状态已变化，请关闭并刷新核对后再操作" />
+    <a-alert v-if="blocked" type="warning" show-icon :message="saved && !rows.length ? '调价已保存，部分定价已不在当前页或无法核对。请关闭后刷新查看。' : '结果或记录状态已变化，请关闭并刷新核对后再操作'" />
     <template #footer>
       <a-space style="display: flex">
-        <a-button :disabled="saving" @click="cancel">取消</a-button>
-        <a-button type="primary" :disabled="blocked" :loading="saving" @click="save">确认调价</a-button>
+        <a-button :disabled="saving" @click="cancel">{{ saved && !dirty ? '关闭' : '取消' }}</a-button>
+        <a-button type="primary" :disabled="blocked || (saved && !dirty)" :loading="saving" @click="save">确认调价</a-button>
       </a-space>
     </template>
   </a-modal>
 </template>
 
 <script setup lang="ts">
-  import { ref } from 'vue';
+  import { computed, ref, shallowRef } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { customerPriceApi as api, type CustomerPrice, type PriceKind } from '/@/api/business/product/price/customer-price-api';
   import { periods } from '/@/api/business/product/sku-model';
@@ -31,33 +31,37 @@
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
 
-  const props = defineProps<{ rows: CustomerPrice[]; kind: PriceKind }>();
+  const props = defineProps<{ rows: CustomerPrice[]; kind: PriceKind; reloadRows: () => Promise<CustomerPrice[]> }>();
+  const rows = shallowRef(props.rows);
+  const saved = ref(false);
   const emit = defineEmits<{ close: []; reloadList: [] }>();
   const draft = ref<Record<string, string | null>>({});
   const saving = ref(false);
   const blocked = ref(false);
   const session = captureSession();
-  const { can, label, locked, write, view } = customerPriceAccess(props.kind, useUserStore());
+  const { can, label, locked, write, view, target } = customerPriceAccess(props.kind, useUserStore());
+  const dirty = computed(() => rows.value.some((row) => draft.value[row.id]?.trim() &&
+    displayDecimal(draft.value[row.id]) !== displayDecimal(row.price)));
   function cancel() {
     if (saving.value) return;
     if (blocked.value) {
       emit('close');
       emit('reloadList');
-    } else if (Object.values(draft.value).some(Boolean)) {
+    } else if (dirty.value) {
       Modal.confirm({ title: '放弃已填写的调价金额？', okText: '放弃', cancelText: '继续编辑', onOk: () => emit('close') });
     } else emit('close');
   }
   async function save() {
-    if (saving.value || blocked.value || !isCurrentSession(session)) return;
+    if (saving.value || blocked.value || (saved.value && !dirty.value) || !isCurrentSession(session)) return;
     saving.value = true;
     try {
-      if (!can('batchUpdate') || !write('price', false) || !periods.every(view) || props.rows.some((row) => locked(row))) {
+      if (!can('batchUpdate') || !write('price', false) || !periods.every(view) || rows.value.some((row) => locked(row))) {
         blocked.value = true;
         return;
       }
       const targets = [];
       let changed = false;
-      for (const row of props.rows) {
+      for (const row of rows.value) {
         const price = draft.value[row.id]?.trim() || row.price;
         const issue = priceIssue({ price }, row, false);
         if (!price || issue) return message.warning(issue || '无法取得原单价，请刷新');
@@ -67,9 +71,25 @@
       if (!changed) return message.warning('请至少修改一条价格');
       await api.batch(targets);
       if (!isCurrentSession(session)) return;
+      saved.value = true;
+      const fresh = await props.reloadRows().catch(() => []);
+      if (!isCurrentSession(session)) return;
+      const byId = new Map(fresh.map((row) => [row.id, row]));
+      const next: CustomerPrice[] = [];
+      for (const old of rows.value) {
+        const row = byId.get(old.id);
+        if (!row || row.skuId !== old.skuId || row[target] !== old[target] || !Number.isInteger(row.version) ||
+          row.version < old.version || locked(row) || !write('price', false) || !periods.every(view) ||
+          displayDecimal(row.price) !== displayDecimal(draft.value[old.id]?.trim() || old.price)) {
+          blocked.value = true;
+          draft.value = {};
+          rows.value = [];
+          return;
+        }
+        next.push(row);
+      }
+      rows.value = next;
       message.success('已保存选中记录的价格');
-      emit('close');
-      emit('reloadList');
     } catch (error) {
       if (!isCurrentSession(session) || isStaleSessionError(error)) return;
       errorReporter.captureError(error);

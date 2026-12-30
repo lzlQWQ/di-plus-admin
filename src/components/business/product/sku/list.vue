@@ -74,7 +74,7 @@
           show-size-changer show-quick-jumper show-less-items @change="pageChange" />
       </div>
     </a-card>
-    <BatchPrices v-if="batchRows.length" :rows="batchRows" @close="batchRows = []" @reload-list="refresh" />
+    <BatchPrices v-if="batchRows.length" :rows="batchRows" :reload-rows="reloadBatchRows" @close="batchRows = []" @reload-list="refresh" />
     <DispatchCharge v-if="quoteRow && canQuote" :row="quoteRow" :label="label(quoteRow)" @close="quoteRow = undefined" />
     <SkuForm ref="form" :module="module" :navigation="list.navigation" @reload-list="saved" />
   </div>
@@ -252,10 +252,8 @@
     applied = { ...applied, pageNum, pageSize };
     await refresh();
   }
-  function saved(id: Id) {
-    pending = refresh().then(() => {
-      if (!asking.value && rows.value.some((row) => row.id === id)) list.locate(id);
-    });
+  function saved(id?: Id) {
+    pending = list.refreshAfterSave(refresh, id);
   }
   async function create() {
     if (!can('add')) return;
@@ -278,6 +276,13 @@
       return message.warning('请仅选择同款未审核的规格，并检查款色码及子款权限');
     }
     batchRows.value = [...selected];
+  }
+  async function reloadBatchRows() {
+    const batch = batchRows.value;
+    const session = captureSession();
+    await list.refreshAfterSave(refresh);
+    if (!isCurrentSession(session) || batch !== batchRows.value || failed.value || !canBatch.value) return [];
+    return rows.value;
   }
   function selected(action: SkuAction) {
     return list.targets.filter((row) => eligible(row, action));

@@ -70,7 +70,7 @@
           show-size-changer show-quick-jumper show-less-items @change="pageChange" />
       </div>
     </a-card>
-    <CustomerBatchPrices v-if="batchRows.length" :kind="kind" :rows="batchRows" @close="batchRows = []" @reload-list="refresh" />
+    <CustomerBatchPrices v-if="batchRows.length" :kind="kind" :rows="batchRows" :reload-rows="reloadBatchRows" @close="batchRows = []" @reload-list="refresh" />
     <CustomerPriceForm ref="form" :kind="kind" :navigation="list.navigation" @reload-list="saved" />
   </div>
   <a-result v-else status="403" title="请检查客户价、价格管理、客户与款号档案的查询权限" />
@@ -231,10 +231,8 @@
     applied = { ...applied, pageNum, pageSize };
     await refresh();
   }
-  function saved(id: Id) {
-    pending = refresh().then(() => {
-      if (!asking.value && rows.value.some((row) => row.id === id)) list.locate(id);
-    });
+  function saved(id?: Id) {
+    pending = list.refreshAfterSave(refresh, id);
   }
   async function create() {
     if (!can('add')) return;
@@ -253,6 +251,13 @@
       return message.warning('请仅选择未审核的价格，并检查款色码权限');
     }
     batchRows.value = [...selected];
+  }
+  async function reloadBatchRows() {
+    const batch = batchRows.value;
+    const session = captureSession();
+    await list.refreshAfterSave(refresh);
+    if (!isCurrentSession(session) || batch !== batchRows.value || failed.value || !canBatch.value) return [];
+    return rows.value;
   }
   function selected(action: PriceAction) {
     return list.targets.filter((row) => eligible(row, action));
