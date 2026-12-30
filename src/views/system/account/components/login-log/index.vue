@@ -19,7 +19,7 @@
   </a-form>
   <div class="table-btn-block">
     <div class="table-operate-block">
-      <a-button v-privilege="'support:loginLog:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+      <a-button v-privilege="'support:loginLog:query'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
     </div>
   </div>
   <RecordTable
@@ -47,7 +47,7 @@
   </RecordTable>
   <RecordPreview :list="list" :columns="columns" title="登录记录详情"
     ><template #value="{ column, value }">
-      <span v-if="column.dataIndex === 'loginResult'">{{ Object.values(LOGIN_RESULT_ENUM).find((item) => item.value === value)?.desc ?? '—' }}</span>
+      <EnumTag v-if="column.dataIndex === 'loginResult'" enum-name="LOGIN_RESULT_ENUM" :value="typeof value === 'number' ? value : undefined" />
       <span v-else-if="column.dataIndex === 'userAgent'">{{ list.current?.browser }} / {{ list.current?.os }} / {{ list.current?.device }}</span>
       <span v-else>{{ value ?? '—' }}</span>
     </template></RecordPreview
@@ -71,6 +71,7 @@
 </template>
 <script setup lang="ts">
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import EnumTag from '/@/components/framework/enum-tag/index.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';

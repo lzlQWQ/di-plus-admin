@@ -36,14 +36,16 @@
           <template #icon><UserAddOutlined /></template>
           添加成员
         </a-button>
-        <a-button :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
         <a-popconfirm
           v-if="userStore.hasPermission('system:userGroup:member')"
-          :title="list.single ? buildRemoveConfirmTitle(list.single) : ''"
-          :disabled="!list.single || tableLoading || adding || removingUserIds.size > 0"
-          @confirm="list.single && removeMember(list.single)"
+          :open="!!removal"
+          :title="removal ? buildRemoveConfirmTitle(removal.record) : list.single ? buildRemoveConfirmTitle(list.single) : ''"
+          :disabled="!canRemove"
+          @open-change="trackRemoval"
+          @confirm="removeMember"
         >
-          <a-button v-privilege="'system:userGroup:member'" danger :disabled="!list.single || tableLoading || adding || removingUserIds.size > 0"
+          <a-button v-privilege="'system:userGroup:member'" danger :disabled="!canRemove"
             >移出</a-button
           >
         </a-popconfirm>
@@ -113,7 +115,7 @@
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import { computed, reactive, ref, watch, onMounted, onBeforeUnmount } from 'vue';
+  import { computed, reactive, ref, shallowRef, watch, onMounted, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { ReloadOutlined, SearchOutlined, UserAddOutlined } from '@ant-design/icons-vue';
   import { userGroupApi } from '/@/api/system/user-group/user-group-api';
@@ -291,11 +293,24 @@
     }
   }
 
-  async function removeMember(record: UserGroupMemberVO) {
-    const groupId = props.group.id;
-    if (!active || props.locked || !groupId || !userStore.hasPermission('system:userGroup:member') || removingUserIds.value.has(record.userId))
-      return;
-    const snapshot = captureSession(userStore.getToken);
+  const canRemove = computed(() =>
+    !!list.single && !props.locked && !tableLoading.value && !adding.value && !removingUserIds.value.size &&
+    userStore.hasPermission('system:userGroup:member')
+  );
+  const removal = shallowRef<{ record: UserGroupMemberVO; groupId: Id; snapshot: ReturnType<typeof captureSession> }>();
+  function trackRemoval(open: boolean) {
+    removal.value = open && canRemove.value && list.single
+      ? { record: list.single, groupId: props.group.id, snapshot: captureSession(userStore.getToken) }
+      : undefined;
+  }
+  // 移出确认属于原分组和原成员，切换、刷新和撤权后不能移除新选中的人。
+  watch([() => props.group.id, () => list.single, canRemove, () => userStore.getToken], () => trackRemoval(false));
+  async function removeMember() {
+    const target = removal.value;
+    trackRemoval(false);
+    if (!active || !target || !canRemove.value || target.record !== list.single || target.groupId !== props.group.id) return;
+    const { record, groupId, snapshot } = target;
+    if (!groupId || !isCurrentSession(snapshot, userStore.getToken)) return;
     removingUserIds.value.add(record.userId);
     try {
       await userGroupApi.removeMember(groupId, record.userId);

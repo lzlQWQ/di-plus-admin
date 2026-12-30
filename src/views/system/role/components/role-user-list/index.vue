@@ -14,7 +14,7 @@
     <div class="table-btn-block">
       <div class="table-operate-block">
         <a-button :loading="memberSubmitting" v-privilege="'system:role:user:add'" type="primary" @click="addRoleUser">添加员工</a-button>
-        <a-button :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
         <a-button
           v-if="userStore.hasPermission('system:user:disabled') && canViewField('disabledFlag')"
           v-privilege="'system:user:disabled'"
@@ -237,7 +237,7 @@
       okText: action,
       cancelText: '取消',
       onOk: () => {
-        if (isCurrentSession(snapshot, userStore.getToken) && tableData.value.includes(record)) return changeStatus(record);
+        if (!tableLoading.value && list.single === record && isCurrentSession(snapshot, userStore.getToken)) return changeStatus(record);
       },
     });
   }
@@ -389,7 +389,8 @@
     if (memberSubmitting.value || !userStore.hasPermission('system:role:user:delete') || !roleId) return;
     const snapshot = captureSession(userStore.getToken);
     const targetRow = tableData.value.find((row) => row.id === userId);
-    const targetLabel = targetRow ? getVisibleUserLabel(targetRow) : '—';
+    if (!targetRow) return;
+    const targetLabel = getVisibleUserLabel(targetRow);
     Modal.confirm({
       title: '提示',
       content: `确定要移除角色成员「${targetLabel}」吗？`,
@@ -400,6 +401,8 @@
           memberSubmitting.value ||
           roleId !== selectRoleId.value ||
           !isCurrentSession(snapshot, userStore.getToken) ||
+          tableLoading.value ||
+          list.single !== targetRow ||
           !userStore.hasPermission('system:role:user:delete')
         ) {
           return;
@@ -450,10 +453,11 @@
       return;
     }
     const snapshot = captureSession(userStore.getToken);
-    const targetIds = list.selected.map((row) => row.id);
+    const selected = list.selected;
+    const targetIds = selected.map((row) => row.id);
     Modal.confirm({
       title: '提示',
-      content: '确定移除这些角色成员吗？',
+      content: '确定移除所选的 ' + targetIds.length + ' 位角色成员吗？',
       okText: '确定',
       okType: 'danger',
       async onOk() {
@@ -461,6 +465,8 @@
           memberSubmitting.value ||
           roleId !== selectRoleId.value ||
           !isCurrentSession(snapshot, userStore.getToken) ||
+          tableLoading.value ||
+          list.selected !== selected ||
           !userStore.hasPermission('system:role:user:batch:delete')
         ) {
           return;

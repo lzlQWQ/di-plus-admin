@@ -24,7 +24,7 @@
         <a-button v-privilege="'system:position:add'" @click="showForm()" type="primary">
           <template #icon> <PlusOutlined /> </template> 新建
         </a-button>
-        <a-button :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
         <a-button v-privilege="'system:position:delete'" danger :disabled="!list.single || tableLoading" @click="list.single && onDelete(list.single)"
           >删除</a-button
         >
@@ -85,6 +85,7 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { reactive, ref, onMounted } from 'vue';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { message, Modal } from 'ant-design-vue';
   import { Loading } from '/@/components/framework/loading';
   import { positionApi } from '/@/api/system/position-api';
@@ -132,14 +133,16 @@
   async function queryData() {
     const seq = ++requestSeq;
     if (!useUserStore().hasPermission('system:position:query')) return;
+    const session = captureSession(useUserStore().getToken);
     tableLoading.value = true;
+    list.clear();
     try {
       let queryResult = await positionApi.queryPage(queryForm);
-      if (seq !== requestSeq) return;
+      if (seq !== requestSeq || !isCurrentSession(session, useUserStore().getToken)) return;
       tableData.value = queryResult.data.list;
       total.value = queryResult.data.total;
     } catch (e) {
-      if (seq !== requestSeq) return;
+      if (seq !== requestSeq || !isCurrentSession(session, useUserStore().getToken)) return;
       tableData.value = [];
       total.value = 0;
       errorReporter.captureError(e);
@@ -156,36 +159,41 @@
   //确认删除
   function onDelete(data: PositionVO) {
     if (!useUserStore().hasPermission('system:position:delete')) return;
+    const session = captureSession(useUserStore().getToken);
     Modal.confirm({
       title: '提示',
       content: '确定删除职务「' + data.positionName + '」吗？',
       okText: '删除',
       okType: 'danger',
       onOk() {
-        return requestDelete(data);
+        if (tableLoading.value || list.single !== data || !isCurrentSession(session, useUserStore().getToken)) return;
+        return requestDelete(data, session);
       },
       cancelText: '取消',
       onCancel() {},
     });
   } //请求删除
-  async function requestDelete(data: PositionVO) {
+  async function requestDelete(data: PositionVO, session: ReturnType<typeof captureSession>) {
     if (!useUserStore().hasPermission('system:position:delete')) return;
     Loading.show();
     try {
       await positionApi.delete(data.id);
+      if (!isCurrentSession(session, useUserStore().getToken)) return;
       message.success('删除成功');
       queryData();
     } catch (e) {
-      errorReporter.captureError(e);
+      if (isCurrentSession(session, useUserStore().getToken)) errorReporter.captureError(e);
     } finally {
       Loading.hide();
     }
   } // ---------------------------- 批量删除 ----------------------------
   function confirmBatchDelete() {
     if (!useUserStore().hasPermission('system:position:delete')) return;
-    const ids = list.selected.map((row) => row.id);
+    const session = captureSession(useUserStore().getToken);
+    const selected = list.selected;
+    const ids = selected.map((row) => row.id);
     if (ids.length === 0) {
-      message.success('请选择要删除的数据');
+      message.warning('请选择要删除的数据');
       return;
     }
     Modal.confirm({
@@ -194,21 +202,23 @@
       okText: '删除',
       okType: 'danger',
       onOk() {
-        return requestBatchDelete(ids);
+        if (tableLoading.value || list.selected !== selected || !isCurrentSession(session, useUserStore().getToken)) return;
+        return requestBatchDelete(ids, session);
       },
       cancelText: '取消',
       onCancel() {},
     });
   } //请求批量删除
-  async function requestBatchDelete(ids: Id[]) {
+  async function requestBatchDelete(ids: Id[], session: ReturnType<typeof captureSession>) {
     if (!useUserStore().hasPermission('system:position:delete')) return;
     try {
       Loading.show();
       await positionApi.batchDelete(ids);
+      if (!isCurrentSession(session, useUserStore().getToken)) return;
       message.success('删除成功');
       queryData();
     } catch (e) {
-      errorReporter.captureError(e);
+      if (isCurrentSession(session, useUserStore().getToken)) errorReporter.captureError(e);
     } finally {
       Loading.hide();
     }

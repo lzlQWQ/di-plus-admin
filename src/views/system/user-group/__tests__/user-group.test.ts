@@ -428,6 +428,46 @@ describe('用户分组列表、表单防连点与成员列表', () => {
     expect(getRequest).toHaveBeenCalledTimes(2);
   });
 
+  it('分组启停及删除按单勾目标确认，换选、刷新或切换会话后旧确认无效', async () => {
+    const second = { ...sampleGroup, id: '1900000000000000102', groupName: '第二组', memberCount: 0 };
+    vi.mocked(getRequest).mockImplementation(async () => ({ data: { list: [{ ...sampleGroup }, { ...second }], total: 2 } }) as never);
+    const root = node('root');
+    const app = renderer.createApp(UserGroupList);
+    registerAntStubs(app);
+    app.mount(root);
+    cleanups.push(() => app.unmount());
+    await settle();
+    const table = all(root).find(item => item.type === 'a-table')!;
+    const open = (name: string) => {
+      const button = all(root).find(item => item.type === 'a-button' && content(item).trim() === name)!;
+      expect(button.props.disabled).toBe(false);
+      button.props.onClick();
+      return vi.mocked(Modal.confirm).mock.lastCall![0];
+    };
+    table.props.customRow(table.props.rows[0]).onClick({ detail: 1 });
+    await settle();
+    table.props.rowSelection.onChange([second.id]);
+    await settle();
+    const toggle = open('禁用');
+    expect(toggle.content).toContain(second.groupName);
+    table.props.rowSelection.onChange([]);
+    await settle();
+    await toggle.onOk!();
+    expect(putRequest).not.toHaveBeenCalled();
+    table.props.rowSelection.onChange([second.id]);
+    await settle();
+    const pending = open('删除');
+    expect(pending.title).toContain(second.groupName);
+    await all(root).find(item => item.type === 'a-pagination')!.props.onChange();
+    await settle();
+    await pending.onOk!();
+    expect(deleteRequest).not.toHaveBeenCalled();
+    const stale = open('禁用');
+    sessionState.generation++;
+    await stale.onOk!();
+    expect(putRequest).not.toHaveBeenCalled();
+  });
+
   it('列表页绑定 USER_GROUP 表格 ID，非空分组禁用删除按钮，无权限时隐藏操作列', async () => {
     vi.mocked(getRequest).mockResolvedValue({
       data: {
@@ -568,7 +608,8 @@ describe('用户分组列表、表单防连点与成员列表', () => {
       status: 1,
       createTime: '2026-12-09 09:30:00',
     };
-    vi.mocked(getRequest).mockResolvedValue({ data: { list: [memberRow], total: 1 } } as never);
+    const other = { ...memberRow, id: '1900000000000000502', userId: '1900000000000000902', actualName: '张琳' };
+    vi.mocked(getRequest).mockResolvedValue({ data: { list: [memberRow, other], total: 2 } } as never);
     vi.mocked(deleteRequest).mockResolvedValue({ data: undefined } as never);
 
     const onReloadList = vi.fn();
@@ -590,6 +631,18 @@ describe('用户分组列表、表单防连点与成员列表', () => {
     memberTable.props.customRow(memberTable.props.rows[0]).onClick({ detail: 1 });
     await settle();
     const popconfirm = all(root).find((item) => item.type === 'a-popconfirm')!;
+    popconfirm.props.onOpenChange(true);
+    await settle();
+    expect(popconfirm.props.open).toBe(true);
+    memberTable.props.rowSelection.onChange([other.id]);
+    await settle();
+    expect(popconfirm.props.open).toBe(false);
+    await popconfirm.props.onConfirm();
+    expect(deleteRequest).not.toHaveBeenCalled();
+    memberTable.props.rowSelection.onChange([]);
+    await settle();
+    popconfirm.props.onOpenChange(true);
+    await settle();
     await popconfirm.props.onConfirm();
     await settle();
     expect(deleteRequest).toHaveBeenCalledWith(`/admin/system/user-groups/${sampleGroup.id}/members/${memberRow.userId}`);

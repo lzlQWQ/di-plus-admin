@@ -33,7 +33,7 @@
           <template #icon><PlusOutlined /></template>
           新建
         </a-button>
-        <a-button :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
         <a-button v-privilege="'system:userGroup:update'" :disabled="!canModify" @click="list.single && confirmStatus(list.single)">
           {{ list.single?.status === ENABLE_STATUS_ENUM.DISABLED.value ? '启用' : '禁用' }}
         </a-button>
@@ -103,6 +103,7 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { computed, onMounted, reactive, ref } from 'vue';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { message, Modal } from 'ant-design-vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { userGroupApi } from '/@/api/system/user-group/user-group-api';
@@ -165,13 +166,15 @@
   async function queryData() {
     const seq = ++requestSeq;
     if (!userStore.hasPermission('system:userGroup:query')) return;
+    const session = captureSession(userStore.getToken);
+    list.clear();
     tableLoading.value = true;
     try {
       const res = await userGroupApi.queryPage({
         ...queryForm,
         groupName: queryForm.groupName?.trim() || undefined,
       });
-      if (seq !== requestSeq) return;
+      if (seq !== requestSeq || !isCurrentSession(session, userStore.getToken)) return;
       total.value = res.data.total;
       const lastPage = Math.max(1, Math.ceil(total.value / queryForm.pageSize));
       if (queryForm.pageNum > lastPage) {
@@ -181,7 +184,7 @@
       }
       tableData.value = res.data.list || [];
     } catch (error) {
-      if (seq !== requestSeq) return;
+      if (seq !== requestSeq || !isCurrentSession(session, userStore.getToken)) return;
       tableData.value = [];
       total.value = 0;
       errorReporter.captureError(error);
@@ -197,43 +200,53 @@
 
   function confirmDelete(row: UserGroupVO) {
     if (!userStore.hasPermission('system:userGroup:delete') || Number(row.memberCount) > 0) return;
+    const session = captureSession(userStore.getToken);
     Modal.confirm({
       title: '确定删除分组「' + row.groupName + '」？',
       okText: '删除',
       okType: 'danger',
       cancelText: '取消',
-      onOk: () => deleteGroup(row),
+      onOk() {
+        if (list.single !== row || !canModify.value || !isCurrentSession(session, userStore.getToken)) return;
+        return deleteGroup(row, session);
+      },
     });
   }
 
   function confirmStatus(row: UserGroupVO) {
     if (!userStore.hasPermission('system:userGroup:update') || statusSavingIds.has(row.id)) return;
-    const action = row.status === ENABLE_STATUS_ENUM.ENABLED.value ? '禁用' : '启用';
+    const session = captureSession(userStore.getToken);
+    const before = row.status;
+    const action = before === ENABLE_STATUS_ENUM.ENABLED.value ? '禁用' : '启用';
     Modal.confirm({
       title: action + '用户分组',
       content: '确定' + action + '「' + row.groupName + '」吗？',
       okText: action,
       cancelText: '取消',
-      onOk: () => changeStatus(row, action === '禁用' ? ENABLE_STATUS_ENUM.DISABLED.value : ENABLE_STATUS_ENUM.ENABLED.value),
+      onOk() {
+        if (list.single !== row || row.status !== before || !canModify.value || !isCurrentSession(session, userStore.getToken)) return;
+        return changeStatus(row, action === '禁用' ? ENABLE_STATUS_ENUM.DISABLED.value : ENABLE_STATUS_ENUM.ENABLED.value, session);
+      },
       onCancel() {},
     });
   }
-  async function changeStatus(row: UserGroupVO, status: number) {
+  async function changeStatus(row: UserGroupVO, status: number, session: ReturnType<typeof captureSession>) {
     if (!userStore.hasPermission('system:userGroup:update') || statusSavingIds.has(row.id)) return;
     statusSavingIds.add(row.id);
     try {
       await userGroupApi.updateStatus(row.id, status);
+      if (!isCurrentSession(session, userStore.getToken)) return;
       row.status = status;
       message.success(status === ENABLE_STATUS_ENUM.ENABLED.value ? '启用成功' : '禁用成功');
       await queryData();
     } catch (error) {
-      errorReporter.captureError(error);
+      if (isCurrentSession(session, userStore.getToken)) errorReporter.captureError(error);
     } finally {
       statusSavingIds.delete(row.id);
     }
   }
 
-  async function deleteGroup(row: UserGroupVO) {
+  async function deleteGroup(row: UserGroupVO, session: ReturnType<typeof captureSession>) {
     if (!userStore.hasPermission('system:userGroup:delete')) return;
     if (Number(row.memberCount) > 0) {
       message.warning('分组下仍有成员，请先移出全部成员后再删除');
@@ -241,10 +254,11 @@
     }
     try {
       await userGroupApi.delete(row.id);
+      if (!isCurrentSession(session, userStore.getToken)) return;
       message.success('删除成功');
       await queryData();
     } catch (error) {
-      errorReporter.captureError(error);
+      if (isCurrentSession(session, userStore.getToken)) errorReporter.captureError(error);
     }
   }
 

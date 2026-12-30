@@ -42,7 +42,7 @@
           <a-button v-if="userStore.hasPermission('system:user:add')" v-privilege="'system:user:add'" type="primary" @click="showCreateDrawer">
             添加成员
           </a-button>
-          <a-button :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+          <a-button :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
           <a-button
             v-if="userStore.hasPermission('system:user:disabled') && canViewField('disabledFlag')"
             v-privilege="'system:user:disabled'"
@@ -63,7 +63,7 @@
             v-if="userStore.hasPermission('system:user:password:reset')"
             v-privilege="'system:user:password:reset'"
             :disabled="!list.single || tableLoading || resettingIds.has(list.single.id)"
-            @click="list.single && resetPassword(list.single.id, list.single.username)"
+            @click="list.single && resetPassword(list.single)"
             >重置密码</a-button
           >
           <a-button
@@ -372,7 +372,7 @@
       okText: action,
       cancelText: '取消',
       onOk: () => {
-        if (isCurrentSession(snapshot, userStore.getToken) && tableData.value.includes(record)) return changeStatus(record);
+        if (!tableLoading.value && list.single === record && isCurrentSession(snapshot, userStore.getToken)) return changeStatus(record);
       },
     });
   }
@@ -417,15 +417,17 @@
       return;
     }
     const snapshot = captureSession(userStore.getToken);
-    const labelArray = list.selected.map((row) => getVisibleUserLabel(row));
-    const userIdArray = list.selected.map((row) => row.id);
+    const selected = list.selected;
+    const labelArray = selected.map((row) => getVisibleUserLabel(row));
+    const userIdArray = selected.map((row) => row.id);
     Modal.confirm({
-      title: '确定要删除如下员工吗?',
+      title: '确定删除所选的 ' + selected.length + ' 位员工吗？',
       icon: createVNode(ExclamationCircleOutlined),
       content: labelArray.join(','),
       okText: '删除',
       okType: 'danger',
       async onOk() {
+        if (tableLoading.value || list.selected !== selected) return;
         if (deleting.value || !isCurrentSession(snapshot, userStore.getToken) || !userStore.hasPermission('system:user:delete')) {
           return;
         }
@@ -496,16 +498,18 @@
     emit('openDirectPermissions', row.id, getVisibleUserLabel(row), effective);
   }
 
-  function resetPassword(id: Id, name?: string) {
+  function resetPassword(record: UserVO) {
+    const { id, username: name } = record;
     if (!userStore.hasPermission('system:user:password:reset') || resettingIds.value.has(id)) return;
     const snapshot = captureSession(userStore.getToken);
     Modal.confirm({
       title: '提醒',
       icon: createVNode(ExclamationCircleOutlined),
-      content: '确定要重置「' + (canViewField('username') && name ? name : id) + '」的密码吗？',
+      content: '确定要重置「' + (canViewField('username') && name ? name : getVisibleUserLabel(record)) + '」的密码吗？',
       okText: '确定',
       okType: 'danger',
       async onOk() {
+        if (tableLoading.value || list.single !== record) return;
         if (resettingIds.value.has(id) || !isCurrentSession(snapshot, userStore.getToken) || !userStore.hasPermission('system:user:password:reset')) {
           return;
         }

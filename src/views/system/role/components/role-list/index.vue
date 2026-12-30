@@ -2,7 +2,7 @@
   <a-card class="role-list" title="角色列表" size="small">
     <a-space wrap>
       <a-button v-privilege="'system:role:add'" type="primary" @click="showRoleFormModal()">新建</a-button>
-      <a-button :disabled="!list.current || loading" @click="list.open()">详情</a-button>
+      <a-button :disabled="!list.single || loading" @click="list.single && list.open(list.single)">详情</a-button>
       <a-button v-privilege="'system:role:delete'" :disabled="!list.single || loading" danger @click="list.single && deleteRole(list.single)"
         >删除</a-button
       >
@@ -145,7 +145,7 @@
       okType: 'danger',
       cancelText: '取消',
       async onOk() {
-        if (!isCurrentSession(snapshot, user.getToken) || !user.hasPermission('system:role:delete')) return;
+        if (loading.value || list.single !== role || !isCurrentSession(snapshot, user.getToken) || !user.hasPermission('system:role:delete')) return;
         Loading.show();
         try {
           await roleApi.delete(role.id);

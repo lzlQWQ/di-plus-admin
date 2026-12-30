@@ -27,7 +27,7 @@
         <a-button v-if="userStore.hasPermission('system:department:add')" v-privilege="'system:department:add'" @click="showForm()" type="primary">
           <template #icon> <PlusOutlined /> </template> 新建
         </a-button>
-        <a-button :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
         <a-button
           v-if="userStore.hasPermission('system:department:add')"
           v-privilege="'system:department:add'"
@@ -243,6 +243,7 @@
       okType: 'danger',
       cancelText: '取消',
       onOk() {
+        if (tableLoading.value || list.single !== data) return;
         return requestDelete(data, snapshot);
       },
     });

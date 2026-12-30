@@ -53,9 +53,9 @@
               style="width: 170px"
               show-search
               option-filter-prop="label"
-              :disabled="!current || !sortable"
+              :disabled="!moveTarget || !sortable"
               placeholder="移至目录末尾"
-              :options="current ? destinations : []"
+              :options="moveTarget ? destinations : []"
               @select="moveTo"
             />
             <a-button :disabled="!history.length || busy" @click="undo"
@@ -64,7 +64,7 @@
             <a-button v-if="dirty" :disabled="busy" @click="restore">放弃排序</a-button>
             <a-button type="primary" :disabled="!dirty || busy" :loading="busy" @click="save">保存顺序</a-button>
           </template>
-          <a-button :disabled="dirty || busy || !list.current || tableLoading" @click="list.open()">详情</a-button>
+          <a-button :disabled="dirty || busy || !list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
           <a-button
             v-privilege="'system:menu:add'"
             :disabled="dirty || busy || !list.single || list.single.menuType === MENU_TYPE_ENUM.POINTS.value || tableLoading"
@@ -182,7 +182,7 @@
   import { nextTick } from 'vue';
   import { HolderOutlined, UndoOutlined, ExclamationCircleOutlined } from '@ant-design/icons-vue';
   import { message, Modal } from 'ant-design-vue';
-  import { computed, createVNode, onBeforeUnmount, onDeactivated, onMounted, reactive, ref } from 'vue';
+  import { computed, createVNode, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue';
   import MenuOperateModal from './components/menu-operate-modal.vue';
   import { buildMenuTableTree, filterMenuByQueryForm } from './menu-data-handler';
   import { columns } from './menu-list-table-columns';
@@ -219,13 +219,18 @@
 
   function confirmStatus(row: MenuRow) {
     if (!userStore.hasPermission('system:menu:update') || statusSavingIds.has(row.id)) return;
-    const action = !row.disabledFlag ? '禁用' : '启用';
+    const session = captureSession(userStore.getToken);
+    const before = row.disabledFlag;
+    const action = !before ? '禁用' : '启用';
     Modal.confirm({
       title: action + '菜单',
       content: '确定' + action + '「' + row.menuName + '」吗？',
       okText: action,
       cancelText: '取消',
-      onOk: () => changeStatus(row, action === '禁用' ? ENABLE_STATUS_ENUM.DISABLED.value : ENABLE_STATUS_ENUM.ENABLED.value),
+      onOk() {
+        if (!canModify.value || list.single !== row || row.disabledFlag !== before || !isCurrentSession(session, userStore.getToken)) return;
+        return changeStatus(row, action === '禁用' ? ENABLE_STATUS_ENUM.DISABLED.value : ENABLE_STATUS_ENUM.ENABLED.value);
+      },
       onCancel() {},
     });
   }
@@ -374,16 +379,19 @@
   );
   function confirmBatchDelete(menuArray: MenuRow[]) {
     if (batchDeleting.value || !menuArray.length) return;
+    const selected = list.selected;
     const menuNameArray = menuArray.map((e) => e.menuName);
     const idList = menuArray.map((e) => e.id);
     const confirmSnapshot = captureSession(userStore.getToken);
     Modal.confirm({
-      title: '确定要删除如下菜单吗?',
+      title: '确定删除以下 ' + menuArray.length + ' 项菜单吗？',
       icon: createVNode(ExclamationCircleOutlined),
       content: menuNameArray.join('、'),
       okText: '删除',
       okType: 'danger',
       onOk() {
+        if (dirty.value || busy.value || tableLoading.value || selected !== list.selected ||
+            (selected.length === 0 && list.single !== menuArray[0])) return;
         return requestBatchDelete(idList, confirmSnapshot);
       },
       cancelText: '取消',
@@ -473,10 +481,15 @@
   const placement = ref<Placement>('before');
   const tree = computed(() => outline(rows.value));
   const selected = computed(() => rows.value.find((row) => row.id === current.value));
+  // 工具栏按勾选范围移动。拖放和手柄快捷键仍操作直接抓取的节点。
+  const moveTarget = computed(() => {
+    const id = list.selected.length ? list.single?.id : current.value ?? list.current?.id;
+    return id && lookup.value.has(id) ? id : undefined;
+  });
   const destinations = computed(() => [
     { value: ROOT_ID, label: '顶级目录' },
     ...tree.value
-      .filter(({ row }) => directory(row) && row.visibleFlag && !row.disabledFlag && current.value !== row.id)
+      .filter(({ row }) => directory(row) && row.visibleFlag && !row.disabledFlag && moveTarget.value !== row.id)
       .map(({ row, path }) => ({ value: row.id, label: path })),
   ]);
   const dirty = computed(() => !!baseline.value && JSON.stringify(positions(rows.value)) !== baseline.value);
@@ -519,6 +532,10 @@
   }
   const original = shallowRef<LayoutRow[]>();
   const lookup = computed(() => new Map(rows.value.map((r) => [r.id, r])));
+  // 等离开检查通过再切换排序定位，避免取消换行后移动另一项菜单。
+  watch(() => list.current?.id, (id) => {
+    current.value = id && lookup.value.has(id) ? id : undefined;
+  });
   function rowBindings(row: MenuRow, index: number) {
     const attrs = list.customRow(row, index);
     const item = lookup.value.get(row.id);
@@ -531,8 +548,10 @@
         target.value === row.id ? 'place-' + placement.value : '',
       ],
       onClick(e: MouseEvent) {
-        current.value = row.id;
         attrs.onClick(e);
+        if (list.current?.id === row.id && !(e.target as Element)?.closest?.('input,label,.ant-table-selection-column,.ant-table-row-expand-icon')) {
+          current.value = row.id;
+        }
       },
       onDragover(e: DragEvent) {
         if (!dragging.value || !sortable.value) return;
@@ -557,7 +576,7 @@
     locate(source);
   }
   function moveTo(id: Id) {
-    if (current.value) move(current.value, id, 'inside');
+    if (moveTarget.value) move(moveTarget.value, id, 'inside');
   }
   function step(direction: number, id = current.value) {
     current.value = id;
