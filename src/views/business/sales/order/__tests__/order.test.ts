@@ -6,25 +6,47 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
+import { useDefaultColumnVisibility } from '/@/test-utils/reference-layout';
 import Form from '../form.vue';
+import PieceCodes from '../components/piece-codes.vue';
+import Costs from '../costs.vue';
+import Delivery from '../delivery.vue';
+import ReferenceValues from '/@/components/business/design/reference-values.vue';
+import type { ReferenceColumn } from '/@/components/business/design/reference-fields';
+import type { SalesCost, SalesDelivery, SalesLine } from '/@/api/business/sales/order/order-model';
 import { amounts, costSummary, deliveryTotals, numberIssue, useSalesAccess, quotaIds } from '../access';
 import { salesApi } from '/@/api/business/sales/order/order-api';
 
 const api = vi.hoisted(() => ({
   getRequest: vi.fn(),
+  dynamicResources: new Set<string>(),
+  references: vi.fn(),
   getDownload: vi.fn(),
   postRequest: vi.fn(),
   putRequest: vi.fn(),
   warning: vi.fn(),
   allocate: vi.fn(),
   confirm: vi.fn(),
+  reload: vi.fn(),
+  loadFields: vi.fn(),
+  resetChanges: vi.fn(),
+  restoreScroll: vi.fn(),
 
   denied: new Set<string>(),
 }));
-vi.mock('/@/lib/axios', () => api);
+vi.mock('/@/lib/axios', () => ({
+  ...api,
+  getRequest: (path: string, ...rest: unknown[]) =>
+    path.endsWith('/references') ? api.references(path, ...rest) : api.getRequest(path, ...rest),
+}));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
-vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('/@/lib/session-response', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('/@/lib/session-response')>()),
+  captureSession: () => ({}),
+  isCurrentSession: () => true,
+}));
 vi.mock('ant-design-vue', () => ({
+  QRCode: () => null,
   message: { warning: api.warning, success: vi.fn(), info: vi.fn() },
   Modal: { confirm: api.confirm },
   theme: { useToken: () => ({ token: { value: {} } }) },
@@ -32,6 +54,7 @@ vi.mock('ant-design-vue', () => ({
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
+    dynamicResources: api.dynamicResources,
     hasPermission: (permission: string) => !api.denied.has(permission),
     canViewField: (resource: string, key: string) => !api.denied.has(resource + '.' + key),
     canEditField: (resource: string, key: string) => !api.denied.has('write:' + resource + '.' + key),
@@ -56,7 +79,7 @@ vi.mock('/@/components/business/design/inline', () => ({
     ready: { value: true },
     problem: { value: '' },
     dirty: { value: false },
-    load: vi.fn(),
+    load: api.loadFields,
     validate: () => true,
     attach: (value: object) => value,
   }),
@@ -76,6 +99,7 @@ const hasQuery = ref(false);
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
   default: defineComponent({
     setup(_, { attrs, slots, expose }) {
+      useDefaultColumnVisibility(attrs);
       expose({ hasQuery });
       return () => {
         const columns = attrs.columns as object[];
@@ -91,10 +115,10 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
 }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
-    setup:
-      (_, { attrs, slots }) =>
-      () =>
-        h('panel', attrs, attrs.open ? [slots.default?.(), slots.footer?.({ close: vi.fn() })] : []),
+    setup(_, { attrs, slots, expose }) {
+      expose({ resetChanges: api.resetChanges, captureScroll: () => api.restoreScroll });
+      return () => h('panel', attrs, attrs.open ? [slots.default?.(), slots.footer?.({ close: vi.fn() })] : []);
+    },
   }),
 }));
 vi.mock('/@/components/system/common-select/index.vue', () => ({
@@ -132,16 +156,21 @@ function renderVue(sfc: unknown, path: string) {
   }
 }
 renderVue(Form, '../form.vue');
+renderVue(PieceCodes, '../components/piece-codes.vue');
+renderVue(Costs, '../costs.vue');
+renderVue(Delivery, '../delivery.vue');
+renderVue(ReferenceValues, '../../../../../components/business/design/reference-values.vue');
 
 const cleanups: (() => void)[] = [];
 function mount() {
-  const app = renderer.createApp(Form);
+  const app = renderer.createApp(Form, { onReloadList: api.reload });
   app.directive('privilege', {});
   app.provide(ssrContextKey, { modules: new Set() });
   for (const tag of [
     'a-button',
     'a-modal',
     'a-space',
+    'a-spin',
     'a-tag',
     'a-radio',
     'a-alert',
@@ -180,6 +209,13 @@ function mount() {
 beforeEach(() => {
   hasQuery.value = false;
   api.denied.clear();
+  api.dynamicResources.clear();
+  api.references.mockImplementation(async (path: string, params: { ids?: string }) => ({
+    data: {
+      columns: [{ code: 'ext_1', label: '档案信息' }],
+      rows: (params.ids?.split(',') ?? []).map((key) => ({ id: key, values: { ext_1: path.split('/')[3] + '-' + key } })),
+    },
+  }));
 
   vi.clearAllMocks();
 });
@@ -195,9 +231,10 @@ vi.mock('/@/components/business/stock/document-permissions', () => ({
 vi.mock('/@/components/business/stock/components/sale-quote.vue', () => ({ default: container('sale-quote') }));
 vi.mock('/@/components/business/stock/form.vue', () => ({
   default: defineComponent({
-    setup(_props, { expose }) {
-      expose({ open: api.allocate });
-      return () => null;
+    setup(_props, { expose, attrs }) {
+      const visible = ref(false);
+      expose({ visible, open(data: unknown) { visible.value = true; return api.allocate(data); } });
+      return () => visible.value ? h('allocation', attrs) : null;
     },
   }),
 }));
@@ -228,6 +265,140 @@ const record = {
   lines: [line],
 };
 describe('销售订单', () => {
+  it('销售规格按真实主键投影，切换规格后停用旧回调，动态字段不进入销售草稿', async () => {
+    api.dynamicResources.add('productItem');
+    api.getRequest.mockResolvedValueOnce({ data: record });
+    const { root, editor, panel } = mount();
+    await editor.showModal(id);
+    await settle();
+    await settle();
+    const column = () => (all(root).find((item) => item.type === 'table')!.props.columns as ReferenceColumn<SalesLine>[])
+      .find((item) => item.reference)!;
+    expect(api.references).toHaveBeenCalledWith('/admin/pageFields/productBarcode/references', { ids: line.skuId, view: 'detail' });
+    const prior = column();
+    expect(prior.title).toBe('销售规格·档案信息');
+    expect(prior.companyDisplay(line)).toBe('productBarcode-' + line.skuId);
+    expect(prior.companyDisplay({ id: line.skuId, skuLabel: line.skuLabel })).toBe('—');
+    expect(panel().dirty).toBe(false);
+    expect(panel().draft.lines[0]).toEqual(line);
+    panel().draft.lines[0].skuId = '64';
+    await settle();
+    await settle();
+    expect(prior.companyDisplay(line)).toBe('—');
+    expect(column().companyDisplay(panel().draft.lines[0])).toBe('productBarcode-64');
+    expect(panel().draft.lines[0].rowExtensions).toEqual(line.rowExtensions);
+    api.denied.add('productItem.ext_1');
+    expect(column().companyDisplay(panel().draft.lines[0])).toBe('—');
+  });
+  it('历史套装缺键时只显示原标签，不借用原销售行规格或子款行号，客户仍按授权显示', async () => {
+    api.dynamicResources.add('productItem');
+    api.dynamicResources.add('customer');
+    const part = { id: '951', salesLineId: line.id, parent: '套装', child: '领带', quantity: '1' };
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, status: 'APPROVED', subItems: [part] } });
+    const { editor, root } = mount();
+    await editor.showModal(id);
+    await settle();
+    await settle();
+    expect(content(root)).toContain('customer-12');
+    const table = all(root).find((item) => item.type === 'table' && item.props.columns.some((col: { dataIndex: string }) => col.dataIndex === 'parent'))!;
+    expect((table.props.columns as ReferenceColumn<typeof part>[]).some((col) => col.reference)).toBe(false);
+    expect(api.references).not.toHaveBeenCalledWith('/admin/pageFields/productBarcode/references', expect.anything());
+  });
+  it('父子规格独立按套装明细的真实键读取，父规格不覆盖子规格，同名历史值保持不变', async () => {
+    api.dynamicResources.add('productItem');
+    const part = { id: '100', salesLineId: line.id, parentSkuId: line.skuId, childSkuId: '725', parent: '旧套装', child: '领带', quantity: '1' };
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, status: 'APPROVED', subItems: [part] } });
+    const { editor, root, panel } = mount();
+    await editor.showModal(id);
+    await settle();
+    await settle();
+    const table = all(root).find((item) => item.type === 'table' && item.props.columns.some((col: { dataIndex: string }) => col.dataIndex === 'child'))!;
+    const fields = (table.props.columns as ReferenceColumn<typeof part>[]).filter((col) => col.reference);
+    expect(fields.map((field) => field.companyDisplay(part))).toEqual(['productBarcode-' + line.skuId, 'productBarcode-725']);
+    expect(fields.map((field) => field.companyDisplay({ ...part, parentSkuId: '701' }))).toEqual(['—', '—']);
+    expect(fields.map((field) => field.companyDisplay({ ...part, salesLineId: '20' }))).toEqual(['—', '—']);
+    expect(panel().draft.subItems[0]).toEqual(part);
+    expect(panel().dirty).toBe(false);
+  });
+  it('销售物料按授权类别投影，不按同名手工费用和成本行键回填', async () => {
+    api.dynamicResources.add('materialItem');
+    api.dynamicResources.add('materialAccessory');
+    api.denied.add('materialAccessory.code');
+    const cost = { id: '78', costMaterialId: '63', costItem: '印花', costMaterialName: '历史印花' };
+    const fee = { id: '63', costItem: '印花' };
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, costs: [cost, fee] } });
+    const { editor, root, panel } = mount();
+    await editor.showModal(id);
+    await settle();
+    all(root).find((item) => item.type === 'a-tabs')!.props['onUpdate:activeKey']('costs');
+    await settle();
+    await settle();
+    expect(api.references).toHaveBeenCalledExactlyOnceWith('/admin/pageFields/materialItem/references', { ids: '63', view: 'detail' });
+    const fields = all(root).filter((item) => item.type === 'table')
+      .flatMap((item) => item.props.columns as ReferenceColumn<SalesCost>[]).filter((col) => col.reference);
+    expect(fields).toHaveLength(1);
+    expect(fields[0].companyDisplay(cost)).toBe('materialItem-63');
+    expect(fields[0].companyDisplay(fee)).toBe('—');
+    expect(panel().draft.costs).toEqual([cost, fee]);
+    expect(panel().dirty).toBe(false);
+  });
+  it('交付跟踪按环节及单据主键取值，匹配销售行后才读取规格，不串用同键的其他环节', async () => {
+    for (const source of ['stockSale', 'stockAllocate', 'stockSalereturn', 'productItem', 'basicWarehouse']) api.dynamicResources.add(source);
+    const shipment: SalesDelivery = {
+      kind: 'sale', id: '73', documentId: '14', salesLineId: line.id, number: 'XS', warehouseId: '316', warehouseName: '甲仓', quantity: '1', status: 'POSTED',
+    };
+    const allocation: SalesDelivery = { ...shipment, kind: 'allocate', id: '74', warehouseId: undefined };
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, status: 'APPROVED' } })
+      .mockResolvedValueOnce({ data: [shipment, allocation, { ...shipment, kind: 'salereturn', salesLineId: '999' }] });
+    const { editor, root } = mount();
+    await editor.showModal(id);
+    await settle();
+    await click(root, '销售交付跟踪');
+    await settle();
+    const table = all(root).find((item) => item.type === 'table' && item.props.columns.some((col: { dataIndex: string }) => col.dataIndex === 'movement'))!;
+    const fields = (table.props.columns as ReferenceColumn<SalesDelivery>[]).filter((field) => field.reference);
+    expect(fields).toHaveLength(4);
+    const warehouse = fields.find((field) => field.title === '仓库·档案信息')!;
+    expect(warehouse.companyDisplay(shipment)).toBe('basicWarehouse-316');
+    expect(warehouse.companyDisplay(allocation)).toBe('—');
+    const sale = fields.find((field) => field.title === '销售出库·档案信息')!;
+    expect(sale.companyDisplay(shipment)).toBe('stockSale-14');
+    expect(sale.companyDisplay(allocation)).toBe('—');
+    expect(fields.find((field) => field.title === '销售规格·档案信息')?.companyDisplay(shipment)).toBe('productBarcode-' + line.skuId);
+    expect(api.references).not.toHaveBeenCalledWith('/admin/pageFields/stockSalereturn/references', expect.anything());
+  });
+  it.each([true, false])('预发后件码窗口保留，只按预览授权读取新码，预览权 %s', async (preview) => {
+    api.dynamicResources.add('productItem');
+    if (!preview) api.denied.add('sales:order:previewCodes');
+    const order = { ...record, status: 'APPROVED' };
+    const app = renderer.createApp(PieceCodes, { order, disabled: false, onReloadList: api.reload });
+    app.provide(ssrContextKey, { modules: new Set() });
+    for (const tag of ['a-button', 'a-alert', 'a-empty', 'a-modal', 'a-popconfirm', 'a-space', 'a-pagination', 'a-spin']) {
+      app.component(tag, container(tag));
+    }
+    const root = node('root');
+    app.mount(root);
+    cleanups.push(() => app.unmount());
+    if (preview) api.getRequest.mockResolvedValueOnce({ data: [] });
+    api.postRequest.mockResolvedValueOnce({ data: id });
+    api.getRequest.mockResolvedValueOnce({ data: { ...order, version: 5 } });
+    if (preview) api.getRequest.mockResolvedValueOnce({ data: [{ seq: 1, skuId: line.skuId, sku: '春装 M', pieceCode: 'PC-DEMO-001' }] });
+    await click(root, '订单件码');
+    await click(root, '按订单数量预发');
+    await settle();
+    if (preview) {
+      expect(api.references).toHaveBeenCalledExactlyOnceWith('/admin/pageFields/productBarcode/references', { view: 'detail', ids: line.skuId });
+      expect(content(root)).toContain('productBarcode-' + line.skuId);
+    } else expect(api.references).not.toHaveBeenCalled();
+    expect(all(root).find((item) => item.type === 'a-modal')!.props.open).toBe(true);
+    expect(api.getRequest).toHaveBeenCalledTimes(preview ? 3 : 1);
+    expect(content(root)).toContain(preview ? 'PC-DEMO-001' : '当前账号无权预览');
+    const issue = all(root).find((item) => item.type === 'a-button' && content(item).trim() === '按订单数量预发')!;
+    expect(issue.props.disabled).toBe(true);
+    await issue.props.onClick();
+    expect(api.postRequest).toHaveBeenCalledExactlyOnceWith(base + '/issue-codes', { id, version: 0 });
+    expect(api.reload).toHaveBeenLastCalledWith(id);
+  });
   it('销售成本按行舍入，利润允许负数，隐藏原价不暴露利润', () => {
     expect(costSummary([], '100')).toEqual({});
     expect(costSummary([{ costQuantity: '1.2', costPrice: '11' }], '10')).toEqual({ costTotal: '13.2', estimatedProfit: '-3.2' });
@@ -337,15 +508,100 @@ describe('销售订单', () => {
     expect(draft.lines).toEqual([{ ...copied, skuLabel: line.skuLabel }]);
     const picker = all(root).find((t) => t.props['aria-label'] === '交货日期')!;
     picker.props['onUpdate:value']('2999-01-01');
+    const savedLine = { ...line, id: '9007199254740993211' };
+    const saved = { ...record, id: '9007199254740993210', version: 5, date: draft.date, dueDate: '2999-01-01', number: 'SO-002', lines: [savedLine] };
+    api.postRequest.mockResolvedValueOnce({ data: saved.id });
+    api.getRequest.mockResolvedValueOnce({ data: saved });
+    const tabs = all(root).find((el) => el.type === 'a-tabs')!.props;
+    tabs['onUpdate:activeKey']('remark');
     await settle();
     await click(root, '保存草稿');
     expect(api.postRequest).toHaveBeenCalledWith(base, { customerId: '12', date: draft.date, dueDate: '2999-01-01', lines: [copied] }, undefined);
+    expect(editor.visible).toBe(true);
+    expect(panel().title).toContain('SO-002');
+    expect(panel().dirty).toBe(false);
+    expect(panel().draft.lines[0].id).toBe(savedLine.id);
+    expect(tabs.activeKey ?? tabs['active-key']).toBe('remark');
+    expect(api.loadFields).toHaveBeenLastCalledWith(saved.id, 5, false, undefined, undefined, true);
+    expect(api.resetChanges).toHaveBeenCalledOnce();
+    expect(api.restoreScroll).toHaveBeenCalledOnce();
+    expect(api.reload).toHaveBeenLastCalledWith(saved.id);
+    panel().draft.lines[0].quantity = '3';
+    await settle();
+    api.putRequest.mockResolvedValueOnce({ data: saved.id });
+    api.getRequest.mockResolvedValueOnce({ data: { ...saved, version: 9, lines: [{ ...savedLine, quantity: '3' }] } });
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledTimes(1);
+    expect(api.putRequest).toHaveBeenCalledWith(base, { id: saved.id, version: 5, lines: [{ id: savedLine.id, quantity: '3' }] }, undefined);
+    expect(panel().draft.version).toBe(9);
+    expect(panel().dirty).toBe(false);
+    expect(editor.visible).toBe(true);
+  });
+  it('普通校验保留销售草稿，权限被收回后清理订单并锁定原窗口', async () => {
+    const { editor, root, panel } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: record });
+    api.putRequest.mockRejectedValueOnce({ code: 10001 }).mockRejectedValueOnce({ response: { status: 403 } });
+    await editor.showModal(id);
+    await settle();
+    panel().draft.lines[0].po = '待校验 PO';
+    await settle();
+    const save = all(root).find((item) => item.type === 'a-button' && content(item) === '保存草稿')!.props.onClick;
+    await save();
+    await settle();
+    expect(panel().draft.lines[0].po).toBe('待校验 PO');
+    expect(panel().dirty).toBe(true);
+    await save();
+    await settle();
+    expect(editor.visible).toBe(true);
+    expect(content(root)).toContain('销售订单权限已变化');
+    expect(panel().draft.lines).toBeUndefined();
+    await save();
+    expect(api.putRequest).toHaveBeenCalledTimes(2);
+  });
+  it('已写入后详情读取失败，窗口提示核对且无法二次提交', async () => {
+    const { editor, root, panel } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: record }).mockRejectedValueOnce(new Error('offline'));
+    await editor.showModal(id);
+    await settle();
+    panel().draft.lines[0].po = '新 PO';
+    await settle();
+    const save = all(root).find((item) => item.type === 'a-button' && content(item) === '保存草稿')!.props.onClick;
+    api.putRequest.mockResolvedValueOnce({ data: id });
+    await save();
+    await settle();
+    expect(editor.visible).toBe(true);
+    expect(content(root)).toContain('订单已保存');
+    expect(content(root)).not.toContain('新 PO');
+    expect(panel().dirty).toBe(false);
+    await save();
+    expect(api.putRequest).toHaveBeenCalledOnce();
+  });
+  it('写入成功后回读为已审，以最新版本只读展示，保留有效勾选', async () => {
+    const { editor, root, panel } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: record }).mockResolvedValueOnce({ data: { ...record, version: 2, status: 'APPROVED' } });
+    await editor.showModal(id);
+    await settle();
+    const table = all(root).find((item) => item.type === 'table')!.props;
+    table['row-selection'].onChange([line.id]);
+    panel().draft.lines[0].po = '订单调整';
+    api.putRequest.mockResolvedValueOnce({ data: id });
+    await settle();
+    await click(root, '保存草稿');
+    expect(editor.visible).toBe(true);
+    expect(panel().draft.version).toBe(2);
+    expect(table['row-selection'].selectedRowKeys).toEqual([line.id]);
+    expect(content(root)).not.toContain('保存草稿');
   });
   it('已审调量仅发送所选行及版本，缺调价和生产单号权时不显示对应动作', async () => {
+    api.dynamicResources.add('productItem');
     const { editor, root } = mount();
     api.denied.add('sales:order:reprice');
     api.denied.add('productionOrder.orderNo');
-    api.getRequest.mockResolvedValueOnce({ data: { ...record, status: 'APPROVED', version: 3 } });
+    const approved = { ...record, status: 'APPROVED', version: 3 };
+    api.getRequest.mockResolvedValueOnce({ data: approved })
+      .mockResolvedValueOnce({ data: { ...approved, version: 8, lines: [{ ...line, quantity: '12' }] } })
+      .mockResolvedValueOnce({ data: { ...approved, version: 9, lines: [{ ...line, quantity: '10' }] } });
+    api.putRequest.mockResolvedValueOnce({ data: id }).mockResolvedValueOnce({ data: id });
     await editor.showModal(id);
     await settle();
     expect(content(root)).not.toContain('调价');
@@ -355,8 +611,19 @@ describe('销售订单', () => {
     await settle();
     all(root).find((item) => item.props['aria-label'] === '新数量')!.props['onUpdate:value']('12');
     await settle();
-    await all(root).find((item) => item.type === 'a-modal')!.props.onOk();
+    const modal = all(root).find((item) => item.type === 'a-modal')!;
+    expect(content(modal)).toContain('productBarcode-' + line.skuId);
+    await modal.props.onOk();
+    await settle();
     expect(api.putRequest).toHaveBeenCalledWith(base + '/adjust', { id, version: 3, lineId: line.id, quantity: '12' });
+    expect(editor.visible).toBe(true);
+    expect(all(root)).toContain(modal);
+    await modal.props.onOk();
+    expect(api.putRequest).toHaveBeenCalledTimes(1);
+    all(root).find((item) => item.props['aria-label'] === '新数量')!.props['onUpdate:value']('10');
+    await settle();
+    await modal.props.onOk();
+    expect(api.putRequest).toHaveBeenLastCalledWith(base + '/adjust', { id, version: 8, lineId: line.id, quantity: '10' });
   });
   it('调价不回传数量、客户或扩展字段，追溯按原主键访问独立管理端入口', async () => {
     await salesApi.adjust(record, line.id, 'price', '0.00000001');
@@ -430,6 +697,24 @@ describe('销售订单', () => {
     expect(api.allocate).toHaveBeenCalledWith({ sales: { salesOrderId: id, version: 0, lineIds: [line.id] } });
     expect(quotaIds([line, { id: 'other', available: '0' }], [])).toEqual([line.id]);
   });
+  it('配货单保存后继续保留库存与销售两个窗口，订单读取最新可配余量', async () => {
+    const target = { ...record, status: 'APPROVED' };
+    const { root, editor, panel } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: target }).mockResolvedValueOnce({ data: [line] })
+      .mockResolvedValueOnce({ data: { ...target, lines: [{ ...line, used: '1', available: '1' }] } });
+    await editor.showModal(id);
+    await settle();
+    await editor.transfer(target);
+    await settle();
+    const allocation = all(root).find((item) => item.type === 'allocation')!;
+    await allocation.props.onSaved();
+    await settle();
+    expect(editor.visible).toBe(true);
+    expect(all(root)).toContain(allocation);
+    expect(api.allocate).toHaveBeenCalledOnce();
+    expect(panel().draft.lines[0].available).toBe('1');
+    expect(api.reload).toHaveBeenLastCalledWith(id);
+  });
   it('未勾选时转配货仅带入筛选命中的可配行，零命中不会转整单', async () => {
     const target = { ...record, status: 'APPROVED', lines: [line, { ...line, id: '21', skuLabel: '夹克 L' }] };
     const { editor, root, panel } = mount();
@@ -482,12 +767,19 @@ describe('销售订单', () => {
     expect(api.getRequest).toHaveBeenCalledTimes(2);
   });
   it('销售转产跟踪只展开与该生产单绑定的可见行', async () => {
+    api.dynamicResources.add('productionOrder');
+    api.dynamicResources.add('productItem');
     const { editor, root } = mount();
-    api.getRequest.mockResolvedValueOnce({ data: { ...record, status: 'APPROVED' } })
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, status: 'APPROVED', lines: [line, { ...line, id: '89', skuId: '59' }] } })
       .mockResolvedValueOnce({ data: [{ id: '61', orderNo: 'P-LINK', status: 'APPROVED', lineIds: [line.id] }] });
     await editor.showModal(id);
     await settle();
     await click(root, '关联生产单');
+    await settle();
+    const modal = all(root).find((item) => item.type === 'a-modal')!;
+    expect(content(modal)).toContain('productionOrder-61');
+    expect(content(modal)).toContain('productBarcode-' + line.skuId);
+    expect(content(modal)).not.toContain('productBarcode-59');
     expect(content(root)).toContain('P-LINK');
     expect(content(root)).toContain('交付进度与齐料');
     expect(content(root)).toContain('订单数量 2');

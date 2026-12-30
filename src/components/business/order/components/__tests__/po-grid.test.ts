@@ -3,6 +3,7 @@ import type { Line } from '/@/api/business/order/order-api';
 import {
   clearColorSnapshot,
   groupLines,
+  retainedLines,
   quantityOf,
   pastedEdits,
   ratioEdits,
@@ -11,6 +12,19 @@ import {
   fillQuantities,
   type EditContext,
 } from '../po-grid';
+
+it('回读后仅按真实主键或唯一新增维度恢复勾选，顺序和重复行不用于判断', () => {
+  const added = { itemId: '1', quantity: '2', colorCode: '003' };
+  const old = { ...added, id: '100' };
+  const saved = { ...added, id: '102', quantity: '2.000' };
+  const changed = { ...old, quantity: '4' };
+  const matches = retainedLines([old, added], [saved, changed]);
+  expect(matches.get(old)).toBe(changed);
+  expect(matches.get(added)).toBe(saved);
+  expect(retainedLines([added, { ...added }], [saved]).size).toBe(0);
+  expect(retainedLines([added], [saved, { ...saved, id: '103' }]).size).toBe(0);
+  expect(added).not.toHaveProperty('id');
+});
 
 function context(lines: Line[]): EditContext {
   return { lines, canAdd: true, write: () => true, duplicate: (l) => ({ ...l }) };

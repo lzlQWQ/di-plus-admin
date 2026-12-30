@@ -11,6 +11,7 @@ import Currency from '/@/views/business/basic/currency/list.vue';
 import Category from '/@/views/business/material/category/list.vue';
 import Conversion from '/@/views/business/material/conversion/list.vue';
 import Material from '/@/views/business/material/item/list.vue';
+import { materialMergeIssue } from '/@/views/business/material/item/components/merge-selection';
 
 const api = vi.hoisted(() => ({
   get: vi.fn(),
@@ -37,7 +38,7 @@ vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
     hasPermission: (permission: string) => !api.denied.has(permission),
-    canViewField: () => true,
+    canViewField: (resource: string, field: string) => !api.denied.has(resource + '.' + field),
     canEditField: () => true,
   }),
 }));
@@ -98,7 +99,6 @@ vi.mock('/@/components/support/dict-label/index.vue', () => ({ default: () => nu
 vi.mock('/@/components/framework/boolean-select/index.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/order/item-picker.vue', () => ({ default: () => null }));
 vi.mock('/@/views/business/srm/directory/components/category-select.vue', () => ({ default: () => null }));
-vi.mock('/@/views/business/material/item/components/material-actions.vue', () => ({ default: () => null }));
 
 const [a, b, c] = ['A', 'B', 'C'].map((code, index) => ({
   id: '900719925474099' + (5 + index),
@@ -136,10 +136,10 @@ async function mount(page: Component, resource?: string) {
   unmount = () => app.unmount();
   app.directive('privilege', {});
   for (const icon of ['PlusOutlined', 'ReloadOutlined', 'SearchOutlined']) app.component(icon, () => null);
-  for (const tag of 'alert button card checkbox checkbox-group date-picker empty form form-item input modal pagination range-picker result row select space spin tag'.split(
-    ' '
-  ))
+  const controls = 'alert button card checkbox checkbox-group date-picker empty form form-item input modal pagination radio radio-group range-picker result row select space spin tag';
+  for (const tag of (controls + ' typography-text list-item list descriptions-item descriptions textarea').split(' ')) {
     app.component('a-' + tag, container(tag));
+  }
   app.mount(root);
   await settle();
   const table = () => all(root).find((n) => n.type === 'table')!.props;
@@ -303,6 +303,70 @@ describe('列表工具栏的操作对象', () => {
     await click(root, '确认复制 1 条');
     if (changed) expect(api.post).toHaveBeenCalledTimes(1);
     else expect(api.post).toHaveBeenNthCalledWith(2, '/admin/basic/currency/month', [version(b)], { params: { preview: false } });
+  });
+  it('面辅料合并只看已授权且明确停用的状态，旧值缺失和数量上限分别处理', () => {
+    const hidden = { ...version(a), get disabledFlag(): boolean { throw new Error('不应读取未授权状态'); } };
+    expect(materialMergeIssue([hidden, b], false)).toBe('');
+    expect(materialMergeIssue([{ ...a, disabledFlag: true }, b], false)).toBe('');
+    expect(materialMergeIssue([version(a), { ...version(b), disabledFlag: null }], true)).toBe('');
+    const rows = Array.from({ length: 500 }, (_, i) => ({ id: String(i + 1), version: 1 }));
+    expect(materialMergeIssue(rows, true)).toBe('');
+    expect(materialMergeIssue([...rows, c], true)).toContain('500');
+    expect(materialMergeIssue([a], true)).toContain('500');
+  });
+  it.each([0, 1, 2])('任一停用项均阻止合并，删除独立判定，绕过按钮也不开窗（第 %i 项）', async (i) => {
+    const { root, check, disabled, table } = await mount(Material);
+    const rows = table()['data-source'] ?? table().dataSource;
+    rows[i].disabledFlag = true;
+    await check(rows[i]);
+    expect(disabled('删除')).toBe(false);
+    await check(a, b, c);
+    expect(disabled('合并物料')).toBe(true);
+    expect(content(root)).toContain('已选档案中有停用项');
+    const button = all(root).find((n) => n.props.onClick && content(n).trim() === '合并物料')!;
+    await button.props.onClick();
+    await settle();
+    expect(content(root)).not.toContain('确认合并');
+    expect(api.put).not.toHaveBeenCalled();
+    await check(...[a, b, c].filter((_, index) => i !== index));
+    expect(disabled('合并物料')).toBe(false);
+    expect(content(root)).not.toContain('已选档案中有停用项');
+  });
+  it('既有操作授权通过但状态不可见时不额外禁用入口，也不显示停用提示', async () => {
+    api.denied.add('materialItem.disabledFlag');
+    const { root, check, table } = await mount(Material);
+    (table()['data-source'] ?? table().dataSource)[1].disabledFlag = true;
+    await check(a, b);
+    const button = all(root).find((n) => n.props.onClick && content(n).trim() === '合并物料')!;
+    expect(button.props.disabled).toBe(false);
+    expect(button.props.title).not.toContain('停用');
+    expect(content(root)).not.toContain('已选档案中有停用项');
+  });
+  it.each(['来源停用', '保留项停用', '版本变化', '改选', '撤去合并权限', '正常'])('面料合并确认时复核整批状态和版本（%s）', async (change) => {
+    const { root, check, table, disabled } = await mount(Material);
+    const rows = table()['data-source'] ?? table().dataSource;
+    await check(a, b, c);
+    await click(root, '合并物料');
+    expect(disabled('确认合并')).toBe(true);
+    all(root).find((n) => n.type === 'radio-group')!.props['onUpdate:value'](b.id);
+    await settle();
+    expect(disabled('确认合并')).toBe(false);
+    const confirm = all(root).find((n) => n.props.onClick && content(n).trim() === '确认合并')!;
+    if (change === '来源停用' || change === '保留项停用') {
+      rows[change === '来源停用' ? 2 : 1].disabledFlag = true;
+      await check(a, b, c);
+      expect(disabled('确认合并')).toBe(true);
+      expect(all(root).some((n) => n.props.message?.includes('已选档案中有停用项'))).toBe(true);
+    } else if (change === '改选') await check(a, b);
+    else if (change === '版本变化') rows[2].version++;
+    else if (change === '撤去合并权限') api.denied.add('material:item:merge');
+    // 保留旧事件引用，直接调用以核对提交函数，不依赖按钮禁用或 DOM 更新。
+    await confirm.props.onClick();
+    await settle();
+    if (change === '正常') expect(api.put).toHaveBeenCalledExactlyOnceWith('/admin/material/item/merger', {
+      ...version(a), targetId: b.id, targetVersion: b.version, additionalSources: [version(c)],
+    });
+    else expect(api.put).not.toHaveBeenCalled();
   });
   it.each([true, false])('同步款号锁定所勾面料，并只更新选中款号（确认前改选 %s）', async (changed) => {
     const { root, check, focus } = await mount(Material);

@@ -215,6 +215,10 @@ describe('按供应商拆单窗口', () => {
     find('quantity')['onUpdate:value']('2.00000001');
     await settle();
     api.post.mockResolvedValue({ data: ['1001', '1002'] });
+    api.get.mockImplementation(async (url: string) => ({
+      data: url.endsWith('/selection/status') ? false : { id: '70', orderNo: 'RQ', version: 6, status: 'APPROVED',
+        lines: [{ id: '1', quantity: '8', itemId: '10', itemCode: 'MAT', spec: '幅宽1', purchasedQuantity: '3.50000001' }] },
+    }));
     await click(root, '保存 2 张采购草稿（2 行）');
     expect(api.post).toHaveBeenCalledWith('/admin/order/fabric-requisition/purchases', {
       id: '70',
@@ -225,7 +229,72 @@ describe('按供应商拆单窗口', () => {
       ],
     });
     expect(api.saved).toHaveBeenCalledOnce();
-    expect(find('panel').open).toBe(false);
+    expect(find('panel').open).toBe(true);
+    expect(find('panel').dirty).toBe(false);
+    expect(find('table')['row-selection'].selectedRowKeys).toEqual([]);
+    expect(find('quantity').value).toBe('4.49999999');
+    expect(find('a-alert').message).toContain('已保存 2 张');
+    find('table')['row-selection'].onChange(['1']);
+    await settle();
+    await click(root, '应用到勾选行');
+    api.post.mockResolvedValueOnce({ data: ['1003'] });
+    await click(root, '保存 1 张采购草稿（1 行）');
+    expect(api.post).toHaveBeenLastCalledWith('/admin/order/fabric-requisition/purchases', {
+      id: '70', version: 6, lines: [{ id: '1', partyId: '41', quantity: '4.49999999', purchasedQuantity: '3.50000001' }],
+    });
+    expect(find('panel').open).toBe(true);
+    expect(find('a-alert').message).toContain('已保存');
+    expect(find('a-alert').message).toContain('未能核对');
+    expect(api.saved).toHaveBeenCalledTimes(2);
+  });
+
+  it('保存筛选命中行后保留其他行未提交的本次数量，新增的草稿不重复占用', async () => {
+    const { root, find, header } = await openSplit();
+    find('quantity')['onUpdate:value']('1.7');
+    header().onFilter('幅宽2');
+    await settle();
+    const lines = ['1', '2'].map(id => ({
+      id, itemId: '10', itemCode: 'MAT', spec: '幅宽' + id, quantity: '8', purchasedQuantity: id === '2' ? '8' : '1.5',
+    }));
+    api.get.mockImplementation(async (url: string) => ({
+      data: url.endsWith('/selection/status') ? false : { id: '70', orderNo: 'RQ', version: 5, status: 'APPROVED', lines },
+    }));
+    api.post.mockResolvedValueOnce({ data: ['1002'] });
+    await click(root, '保存 1 张采购草稿（1 行）');
+    expect(find('table').dataSource).toEqual([]);
+    expect(find('panel').dirty).toBe(true);
+    await click(root, '清除筛选与排序');
+    expect(find('quantity').value).toBe('1.7');
+    expect(find('supplier', 1).value).toBe('41');
+    expect(find('table')['row-selection'].selectedRowKeys).toEqual([]);
+    expect(api.post).toHaveBeenCalledOnce();
+  });
+
+  it('保存拆单后未手改的供应商采用最新建议，撤权时清空行和批量选择', async () => {
+    const { root, find } = await openSplit(false, false);
+    find('table')['row-selection'].onChange(['2']);
+    find('supplier').onPick({ id: '41', name: '甲' });
+    await settle();
+    await click(root, '应用到勾选行');
+    api.post.mockResolvedValueOnce({ data: ['1002'] });
+    api.get.mockImplementation(async (url: string) => ({
+      data: url.endsWith('/selection/status') ? false : {
+        id: '70', orderNo: 'RQ', version: 5, status: 'APPROVED',
+        lines: [{ id: '1', itemId: '10', itemCode: 'MAT', quantity: '8', purchasedQuantity: '1.5', suggestedSupplierId: '72', suggestedSupplierName: '丙' }],
+      },
+    }));
+    await click(root, '保存 1 张采购草稿（1 行）');
+    expect(find('supplier', 1).value).toBe('72');
+    expect(find('panel').dirty).toBe(false);
+    find('table')['row-selection'].onChange(['1']);
+    await settle();
+    api.post.mockRejectedValueOnce({ response: { status: 403 } });
+    await click(root, '保存 1 张采购草稿（1 行）');
+    expect(find('panel').open).toBe(true);
+    expect(find('table').dataSource).toEqual([]);
+    expect(find('supplier').value).toBeUndefined();
+    expect(find('a-alert').message).toContain('权限已变化');
+    expect(api.saved).toHaveBeenCalledOnce();
   });
 
   it('双击和网络未知结果不能重复提交', async () => {

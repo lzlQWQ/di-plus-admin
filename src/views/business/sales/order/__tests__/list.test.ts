@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
+import { TableOperator } from '/@/test-utils/reference-layout';
 import { defineComponent, h, ref, ssrContextKey } from 'vue';
 import * as VueRuntime from 'vue';
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
@@ -6,13 +7,22 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
 import List from '../list.vue';
+import type { ReferenceColumn } from '/@/components/business/design/reference-fields';
+import type { SalesOrder } from '/@/api/business/sales/order/order-model';
 
 const mocks = vi.hoisted(() => ({ page: vi.fn(), post: vi.fn(), download: vi.fn(), open: vi.fn(), denied: new Set<string>() }));
-vi.mock('/@/lib/axios', () => ({ getDownload: mocks.download, getRequest: mocks.page, postRequest: mocks.post, putRequest: vi.fn() }));
+const customer = vi.hoisted(() => ({ dynamicResources: new Set<string>(), references: vi.fn() }));
+vi.mock('/@/lib/axios', () => ({
+  getDownload: mocks.download,
+  getRequest: (path: string, ...args: unknown[]) => path.endsWith('/references') ? customer.references(path, ...args) : mocks.page(path, ...args),
+  postRequest: mocks.post,
+  putRequest: vi.fn(),
+}));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
+    dynamicResources: customer.dynamicResources,
     hasPermission: (perm: string) => !mocks.denied.has(perm),
     canEditField: (name: string, field: string) => !mocks.denied.has(name + '.write.' + field),
     canViewField: (name: string, field: string) => !mocks.denied.has(name + '.' + field),
@@ -39,7 +49,11 @@ vi.mock('/@/components/business/design/field-filters.vue', () => ({ default: con
 vi.mock('/@/components/business/design/company-tools.vue', () => ({
   default: defineComponent({
     setup(_, ctx) {
-      ctx.expose({ detail: (_: string, open: () => void) => open() });
+      ctx.expose({
+        referencesReady: true,
+        get arranged() { return ctx.attrs.columns; },
+        detail: (_: string, open: () => void) => open(),
+      });
       return () => h('design', ctx.attrs);
     },
   }),
@@ -55,7 +69,7 @@ vi.mock('../form.vue', () => ({
   }),
 }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
-vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: TableOperator }));
 
 vi.mock('/@/views/business/sales/packaging/components/packaging-hint.vue', () => ({ default: () => null }));
 vi.mock('/@/views/business/sales/order/components/piece-codes.vue', () => ({ default: container('piece-codes') }));
@@ -118,6 +132,8 @@ async function mount() {
 }
 beforeEach(() => {
   mocks.denied.clear();
+  customer.dynamicResources.clear();
+  customer.references.mockReset();
   mocks.page.mockReset().mockResolvedValue(data(approved.number));
   mocks.open.mockClear();
   mocks.post.mockReset().mockResolvedValue({});
@@ -125,6 +141,27 @@ beforeEach(() => {
 afterEach(() => cleanup?.());
 
 describe('销售列表', () => {
+  it.each([true, false])('客户分类按档案主键展示且不进入本单列设计，客户查看权限 %s', async (allowed) => {
+    customer.dynamicResources.add('customer');
+    if (!allowed) mocks.denied.add('customer.name');
+    customer.references.mockResolvedValue({ data: {
+      columns: [{ code: 'ext_7', label: '渠道' }], rows: [{ id: '12', values: { ext_7: '经销' } }],
+    } });
+    const { find } = await mount();
+    await settle();
+    const references = (name: string) => (find(name).columns as ReferenceColumn<SalesOrder>[]).filter((field) => field.reference);
+    expect(references('design')).toHaveLength(0);
+    if (!allowed) {
+      expect(customer.references).not.toHaveBeenCalled();
+      expect(references('table')).toHaveLength(0);
+      return;
+    }
+    expect(customer.references).toHaveBeenCalledWith('/admin/pageFields/customer/references', { view: 'list', ids: '12' });
+    const [field] = references('table');
+    expect(field.title).toBe('客户·渠道');
+    expect(field.companyDisplay(approved)).toBe('经销');
+    expect(field.companyDisplay({ ...approved, id: '12', customerId: undefined, customerName: '历史客户' })).toBe('—');
+  });
   it('表头条件与主查询共同生效，分页、导出保留已执行的筛选排序，重置清空', async () => {
     const { root, find } = await mount();
     const columns = find('table').columns;

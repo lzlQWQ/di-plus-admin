@@ -15,6 +15,7 @@ vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({ hasPermission: () => true, canEditField: () => true, canViewField: () => true }),
 }));
 vi.mock('/@/store/modules/system/dict', () => ({ useDictStore: () => ({ getDictData: () => [{ id: '9', dataLabel: '米' }] }) }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/components/business/order/item-picker.vue', () => ({ default: container('item') }));
 vi.mock('/@/components/framework/record-list/record-header.vue', () => ({ default: container('header') }));
@@ -49,7 +50,7 @@ async function mount(quantities: (string | undefined)[] = ['4', '2.00000001', un
   api.material.mockResolvedValue({ data: { id: '10', code: 'WL', name: '布', processUnitId: '9', purchaseUnitId: '9' } });
   const app = renderer.createApp(BomPicker, { kind: 'fabricPurchase', styleOnly: !orderOnly, orderOnly, remaining: 2, onAppend: api.append });
   app.component('a-table', TestTable);
-  for (const tag of ['modal', 'radio-group', 'radio-button', 'checkbox', 'select', 'input-number', 'button', 'alert'])
+  for (const tag of ['modal', 'radio-group', 'radio-button', 'checkbox', 'select', 'input-number', 'button', 'alert', 'spin'])
     app.component('a-' + tag, container(tag));
   const picker = app.mount(root) as unknown as { open: () => void };
   unmount = () => app.unmount();

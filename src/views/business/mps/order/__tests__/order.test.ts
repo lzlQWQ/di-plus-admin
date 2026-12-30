@@ -155,6 +155,7 @@ function mount() {
   );
   for (const tag of [
     'a-button',
+    'a-spin',
     'a-space',
     'a-tag',
     'a-radio',
@@ -318,7 +319,7 @@ describe('生产订单按子款下达', () => {
     const reload = vi.fn();
     const app = renderer.createApp(SuitIssue, { source, blocked: false, onReload: reload });
     app.provide(ssrContextKey, { modules: new Set() });
-    for (const tag of ['a-modal', 'a-button', 'a-space', 'a-radio-group', 'a-radio', 'a-checkbox', 'a-alert', 'a-tag']) {
+    for (const tag of ['a-modal', 'a-button', 'a-space', 'a-spin', 'a-radio-group', 'a-radio', 'a-checkbox', 'a-alert', 'a-tag']) {
       app.component(tag, container(tag));
     }
     const root = node('root');
@@ -430,7 +431,7 @@ describe('生产订单按色下达', () => {
   async function open(data = { ...source, lines }) {
     const app = renderer.createApp(BatchIssue, { sources: [source], blocked: false });
     app.provide(ssrContextKey, { modules: new Set() });
-    for (const tag of ['a-modal', 'a-button', 'a-space', 'a-radio-group', 'a-radio', 'a-checkbox', 'a-alert', 'a-tag']) app.component(tag, container(tag));
+    for (const tag of ['a-modal', 'a-button', 'a-space', 'a-spin', 'a-radio-group', 'a-radio', 'a-checkbox', 'a-alert', 'a-tag']) app.component(tag, container(tag));
     const root = node('root');
     app.mount(root);
     cleanups.push(() => app.unmount());
@@ -542,11 +543,20 @@ describe('生产制单', () => {
     const rights = useMpsAccess();
     expect(rights.reverseOrder()).toBe(true);
     for (const key of ['mps:order:reverseOrder', 'mps:order:approve', 'order:productionorder:approve', 'order:productionorder:transfer',
-      'write:productionOrderCreate.externalNo', 'customer.status', 'productionOrder.partyId', 'write:productionOrderLineCreate.quantity']) {
+      'write:productionOrderCreate.externalNo', 'customer.status', 'productionOrder.partyId', 'write:productionOrderLineCreate.quantity',
+      'productItem.name', 'mpsOrder.available', 'mpsOrder.productionLineId', 'productionOrderLine.quantity',
+      'write:mpsOrderCreate.productionId', 'write:productionOrderCreate.deliveryDate']) {
       api.denied.add(key);
       expect(rights.reverseOrder()).toBe(false);
       api.denied.clear();
     }
+    api.denied.add('productionOrderLine.itemName');
+    expect(rights.reverseOrder()).toBe(true);
+    api.denied.add('productionOrderLine.itemCode');
+    expect(rights.reverseOrder()).toBe(false);
+    api.denied.delete('productionOrderLine.itemName');
+    expect(rights.reverseOrder()).toBe(true);
+    api.denied.clear();
     api.denied.add('mps:order:importDocument');
     expect(rights.importDocument()).toBe(false);
     expect(rights.reverseOrder()).toBe(true);
@@ -604,6 +614,9 @@ describe('生产制单', () => {
     await settle();
     expect(panel().draft.lines[0].quantity).toBe('12');
     panel().draft.lines[0].quantity = '3';
+    const created = { ...record, version: 4, number: 'ZD-11', productionId: '123', lines: [{ ...line, quantity: '3' }], steps: [] };
+    api.postRequest.mockResolvedValueOnce({ data: id });
+    api.getRequest.mockResolvedValueOnce({ data: created });
     await settle();
     await click(root, '保存草稿');
     expect(api.postRequest).toHaveBeenCalledWith(
@@ -617,6 +630,20 @@ describe('生产制单', () => {
       },
       undefined
     );
+    expect(panel().open).toBe(true);
+    expect(panel().draft).toMatchObject({ id, number: 'ZD-11', version: 4, lines: [{ id: line.id }] });
+    expect(panel().dirty).toBe(false);
+    panel().draft.lines[0].lineRemark = '再次编辑';
+    await settle();
+    api.putRequest.mockResolvedValueOnce({ data: id });
+    api.getRequest.mockResolvedValueOnce({ data: { ...created, version: 5, status: 'APPROVED' } });
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    expect(api.putRequest).toHaveBeenCalledWith(base,
+      { id, version: 4, productionVersion: 7, lines: [{ id: line.id, lineRemark: '再次编辑' }] }, undefined
+    );
+    expect(panel().open).toBe(true);
+    expect(content(root)).not.toContain('保存草稿');
   });
   it('编辑只提交变更列和版本，不提交只读款号、越权字段、未变化工序和只读动态列', async () => {
     const { editor, root, panel } = mount();
@@ -636,6 +663,41 @@ describe('生产制单', () => {
       { id, version: 0, productionVersion: 7, lines: [{ id: line.id, lineRemark: '', rowExtensions: { mps_note: ['急'] } }] },
       undefined
     );
+  });
+  it.each([1, 2, -1, 2.5, Number.NaN])('回读版本 %s 不可用时保留已保存状态，重试只读同一单', async (version) => {
+    const { editor, root, panel } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, version: 2 } });
+    await editor.showModal(id);
+    panel().draft.lines[0].lineRemark = '补发';
+    await settle();
+    api.putRequest.mockResolvedValueOnce({ data: id });
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, version } });
+    await click(root, '保存草稿');
+    expect(all(root).find((item) => item.type === 'a-alert')?.props.message).toContain('已保存');
+    expect(content(root)).not.toContain('保存草稿');
+    expect(panel().open).toBe(true);
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, version: 3, lines: [{ ...line, lineRemark: '补发' }] } });
+    await click(root, '重试读取');
+    expect(api.getRequest).toHaveBeenLastCalledWith(base + '/' + id);
+    expect(panel().draft).toMatchObject({ id, version: 3 });
+    expect(panel().dirty).toBe(false);
+    expect(content(root)).not.toContain('重试读取');
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(api.putRequest).toHaveBeenCalledOnce();
+  });
+  it('保存返回另一单号时绝不换单或提供错误的重试入口', async () => {
+    const { editor, root, panel } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: record });
+    await editor.showModal(id);
+    panel().draft.lines[0].lineRemark = '补发';
+    await settle();
+    api.putRequest.mockResolvedValueOnce({ data: '77' });
+    const times = api.getRequest.mock.calls.length;
+    await click(root, '保存草稿');
+    expect(api.getRequest).toHaveBeenCalledTimes(times);
+    expect(api.putRequest).toHaveBeenCalledOnce();
+    expect(content(root)).not.toContain('保存草稿');
+    expect(content(root)).not.toContain('重试读取');
   });
   it('草稿超量不提交，明确指出第几行', async () => {
     const { editor, root, panel } = mount();

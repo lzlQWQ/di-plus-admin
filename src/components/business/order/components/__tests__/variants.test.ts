@@ -24,6 +24,22 @@ const material = {
 };
 const purchase: ArchiveVariant = { ...materialVariants(material, all, all), unitName: [], sizes: [], sizeName: [], price: '22' };
 describe('单据颜色、规格、尺码和常用 PO', () => {
+  it('款码和款色候选仅保留真实档案键，不拿子行 id 代替，不写入订单', () => {
+    const catalog = { ...product, ...productVariants({
+      colors: [{ ...colors[0], id: '11', colorId: '9027199254740997' }],
+      sizes: [{ ...size, id: '21', sizeId: '9027199254740998' }, { ...size, id: '22', code: '03', name: 'L' }],
+    }, all, all) };
+    const color = variantChoices(catalog, 'color')[0];
+    const sizes = variantChoices(catalog, 'sizeName');
+    expect(color.row.colorId).toBe('9027199254740997');
+    expect(sizes.map(option => option.row.sizeId)).toEqual(['9027199254740998', undefined]);
+    const line: Line = { id: '31', itemId: '5' };
+    changeVariant(line, 'color', color.raw, catalog, all, color.row);
+    changeVariant(line, 'sizeName', sizes[0].raw, catalog, all, sizes[0].row);
+    expect(line).toMatchObject({ id: '31', itemId: '5', color: '蓝色', sizeName: 'M' });
+    expect(line).not.toHaveProperty('sizeId');
+    expect(line).not.toHaveProperty('colorId');
+  });
   it('按色号带入色名及客户色，换色后清除已失效的来源信息', () => {
     const l: Line = { supplierColorCode: 'OLD', supplierColor: '旧色' };
     changeVariant(l, 'colorCode', '001', product, all);

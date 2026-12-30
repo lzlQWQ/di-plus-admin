@@ -8,6 +8,7 @@ import type { Draft } from '/@/api/business/product/item/item-model';
 const api = vi.hoisted(() => ({ crafts: vi.fn(), items: vi.fn(), warning: vi.fn(), report: vi.fn(), current: true }));
 vi.mock('/@/api/business/product/craft/craft-api', () => ({ productCraftApi: { queryPage: api.crafts } }));
 vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: { page: api.items } }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => api.current }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: api.report } }));
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));

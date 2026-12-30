@@ -14,7 +14,9 @@ vi.mock('/@/store/modules/system/user', () => ({
 vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn() } }));
 vi.mock('/@/api/business/stock/stock-api', () => ({ stockApi: vi.fn() }));
 vi.mock('/@/api/business/cooperation/cooperation-api', () => ({ cooperationApi: vi.fn() }));
-vi.mock('/@/components/business/design/inline', () => ({ useInlineFields: () => ({}) }));
+vi.mock('/@/components/business/design/inline', () => ({ useInlineFields: () => ({
+  load: vi.fn(), dirty: { value: false }, validate: () => true, attach: (body: object) => ({ ...body, extensions: { lot: ['01'] } }),
+}) }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => import('/@/views/system/__tests__/record-panel-stub'));
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: container('decimal') }));
@@ -33,7 +35,7 @@ function mount(kind: string) {
   app.provide(ssrContextKey, { modules: new Set() });
   for (const tag of ['button', 'form', 'form-item', 'space', 'input', 'select', 'radio', 'radio-group', 'descriptions', 'descriptions-item', 'alert', 'spin'])
     app.component('a-' + tag, container(tag));
-  const panel = app.mount(root) as unknown as { show: (action: 'sign' | 'unsign', row: SupplyRow) => Promise<void> };
+  const panel = app.mount(root) as unknown as { show: (action: 'sign' | 'unsign' | 'split', row: SupplyRow) => Promise<void> };
   unmount = () => app.unmount();
   const find = (tag: string) => all(root).find((entry) => entry.type === tag)?.props;
   const choose = async (value: string) => {
@@ -45,6 +47,29 @@ function mount(kind: string) {
 
 describe.each(['FabricDelivery', 'AccessoryDelivery'])('%s 分批签收的入库单选择', (kind) => {
   const base = '/admin/supply/' + kind + '/';
+  it('拆码留在原卷，按真实主键打开拆出的新草稿，原操作不能重复提交', async () => {
+    const { root, panel, find } = mount(kind);
+    const row = { ...shipment, status: 'DRAFT', deliveryBarcode: 'ABC123' };
+    const id = '9007199254741101';
+    await panel.show('split', row);
+    await settle();
+    const props = find('record-panel')!;
+    Object.assign(props.draft, { batch: 'B', quantity: '2' });
+    await settle();
+    api.postRequest.mockResolvedValueOnce({ data: id });
+    api.getRequest.mockResolvedValueOnce({ data: { ...row, quantity: '3', version: 6 } });
+    const submit = props['save-changes'];
+    await click(root, '确定');
+    expect(api.getRequest).toHaveBeenCalledWith(base + row.id);
+    expect(api.postRequest).toHaveBeenCalledWith(base + 'delivery-splits', {
+      id: row.id, version: row.version, quantity: '2', batch: 'B', rollNumber: undefined, extensions: { lot: ['01'] },
+    });
+    expect(api.reload).toHaveBeenCalledWith(row.id);
+    expect(find('record-panel')!.dirty).toBe(false);
+    expect(find('select')!.value).toBe(id);
+    await submit();
+    expect(api.postRequest).toHaveBeenCalledOnce();
+  });
   it('同批号按入库单撤签，不能留空、冒用其他入库单或重复提交', async () => {
     const { root, panel, find, choose } = mount(kind);
     api.getRequest.mockResolvedValueOnce({ data: lots });

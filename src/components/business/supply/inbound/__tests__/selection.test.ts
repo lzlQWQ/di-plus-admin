@@ -8,6 +8,9 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('/@/lib/axios', () => ({ getRequest: api.getRequest, postRequest: api.postRequest, putRequest: vi.fn() }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({ permissionsReady: true, hasPermission: () => true }),
+}));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('ant-design-vue', () => ({
   theme: { useToken: () => ({ token: ref({}) }) }, message: { warning: api.warning, success: vi.fn() }, Modal: {},
@@ -68,7 +71,7 @@ async function mount(remarkWritable = false) {
       return () => h('input', attrs);
     },
   }));
-  for (const tag of ['button', 'form', 'form-item', 'space', 'date-picker', 'select', 'alert', 'typography-text'])
+  for (const tag of ['button', 'form', 'form-item', 'space', 'date-picker', 'select', 'alert', 'spin', 'typography-text'])
     app.component('a-' + tag, container(tag));
   app.mount(root);
   unmount = () => app.unmount();
@@ -122,6 +125,11 @@ describe('采购入库 · 多框扫码', () => {
       })),
     });
     expect(api.refresh).toHaveBeenCalledOnce();
+    expect(api.close).not.toHaveBeenCalled();
+    expect(controls('record-panel')[0].dirty).toBe(false);
+    const saved = controls('select').find(item => item['aria-label'] === '选择已保存的单据');
+    expect(saved?.options.map((item: { value: string }) => item.value)).toEqual(['10', '11', '12']);
+    expect(rows()).toHaveLength(3);
   });
 
   it('连续扫码响应倒序仍按原顺序排列，动态字段缺失阻止全批提交，超时刷新不重发', async () => {
@@ -146,7 +154,9 @@ describe('采购入库 · 多框扫码', () => {
     await click(root, '保存草稿');
     expect(api.postRequest).toHaveBeenCalledOnce();
     expect(api.postRequest.mock.calls[0][1].rows.map((row: { values: { remark: string } }) => row.values.remark)).toEqual(['同批到仓', '同批到仓']);
-    expect(api.close).toHaveBeenCalledOnce();
+    expect(api.close).not.toHaveBeenCalled();
+    expect(controls('alert').some(item => String(item.message).includes('保存结果未确认'))).toBe(true);
+    expect(controls('record-panel')[0]['save-changes']).toBeUndefined();
     expect(api.refresh).toHaveBeenCalledOnce();
   });
   it('上限 30 框，超过时不再请求候选或静默丢弃框码', async () => {

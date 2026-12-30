@@ -1,10 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { defineComponent, h, ssrContextKey } from 'vue';
+import { defineComponent, h } from 'vue';
 import * as VueRuntime from 'vue';
-import { ScriptTarget, transpileModule } from 'typescript';
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { all, node, renderer, settle, click, container } from '/@/test-utils/renderer';
 import List from '../list.vue';
 
@@ -13,6 +9,10 @@ const api = vi.hoisted(() => ({
   options: vi.fn(),
   page: vi.fn(),
   detail: vi.fn(),
+  save: vi.fn(),
+  loadFields: vi.fn(),
+  resetChanges: vi.fn(),
+  restoreScroll: vi.fn(),
   batches: vi.fn(),
   transitionReservations: vi.fn(),
   confirm: vi.fn(),
@@ -29,6 +29,7 @@ vi.mock('/@/api/business/basic/warehouse-rule/warehouse-rule-api', () => ({ reco
 vi.mock('/@/api/business/workday/workday-api', () => ({ workdayApi: { estimate: vi.fn() } }));
 vi.mock('/@/components/business/workday/suggestion.vue', () => ({ default: () => null }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: VueRuntime.ref({}) }) }, message: { warning: api.warning, info: api.info, success: vi.fn() }, Modal: { confirm: api.confirm } }));
 vi.mock('@ant-design/icons-vue', () => ({ PlusOutlined: () => null, SearchOutlined: () => null, ReloadOutlined: () => null }));
 vi.mock('/@/store/modules/system/user', () => ({
@@ -41,10 +42,12 @@ vi.mock('/@/store/modules/system/user', () => ({
 }));
 vi.mock('/@/components/business/design/inline', () => ({ useInlineFields: () => ({
   design: { schema: { value: undefined }, shown: () => true },
-  load: vi.fn(), discardLoad: vi.fn(), prepareDetail: vi.fn(), dirty: { value: false }, validate: () => true, reset: vi.fn(), attach: (body: unknown) => body,
+  load: api.loadFields, ready: { value: true }, problem: { value: '' },
+  discardLoad: vi.fn(), prepareDetail: vi.fn(), dirty: { value: false }, validate: () => true, reset: vi.fn(), attach: (body: unknown) => body,
 }) }));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({ __esModule: true, default: () => null }));
 vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: () => null }));
+vi.mock('../inspection/links.vue', () => ({ default: container('inspection-links') }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/source-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: defineComponent({
@@ -60,34 +63,18 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('preferences') }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
-    setup:
-      (_, { attrs, slots }) =>
-      () =>
-        h('panel', attrs, attrs.open ? [h('main', slots.default?.()), h('footer', slots.footer?.({ close: vi.fn() }))] : []),
+    setup(_, { attrs, slots, expose }) {
+      expose({ resetChanges: api.resetChanges, captureScroll: () => api.restoreScroll });
+      return () => h('panel', attrs, attrs.open ? [h('main', slots.default?.()), h('footer', slots.footer?.({ close: vi.fn() }))] : []);
+    },
   }),
 }));
-
-const component = List as Record<string, unknown>;
-if (!component.render && component.ssrRender) {
-  const filename = fileURLToPath(new URL('../list.vue', import.meta.url));
-  const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
-  const { bindings } = compileScript(descriptor, { id: filename });
-  const template = compileTemplate({
-    source: descriptor.template!.content,
-    filename,
-    id: filename,
-    ssr: false,
-    compilerOptions: { mode: 'function', bindingMetadata: bindings },
-  });
-  const { outputText } = transpileModule(template.code, { compilerOptions: { target: ScriptTarget.ES2022 } });
-  component.render = new Function('Vue', outputText)(VueRuntime);
-}
 
 let unmount: () => void;
 async function mount(embedded = false, kind = 'Receipt', create = true) {
   const close = vi.fn();
-  const app = renderer.createApp(List, { kind, embedded, onClose: close });
-  app.provide(ssrContextKey, { modules: new Set() });
+  const saved = vi.fn();
+  const app = renderer.createApp(List, { kind, embedded, onClose: close, onSaved: saved });
   for (const tag of [
     'a-button',
     'a-space',
@@ -98,6 +85,7 @@ async function mount(embedded = false, kind = 'Receipt', create = true) {
     'a-tag',
     'a-tabs',
     'a-skeleton',
+    'a-spin',
     'a-tab-pane',
     'a-input',
     'a-pagination',
@@ -125,7 +113,7 @@ async function mount(embedded = false, kind = 'Receipt', create = true) {
     await settle();
   }
   const form = () => all(root).find(el => el.type === 'panel')?.props.draft;
-  return { select, change, vm, close, form, root };
+  return { select, change, vm, close, saved, form, root };
 }
 
 beforeEach(() => {
@@ -133,8 +121,58 @@ beforeEach(() => {
   api.denied.clear();
   api.options.mockResolvedValue({ data: [] });
   api.page.mockResolvedValue({ data: { list: [], total: 0 } });
+  api.batches.mockImplementation((rows: unknown[]) => Promise.resolve({ data: rows.map((_, index) => String(index + 100)) }));
 });
 afterEach(() => unmount?.());
+describe('收货单原位保存', () => {
+  const id = '9007199254740993487';
+  const values = { purchaseId: '701', warehouseId: '800', batch: 'B-1', quantity: '5', bizDate: '2026-12-30' };
+  const record = { ...values, id, status: 'DRAFT', number: 'SH-1', version: 0, remark: '回填' };
+  it('嵌入新建回填主键和动态字段，同一面板继续按最新版本修改', async () => {
+    const { root, vm, form, close, saved } = await mount(true);
+    await vm.open();
+    await settle();
+    Object.assign(form(), values);
+    api.save.mockResolvedValue({ data: id });
+    api.detail.mockResolvedValueOnce({ data: record }).mockResolvedValueOnce({ data: { ...record, version: 3, quantity: '6' } });
+    await click(root, '保存草稿');
+    expect(vm.isOpen).toBe(true);
+    expect(vm.dirty).toBe(false);
+    expect(form().remark).toBe('回填');
+    expect(saved).toHaveBeenCalledWith(id);
+    expect(api.loadFields).toHaveBeenLastCalledWith(id, 0, false, undefined, undefined, true);
+    form().quantity = '6';
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.save).toHaveBeenLastCalledWith({ id, version: 0, values: { quantity: '6' } }, undefined);
+    expect(api.loadFields).toHaveBeenLastCalledWith(id, 3, false, undefined, undefined, true);
+    expect(api.resetChanges).toHaveBeenCalledTimes(2);
+    expect(api.restoreScroll).toHaveBeenCalledTimes(2);
+    expect(close).not.toHaveBeenCalled();
+    expect(vm.dirty).toBe(false);
+  });
+  it.each(['missing', 'wrong', 'unavailable', 'version'])('保存成功后 %s 不沿用旧草稿重发', async mode => {
+    const { root, vm, form, close } = await mount(true);
+    api.detail.mockResolvedValue({ data: record });
+    if (mode === 'version') await vm.detail(id);
+    else await vm.open();
+    await settle();
+    Object.assign(form(), values, { quantity: '7' });
+    await settle();
+    api.save.mockResolvedValue({ data: mode === 'missing' ? undefined : id });
+    if (mode === 'unavailable') api.detail.mockRejectedValueOnce({ response: { status: 403 } });
+    if (mode === 'wrong') api.detail.mockResolvedValueOnce({ data: { ...record, id: '90' } });
+    const save = all(root).find(el => el.props['data-design-button'] === '保存')!.props.onClick;
+    await save();
+    await settle();
+    await save();
+    expect(api.save).toHaveBeenCalledOnce();
+    expect(vm.isOpen).toBe(true);
+    expect(close).not.toHaveBeenCalled();
+    expect(all(root).some(el => el.props['data-design-button'] === '保存')).toBe(false);
+    expect(all(root).some(el => String(el.props.message).includes('已保存'))).toBe(true);
+  });
+});
 describe('多框入库入口', () => {
   it('仅采购入库主列表可用，收货及嵌入明细不显示', async () => {
     const visible = async (embedded: boolean, kind: string) => {

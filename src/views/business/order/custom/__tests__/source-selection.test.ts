@@ -5,11 +5,14 @@ import Form from '../form.vue';
 vi.mock('vue', async (load) => ({ ...(await load<typeof import('vue')>()), vShow: {} }));
 
 const api = vi.hoisted(() => ({
-  detail: vi.fn(), sales: vi.fn(), page: vi.fn(), save: vi.fn(), preview: vi.fn(), cooperation: vi.fn(), denied: new Set<string>(),
+  detail: vi.fn(), sales: vi.fn(), page: vi.fn(), save: vi.fn(), load: vi.fn(), reset: vi.fn(), restore: vi.fn(), reload: vi.fn(), preview: vi.fn(), cooperation: vi.fn(), denied: new Set<string>(),
 }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
-    setup: (_, { attrs, slots }) => () => h('panel', attrs, [...(slots.default?.() ?? []), ...(slots.footer?.({ close: vi.fn() }) ?? [])]),
+    setup(_, { attrs, slots, expose }) {
+      expose({ resetChanges: api.reset, captureScroll: () => api.restore });
+      return () => h('panel', attrs, [...(slots.default?.() ?? []), ...(slots.footer?.({ close: vi.fn() }) ?? [])]);
+    },
   }),
 }));
 vi.mock('/@/components/framework/record-panel/record-section.vue', () => ({ default: container('section') }));
@@ -25,7 +28,7 @@ vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: () =
 vi.mock('/@/components/business/design/inline', () => ({
   useInlineFields: () => ({
     ready: ref(true), problem: ref(''), dirty: ref(false), design: { values: ref({}), shown: () => true },
-    load: vi.fn(), validate: () => true, attach: (value: object) => value,
+    load: api.load, validate: () => true, attach: (value: object) => value,
   }),
 }));
 vi.mock('/@/views/business/sales/order/access', () => ({
@@ -34,7 +37,7 @@ vi.mock('/@/views/business/sales/order/access', () => ({
 vi.mock('/@/api/business/order/order-api', () => ({ previewProductionTransfer: api.preview }));
 vi.mock('/@/api/business/order/custom/custom-api', () => ({ customApi: { detail: api.detail, save: api.save } }));
 vi.mock('/@/api/business/sales/order/order-api', () => ({ salesApi: { detail: api.sales, page: api.page } }));
-vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true, readSaveFailure: (error: { code?: number }) => error }));
 vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn() }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
@@ -91,9 +94,10 @@ async function mount(mode: 'CUSTOM' | 'NOTICE' | 'PRODUCED' = 'NOTICE', denied: 
   api.sales.mockResolvedValue({ data: sale });
   api.page.mockResolvedValue({ data: { list: [sale], total: 40 } });
   api.preview.mockResolvedValue({ data: production });
-  const app = renderer.createApp(Form);
+  api.save.mockResolvedValue({ data: '500' });
+  const app = renderer.createApp(Form, { onReloadList: api.reload });
   app.component('a-table', TestTable);
-  for (const tag of ['tag', 'button', 'space', 'form', 'form-item', 'date-picker', 'textarea', 'tabs', 'tab-pane', 'select', 'typography-text', 'empty',
+  for (const tag of ['alert', 'tag', 'button', 'space', 'form', 'form-item', 'date-picker', 'textarea', 'tabs', 'tab-pane', 'select', 'typography-text', 'empty',
     'list', 'list-item', 'list-item-meta', 'input', 'input-search', 'pagination', 'modal', 'spin'])
     app.component('a-' + tag, container(tag));
   const instance = app.mount(root) as unknown as { showModal: (id?: string, kind?: string) => Promise<void> };
@@ -107,6 +111,68 @@ async function mount(mode: 'CUSTOM' | 'NOTICE' | 'PRODUCED' = 'NOTICE', denied: 
 }
 
 describe('定制与生产通知明细', () => {
+  it('通知新增后重读已占用的销售来源和动态字段，留在技术资料页签，二次保存只携带已持久化的行键', async () => {
+    const doc = {
+      ...produced, status: 'DRAFT', salesId: sale.id, salesNumber: sale.number, customerId: sale.customerId, dueDate: sale.dueDate,
+      extensions: { ext_1: ['蓝色'] }, lines: [{ id: '781', salesLineId: ids[0], skuId: '20', quantity: '2', skuLabel: 'M' }],
+    };
+    const { root, find, selection } = await mount('NOTICE', [], doc);
+    await click(root, '引入销售明细');
+    await find('select').onChange('11');
+    await settle();
+    selection().onChange([ids[0]]);
+    await settle();
+    find('modal').onOk();
+    await settle();
+    api.sales.mockResolvedValueOnce({ data: { ...sale, version: 6 } });
+    await click(root, '保存草稿');
+    expect(api.detail).toHaveBeenCalledWith('500');
+    expect(api.load).toHaveBeenLastCalledWith('500', 3, false, expect.objectContaining({ extensions: doc.extensions }), true);
+    expect(find('panel')).toMatchObject({ open: true, dirty: false, draft: { id: '500', version: 3, salesVersion: 6 } });
+    expect(find('panel').draft.lines).toEqual(doc.lines);
+    expect(api.reset).toHaveBeenCalledOnce();
+    expect(api.restore).toHaveBeenCalledOnce();
+    expect(api.reload).toHaveBeenCalledOnce();
+    find('tabs')['onUpdate:activeKey']('technical');
+    await settle();
+    find('form').model.remark = '新版要求';
+    await settle();
+    api.detail.mockResolvedValueOnce({ data: { ...doc, technicalData, version: 5, remark: '新版要求' } });
+    await click(root, '保存草稿');
+    expect(api.save).toHaveBeenLastCalledWith(expect.objectContaining({
+      id: '500', version: 3, remark: '新版要求', salesVersion: 6, lines: [{ id: '781', lineRemark: '' }],
+    }));
+    expect(find('panel')).toMatchObject({ open: true, dirty: false, draft: { version: 5 } });
+    expect(find('tabs').activeKey ?? find('tabs')['active-key']).toBe('technical');
+    expect(api.reset).toHaveBeenCalledTimes(2);
+  });
+  it('定制单保存后已无修改权时只读回显，原回调也不能重复新增', async () => {
+    const { root, find } = await mount('CUSTOM', ['order:custom:update']);
+    const doc = { kind: 'CUSTOM', customerId: '30', dueDate: sale.dueDate, lines: [{ skuId: '20', quantity: '2' }] };
+    Object.assign(find('form').model, doc);
+    await settle();
+    const save = find('panel')['save-changes'];
+    api.detail.mockResolvedValueOnce({ data: { ...doc, id: '500', status: 'DRAFT', version: 0, lines: [{ ...doc.lines[0], id: '123' }] } });
+    await click(root, '保存草稿');
+    expect(find('panel')).toMatchObject({ open: true, dirty: false, draft: { id: '500', version: 0 } });
+    expect(find('panel')['save-changes']).toBeUndefined();
+    await save();
+    expect(api.save).toHaveBeenCalledOnce();
+  });
+  it('定制单写入成功但详情未返回有效主键时留窗并锁定，不能重发', async () => {
+    const { root, find } = await mount('CUSTOM');
+    Object.assign(find('form').model, { customerId: '30', dueDate: sale.dueDate, lines: [{ skuId: '20', quantity: '2' }] });
+    await settle();
+    const save = find('panel')['save-changes'];
+    api.detail.mockRejectedValueOnce({ response: { status: 403 } });
+    await click(root, '保存草稿');
+    expect(find('panel')).toMatchObject({ open: true, dirty: false });
+    expect(find('alert').message).toContain('已保存');
+    expect(find('panel')['save-changes']).toBeUndefined();
+    await save();
+    expect(api.save).toHaveBeenCalledOnce();
+    expect(api.reload).toHaveBeenCalledOnce();
+  });
   it('重开来源固定显示销售单号，不显示主键，件数按精度展示，同款同色按销售行 PO 区分', async () => {
     const { root, find, selection, header } = await mount();
     const order = {

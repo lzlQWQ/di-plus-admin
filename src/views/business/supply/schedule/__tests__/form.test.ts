@@ -7,6 +7,7 @@ import Board from '../components/schedule-board.vue';
 import MacroPlan from '/@/views/business/supply/schedule/components/macro-plan.vue';
 
 const api = vi.hoisted(() => ({
+  detail: vi.fn(),
   preview: vi.fn(),
   split: vi.fn(),
   shift: vi.fn(),
@@ -19,6 +20,7 @@ const api = vi.hoisted(() => ({
 }));
 const denied = reactive(new Set<string>());
 vi.mock('/@/api/business/supply/schedule/schedule-api', () => ({ scheduleApi: api }));
+vi.mock('/@/api/business/supply/supply-api', () => ({ supplyApi: () => api }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
@@ -28,6 +30,7 @@ vi.mock('/@/store/modules/system/user', () => ({
   }),
 }));
 vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn() } }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/components/business/design/inline', () => ({
   useInlineFields: () => ({
@@ -72,12 +75,12 @@ async function mount() {
   const root = node('root');
   const app = renderer.createApp(Form);
   app.provide(ssrContextKey, { modules: new Set() });
-  for (const tag of ['form', 'form-item', 'date-picker', 'space', 'button', 'input', 'alert', 'descriptions', 'descriptions-item'])
+  for (const tag of ['form', 'form-item', 'date-picker', 'space', 'select', 'button', 'input', 'alert', 'descriptions', 'descriptions-item', 'spin'])
     app.component('a-' + tag, container(tag));
   const view = app.mount(root) as InstanceType<typeof Form>;
   dispose = () => app.unmount();
   api.preview.mockResolvedValue({ data: days });
-  api.split.mockResolvedValue({ data: ['A', 'B'] });
+  api.split.mockResolvedValue({ data: ['701', '702'] });
   api.shift.mockResolvedValue({ data: '2026-12-31' });
   await settle();
   const draft = () => all(root).find((el) => el.type === 'panel')!.props.draft;
@@ -139,7 +142,12 @@ describe('拆分排期表单', () => {
       { ...params, number: 'PC02', id: '52', version: 7, status: 'DRAFT', scheduleLocked: true },
     ];
     const root = node('root');
-    const app = renderer.createApp(Board, { rows });
+    const currentRows = reactive(rows);
+    const refresh = vi.fn(async () => {
+      currentRows[0] = { ...currentRows[0], version: 6, bizDate: '2026-12-29' };
+      return true;
+    });
+    const app = renderer.createApp(Board, { rows: currentRows, refresh });
     for (const tag of ['date-picker', 'button', 'alert', 'space']) app.component('a-' + tag, container(tag));
     const board = app.mount(root) as InstanceType<typeof Board>;
     dispose = () => app.unmount();
@@ -154,7 +162,15 @@ describe('拆分排期表单', () => {
     expect(api.move).not.toHaveBeenCalled();
     await click(root, '确认调整');
     expect(api.move).toHaveBeenCalledWith({ id: '51', version: 4, factoryId: '2', lineId: '3', bizDate: '2026-12-29' });
-    expect(board.visible).toBe(false);
+    expect(board.visible).toBe(true);
+    expect(refresh).toHaveBeenCalledWith('51');
+    expect(all(root).find(el => el.type === 'panel')!.props.dirty).toBe(false);
+    expect(content(root)).toContain('已选 PC01');
+    await click(root, '移至此处');
+    await click(root, '确认调整');
+    expect(api.move).toHaveBeenLastCalledWith({ id: '51', version: 6, factoryId: '2', lineId: '3', bizDate: '2026-12-28' });
+    expect(board.visible).toBe(true);
+    expect(all(root).some(el => String(el.props.message).includes('已保存'))).toBe(true);
   });
   it('跨线预览拒绝重复产线，确认保留各线身份及原扩展字段', async () => {
     const { root, view, draft } = await mount();
@@ -216,6 +232,10 @@ describe('拆分排期表单', () => {
       .props['onUpdate:value']('0');
     await settle();
     await click(root, '填入所选（1）');
+    api.capacities.mockResolvedValueOnce({ data: [
+      { bizDate: startDate, occupied: '1', capacity: '8', working: true },
+      { bizDate: endDate, occupied: '0', capacity: '0', id: '98', version: 8, working: true },
+    ] });
     await click(root, '保存（1 天）');
     expect(api.saveCapacity).toHaveBeenCalledWith({
       factoryId: '11',
@@ -240,7 +260,10 @@ describe('拆分排期表单', () => {
     expect(content(root)).toContain('合计 15');
     await click(root, '生成 2 张草稿');
     expect(api.split).toHaveBeenCalledWith({ ...params, extensions: { memo: ['测试'] }, days }, undefined);
-    expect(view.visible).toBe(false);
+    expect(view.visible).toBe(true);
+    expect(content(root)).toContain('已保存 2 张单据');
+    expect(all(root).find(el => el.type === 'panel')!.props.dirty).toBe(false);
+    expect(content(root)).not.toContain('生成 2 张草稿');
   });
   it('改产能使试排过期，新增权限撤回后不能提交', async () => {
     const { root, view, draft } = await mount();
@@ -285,11 +308,26 @@ describe('拆分排期表单', () => {
     await settle();
     expect(all(root).find((el) => el.type === 'form')!.props.model).toBe(draft());
     draft().bizDate = record.bizDate;
-    await click(root, '确认顺延');
+    await settle();
+    const blocked = all(root).find(el => el.type === 'button' && content(el) === '确认顺延')!;
+    expect(blocked.props.disabled).toBe(true);
+    await blocked.props.onClick();
     expect(api.shift).not.toHaveBeenCalled();
     draft().bizDate = '2026-12-30';
+    api.detail.mockResolvedValueOnce({ data: { ...record, version: 4, bizDate: '2026-12-31' } });
+    await settle();
     await click(root, '确认顺延');
     expect(api.shift).toHaveBeenCalledWith({ id: '9', version: 2, bizDate: '2026-12-30' });
-    expect(view.visible).toBe(false);
+    expect(api.detail).toHaveBeenCalledWith('9');
+    expect(view.visible).toBe(true);
+    expect(draft().bizDate).toBe('2026-12-31');
+    expect(all(root).find(el => el.type === 'panel')!.props.dirty).toBe(false);
+    draft().bizDate = '2027-01-02';
+    api.shift.mockResolvedValueOnce({ data: '2027-01-03' });
+    api.detail.mockResolvedValueOnce({ data: { ...record, version: 5, bizDate: '2027-01-03' } });
+    await settle();
+    await click(root, '确认顺延');
+    expect(api.shift).toHaveBeenLastCalledWith({ id: '9', version: 4, bizDate: '2027-01-02' });
+    expect(draft().bizDate).toBe('2027-01-03');
   });
 });

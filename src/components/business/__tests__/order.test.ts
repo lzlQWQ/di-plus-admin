@@ -281,6 +281,7 @@ import {
 } from '/@/api/business/order/order-api';
 import { milestoneBasisKey } from '/@/components/business/order/components/production-sheets';
 import OrderForm from '/@/components/business/order/form.vue';
+import TransferDialog from '/@/components/business/order/components/transfer-dialog.vue';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 function ensureClientRender(component: Record<string, unknown>, relativeVuePath: string) {
@@ -307,6 +308,7 @@ function ensureClientRender(component: Record<string, unknown>, relativeVuePath:
   }
 }
 ensureClientRender(OrderForm as unknown as Record<string, unknown>, '../order/form.vue');
+ensureClientRender(TransferDialog as unknown as Record<string, unknown>, '../order/components/transfer-dialog.vue');
 
 const formStubs = {
   'a-alert': container('a-alert'),
@@ -338,6 +340,7 @@ const formStubs = {
   'a-space': container('a-space'),
   'a-tag': container('a-tag'),
   'a-modal': container('a-modal'),
+  'a-checkbox': container('a-checkbox'),
   'a-radio-group': container('a-radio-group'),
   'a-radio-button': container('a-radio-button'),
   'a-select': container('a-select'),
@@ -419,6 +422,7 @@ function mountForm(kind: Kind) {
     },
   });
   const app = formRenderer.createApp(Wrapper);
+  app.directive('privilege', {});
   app.provide(ssrContextKey, { modules: new Set() });
   for (const [name, comp] of Object.entries(formStubs)) app.component(name, comp);
   app.mount(host);

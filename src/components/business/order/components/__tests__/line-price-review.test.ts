@@ -5,6 +5,7 @@ import type { Line } from '/@/api/business/order/order-api';
 import Review from '../line-price-review.vue';
 import { previewLine, readPrices, reviewLine, type ArchivePrice, type LineAccess, type LineReview, type ReviewRow } from '../line-price-review';
 
+vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => ({ permissionsReady: false }) }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: ref({}) }) } }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));

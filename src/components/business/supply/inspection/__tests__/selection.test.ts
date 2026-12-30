@@ -40,7 +40,7 @@ vi.mock('/@/components/business/design/inline', () => ({
     ] : [])};
     provide(designKey as symbol, design);
     return {
-    ready: ref(true), writable: ref(true), dirty: ref(api.dynamic), load: vi.fn(), validate: () => true, saveOnly: api.saveOnly,
+    ready: ref(true), problem: ref(''), writable: ref(true), dirty: ref(api.dynamic), load: vi.fn(), validate: () => true, saveOnly: api.saveOnly,
     attach: (body: object) => api.dynamic ? {...body, extensions:{weight:['0']}} : body,
     design,
     };
@@ -94,8 +94,8 @@ async function mount(kind: InspectionKind, list = false) {
   const root = node('root');
   const reload = vi.fn();
   const app = renderer.createApp(list ? InspectionList : InspectionForm, {kind, navigation:{}, onReloadList:reload});
-  for (const name of ['a-button','a-checkbox','a-checkbox-group','a-form','a-form-item','a-input','a-date-picker','a-range-picker','a-tag','a-space','a-textarea','a-descriptions',
-    'a-descriptions-item','a-typography-text','a-row','a-card','a-alert','a-pagination','a-result','a-tabs','a-tab-pane']) app.component(name, container(name));
+  for (const name of ['a-button','a-select','a-checkbox','a-checkbox-group','a-form','a-form-item','a-input','a-date-picker','a-range-picker','a-tag','a-space','a-textarea','a-descriptions',
+    'a-descriptions-item','a-typography-text','a-row','a-card','a-alert','a-spin','a-pagination','a-result','a-tabs','a-tab-pane']) app.component(name, container(name));
   const vm = app.mount(root) as unknown as InstanceType<typeof InspectionForm>;
   unmount = () => app.unmount();
   await settle();
@@ -857,7 +857,12 @@ describe.each(['FabricQuality','AccessoryQuality'] as const)('%s 独立授权检
     select().onChange(['9007199254740993005']);
     await settle();
     await click(root,'带入所选');
+    api.postRequest.mockResolvedValueOnce({ data: ['501', '502'] });
     await click(root,'批量保存（2）');
+    expect(vm.open).toBe(true);
+    expect(vm.dirty).toBe(false);
+    expect(content(root)).toContain('已保存 2 张单据');
+    expect(content(root)).not.toContain('批量保存（2）');
     expect(api.postRequest).toHaveBeenCalledWith(path + '/batches',{rows:[
       { extensions:{weight:['0']},values:expect.objectContaining({sourceId:'9007199254740993004',quantity:'12.5',inspectorId:row.inspectorId}) },
       { extensions:{weight:['0']},values:expect.objectContaining({sourceId:'9007199254740993005',quantity:'3',inspectorId:row.inspectorId}) },
@@ -914,7 +919,7 @@ describe.each(['FabricQuality','AccessoryQuality'] as const)('%s 独立授权检
     api.getRequest.mockResolvedValue({data:[{kind,id:row.id,number:row.number,status:'APPROVED',available:'0.00000001',returnable:'2'}]});
     const root = node('root');
     const app = renderer.createApp(InspectionLinks, {kind,id:row.id});
-    for (const name of ['a-space','a-button','a-alert','a-tag']) app.component(name, container(name));
+    for (const name of ['a-space','a-button','a-alert','a-tag','a-spin']) app.component(name, container(name));
     app.mount(root);
     unmount = () => app.unmount();
     await settle();
@@ -1007,7 +1012,29 @@ describe.each(['FabricQuality','AccessoryQuality'] as const)('%s 独立授权检
     expect(vm.busy).toBe(false);
     expect(api.putRequest).not.toHaveBeenCalled();
   });
-  it('业务错误保留草稿，未知结果关闭并刷新，禁止重发', async () => {
+  it('检验保存保留当前页签和新版本，再修改仍为同一单据', async () => {
+    const { vm, root, draft, reload, props } = await mount(kind);
+    await vm.showModal(row);
+    await settle();
+    draft().remark = '第一次';
+    props('a-tabs')['onUpdate:activeKey']('tests');
+    api.putRequest.mockResolvedValue({ data: row.id });
+    api.getRequest.mockResolvedValue({ data: { ...row, remark: '第一次', version: 8 } });
+    await settle();
+    await click(root, '保存');
+    expect(vm.open).toBe(true);
+    expect(vm.dirty).toBe(false);
+    expect(props('a-tabs')['active-key']).toBe('tests');
+    expect(reload).toHaveBeenCalledWith(row.id);
+    draft().remark = '第二次';
+    api.getRequest.mockResolvedValue({ data: { ...row, remark: '第二次', version: 9 } });
+    await settle();
+    await click(root, '保存');
+    expect(api.putRequest).toHaveBeenLastCalledWith(path, { id: row.id, version: 8, values: { remark: '第二次' } }, undefined);
+    expect(vm.open).toBe(true);
+    expect(vm.dirty).toBe(false);
+  });
+  it('业务错误保留草稿，未知结果保留面板并刷新，禁止重发', async () => {
     const {vm, root, draft, reload} = await mount(kind);
     await vm.showModal(row);
     await settle();
@@ -1018,7 +1045,9 @@ describe.each(['FabricQuality','AccessoryQuality'] as const)('%s 独立授权检
     expect(vm.open).toBe(true);
     expect(draft().remark).toBe('核对缺陷');
     await click(root,'保存');
-    expect(vm.open).toBe(false);
+    expect(vm.open).toBe(true);
+    expect(content(root)).not.toContain('保存');
+    expect(all(root).some(el => String(el.props.message).includes('保存结果未确认'))).toBe(true);
     expect(reload).toHaveBeenCalledOnce();
     expect(api.putRequest).toHaveBeenCalledTimes(2);
   });

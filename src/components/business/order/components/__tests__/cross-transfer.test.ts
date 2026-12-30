@@ -55,6 +55,18 @@ describe('跨模块转单', () => {
     expect(hasSupplyTarget({ ...allowed, canViewField: (_, key) => key !== 'demand' }, 'Issue')).toBe(false);
   });
 
+  it('只有收货必须能查仓库并查看编码及名称，送货仍沿用各自来源权限', () => {
+    expect(targetAllowed(allowed, 'Receipt')).toBe(true);
+    const noQuery = { ...allowed, hasPermission: (op: string) => op !== 'basic:warehouse:query' };
+    expect(targetAllowed(noQuery, 'Receipt')).toBe(false);
+    expect(targetAllowed(noQuery, 'FabricDelivery')).toBe(true);
+    for (const field of ['code', 'name']) {
+      const limited = { ...allowed, canViewField: (r: string, k: string) => r !== 'basicWarehouse' || k !== field };
+      expect(targetAllowed(limited, 'Receipt')).toBe(false);
+      expect(targetAllowed(limited, 'AccessoryDelivery')).toBe(true);
+    }
+  });
+
   it('库存与领料绑定单条原始需求，拒绝汇总、多选及丢失生产行的请求', () => {
     const line = { sourceOrderId: '88', sourceOrderVersion: 3, sourceOrderNo: 'MO-01', sourceBomId: '44', sourceLineIds: [first.id], itemId: '12' };
     expect(planOrigin([line], false)).toEqual({ field: 'demand', value: '88/44/' + first.id, keyword: 'MO-01' });

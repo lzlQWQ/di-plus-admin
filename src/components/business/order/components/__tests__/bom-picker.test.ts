@@ -10,6 +10,7 @@ vi.mock('/@/api/business/order/material-plan/material-plan-api', () => ({ queryP
 vi.mock('/@/api/business/cutting/plan/plan-api', () => ({ cuttingApi: { excesses: vi.fn() } }));
 vi.mock('/@/api/business/order/order-api', () => ({ orderApi: vi.fn() }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: {} }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({}));
 vi.mock('../../item-picker.vue', () => ({ default: {} }));
 vi.mock('ant-design-vue', () => ({ message: {} }));

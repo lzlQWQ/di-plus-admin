@@ -48,7 +48,7 @@ async function mount(kind: string) {
   const root = node('root');
   const app = renderer.createApp(Batch, { kind });
   app.provide(ssrContextKey, { modules: new Set() });
-  for (const name of ['a-button', 'a-pagination', 'a-form', 'a-form-item', 'a-input', 'a-typography-text', 'a-space', 'a-select', 'a-date-picker'])
+  for (const name of ['a-button', 'a-alert', 'a-pagination', 'a-form', 'a-form-item', 'a-input', 'a-typography-text', 'a-space', 'a-select', 'a-date-picker'])
     app.component(name, container(name));
   app.component('a-table', defineComponent({
     setup: (_, { attrs, slots }) => () => {
@@ -91,6 +91,12 @@ describe.each(['FabricDelivery', 'AccessoryDelivery'])('%s 批量送货', (kind)
     const [path, body] = api.postRequest.mock.lastCall!;
     expect(path).toBe('/admin/supply/' + kind + '/deliveries');
     expect(body.rows.map((r: { extensions: Values }) => r.extensions)).toEqual([{ ext_num: ['0'] }, { ext_num: ['0.0000000001'] }]);
+    expect(rows()).toHaveLength(2);
+    const panel = all(root).find(item => item.type === 'record-panel')!;
+    expect(panel.props.open).toBe(true);
+    expect(panel.props.dirty).toBe(false);
+    expect(panel.props['save-changes']).toBeUndefined();
+    expect(all(root).some(item => item.props['aria-label'] === '选择已保存的单据')).toBe(true);
   });
 
   it('面辅料偏好独立，隐藏选填列不丢输入、必填列或操作，跨页复制定位新行', async () => {

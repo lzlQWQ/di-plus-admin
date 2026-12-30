@@ -112,11 +112,29 @@ it('筛掉已选日期后批量填入只覆盖仍匹配的日期，手动修改�
   expect(content(root)).not.toContain('当前筛选隐藏了');
   expect(find('table')['row-selection'].selectedRowKeys).toEqual([first]);
   api.saveCapacity.mockResolvedValue({ data: 2 });
+  api.capacities.mockResolvedValueOnce({ data: [
+    { bizDate: first, occupied: '0', capacity: '0', working: true, id: firstId, version: 6 },
+    { bizDate: second, occupied: '0', capacity: '42', working: false, id: secondId, version: 12 },
+    { bizDate: occupied, occupied: '2', capacity: '3', working: true, id: '3', version: 2 },
+  ] });
   await click(root, '保存（2 天）');
   expect(api.saveCapacity).toHaveBeenCalledWith({ factoryId: '11', lineId: '22', days: [
     { id: firstId, version: 4, bizDate: first, capacity: '0' },
     { id: secondId, version: 9, bizDate: second, capacity: '42' },
   ] });
+  expect(find('panel').open).toBe(true);
+  expect(find('panel').dirty).toBe(false);
+  expect(find('table')['row-selection'].selectedRowKeys).toEqual([first]);
+  input(first + ' 产能', '4');
+  await settle();
+  api.capacities.mockRejectedValueOnce({ response: { status: 403 } });
+  await click(root, '保存（1 天）');
+  expect(api.saveCapacity).toHaveBeenLastCalledWith({ factoryId: '11', lineId: '22', days: [
+    { id: firstId, version: 6, bizDate: first, capacity: '4' },
+  ] });
+  expect(find('panel').open).toBe(true);
+  expect(find('panel')['save-changes']).toBeUndefined();
+  expect(find('alert').message).toContain('已保存');
 });
 
 it('工时模式只提交仍在筛选范围中的日期，空集和撤权不会发请求', async () => {
@@ -144,10 +162,22 @@ it('工时模式只提交仍在筛选范围中的日期，空集和撤权不会�
   denied.clear();
   await settle();
   api.workloads.mockResolvedValue({ data: 1 });
+  api.capacities.mockResolvedValueOnce({ data: [
+    { bizDate: first, occupied: '0', capacity: '8', working: true, id: firstId, version: 4 },
+    { bizDate: second, occupied: '0', capacity: '115', working: false, id: secondId, version: 11, workers: 3, shiftHours: '8', minutesPerPiece: '12.5' },
+    { bizDate: occupied, occupied: '2', capacity: '3', working: true, id: '3', version: 2 },
+  ] });
   await click(root, '保存（1 天）');
   expect(api.workloads).toHaveBeenCalledWith({ factoryId: '11', lineId: '22', days: [
     { id: secondId, version: 9, bizDate: second, workers: 3, shiftHours: '8', minutesPerPiece: '12.5' },
   ] });
+  expect(find('panel').open).toBe(true);
+  expect(find('panel').dirty).toBe(false);
+  expect(find('table')['row-selection'].selectedRowKeys).toEqual([second]);
+  expect(save().disabled).toBe(true);
+  input('排班人数', 4);
+  await settle();
+  expect(find('panel').dirty).toBe(true);
 });
 
 it('调整记录和排产日期不被个人设置隐藏，撤销日志权限后移除记录列', async () => {

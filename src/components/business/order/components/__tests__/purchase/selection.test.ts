@@ -3,14 +3,16 @@ import { defineComponent, h, ref } from 'vue';
 import { all, click, container, node, renderer, settle } from '/@/test-utils/renderer';
 import OrderForm from '../../../form.vue';
 
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), pick: vi.fn(), warning: vi.fn(), queue: vi.fn() }));
-const opening = vi.hoisted(() => ({ choices: false, production: false, current: true, adjust: false }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), pick: vi.fn(), warning: vi.fn(), queue: vi.fn(), saved: vi.fn(), reset: vi.fn(), clean: vi.fn(), restore: vi.fn() }));
+const opening = vi.hoisted(() => ({ choices: false, production: false, current: true, adjust: false, adding: false, readOnly: false }));
 vi.mock('/@/lib/axios', () => ({ getRequest: api.get, postRequest: api.post, putRequest: api.put }));
-vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => opening.current }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => opening.current, readSaveFailure: (e: { code?: number }) => e }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
     hasPermission: (p: string) =>
+      opening.readOnly && p === 'order:fabricpurchase:update' ? false :
+      (opening.adding && ['order:fabricpurchase:add', 'stock:warning:query', 'stock:warning:purchase'].includes(p)) ||
       (opening.adjust && p === 'material:pricing:adjust') ||
       (opening.production && ['order:productionorder:query', 'basic:country:query', 'basic:transport:query'].includes(p)) ||
       (opening.choices && ['basic:contractTitle:query', 'basic:covenant:query'].includes(p)) ||
@@ -20,6 +22,7 @@ vi.mock('/@/store/modules/system/user', () => ({
     canEditField: () => true,
     canViewField: (r: string, k: string) =>
       r.startsWith('productionOrder') ? ['countryName', 'transportName'].includes(k) :
+      (opening.adding && ['orderDate', 'deliveryDate', 'unitName', 'warehouse', 'colorCode'].includes(k)) ||
       (opening.adjust && ['unitRate', 'supplierQty', 'supplierPrice'].includes(k)) ||
       (opening.choices && ['covenantId', 'contractTitleId'].includes(k)) ||
       !r.startsWith('fabricPurchase') ||
@@ -40,7 +43,8 @@ vi.mock('/@/components/business/design/page-design', () => ({
     rights: ref({}),
     values: ref({}),
     patch: ref({}),
-    reset: vi.fn(),
+    reset: api.reset,
+    writable: ref(false),
     initial: ref({}),
     opened: vi.fn(),
     actionConfig: vi.fn(),
@@ -49,10 +53,11 @@ vi.mock('/@/components/business/design/page-design', () => ({
 }));
 vi.mock('/@/components/business/design/row-columns', () => ({
   provideRowSheet: vi.fn(),
-  useRowColumns: () => ({ columns: () => [], missing: vi.fn(), patch: vi.fn() }),
+  useRowColumns: () => ({ columns: () => [], missing: vi.fn(), patch: vi.fn(), copy: vi.fn() }),
 }));
 vi.mock('/@/components/business/design/design-tools.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/archive-text.vue', () => ({ default: container('archive') }));
 vi.mock('/@/components/business/order/components/archive-fill.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/order/components/requisition-picker.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/order/components/transfer-dialog.vue', () => ({ default: () => null }));
@@ -68,7 +73,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
     setup(_, { expose, attrs, slots }) {
-      expose({ resetChanges: vi.fn() });
+      expose({ resetChanges: api.clean, captureScroll: () => api.restore });
       return () => h('panel', attrs, attrs.open ? slots.default?.() : []);
     },
   }),
@@ -81,6 +86,8 @@ afterEach(() => {
   opening.choices = false;
   opening.production = false;
   opening.adjust = false;
+  opening.adding = opening.readOnly = false;
+  api.put.mockReset();
   vi.clearAllMocks();
   vi.useRealTimers();
 });
@@ -93,18 +100,19 @@ const choice = {
   stamp: 'all',
   lines: ['10', '12'].map((itemId, i) => ({ itemId, grade: i ? 'C' : 'A', state: 'FORMAL', categoryName: i ? '绒布' : '网纱', stamp: itemId })),
 };
-async function open(referenceOnly = false, options?: (url: string) => Promise<unknown>, kind: 'fabricPurchase' | 'productionOrder' = 'fabricPurchase') {
+async function open(referenceOnly = false, options?: (url: string) => Promise<unknown>, kind: 'fabricPurchase' | 'productionOrder' = 'fabricPurchase', mode?: 'add' | 'copy' | 'warning') {
   vi.useFakeTimers();
   opening.choices = !!options;
   opening.production = kind === 'productionOrder';
+  opening.adding = !!mode;
   const root = node('root');
   const lines = choice.lines.map(({ itemId }) => ({ id: itemId, itemId, itemCode: 'ML' + itemId, price: '8.1', quantity: '3' }));
   api.get.mockImplementation(async (url: string) => {
     if (options && url.startsWith('/admin/basic/')) return options(url);
-    return { data: url.endsWith('/selection/status') ? true : { id: '90', version: 1, status: 'DRAFT', partyId: '7', partyName: '乙', lines } };
+    return { data: url.endsWith('/selection/status') ? !mode : { id: '90', version: 1, status: 'DRAFT', partyId: '7', partyName: '乙', lines } };
   });
   api.post.mockResolvedValue({ data: { enabled: true, candidates: [choice], conflicts: [] } });
-  const app = renderer.createApp(OrderForm, { kind, referenceOnly });
+  const app = renderer.createApp(OrderForm, { kind, referenceOnly, onSaved: api.saved });
   app.directive('privilege', {});
   for (const name of [
     'a-form',
@@ -128,11 +136,17 @@ async function open(referenceOnly = false, options?: (url: string) => Promise<un
     'a-date-picker',
     'a-textarea',
     'a-tooltip',
+    'a-popover',
   ])
     app.component(name, container(name));
-  const editor = app.mount(root) as unknown as { start: (row: { id: string }) => Promise<void> };
+  const editor = app.mount(root) as unknown as {
+    start: (row?: { id: string }, copy?: boolean) => Promise<void>;
+    startWarning: (row: object) => Promise<void>;
+    close(): void;
+  };
   unmount = () => app.unmount();
-  await editor.start({ id: '90' });
+  if (mode === 'warning') await editor.startWarning({ id: '51', itemId: '10', category: '面料', warehouseName: '主仓', suggestedQuantity: '3', unit: '米' });
+  else await editor.start(mode === 'add' ? undefined : { id: '90' }, mode === 'copy');
   await vi.advanceTimersByTimeAsync(200);
   await settle();
   const props = (name: string) => all(root).find((n) => n.type === name)!.props;
@@ -141,8 +155,118 @@ async function open(referenceOnly = false, options?: (url: string) => Promise<un
     props('supplier').onSelect(choice);
     await settle();
   };
-  return { root, props, select, save: () => props('panel')['save-changes']() };
+  return { root, props, select, editor, save: () => props('panel')['save-changes']() };
 }
+describe('保存后留在同一采购单', () => {
+  const id = '920000000000000001';
+  const lineId = '920000000000000002';
+  const saved = (version: number, warningLinked = false) => ({
+    id, version, orderNo: 'PO123', status: 'DRAFT', partyId: '7', partyName: '乙', warningLinked, warehouse: '主仓',
+    orderDate: '2027-01-02', deliveryDate: '2027-04-30', extensions: { ext_1: ['最新'] },
+    lines: [{ id: lineId, itemId: '10', itemCode: 'ML10', quantity: '3.000000', unitName: '米', rowExtensions: { ext_2: ['0'] } }],
+  });
+  async function create(mode: 'add' | 'copy' | 'warning' = 'add') {
+    const result = await open(false, undefined, 'fabricPurchase', mode);
+    const model = result.props('a-form').model;
+    Object.assign(model, { partyId: '7', orderDate: '2027-01-02', deliveryDate: '2027-04-30' });
+    model.lines.splice(1);
+    Object.assign(model.lines[0], { itemId: '10', itemCode: 'ML10', quantity: '3', unitName: '米' });
+    await settle();
+    api.post.mockResolvedValue({ data: id });
+    api.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/selection/status') ? false : saved(0, mode === 'warning') }));
+    return result;
+  }
+  it.each(['add', 'copy', 'warning'] as const)('%s 首次保存回读服务端主键、行键与动态列，第二次只更新本单', async mode => {
+    const { root, props, save } = await create(mode);
+    const columns = props('table').columns as { dataIndex: string; width: number }[];
+    expect(columns.find(c => c.dataIndex === 'unitName')?.width).toBeGreaterThanOrEqual(110);
+    expect(columns.find(c => c.dataIndex === 'colorCode')?.width).toBeGreaterThanOrEqual(204);
+    Object.assign(all(root).find(n => n.type === 'section')!, { closest: () => null });
+    props('a-tabs')['onUpdate:activeKey']('more');
+    await settle();
+    await Promise.all([save(), save()]);
+    await settle();
+    expect(api.post).toHaveBeenCalledOnce();
+    expect(api.post.mock.calls[0][0]).toBe('/admin/order/fabric-purchase' + (mode === 'warning' ? '/warnings/51' : ''));
+    expect(api.post.mock.calls[0][1]).not.toHaveProperty('id');
+    expect(api.get).toHaveBeenCalledWith('/admin/order/fabric-purchase/' + id);
+    expect(api.reset).toHaveBeenLastCalledWith(expect.objectContaining({ id, extensions: { ext_1: ['最新'] } }), false);
+    expect(props('panel').open).toBe(true);
+    expect(props('a-tabs').activeKey ?? props('a-tabs')['active-key']).toBe('more');
+    expect(props('panel').draft).toMatchObject({ id, version: 0, orderNo: 'PO123', lines: [{ id: lineId, rowExtensions: { ext_2: ['0'] } }] });
+    expect(api.restore).toHaveBeenCalledOnce();
+    expect(api.clean).toHaveBeenCalledTimes(2);
+    expect(api.saved).toHaveBeenCalledOnce();
+    if (mode === 'warning') {
+      expect(props('a-alert').message).toContain('库存预警转采购');
+      props('a-form').model.deliveryDate = '2027-05-01';
+    } else props('panel').draft.lines[0].quantity = '4';
+    api.put.mockResolvedValue({ data: null });
+    api.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/selection/status') ? false : saved(4, mode === 'warning') }));
+    await save();
+    await settle();
+    expect(api.post).toHaveBeenCalledOnce();
+    expect(api.put).toHaveBeenCalledWith('/admin/order/fabric-purchase', {
+      id, version: 0, ...(mode === 'warning' ? { deliveryDate: '2027-05-01' } : { lines: [{ id: lineId, quantity: '4' }] }),
+    });
+    expect(props('panel').draft.version).toBe(4);
+    await save();
+    expect(api.put).toHaveBeenCalledOnce();
+  });
+  it.each(['missing', 'denied', 'wrong'] as const)('新增已写入但回读异常 %s，保留窗口并阻止重复提交', async failure => {
+    const { props, save } = await create();
+    const retry = props('panel')['save-changes'];
+    if (failure === 'missing') api.post.mockResolvedValueOnce({ data: null });
+    if (failure === 'denied') api.get.mockRejectedValueOnce({ response: { status: 403 } });
+    if (failure === 'wrong') api.get.mockResolvedValueOnce({ data: { ...saved(0), id: '99' } });
+    expect(await save()).toBe(false);
+    await settle();
+    expect(props('panel').open).toBe(true);
+    expect(props('panel')['save-changes']).toBeUndefined();
+    expect(props('a-alert').message).toContain('已保存');
+    expect(api.saved).toHaveBeenCalledOnce();
+    await retry();
+    expect(api.post).toHaveBeenCalledOnce();
+    expect(api.put).not.toHaveBeenCalled();
+  });
+  it('只有新增权时保存后回读为只读，不能重复新增', async () => {
+    opening.readOnly = true;
+    const { props, save } = await create();
+    await save();
+    await settle();
+    expect(props('panel').draft.id).toBe(id);
+    expect(props('panel')['save-changes']).toBeUndefined();
+    expect(api.post).toHaveBeenCalledOnce();
+  });
+  it('可修正错误不丢草稿，结果未知不可重发', async () => {
+    const { props, save } = await create();
+    api.post.mockRejectedValueOnce({ code: 40001 });
+    await save();
+    expect(props('panel').draft.lines[0].quantity).toBe('3');
+    expect(props('panel')['save-changes']).toBeDefined();
+    api.post.mockRejectedValueOnce({ code: 30004 });
+    await save();
+    await settle();
+    expect(props('panel').open).toBe(true);
+    expect(props('panel')['save-changes']).toBeUndefined();
+    expect(api.saved).not.toHaveBeenCalled();
+  });
+  it('关闭后迟到的回读不覆盖新打开的记录', async () => {
+    const { editor, props, save } = await create();
+    let finish!: (value: object) => void;
+    api.get.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const pending = save();
+    await settle();
+    editor.close();
+    api.get.mockResolvedValueOnce({ data: { ...saved(2), id: '92' } });
+    await editor.start({ id: '92' });
+    finish({ data: saved(0) });
+    await pending;
+    await settle();
+    expect(props('panel').draft.id).toBe('92');
+    expect(api.saved).not.toHaveBeenCalled();
+  });
+});
 describe('采购草稿按范围更新档案价', () => {
   async function preview(preselect: boolean) {
     opening.adjust = true;

@@ -28,6 +28,7 @@ vi.mock('@ant-design/icons-vue', () => ({
   UnlockOutlined: () => null,
   PlusOutlined: () => null,
 }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: () => null }));
@@ -39,6 +40,7 @@ vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: () =
 vi.mock('/@/components/business/supply/list.vue', () => ({ default: () => null }));
 vi.mock('../form.vue', () => ({ default: () => null }));
 vi.mock('../components/capacity-calendar.vue', () => ({ default: () => null }));
+vi.mock('../components/schedule-board.vue', () => ({ default: () => null }));
 vi.mock('../components/macro-plan.vue', () => ({ default: () => null }));
 vi.mock('ant-design-vue', () => ({
   message: { warning: vi.fn(), success: vi.fn() },

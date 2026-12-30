@@ -122,6 +122,24 @@ beforeEach(() => {
 afterEach(() => cleanup?.());
 
 describe('生产制单列表', () => {
+  it.each([true, false, undefined])('独立制单只在公司明确开启后可操作，列表开关为 %s', async (enabled) => {
+    mocks.page.mockResolvedValueOnce({ data: { ...data(approved.number).data, reverseOrderEnabled: enabled } });
+    const { root } = await mount();
+    const button = all(root).find((el) => el.type === 'button' && content(el).includes('独立制单并生成订单'))!;
+    expect(button.props.disabled).toBe(enabled !== true);
+    if (enabled !== true) {
+      expect(button.props.title).toContain(enabled === false ? '未开启' : '未能确认');
+      await button.props.onClick();
+      expect(mocks.post).not.toHaveBeenCalled();
+    }
+  });
+
+  it('公司开启也不能代替独立制单权限', async () => {
+    mocks.denied.add('mps:order:reverseOrder');
+    mocks.page.mockResolvedValueOnce({ data: { ...data(approved.number).data, reverseOrderEnabled: true } });
+    const { root } = await mount();
+    expect(content(root)).not.toContain('独立制单并生成订单');
+  });
   it('动态字段导入权不能用于整单创建', async () => {
     mocks.denied.add('mps:order:importDocument');
     const { root } = await mount();

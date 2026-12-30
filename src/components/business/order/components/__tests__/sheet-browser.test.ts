@@ -158,6 +158,21 @@ function mount(group: PickSheet, rows: SheetRow[] = [], extra: Partial<Order> = 
 }
 
 describe('生产订单浏览后按选中候选带入草稿', () => {
+  it('真实尺码键只供新候选浏览，已有配比与无来源款码不按名称补键', async () => {
+    mock.detail.mockResolvedValueOnce({ data: { id: item, disabledFlag: false, sizes: [
+      { id: '11', sizeId: '9027199254740998', name: 'M', disabledFlag: false },
+      { id: '12', name: 'L', disabledFlag: false },
+    ] } });
+    const m = mount('ratioPlans', [plan]);
+    await click(m.root, '按款号生成尺码组');
+    expect(m.candidates().map(entry => [entry.kind, entry.sizeId])).toEqual([
+      ['已有', undefined], ['新增', undefined], ['新增', '9027199254740998'], ['新增', undefined],
+    ]);
+    expect(m.candidates().every(entry => !('sizeId' in entry.row))).toBe(true);
+    await m.select(2);
+    await m.confirm();
+    expect(m.updated).toHaveBeenCalledExactlyOnceWith([plan, { ...plan, po: 'A2', color: '藏蓝', ratio: '1' }]);
+  });
   it('已有款码可核对但不能重加，默认空选，取消不触发变更，按查询结果选中 PO 和尺码', async () => {
     const m = mount('ratioPlans', [plan]);
     await click(m.root, '按款号生成尺码组');
