@@ -23,6 +23,8 @@
       </a-row>
     </a-form>
     <a-card size="small" :bordered="false">
+      <ReferenceValues v-if="rows.length && query.employeeId" source="personnelEmployee" label="员工"
+        :id="query.employeeId" :enabled="canQuery && !busy" />
       <div class="table-btn-block">
         <div class="table-operate-block">
           <template v-if="canAct">
@@ -69,6 +71,7 @@
   <a-result v-else status="403" title="需要考勤单、规则、业务员工和汇总的查询权限及员工姓名、日期查看权" />
 </template>
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { attendanceApi } from '/@/api/business/attendance/record/record-api';

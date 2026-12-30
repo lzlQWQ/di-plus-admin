@@ -2,20 +2,21 @@
   <RecordPanel
     ref="panel"
     :open="opened"
-    :title="(old.id ? '' : '新建') + page.title"
+    :title="(old.id || blocked ? '' : '新建') + page.title"
     :dialog-width="900"
     :draft="draft"
     :change-labels="labels"
     :dirty="dirty"
     :busy="busy"
     :tracking-ready="!loading"
-    :navigation="old.id ? navigation : undefined"
+    :navigation="!blocked && old.id ? navigation : undefined"
     :save-changes="readOnly ? undefined : save"
     @close="close"
   >
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
-      <template v-if="opened && !loading">
+      <a-alert v-else-if="batchResult" type="success" show-icon :message="batchResult" />
+      <template v-if="opened && !loading && !blocked">
         <a-form ref="form" :model="draft" layout="vertical" :disabled="readOnly || saving">
           <a-card size="small" :bordered="false" :title="page.title">
             <a-row :gutter="16">
@@ -32,7 +33,11 @@
                   :data-change-field="f.key"
                   :rules="canWrite(f) && (f.required || (old.id && f.key === 'code')) ? [{ required: true, message: '请填写' + f.label }] : []"
                 >
-                  <template v-if="!canWrite(f)">{{ show(f) }}</template>
+                  <template v-if="!canWrite(f)">
+                    {{ show(f) }}
+                    <ReferenceValues v-if="f.key === 'teamId'" source="personnelTeam" label="班组" :id="teamValue"
+                      :enabled="opened && canQuery() && view('teamId')" />
+                  </template>
                   <div v-else-if="f.key === 'workDate' && !old.id" class="capacity-dates">
                     <a-date-picker
                       :value="textValue('workDate')"
@@ -142,6 +147,18 @@
                     allow-clear
                     @update:value="assign(f.key, $event)"
                   />
+                  <div v-if="kind === 'capacity' && f.key === 'hours' && old.id && old.inheritHours != null" class="hour-source">
+                    <span>{{ followsTeam ? '继承班组' : '手工固定' }}</span>
+                    <a-button
+                      v-if="canWrite(f) && (hourChange || followsTeam || user.canViewField('personnelTeam', 'hours'))"
+                      type="link"
+                      size="small"
+                      :disabled="busy"
+                      @click="changeSource"
+                    >
+                      {{ hourChange ? '撤销调整' : followsTeam ? '固定当前值' : '恢复继承' }}
+                    </a-button>
+                  </div>
                 </a-form-item>
               </a-col>
             </a-row>
@@ -211,7 +228,8 @@
     </a-spin>
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
-        <a-button :disabled="busy" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
+        <a-button :disabled="busy" @click="closePanel()">{{ readOnly || (old.id && !dirty) ? '关闭' : '取消' }}</a-button>
+        <a-button v-if="blocked && pendingRead && canQuery()" :loading="saving" @click="retryRead">重试读取</a-button>
         <a-button
           v-if="!readOnly"
           type="primary"
@@ -226,8 +244,9 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { treeScrollProps } from '/@/utils/tree-select';
-  import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import type { Id } from '/@/types/id';
   import { employeeApi } from '/@/api/business/personnel/employee/employee-api';
@@ -266,13 +285,18 @@
   import { displayDecimal } from '/@/lib/decimal';
 
   const props = defineProps<{ kind: Kind; navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const page = pages[props.kind];
   const api = { employee: employeeApi, team: teamApi, capacity: capacityApi }[props.kind];
   const extra = useInlineFields(page.resource);
   const user = useUserStore();
   const session = captureSession();
-  const labels = { ...Object.fromEntries(page.fields.map((f) => [f.key, f.label])), endDate: '截止日期', weekdays: '登记星期' };
+  const labels = {
+    ...Object.fromEntries(page.fields.map((f) => [f.key, f.label])),
+    endDate: '截止日期',
+    weekdays: '登记星期',
+    inheritHours: '工时继承',
+  };
   const panel = shallowRef<InstanceType<typeof RecordPanel>>();
   const form = shallowRef<FormInstance>();
   const draft = ref<Payload>({});
@@ -282,6 +306,10 @@
   const saving = ref(false);
   const loading = ref(false);
   const blocked = ref('');
+  type SavedDetail = { id: Id; version: number; token: number; count: number; restore?: () => Promise<void> };
+  const pendingRead = shallowRef<SavedDetail>();
+  const batchResult = ref('');
+  const canQuery = () => user.hasPermission(page.permission + ':query');
   const busy = computed(() => saving.value || loading.value);
   const audit = ref<{ label: string; value: string }[]>([]);
   const history = ref<string[]>([]);
@@ -292,15 +320,30 @@
   const displayed = computed(() => page.fields.filter((f) => f.key !== 'personHours' && (!f.calculated || !!old.value.id) && visible(f, view)));
   const showHours = computed(() => page.fields.some((f) => f.key === 'personHours' && visible(f, view)));
   const totals = computed(() => (showHours.value ? capacityHours(draft.value, view, old.value) : undefined));
-  const readOnly = computed(() => !!blocked.value || !user.hasPermission(page.permission + (old.value.id ? ':update' : ':add')));
+  const readOnly = computed(() => !!blocked.value || !canQuery() || !user.hasPermission(page.permission + (old.value.id ? ':update' : ':add')));
   const canWrite = (f: Field) =>
     !readOnly.value &&
     !f.calculated &&
     !(f.fixed && old.value.id) &&
     view(f.key) &&
     user.canEditField(page.resource + (old.value.id ? '' : 'Create'), f.key);
+  const hourChange = computed(() => draft.value.inheritHours !== old.value.inheritHours || draft.value.hours !== old.value.hours);
+  const followsTeam = computed(() =>
+    draft.value.hours === old.value.hours ? draft.value.inheritHours === true : draft.value.hours == null || draft.value.hours === ''
+  );
+  function changeSource() {
+    if (readOnly.value || busy.value || props.kind !== 'capacity' || !old.value.id || !user.canEditField(page.resource, 'hours') || !view('hours')) return;
+    if (hourChange.value) {
+      draft.value.hours = old.value.hours;
+      draft.value.inheritHours = old.value.inheritHours;
+    } else if (followsTeam.value) draft.value.inheritHours = false;
+    else if (user.canViewField('personnelTeam', 'hours')) draft.value.hours = null;
+  }
   const dirty = computed(
-    () => !loading.value && (!!draft.value.endDate || extra.dirty.value || page.fields.some((f) => draft.value[f.key] !== old.value[f.key]))
+    () =>
+      !loading.value &&
+      !blocked.value &&
+      (hourChange.value || !!draft.value.endDate || extra.dirty.value || page.fields.some((f) => draft.value[f.key] !== old.value[f.key]))
   );
   const canSetDates = computed(() => displayed.value.some((field) => field.key === 'workDate' && canWrite(field)));
   const dateSpan = computed(() => (props.kind === 'capacity' && !old.value.id ? capacityDays(textValue('workDate'), textValue('endDate')) : 0));
@@ -379,18 +422,22 @@
   }
   function close() {
     seq++;
-    opened.value = false;
+    opened.value = saving.value = loading.value = false;
+    pendingRead.value = undefined;
+    blocked.value = batchResult.value = '';
     draft.value = {};
     old.value = {};
     teamName.value = undefined;
     history.value = [];
     audit.value = [];
   }
+  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, canQuery], close, { flush: 'sync' });
   function beforeLeave() {
     return !opened.value || panel.value?.requestClose() || false;
   }
   function initialize(row: PersonnelRow) {
     const values: Payload = { id: row.id, version: row.version };
+    if (props.kind === 'capacity' && view('hours')) values.inheritHours = row.inheritHours;
     for (const f of page.fields) {
       const value = row[f.key];
       if (typeof value !== 'object' || value === null) values[f.key as string] = value;
@@ -398,7 +445,7 @@
     old.value = values;
     draft.value = { ...values };
     teamName.value = row.teamName;
-    if (user.hasPermission('support:dataChangeLog:query') && view('history')) history.value = row.history ?? [];
+    history.value = user.hasPermission('support:dataChangeLog:query') && view('history') ? row.history ?? [] : [];
     audit.value = [];
     for (const [key, label] of [
       ['createByName', '创建人'],
@@ -411,7 +458,7 @@
     }
   }
   async function showModal(id?: Id) {
-    if (busy.value || !isCurrentSession(session) || !(await beforeLeave())) return;
+    if (busy.value || !canQuery() || !isCurrentSession(session) || !(await beforeLeave())) return;
     close();
     blocked.value = '';
     if (!id) {
@@ -426,6 +473,7 @@
       if (id) {
         const { data } = await api.queryDetail(id);
         if (token !== seq || !isCurrentSession(session)) return;
+        if (!data || data.id !== id || !Number.isSafeInteger(data.version)) return close();
         initialize(data);
         detail = data;
       }
@@ -438,35 +486,102 @@
       close();
       errorReporter.captureError(error);
     } finally {
-      loading.value = false;
+      if (token === seq) loading.value = false;
+    }
+  }
+  function unavailable(receipt?: SavedDetail) {
+    pendingRead.value = receipt;
+    blocked.value = receipt
+      ? '已保存，未能读取最新资料。可重试读取或关闭后刷新列表核对。'
+      : '已保存，未能核对记录编号，请刷新列表核对';
+    message.warning(blocked.value);
+    return false;
+  }
+  // 多日登记只回读首日。重试不重新提交日期、人数或工时。
+  async function readSaved(receipt: SavedDetail) {
+    const { token, id, version, count, restore } = receipt;
+    const active = () => token === seq && opened.value && canQuery() && isCurrentSession(session);
+    if (!active()) return false;
+    try {
+      const { data: row } = await api.queryDetail(id);
+      if (!active()) return false;
+      if (!row || row.id !== id || !Number.isSafeInteger(row.version) || row.version < version) return unavailable(receipt);
+      await extra.load(id, row.version, false, row, user.hasPermission(page.permission + ':update'), true);
+      if (!active()) return false;
+      if (!extra.ready.value || extra.problem.value) return unavailable(receipt);
+      initialize(row);
+      pendingRead.value = undefined;
+      blocked.value = '';
+      batchResult.value = count > 1 ? '已登记 ' + count + ' 天。当前显示首日，后续修改仅作用于当天。' : '';
+      await nextTick();
+      if (!active()) return false;
+      form.value?.clearValidate?.();
+      panel.value?.resetChanges();
+      message.success(count > 1 ? '已登记 ' + count + ' 天' : '已保存');
+      await restore?.();
+      return true;
+    } catch {
+      return active() && unavailable(receipt);
+    }
+  }
+  async function retryRead() {
+    const receipt = pendingRead.value;
+    if (!receipt || !blocked.value || busy.value || receipt.token !== seq) return;
+    saving.value = true;
+    try {
+      await readSaved(receipt);
+    } finally {
+      if (receipt.token === seq) saving.value = false;
     }
   }
   async function save() {
-    if (busy.value || readOnly.value || periodError.value || totals.value?.exceedsDay || !isCurrentSession(session)) return;
+    if (!opened.value || busy.value || readOnly.value || periodError.value || totals.value?.exceedsDay || !isCurrentSession(session)) return false;
     saving.value = true;
     const token = seq;
+    const active = () => token === seq && opened.value && canQuery() && isCurrentSession(session);
+    let saved = false;
     try {
       if (!extra.validate()) return;
       const valid = await form.value?.validateFields().then(
         () => true,
         () => false
       );
-      if (!valid || token !== seq || !isCurrentSession(session)) return;
-      const data = extra.attach(payload(props.kind, draft.value, old.value, canWrite));
-      if (old.value.id) await api.update(data);
-      else await api.create(data);
-      if (token !== seq || !isCurrentSession(session)) return;
-      message.success('已保存');
-      close();
-      emit('reloadList');
+      if (!valid || !active() || readOnly.value) return false;
+      const changes = payload(props.kind, draft.value, old.value, canWrite);
+      // 固定原值也是用户明确编辑，服务端只接收工时本身，不接受来源标记。
+      if (
+        props.kind === 'capacity' &&
+        old.value.inheritHours &&
+        draft.value.inheritHours === false &&
+        draft.value.hours === old.value.hours &&
+        page.fields.some((f) => f.key === 'hours' && canWrite(f))
+      )
+        changes.hours = draft.value.hours;
+      if (old.value.id && Object.keys(changes).length === 2 && !extra.dirty.value) return false;
+      const data = extra.attach(changes);
+      const restore = panel.value?.captureScroll?.();
+      const count = days.value;
+      let id = old.value.id;
+      if (id) await api.update(data);
+      else id = (await api.create(data))?.data;
+      if (!active()) return false;
+      saved = true;
+      if (typeof id !== 'string' || !/^[1-9]\d{0,18}$/.test(id) || (id.length === 19 && id > '9223372036854775807')) {
+        emit('reloadList');
+        return unavailable();
+      }
+      emit('reloadList', id);
+      return await readSaved({ id, token, version: old.value.version ?? 0, count, restore });
     } catch (error) {
-      if (token !== seq || !isCurrentSession(session)) return;
+      if (!active()) return false;
+      if (saved) return unavailable();
       const { code } = readSaveFailure(error);
       if (!code || code === 30004) blocked.value = '请求结果未知，请关闭窗口并刷新列表核对后再操作';
       if (code === 30038 || code === 30005) blocked.value = '资料或权限已变化，请关闭窗口后刷新';
       errorReporter.captureError(error);
+      return false;
     } finally {
-      saving.value = false;
+      if (token === seq) saving.value = false;
     }
   }
   defineExpose({ showModal, beforeLeave, busy, opened });
@@ -475,6 +590,14 @@
   });
 </script>
 <style scoped lang="less">
+  .hour-source {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--ant-color-text-secondary);
+  }
   .daily-hours {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));

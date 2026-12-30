@@ -3,19 +3,22 @@
     ref="panel"
     :open="visible"
     :navigation="old ? navigation : undefined"
-    :title="title"
+    :title="blocked ? '绩效办理结果' : title"
     :busy="busy"
     :dirty="dirty"
     :draft="tracked"
     :change-labels="labels"
     :tracking-ready="extra.ready.value"
-    :save-changes="editable ? save : undefined"
+    :save-changes="editable && !completed ? save : undefined"
+    :save-label="saveLabel"
     @close="reset"
   >
-    <RecordSection :title="domain === 'rule' ? '规则内容' : '核算信息'">
+    <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
+    <RecordSection v-else :title="domain === 'rule' ? '规则内容' : '核算信息'">
       <template #meta
         ><a-tag v-if="old?.status && view('status')">{{ states[old.status] }}</a-tag></template
       >
+      <a-alert v-if="completed" type="success" show-icon :message="completed" />
       <a-alert
         v-if="source && !tasks.length"
         type="info"
@@ -26,29 +29,32 @@
         v-if="tasks.length"
         type="info"
         show-icon
-        :message="'已选 ' + tasks.length + ' 项任务，按同一员工和比例分别生成草稿'"
+        :message="completed ? '本次已处理 ' + tasks.length + ' 项任务' : '已选 ' + tasks.length + ' 项任务，按同一员工和比例分别生成草稿'"
         :description="taskNumbers"
       />
       <a-alert
-        v-if="mode === 'generate' || mode === 'batchGenerate'"
+        v-if="!completed && (mode === 'generate' || mode === 'batchGenerate')"
         type="info"
         message="请核实员工及订单类别比例。岗位取自业务员工档案，工时取生产订单唯一款号，调整比例默认 100%。"
       />
       <a-alert
-        v-if="kind === 'BONUS' && editable"
+        v-if="kind === 'BONUS' && editable && !completed"
         type="info"
         message="同月可分期登记，同一员工每期一单。工龄按月末已满周年计算，每月只计一次。培训、夜班和餐次仅登记。"
       />
       <a-alert
-        v-if="mode === 'batchAdd'"
+        v-if="mode === 'batchAdd' && !completed"
         type="warning"
         show-icon
         message="下方奖扣金额、月份、期次和补充资料将分别应用于每位员工。保存仅生成草稿。"
       />
-      <a-form :model="draft" layout="vertical" :disabled="busy" class="performance-grid">
+      <a-form :model="draft" layout="vertical" :disabled="busy || !!completed" class="performance-grid">
         <a-form-item v-for="key in keys" :key="key" :name="key" :label="labels[key]" :required="write(key) && needed(key)">
           <template v-if="!write(key) || key === 'taskId'">
             <span>{{ visibleValues(key, draft[aliases[key] ?? key]) }}</span>
+            <ReferenceValues v-if="key === 'taskId'" source="orderTask" label="任务" :id="draft.taskId" :enabled="taskAccess()" />
+            <ReferenceValues v-if="key === 'employeeId'" source="personnelEmployee" label="员工" :id="draft.employeeId"
+              :enabled="visible && can('query') && user.hasPermission('personnel:employee:query') && user.canViewField('personnelEmployee', 'name')" />
             <div v-if="editable && editableKeys.includes(key) && !write(key)" class="warning">【无修改权限】</div>
           </template>
           <a-radio-group v-else-if="key === 'kind'" v-model:value="draft.kind">
@@ -62,7 +68,7 @@
               remote-search
               placeholder="选择业务员工"
               :exclude-values="excluded(draft.employeeId)"
-              :disabled="busy"
+              :disabled="busy || !!completed"
             />
             <template v-if="mode === 'batchAdd'">
               <div v-for="(item, index) in extraEmployees" :key="item.key" class="employee-row">
@@ -72,15 +78,15 @@
                   remote-search
                   placeholder="选择业务员工"
                   :exclude-values="excluded(item.id)"
-                  :disabled="busy"
+                  :disabled="busy || !!completed"
                 />
-                <a-button :disabled="busy" @click="extraEmployees.splice(index, 1)">移除</a-button>
+                <a-button :disabled="busy || !!completed" @click="extraEmployees.splice(index, 1)">移除</a-button>
               </div>
-              <a-button :disabled="busy || extraEmployees.length >= batchLimit - 1" @click="appendEmployee">添加员工</a-button>
+              <a-button :disabled="busy || !!completed || extraEmployees.length >= batchLimit - 1" @click="appendEmployee">添加员工</a-button>
             </template>
           </div>
           <a-date-picker v-else-if="key === 'period'" v-model:value="draft.period" picker="month" value-format="YYYY-MM" placeholder="选择核算月份" />
-          <BooleanSelect v-else-if="key === 'enabled' || key === 'includeTenure'" v-model:value="draft[key]" :width="160" :disabled="busy" />
+          <BooleanSelect v-else-if="key === 'enabled' || key === 'includeTenure'" v-model:value="draft[key]" :width="160" :disabled="busy || !!completed" />
           <a-input-number
             v-else-if="types[key] === 'I'"
             :value="draft[key] as number"
@@ -109,22 +115,22 @@
           <a-input v-else :value="draft[key] as string" :maxlength="Number(types[key])" @update:value="setValue(key, $event)" />
         </a-form-item>
       </a-form>
-      <InlineFields v-if="editable" :disabled="busy" :unsaved="dirty || busy" />
+      <InlineFields v-if="editable" :disabled="busy || !!completed" :unsaved="dirty || busy" />
       <a-descriptions v-else-if="old && extra.visible.value.length" bordered size="small" :column="1" title="动态字段">
         <a-descriptions-item v-for="{ field } in extra.visible.value" :key="field.code" :label="field.name">{{
           extra.design.display(field.code, old)
         }}</a-descriptions-item>
       </a-descriptions>
     </RecordSection>
-    <RecordSection v-if="old && auditKeys.length" title="办理记录">
+    <RecordSection v-if="!blocked && old && auditKeys.length" title="办理记录">
       <a-descriptions bordered size="small" :column="{ xs: 1, sm: 1, md: 2 }">
         <a-descriptions-item v-for="key in auditKeys" :key="key" :label="labels[key]">{{ old[aliases[key] ?? key] }}</a-descriptions-item>
       </a-descriptions>
     </RecordSection>
     <template #footer>
       <a-space wrap>
-        <a-button :disabled="busy" @click="requestClose">{{ editable ? '取消' : '关闭' }}</a-button>
-        <a-button v-if="editable" type="primary" :loading="saving" :disabled="busy || (!!old && !dirty)" data-design-button="保存" @click="save">{{
+        <a-button :disabled="busy" @click="requestClose">{{ editable && !completed && (!old || dirty) ? '取消' : '关闭' }}</a-button>
+        <a-button v-if="editable && !completed" type="primary" :loading="saving" :disabled="busy || (!!old && !dirty)" data-design-button="保存" @click="save">{{
           saveLabel
         }}</a-button>
       </a-space>
@@ -132,7 +138,9 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, ref, watch, onBeforeUnmount } from 'vue';
+  import { useOptionNotes } from '/@/components/business/workforce/references';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { computed, nextTick, ref, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { decimalControlValue, decimalInput } from '/@/lib/decimal';
   import type { Id } from '/@/types/id';
@@ -143,7 +151,7 @@
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { mainViolation } from '/@/components/business/design/value-rule';
@@ -168,7 +176,7 @@
   } from '/@/api/business/performance/performance-model';
 
   const props = defineProps<{ domain: Domain; navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const { domain } = props;
   const resource = domain === 'account' ? 'performanceAccount' : 'performanceRule';
   const extra = useInlineFields(resource),
@@ -179,6 +187,8 @@
     visible = ref(false),
     loading = ref(false),
     saving = ref(false);
+  const blocked = ref('');
+  const completed = ref('');
   const busy = computed(() => loading.value || saving.value);
   const old = ref<Row>(),
     source = ref<Row>(),
@@ -188,10 +198,9 @@
   const extraEmployees = ref<{ key: number; id?: Id }[]>([]);
   let employeeKey = 0;
   const employees = computed(() => [draft.value.employeeId, ...extraEmployees.value.map((item) => item.id)].filter((id): id is Id => !!id));
-  const taskNumbers = computed(() => tasks.value.map((row) => row.number).join('、'));
   const excluded = (current?: Id) => employees.value.filter((id) => id !== current);
   function appendEmployee() {
-    if (!busy.value && extraEmployees.value.length < batchLimit - 1) extraEmployees.value.push({ key: ++employeeKey });
+    if (!busy.value && !completed.value && extraEmployees.value.length < batchLimit - 1) extraEmployees.value.push({ key: ++employeeKey });
   }
   const saveLabel = computed(() => {
     if (mode.value === 'batchAdd') return '登记 ' + employees.value.length + ' 人的奖励草稿';
@@ -219,7 +228,7 @@
       : '新建绩效规则'
   );
   const editable = computed(
-    () => canAct(mode.value) && view('status') && (!old.value || (old.value.status === 'DRAFT' && view('kind') && !!old.value.kind))
+    () => !blocked.value && canAct(mode.value) && view('status') && (!old.value || (old.value.status === 'DRAFT' && view('kind') && !!old.value.kind))
   );
   const editableKeys = computed(() => writeKeys(kind.value, !old.value));
   const canCreate = (key: Field) => view(key) && user.canEditField(resource + 'Create', key);
@@ -244,17 +253,18 @@
   );
   const tracked = computed(() => (editable.value ? { ...draft.value, extensions: extra.patch.value } : {}));
   const dirty = computed(
-    () => editable.value && visible.value && (extra.dirty.value || extraEmployees.value.length > 0 || draftValue(draft.value) !== initial.value)
+    () => editable.value && !completed.value && visible.value && (extra.dirty.value || extraEmployees.value.length > 0 || draftValue(draft.value) !== initial.value)
   );
   let epoch = 0,
     session = captureSession();
   const valid = (token: number) => token === epoch && isCurrentSession(session) && can('query');
   function setValue(key: Field, value: unknown) {
-    if (write(key)) Object.assign(draft.value, { [key]: value });
+    if (!completed.value && !busy.value && write(key)) Object.assign(draft.value, { [key]: value });
   }
   function reset() {
     epoch++;
     loading.value = saving.value = visible.value = false;
+    blocked.value = completed.value = '';
     old.value = source.value = undefined;
     tasks.value = [];
     extraEmployees.value = [];
@@ -274,6 +284,7 @@
     const token = ++epoch;
     loading.value = true;
     try {
+      blocked.value = completed.value = '';
       mode.value = intent;
       const entry = intent === 'update' && row ? (await api.detail(row.id)).data : undefined;
       if (!valid(token) || (intent === 'update' && (!entry || entry.id !== row?.id || entry.version == null))) return;
@@ -318,12 +329,18 @@
       if (token === epoch) loading.value = false;
     }
   }
+  function unavailable() {
+    blocked.value = '已保存，未能读取最新记录，请刷新列表核对';
+    message.warning(blocked.value);
+    return false;
+  }
   async function save() {
-    if (busy.value || !visible.value || !editable.value || !valid(epoch)) return;
+    if (busy.value || completed.value || !visible.value || !editable.value || !valid(epoch)) return false;
+    let saved = false;
     saving.value = true;
     const token = epoch;
     try {
-      if (!extra.validate()) return;
+      if (!extra.validate()) return false;
       for (const key of required[kind.value]) {
         if (!old.value && !write(key)) {
           message.warning('请申请' + labels[key] + '新增权限');
@@ -349,6 +366,8 @@
         return;
       }
       if (!valid(token)) return;
+      const restore = panel.value?.captureScroll?.();
+      let id: Id | undefined;
       if (mode.value === 'batchAdd' || mode.value === 'batchGenerate') {
         if (
           mode.value === 'batchAdd' &&
@@ -359,28 +378,69 @@
         }
         const rows = batchRows(extra.attach(body), employees.value, tasks.value);
         if (!rows.length || rows.length > batchLimit) return;
-        await api.saveBatch(mode.value, rows, extra.design.actionConfig());
+        const { data: ids } = await api.saveBatch(mode.value, rows, extra.design.actionConfig());
+        if (!valid(token)) return false;
+        saved = true;
+        if (!Array.isArray(ids) || ids.length !== rows.length || ids.some((key) => typeof key !== 'string' || !key) || new Set(ids).size !== rows.length) {
+          emit('reloadList');
+          return unavailable();
+        }
+        if (ids.length === 1) id = ids[0];
+        else completed.value = '已生成 ' + ids.length + ' 张草稿。需要修改时，请在核算单列表中打开对应单据。';
       } else {
-        await api.save(mode.value, extra.attach(body), extra.design.actionConfig());
+        const response = await api.save(mode.value, extra.attach(body), extra.design.actionConfig());
+        if (!valid(token)) return false;
+        saved = true;
+        id = old.value?.id ?? response?.data;
+        if (old.value && response?.data != null && response.data !== old.value.id) {
+          emit('reloadList');
+          return unavailable();
+        }
       }
-      if (!valid(token)) return;
-      message.success('已保存');
-      reset();
-      emit('reloadList');
+      emit('reloadList', id);
+      if (!completed.value) {
+        if (!id || typeof id !== 'string') return unavailable();
+        const { data: entry } = await api.detail(id);
+        if (!valid(token)) return false;
+        if (!entry || entry.id !== id || !Number.isSafeInteger(entry.version) || entry.version < (old.value?.version ?? 0)) return unavailable();
+        mode.value = 'update';
+        source.value = undefined;
+        extraEmployees.value = [];
+        tasks.value = [];
+        old.value = entry;
+        draft.value = { ...entry };
+        await extra.load(id, entry.version, false, entry, editable.value, true);
+        if (!valid(token)) return false;
+        if (!extra.ready.value || extra.problem.value) return unavailable();
+      }
+      initial.value = draftValue(draft.value);
+      await nextTick();
+      if (!valid(token)) return false;
+      panel.value?.resetChanges?.();
+      message.success(completed.value || '已保存');
+      await restore?.();
       return true;
     } catch (error) {
-      if (!valid(token)) return;
-      const code = (error as { data?: { code?: number } })?.data?.code;
-      if (code == null || code === 30004 || code === 30038) {
-        message.warning('请刷新并核对处理结果后再操作');
-        reset();
+      if (!valid(token)) return false;
+      if (saved) return unavailable();
+      const { code } = readSaveFailure(error);
+      if (code == null || [30004, 30005, 30038].includes(code)) {
+        blocked.value = code === 30038 || code === 30005 ? '资料或权限已变化，请重新打开核对' : '提交结果未知，请刷新列表核对';
         emit('reloadList');
       }
+      return false;
     } finally {
       if (token === epoch) saving.value = false;
     }
   }
   defineExpose({ showModal, requestClose, busy, visible });
+
+  const taskAccess = () => visible.value && !blocked.value && can('query') && view('taskId') &&
+    user.hasPermission('order:task:query') && user.canViewField('orderTask', 'number');
+  const taskNote = useOptionNotes(() => tasks.value, () => taskAccess() && can('pending') && !!tasks.value.length, [
+    { source: 'orderTask', slot: 'batchTask', label: '任务', id: (row) => row.id },
+  ]);
+  const taskNumbers = computed(() => tasks.value.map((row) => [row.number, taskNote(row.id)].filter(Boolean).join(' · ')).join('、'));
 </script>
 <style scoped>
   .ant-alert + .ant-alert {

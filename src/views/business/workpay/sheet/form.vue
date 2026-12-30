@@ -4,7 +4,7 @@
     :navigation="original ? navigation : undefined"
     :open="open"
     :initial-dock-width="1090"
-    :title="'工票计件与工资月结 · ' + (opening ? '加载中' : original?.number ?? (original ? '详情' : '新建'))"
+    :title="'工票计件与工资月结 · ' + (blocked ? '办理结果' : opening ? '加载中' : original?.number ?? (original ? '详情' : '新建'))"
     :draft="draft"
     :dirty="dirty"
     :change-labels="labels"
@@ -13,7 +13,8 @@
     :save-changes="editable ? save : undefined"
     @close="close"
   >
-    <a-spin v-if="opening" class="loading" />
+    <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
+    <a-spin v-else-if="opening" class="loading" />
     <section v-else class="salary">
       <a-space wrap>
         <a-tag v-if="draft.status">{{ states[draft.status] }}</a-tag>
@@ -34,7 +35,11 @@
               :disabled="busy"
               @option-change="employee"
             />
-            <span v-else>{{ draft.employeeName ?? '—' }}</span>
+            <template v-else>
+              <span>{{ draft.employeeName ?? '—' }}</span>
+              <ReferenceValues source="personnelEmployee" label="员工" :id="draft.employeeId"
+                :enabled="open && !collapsed && can('query') && user.hasPermission('personnel:employee:query') && user.canViewField('personnelEmployee', 'name')" />
+            </template>
           </a-form-item>
           <a-form-item v-if="shown('month')" label="工资月份" data-design-field="month" required>
             <a-date-picker v-if="!original && write('month')" v-model:value="draft.month" picker="month" value-format="YYYY-MM" :disabled="busy" />
@@ -53,6 +58,7 @@
         <p v-if="appendable">已进入质检的派工请选质检计件，须已签收并完成返修。临时工序按件，计时工资按小时。试算不含绩效，保存时复核原单。保存后可单独调价，选错来源请作废重建。</p>
         <p v-else-if="draft.status === 'VOID'">已作废，工票占用已解除，关联原单的编号、工序和数量不再显示。</p>
         <RecordTable
+          @column-visibility="rowAnchors.changed"
           :table-id="TABLE_ID_CONST.BUSINESS.WORKPAY_ITEMS"
           :columns="columns"
           :data-source="draft.items"
@@ -97,7 +103,12 @@
               @focus="lookup(record)"
               @search="(value: string) => lookup(record, value)"
               @change="(id: string, option: Choice) => choose(record, id, option)"
-            />
+            >
+              <template #option="{ label, value }">
+                {{ label }}
+                <small v-if="active === record && sourceNote(value)" style="display: block; white-space: normal; overflow-wrap: anywhere">{{ sourceNote(value) }}</small>
+              </template>
+            </a-select>
             <a-input
               v-else-if="column.dataIndex === 'processName' && record.kind && !linked(record.kind)"
               v-model:value="record.processName"
@@ -122,7 +133,7 @@
     </section>
     <template #footer>
       <a-space v-if="!opening"
-        ><a-button :disabled="busy" @click="requestClose">{{ editable ? '取消' : '关闭' }}</a-button>
+        ><a-button :disabled="busy" @click="requestClose">{{ editable && (!original || dirty) ? '取消' : '关闭' }}</a-button>
         <a-button v-if="editable" data-design-button="保存" type="primary" :loading="busy" :disabled="!!original && !dirty" @click="save"
           >保存</a-button
         >
@@ -130,24 +141,30 @@
     </template>
   </RecordPanel>
   <a-modal v-if="adjustment" open title="调整工票单价" :closable="!busy" :mask-closable="false" @cancel="!busy && (adjustment = undefined)">
-    <a-form layout="vertical">
+    <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
+    <a-alert v-else-if="!adjustedItem" type="warning" show-icon message="已调价，当前工票不可见，请关闭后核对明细" />
+    <a-form v-else layout="vertical">
+      <p>当前单价 ¥ {{ displayDecimal(adjustedItem.price) }}</p>
       <a-form-item label="核准单价" required
-        ><a-input-number v-model:value="adjustment.price" :string-mode="true" :controls="false" :disabled="busy"
+        ><a-input-number v-model:value="adjustment.price" :string-mode="true" :controls="false" :disabled="busy || !canAdjust"
       /></a-form-item>
-      <a-form-item label="调价原因" required><a-textarea v-model:value="adjustment.reason" :maxlength="300" :disabled="busy" /></a-form-item>
+      <a-form-item label="调价原因" required><a-textarea v-model:value="adjustment.reason" :maxlength="300" :disabled="busy || !canAdjust" /></a-form-item>
     </a-form>
     <template #footer
       ><div class="left">
         <a-space
-          ><a-button :disabled="busy" @click="adjustment = undefined">取消</a-button
-          ><a-button type="primary" :loading="busy" @click="adjust">确认调价</a-button></a-space
+          ><a-button :disabled="busy" @click="adjustment = undefined">{{ adjustmentDirty ? '取消' : '关闭' }}</a-button
+          ><a-button v-if="canAdjust && adjustedItem" type="primary" :loading="busy" :disabled="!canSubmitPrice" @click="adjust">确认调价</a-button></a-space
         >
       </div></template
     >
   </a-modal>
 </template>
 <script setup lang="ts">
-  import { ref, computed } from 'vue';
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useOptionNotes, useSourceColumns } from '/@/components/business/workforce/references';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -168,13 +185,16 @@
   import { dispatchApi } from '/@/api/business/dispatch/dispatch-api';
   import { cuttingApi } from '/@/api/business/cutting/plan/plan-api';
   import { workshopApi } from '/@/api/business/quality/workshop/workshop-api';
-  import { displayDecimal } from '/@/lib/decimal';
+  import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
 
   defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: string] }>();
   const panel = ref<InstanceType<typeof RecordPanel>>();
+  const blocked = ref('');
+  let session = captureSession();
+  let sequence = 0;
   const original = ref<Saved>(),
     draft = ref<Sheet>({});
   const busy = ref(false),
@@ -189,17 +209,22 @@
     ['items', 'quantity', 'price', 'itemAmount', 'baseAmount'].every(view) ? trialBase(draft.value.items ?? []) : undefined
   );
   const editable = computed(
-    () => can('query') && view('status') && (original.value ? original.value.status === 'DRAFT' && can('update') : can('add'))
+    () => !blocked.value && can('query') && view('status') && (original.value ? original.value.status === 'DRAFT' && can('update') : can('add'))
   );
   const write = (key: string) => editable.value && view(key) && user.canEditField(resource + (original.value ? '' : 'Create'), key);
   const appendable = computed(() => ['items', 'kind', 'quantity', 'price', 'processName'].every(write));
   const canAdjust = computed(
     () =>
-      original.value?.status === 'DRAFT' &&
+      !blocked.value && can('query') && original.value?.status === 'DRAFT' &&
       can('adjust') &&
       ['price', 'reason', 'items'].every((k) => view(k) && user.canEditField(resource, k)) &&
       ['itemAmount', 'quantity', 'amount', 'baseAmount', 'month', 'employeeId'].every(view)
   );
+  const adjustedItem = computed(() => adjustment.value && view('items') && view('price')
+    ? original.value?.items?.find((row) => row.id === adjustment.value?.itemId && row.price != null) : undefined);
+  const changedPrice = computed(() => compareNumber(adjustment.value?.price, adjustedItem.value?.price));
+  const adjustmentDirty = computed(() => canAdjust.value && !!adjustedItem.value && (changedPrice.value !== 0 || !!adjustment.value?.reason.trim()));
+  const canSubmitPrice = computed(() => canAdjust.value && !!adjustedItem.value && !!changedPrice.value && !!adjustment.value?.reason.trim());
   const extra = useInlineFields(resource),
     cols = useRowColumns(extra.design);
   const shown = (key: string) => view(key) && extra.design.shown(key);
@@ -208,7 +233,8 @@
     (group) => group === 'items' && write('items'),
     () => original.value
   );
-  const dirty = computed(() => open.value && !opening.value && (extra.dirty.value || JSON.stringify(draft.value) !== initial));
+  const initial = ref('');
+  const dirty = computed(() => open.value && !blocked.value && !opening.value && (extra.dirty.value || JSON.stringify(draft.value) !== initial.value));
   const kindOptions = computed(() =>
     (Object.keys(kinds) as Kind[])
       .filter(
@@ -225,10 +251,10 @@
       .filter(view)
       .map((dataIndex) => ({ dataIndex, title: labels[dataIndex], width: widths[dataIndex] })),
     ...cols.columns('items'),
+    ...sourceFields.value,
     ...(canAdjust.value || appendable.value ? [{ key: 'controls', headerQuery: 'resize' as const, title: '操作', width: 80, fixed: 'right' as const }] : []),
   ]);
-  let initial = '',
-    serial = 0,
+  let serial = 0,
     epoch = 0;
   const localKeys = new WeakMap<Item, number>();
   function rowKey(row: Item) {
@@ -267,7 +293,7 @@
     row.processName = option.processName;
   }
   async function lookup(row: Item, keyword?: string) {
-    if (!linked(row.kind) || !write('sourceId')) return;
+    if (busy.value || !linked(row.kind) || !write('sourceId')) return;
     const token = ++epoch,
       session = captureSession();
     active.value = row;
@@ -304,77 +330,122 @@
     }
   }
   function requestClose() {
-    return adjustment.value ? false : panel.value?.requestClose() ?? true;
+    return adjustment.value || busy.value ? false : panel.value?.requestClose() ?? true;
   }
   function close() {
+    ++sequence;
     ++epoch;
-    open.value = false;
+    blocked.value = initial.value = '';
+    open.value = opening.value = busy.value = searching.value = false;
     draft.value = {};
     original.value = undefined;
     adjustment.value = undefined;
     choices.value = [];
     active.value = undefined;
   }
+  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query')], close, { flush: 'sync' });
+  onBeforeUnmount(close);
+  const activeRecord = (token: number) => token === sequence && open.value && can('query') && isCurrentSession(session);
+  async function fill(row?: Saved, retain = false) {
+    ++epoch;
+    active.value = undefined;
+    choices.value = [];
+    searching.value = false;
+    original.value = row;
+    draft.value = row ? JSON.parse(JSON.stringify(row)) : { items: [{}] };
+    initial.value = JSON.stringify(draft.value);
+    await extra.load(row?.id, row?.version, false, row, editable.value, retain);
+  }
   async function showModal(id?: string) {
     if (busy.value || open.value || !can('query')) return;
-    const session = captureSession();
+    const token = ++sequence;
+    session = captureSession();
     busy.value = opening.value = open.value = true;
     let ready = false;
     try {
       const row = id ? (await api.detail(id)).data : undefined;
-      if (!open.value || !isCurrentSession(session)) return;
+      if (!activeRecord(token)) return;
       if (id && (!row || row.id !== id || row.version == null)) {
         message.warning('工资单或版本不可用，请刷新后重新打开');
         return;
       }
-      original.value = row;
       collapsed.value = false;
-      draft.value = row ? JSON.parse(JSON.stringify(row)) : { items: [{}] };
-      initial = JSON.stringify(draft.value);
-      await extra.load(row?.id, row?.version, false, row, editable.value);
-      ready = open.value && isCurrentSession(session);
+      await fill(row);
+      ready = activeRecord(token);
     } catch (error) {
-      if (isCurrentSession(session)) errorReporter.captureError(error);
+      if (activeRecord(token)) errorReporter.captureError(error);
     } finally {
-      if (!ready) close();
-      busy.value = opening.value = false;
+      if (token === sequence) {
+        if (!ready) close();
+        else busy.value = opening.value = false;
+      }
     }
   }
   function startAdjustment(row: Item) {
-    if (row.id && row.price && canAdjust.value) adjustment.value = { itemId: row.id, price: row.price, reason: '' };
+    if (!busy.value && !dirty.value && row.id && row.price && canAdjust.value) adjustment.value = { itemId: row.id, price: row.price, reason: '' };
   }
   function writeFailure(error: unknown) {
     errorReporter.captureError(error);
-    const e = error as { data?: { code?: number }; response?: { status?: number } };
-    // 业务校验失败由请求层提示，保留输入供修正。结果未知或版本已变化时先核对原单。
-    if (e?.data?.code === 30004 || e?.data?.code === 30038 || (e?.data?.code == null && e?.response?.status !== 403)) {
-      message.warning('结果未明或版本变化，请刷新核对后再操作');
-      close();
+    const { code } = readSaveFailure(error);
+    if (!code || [30004, 30005, 30038].includes(code)) {
+      adjustment.value = undefined;
+      blocked.value = code === 30038 || code === 30005 ? '工资单或权限已变化，请重新打开核对' : '提交结果未知，请刷新列表核对';
+      message.warning(blocked.value);
       emit('reloadList');
     }
   }
-  async function adjust() {
-    if (!canAdjust.value || busy.value || !original.value || !adjustment.value) return;
-    const { id, version } = original.value;
-    if (!adjustment.value.reason.trim() || !adjustment.value.price) return message.warning('请输入核准单价和原因');
-    busy.value = true;
-    const session = captureSession();
+  async function refreshSaved(id: string | undefined, token: number, restore?: () => Promise<void>) {
+    if (!activeRecord(token)) return false;
+    emit('reloadList', original.value?.id ?? id);
     try {
-      await api.adjust({ id, version, ...adjustment.value });
-      if (!isCurrentSession(session)) return;
-      message.success('已调整工价并保留调价前金额');
-      close();
-      emit('reloadList');
+      if (typeof id === 'string' && id && (!original.value || original.value.id === id)) {
+        const { data: row } = await api.detail(id);
+        if (!activeRecord(token)) return false;
+        if (row && row.id === id && Number.isSafeInteger(row.version) && row.version >= (original.value?.version ?? 0)) {
+          await fill(row, true);
+          if (!activeRecord(token)) return false;
+          if (adjustment.value) {
+            adjustment.value.price = adjustedItem.value?.price ?? '';
+            adjustment.value.reason = '';
+          }
+          if (extra.ready.value && !extra.problem.value) {
+            await nextTick();
+            if (!activeRecord(token)) return false;
+            panel.value?.resetChanges?.();
+            await restore?.();
+            return true;
+          }
+        }
+      }
     } catch (error) {
-      if (isCurrentSession(session)) writeFailure(error);
+      if (!activeRecord(token)) return false;
+      errorReporter.captureError(error);
+    }
+    blocked.value = '工资单已保存，未能读取最新明细，请刷新列表核对';
+    message.warning(blocked.value);
+    return false;
+  }
+  async function adjust() {
+    if (!canSubmitPrice.value || busy.value || dirty.value || !activeRecord(sequence) || !original.value || !adjustment.value) return;
+    const { id, version } = original.value;
+    busy.value = true;
+    const token = sequence;
+    const restore = panel.value?.captureScroll?.();
+    try {
+      const result = await api.adjust({ id, version, ...adjustment.value });
+      if (!activeRecord(token)) return;
+      message.success('已调整工价并保留调价前金额');
+      return await refreshSaved(result?.data ?? id, token, restore);
+    } catch (error) {
+      if (activeRecord(token)) writeFailure(error);
     } finally {
-      busy.value = false;
+      if (token === sequence) busy.value = false;
     }
   }
   async function save() {
-    if (busy.value || !open.value || !editable.value) return false;
+    if (busy.value || adjustment.value || !activeRecord(sequence) || !editable.value || (original.value && !dirty.value)) return false;
     busy.value = true;
-    const session = captureSession();
+    const token = sequence;
     try {
       const doc = draft.value,
         old = original.value;
@@ -409,22 +480,43 @@
       }
       const body = extra.attach(payload);
       const config = extra.design.actionConfig();
+      const restore = panel.value?.captureScroll?.();
+      let id: string | undefined;
       try {
-        await api.save(body, config);
+        const response = await api.save(body, config);
+        id = response?.data ?? old?.id;
       } catch (error) {
-        if (isCurrentSession(session)) writeFailure(error);
+        if (activeRecord(token)) writeFailure(error);
         return false;
       }
-      if (!isCurrentSession(session)) return false;
+      if (!activeRecord(token)) return false;
       message.success('工资草稿已保存');
-      close();
-      emit('reloadList');
-      return true;
+      return await refreshSaved(id, token, restore);
     } finally {
-      busy.value = false;
+      if (token === sequence) busy.value = false;
     }
   }
   defineExpose({ showModal, requestClose, dirty, open });
+
+  const showSource = () => open.value && !blocked.value && !opening.value && can('query') && draft.value.status !== 'VOID' &&
+    ['items', 'kind', 'sourceId'].every(view);
+  // 裁床来源是裁剪工票行，不可拿工票行键读取裁剪计划主档。
+  const canDispatch = () => user.hasPermission('dispatch:job:query') && user.canViewField('dispatchJob', 'number');
+  const canQuality = () => user.hasPermission('quality:workshop:query') && user.canViewField('qualityWorkshop', 'number');
+  const rowAnchors = useReferenceAnchors();
+  const sourceFields = useSourceColumns<Item>(() => draft.value.items ?? [], () => showSource() && rowAnchors.visible('sourceId'), [
+    { source: 'dispatchJob', slot: 'job', label: '派工单', id: (row) => row.kind === 'DISPATCH' ? row.sourceId : undefined,
+      enabled: () => canDispatch() && !!draft.value.items?.some((row) => row.kind === 'DISPATCH') },
+    { source: 'qualityWorkshop', slot: 'quality', label: '质检任务', id: (row) => row.kind === 'QUALITY' ? row.sourceId : undefined,
+      enabled: () => canQuality() && !!draft.value.items?.some((row) => row.kind === 'QUALITY') },
+  ], 'detail');
+  const sourceNote = useOptionNotes(() => choices.value, () => showSource() && write('sourceId') &&
+    !!active.value && !!draft.value.items?.includes(active.value) && !searching.value, [
+    { source: 'dispatchJob', slot: 'jobChoice', label: '派工单', id: (row) => row.value,
+      enabled: () => active.value?.kind === 'DISPATCH' && canDispatch() },
+    { source: 'qualityWorkshop', slot: 'qualityChoice', label: '质检任务', id: (row) => row.value,
+      enabled: () => active.value?.kind === 'QUALITY' && canQuality() },
+  ]);
 </script>
 <style scoped>
   .loading {

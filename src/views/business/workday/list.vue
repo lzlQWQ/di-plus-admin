@@ -300,20 +300,20 @@
   }
   let epoch = 0;
   let refreshing: Promise<void> | undefined;
-  function afterSave() {
-    refreshing = reload();
+  function afterSave(days?: Workday[]) {
+    refreshing = list.refreshAfterSave(() => reload(query.extensionFilter ? undefined : days));
   }
   onBeforeUnmount(() => {
     ++epoch;
   });
-  async function reload() {
+  async function reload(saved?: Workday[]) {
     if (!view('day')) return;
     const key = ++epoch;
     const session = captureSession();
     loading.value = true;
     failed.value = false;
     try {
-      const { data } = await workdayApi.month({ ...query });
+      const data = saved ?? (await workdayApi.month({ ...query })).data;
       if (key !== epoch || !isCurrentSession(session) || !view('day')) return;
       // 月历日期格、悬浮提示与列表共用授权后的数据，不能通过提示泄露隐藏的备注。
       rows.value = data.map((row) => ({
@@ -338,7 +338,7 @@
     page.value = 1;
   }
   watch(
-    () => [user.fieldPermissionMap, user.permissionsReady, view('day')],
+    () => [user.fieldPermissionMap, user.permissionVersion, user.loginStamp, user.permissionsReady, view('day')],
     () => {
       epoch++;
       permissionVersion.value++;

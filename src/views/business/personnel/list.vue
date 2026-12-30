@@ -33,6 +33,10 @@
             <template #icon><PlusOutlined /></template>新建
           </a-button>
           <a-button :disabled="loading || !list.single" @click="list.open(list.single)">详情</a-button>
+          <template v-if="kind === 'team' || kind === 'capacity'">
+            <a-button v-if="canPlan('standard')" :disabled="loading" @click="preview('standard')">预览标准工时</a-button>
+            <a-button v-if="canPlan('schedule')" :disabled="loading" @click="preview('schedule')">刷新产线工时</a-button>
+          </template>
           <template v-if="kind === 'team' && view('name')">
             <a-button v-if="canTrace('employee')" :disabled="loading || !list.single" @click="trace('employee')">查看员工</a-button>
             <a-button v-if="canTrace('capacity')" :disabled="loading || !list.single" @click="trace('capacity')">查看日人力</a-button>
@@ -40,13 +44,20 @@
           <CompanyTools ref="tools" :module="page.resource" :columns="columns" :rows="rows" :targets="list.targets" inline-values @changed="load" />
         </div>
         <div class="table-setting-block">
-          <TableOperator v-if="user.permissionsReady" :key="signature" v-model="columns" :table-id="page.tableId" :refresh="load" />
+          <TableOperator
+            v-if="user.permissionsReady"
+            :key="signature"
+            v-model="columns"
+            :table-id="page.tableId"
+            :refresh="load"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="failed" message="查询失败，请刷新后重试" show-icon type="error" />
       <RecordTable
         v-else
-        :columns="tools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :pagination="false"
         :loading="loading"
@@ -79,17 +90,21 @@
         />
       </div>
     </a-card>
-    <PersonnelForm ref="form" :kind="kind" :navigation="list.navigation" @reload-list="load" />
+    <PersonnelForm ref="form" :kind="kind" :navigation="list.navigation" @reload-list="afterSave" />
+    <CapacityPlan v-if="plan" :initial="plan" @close="plan = undefined" @reload-list="afterSave" />
   </div>
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useSourceColumns } from '/@/components/business/workforce/references';
   import { computed, onMounted, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { employeeApi } from '/@/api/business/personnel/employee/employee-api';
   import { teamApi } from '/@/api/business/personnel/team/team-api';
   import { capacityApi } from '/@/api/business/personnel/capacity/capacity-api';
   import type { PersonnelQuery, PersonnelRow } from '/@/api/business/personnel/personnel-model';
+  import type { Id } from '/@/types/id';
   import { capacityHours, capacityMetrics, pages, visible, type Kind } from '/@/constants/business/personnel/personnel-const';
   import { displayDecimal } from '/@/lib/decimal';
   import { useRouter, useRoute } from 'vue-router';
@@ -105,12 +120,16 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import PersonnelForm from '/@/views/business/personnel/form.vue';
+  import CapacityPlan from '/@/views/business/personnel/capacity/plan.vue';
+  import { planAccess, type PlanContext, type PlanMode } from '/@/views/business/personnel/capacity/plan';
 
   const props = defineProps<{ kind: Kind }>();
   const page = pages[props.kind];
   const api = { employee: employeeApi, team: teamApi, capacity: capacityApi }[props.kind];
   const hint = { employee: '工号 / 姓名 / 岗位 / 等级 / 技能', team: '班组编码 / 名称 / 擅长部位', capacity: '备注' }[props.kind];
   const user = useUserStore();
+  const plan = shallowRef<PlanContext>();
+  const canPlan = (mode: PlanMode) => planAccess(user, mode);
   const route = useRoute();
   const router = useRouter();
   const canTrace = (target: Kind) => user.hasPermission(pages[target].permission + ':query') && user.canViewField(pages[target].resource, 'teamId');
@@ -178,12 +197,27 @@
     { immediate: true }
   );
 
+  let refreshing: Promise<void> | undefined;
   const list = useRecordList(() => rows.value, {
-    disabled: () => loading.value || !!form.value?.busy,
+    disabled: () => loading.value || !!form.value?.busy || !!plan.value,
     open: (row) => form.value?.showModal(row.id),
     isOpen: () => !!form.value?.opened,
-    beforeLeave: () => form.value?.beforeLeave() ?? true,
+    beforeLeave: async () => {
+      if (form.value && !(await form.value.beforeLeave())) return false;
+      await refreshing;
+      return true;
+    },
   });
+  function preview(mode: PlanMode) {
+    if (loading.value || plan.value || !canPlan(mode)) return;
+    const row = list.single;
+    plan.value = {
+      mode,
+      teamId: props.kind === 'team' ? row?.id : row?.teamId ?? query.teamId,
+      teamName: props.kind === 'team' ? row?.name : row?.teamName,
+      workDate: row?.workDate,
+    };
+  }
   function trace(target: 'employee' | 'capacity') {
     if (list.single && canTrace(target)) {
       void router.push({ path: '/business/personnel/' + target + '/list', query: { teamId: list.single.id } });
@@ -201,6 +235,9 @@
       if (route.path === '/business/personnel/' + props.kind + '/list') linkedSearch();
     }
   );
+  function afterSave(id?: Id) {
+    refreshing = list.refreshAfterSave(load, id);
+  }
   async function load() {
     if (!isCurrentSession(session) || !user.hasPermission(page.permission + ':query')) return;
     const token = ++seq;
@@ -242,4 +279,12 @@
   onBeforeUnmount(() => {
     seq++;
   });
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => tools.value, () => [...(tools.value?.arranged ?? columns.value), ...teamFields.value],
+  );
+  const teamFields = useSourceColumns<PersonnelRow>(() => rows.value, () => props.kind !== 'team' &&
+    user.hasPermission(page.permission + ':query') && view('teamId') && referenceVisible('teamName'), [
+    { source: 'personnelTeam', slot: 'team', label: '班组', id: (row) => row.teamId, refreshKey: () => rows.value },
+  ]);
 </script>

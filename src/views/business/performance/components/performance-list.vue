@@ -96,6 +96,7 @@
             :model-value="shown"
             :refresh="refresh"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -105,7 +106,7 @@
         v-else
         v-bind="list.table"
         row-key="id"
-        :columns="tab === 'page' ? company?.arranged ?? shown : shown"
+        :columns="personalListColumns"
         :data-source="rows"
         :query="query"
         :loading="loading"
@@ -138,7 +139,7 @@
         />
       </div>
     </a-card>
-    <PerformanceForm ref="editor" :domain="domain" :navigation="list.navigation" @reload-list="refresh" />
+    <PerformanceForm ref="editor" :domain="domain" :navigation="pending ? undefined : list.navigation" @reload-list="afterSave" />
     <a-modal
       :open="!!confirm"
       :title="confirm === 'batchApprove' ? '批量审核' : confirm && actions[confirm]"
@@ -171,6 +172,8 @@
   <a-alert v-else-if="user.permissionsReady" type="warning" show-icon message="请申请页面查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useSourceColumns } from '/@/components/business/workforce/references';
   import { computed, ref, reactive, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
@@ -244,6 +247,7 @@
   const tableId = computed(
     () => TABLE_ID_CONST.BUSINESS[pending.value ? 'PERFORMANCE_TASK' : domain === 'rule' ? 'PERFORMANCE_RULE' : 'PERFORMANCE_RECORD']
   );
+  let refreshing: Promise<void> | undefined;
   const list = useRecordList<Row>(() => rows.value, {
     disabled: () => busy.value || !!confirm.value,
     open: (row) => {
@@ -251,7 +255,11 @@
       if (pending.value) return openSource('generate', row);
     },
     isOpen: () => editing.value,
-    beforeLeave: async () => !editing.value || !!(await editor.value?.requestClose()),
+    beforeLeave: async () => {
+      if (editing.value && !(await editor.value?.requestClose())) return false;
+      await refreshing;
+      return true;
+    },
   });
   const canBatchApprove = computed(() => domain === 'account' && can('approve') && can('batchApprove') && view('status') && view('actualAmount'));
   const batchApprovable = computed(
@@ -320,6 +328,10 @@
     query.pageNum = 1;
     void load({ ...query });
   }
+  function afterSave(id?: Row['id']) {
+    const params = { ...(applied.value ?? query), pageNum: query.pageNum, pageSize: query.pageSize };
+    refreshing = list.refreshAfterSave(() => load(params, true), pending.value ? undefined : id);
+  }
   function refresh() {
     if (editing.value) return;
     return load({ ...(applied.value ?? query), pageNum: query.pageNum, pageSize: query.pageSize });
@@ -329,11 +341,13 @@
     query.pageSize = size;
     void refresh();
   }
-  async function load(params: Query) {
+  async function load(params: Query, retain = false) {
     const token = ++generation,
       session = captureSession();
-    list.clear();
-    list.locate(undefined);
+    if (!retain) {
+      list.clear();
+      list.locate(undefined);
+    }
     events.value = [];
     historyOpen.value = false;
     if (!can('query') || (tab.value !== 'page' && !can(tab.value))) return;
@@ -346,7 +360,7 @@
       const last = Math.max(1, Math.ceil(total.value / params.pageSize));
       if (params.pageNum > last) {
         query.pageNum = last;
-        await load({ ...params, pageNum: last });
+        await load({ ...params, pageNum: last }, retain);
         return;
       }
       applied.value = params;
@@ -442,6 +456,18 @@
   onBeforeUnmount(() => {
     generation++;
   });
+
+  const { columns: personalListColumns, visible: hasColumn, changed: referenceSettingsChanged } = useReferenceTable(
+    () => shown.value, () => company.value, () => [...(tab.value === 'page' ? company.value?.arranged ?? shown.value : shown.value), ...accountFields.value], () => tab.value === 'page',
+  );
+  const accountFields = useSourceColumns<Row>(() => rows.value, () => domain === 'account' && can('query'), [
+    { source: 'personnelEmployee', slot: 'employee', label: '员工', id: (row) => row.employeeId,
+      enabled: () => !pending.value && hasColumn('employeeName') && view('employeeId') && user.hasPermission('personnel:employee:query') &&
+        user.canViewField('personnelEmployee', 'name') },
+    { source: 'orderTask', slot: 'task', label: '任务', id: (row) => pending.value ? row.id : row.taskId,
+      enabled: () => user.hasPermission('order:task:query') && user.canViewField('orderTask', 'number') &&
+        (pending.value ? can('pending') && hasColumn('number') : view('taskId') && hasColumn('taskNumber')) },
+  ]);
 </script>
 <style scoped>
   .performance-list {

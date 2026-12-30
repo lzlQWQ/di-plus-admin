@@ -5,16 +5,19 @@
     :open="open"
     :busy="saving || loading"
     :tracking-ready="!loading"
+    :dirty="blocked || batchResult ? false : undefined"
     :navigation="draft.id ? navigation : undefined"
     :draft="{ ...draft, employeeIds, extensions: design.values.value }"
     :change-labels="{ ...shiftTimes, employeeIds: '员工' }"
     :save-label="saveLabel"
     :save-changes="editable ? save : undefined"
-    @close="open = false"
+    @close="close"
   >
     <a-spin :spinning="loading">
-      <a-form v-if="open && !loading" layout="vertical" :model="draft" :disabled="saving">
-        <a-row :gutter="16">
+      <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
+      <a-alert v-else-if="batchResult" type="success" show-icon :message="batchResult" />
+      <a-form v-if="open && !loading && !blocked" layout="vertical" :model="draft" :disabled="saving || !!batchResult">
+        <a-row :gutter="16" :inert="saving ? '' : undefined">
           <a-col v-if="shown('kind')" :xs="24" :md="12"
             ><a-form-item label="类别" required>
               <a-select
@@ -30,18 +33,21 @@
           ></a-col>
           <a-col v-if="shown('employeeId') && canReadEmployees" :span="24">
             <a-form-item :label="draft.kind === 'APPLY' ? '申请员工' : '员工'" required data-change-field="employeeIds">
-              <template v-if="write('employeeId')">
+              <template v-if="write('employeeId') || batchResult">
                 <CommonSelect
                   v-model:value="employeeIds"
                   type="personnelEmployee"
                   remote-search
                   multiple
-                  :disabled="saving"
+                  :disabled="saving || !!batchResult"
                   placeholder="搜索员工，可多选"
                 />
-                <div class="attendance-help">已选 {{ employeeIds.length }} 人，最多 100 人。每人生成一张待审单，所有人使用相同的填写内容。</div>
+                <div v-if="!batchResult" class="attendance-help">已选 {{ employeeIds.length }} 人，最多 100 人。每人生成一张待审单，所有人使用相同的填写内容。</div>
               </template>
-              <span v-else>{{ draft.employeeName || '—' }}</span>
+              <template v-else>
+                <span>{{ draft.employeeName || '—' }}</span>
+                <ReferenceValues source="personnelEmployee" label="员工" :id="draft.employeeId" :enabled="open && canQuery() && canReadEmployees" />
+              </template>
             </a-form-item>
           </a-col>
           <a-col v-if="shown('day')" :xs="24" :md="12"
@@ -59,8 +65,14 @@
                 :options="ruleOptions"
                 @search="findRules"
                 @dropdown-visible-change="(v: boolean) => v && findRules('')"
-              />
+              >
+                <template #option="{ label, value }">
+                  {{ label }}
+                  <small v-if="ruleNote(value)" style="display: block; white-space: normal; overflow-wrap: anywhere">{{ ruleNote(value) }}</small>
+                </template>
+              </a-select>
               <span v-else>{{ draft.ruleName || '—' }}</span>
+              <ReferenceValues source="attendanceRule" label="规则" :id="draft.ruleId" :enabled="open && canQuery() && canReadRules && shown('ruleId')" />
             </a-form-item></a-col
           >
           <a-col v-if="shown('weekMask')" :span="24"
@@ -129,7 +141,7 @@
           ></a-col>
           <FieldSlot after="record" :disabled="!editable || saving" />
         </a-row>
-        <DesignTools :id="draft.id" :disabled="saving || !!panel?.dirty" :anchors="[{ value: 'record', label: '主记录' }]" />
+        <DesignTools v-if="!batchResult" :id="draft.id" :disabled="saving || !!panel?.dirty" :anchors="[{ value: 'record', label: '主记录' }]" />
         <a-descriptions v-if="draft.id" size="small" bordered :column="1">
           <a-descriptions-item v-if="!rule && view('number')" label="单号">{{ draft.number }}</a-descriptions-item>
           <a-descriptions-item v-if="!rule && view('status')" label="状态">{{ states[draft.status ?? ''] }}</a-descriptions-item>
@@ -145,8 +157,8 @@
     </a-spin>
     <template #footer="{ close }">
       <a-space style="margin-right: auto"
-        ><a-button :disabled="saving" @click="close()">取消</a-button>
-        <a-button v-if="editable" type="primary" :loading="saving" :disabled="loading" data-design-button="保存" @click="save"
+        ><a-button :disabled="saving" @click="close()">{{ editable && (!draft.id || panel?.dirty) ? '取消' : '关闭' }}</a-button>
+        <a-button v-if="editable" type="primary" :loading="saving" :disabled="loading || (!!draft.id && !panel?.dirty)" data-design-button="保存" @click="save"
           >{{ saveLabel }}</a-button
         ></a-space
       >
@@ -154,7 +166,9 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, ref, watch } from 'vue';
+  import { useOptionNotes } from '/@/components/business/workforce/references';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { attendanceApi } from '/@/api/business/attendance/record/record-api';
   import {
@@ -186,7 +200,7 @@
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   const props = defineProps<{ mode: Mode; navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const rule = props.mode === 'rule';
   const resource = rule ? 'attendanceRule' : 'attendanceRecord';
   const user = useUserStore();
@@ -195,18 +209,25 @@
   const draft = ref<Partial<Attendance>>({});
   const original = ref<Partial<Attendance>>({});
   const employeeIds = ref<Id[]>([]);
+  const blocked = ref('');
+  const batchResult = ref('');
+  const canQuery = () => user.hasPermission('attendance:' + props.mode + ':query');
   const saveLabel = computed(() => (employeeIds.value.length > 1 ? '保存（' + employeeIds.value.length + ' 人）' : '保存'));
   const canReadEmployees = computed(() => user.hasPermission('personnel:employee:query') && user.canViewField('personnelEmployee', 'name'));
   const open = ref(false),
     loading = ref(false),
     saving = ref(false);
-  const title = computed(() => (draft.value.id ? '详情 · ' : '新建 · ') + (rule ? '考勤规则' : '考勤与人事'));
+  const title = computed(() => {
+    const name = rule ? '考勤规则' : '考勤与人事';
+    return batchResult.value || blocked.value ? name : (draft.value.id ? '详情 · ' : '新建 · ') + name;
+  });
   const view = (key: string) => user.canViewField(resource, key);
   const canReadRules = computed(
     () => user.hasPermission('attendance:rule:query') && user.canViewField('attendanceRule', 'name') && user.canViewField('attendanceRule', 'kind')
   );
   const editable = computed(
     () =>
+      !blocked.value && !batchResult.value && canQuery() &&
       user.hasPermission('attendance:' + props.mode + ':' + (draft.value.id ? 'update' : 'add')) &&
       (!draft.value.id || rule || ['PENDING', 'REJECTED'].includes(draft.value.status ?? ''))
   );
@@ -278,10 +299,32 @@
     }
   }
   let revision: number | undefined;
+  let session = captureSession();
+  function close() {
+    ++epoch;
+    ++optionsEpoch;
+    open.value = loading.value = saving.value = false;
+    draft.value = {};
+    original.value = {};
+    employeeIds.value = [];
+    ruleOptions.value = [];
+    blocked.value = batchResult.value = '';
+    design.reset({}, false);
+  }
+  function fill(data: Partial<Attendance>, retain = false) {
+    ++optionsEpoch;
+    original.value = { ...data };
+    draft.value = { ...data };
+    employeeIds.value = [];
+    ruleOptions.value = data.ruleId && data.ruleName && canReadRules.value ? [{ value: data.ruleId, label: data.ruleName }] : [];
+    design.reset(data, !data.id, retain);
+    revision = design.schema.value?.revision;
+  }
   async function showModal(row?: Attendance) {
-    if (saving.value) return;
-    const seq = ++epoch,
-      session = captureSession();
+    if (saving.value || !canQuery()) return;
+    session = captureSession();
+    const seq = ++epoch;
+    blocked.value = batchResult.value = '';
     ++optionsEpoch;
     loading.value = true;
     open.value = true;
@@ -290,16 +333,14 @@
     ruleOptions.value = [];
     try {
       if (!design.schema.value) await design.refresh();
+      if (seq !== epoch || !isCurrentSession(session) || !canQuery()) return;
       const data: Partial<Attendance> = row ? (await attendanceApi.detail(props.mode, row.id)).data : {};
       if (seq !== epoch || !isCurrentSession(session)) return;
-      original.value = { ...data };
-      draft.value = { ...data };
-      if (data.ruleId && data.ruleName) ruleOptions.value = [{ value: data.ruleId, label: data.ruleName }];
-      design.reset(data, !row);
-      revision = design.schema.value?.revision;
+      if (!canQuery() || (row && (!data || data.id !== row.id || !Number.isSafeInteger(data.version)))) return close();
+      fill(data);
     } catch (e) {
       if (seq === epoch && isCurrentSession(session)) {
-        open.value = false;
+        close();
         errorReporter.captureError(e);
       }
     } finally {
@@ -307,9 +348,11 @@
     }
   }
   async function save() {
-    if (loading.value || saving.value || !editable.value) return;
+    if (!open.value || loading.value || saving.value || !editable.value || !isCurrentSession(session)) return false;
+    const seq = epoch;
+    const active = () => seq === epoch && open.value && isCurrentSession(session) && canQuery();
     saving.value = true;
-    const session = captureSession();
+    let saved = false;
     try {
       if (!design.schema.value || revision !== design.schema.value.revision) return message.warning('页面设置已变化，请重新打开');
       const data = { ...draft.value };
@@ -336,40 +379,61 @@
       if (problem) return message.warning(problem.message);
       if (data.id && Object.keys(body).length === 2 && !Object.keys(design.patch.value ?? {}).length) return message.info('没有需要保存的修改');
       body.extensions = design.patch.value;
-      if (!isCurrentSession(session)) return;
-      if (data.id) await attendanceApi.update(props.mode, body);
-      else if (!rule && employees.length > 1) await attendanceApi.createBatch(employees.map((employeeId) => ({ ...body, employeeId })));
-      else await attendanceApi.create(props.mode, body);
-      if (isCurrentSession(session)) {
-        message.success(employees.length > 1 ? '已生成 ' + employees.length + ' 张待审单' : '保存成功');
-        open.value = false;
+      if (!active() || !editable.value) return false;
+      const restore = panel.value?.captureScroll?.();
+      const batch = !rule && !data.id && employees.length > 1;
+      const result = batch
+        ? await attendanceApi.createBatch(employees.map((employeeId) => ({ ...body, employeeId })))
+        : data.id ? await attendanceApi.update(props.mode, body) : await attendanceApi.create(props.mode, body);
+      if (!active()) return false;
+      saved = true;
+      if (batch && result?.data === employees.length) {
+        batchResult.value = '已生成 ' + employees.length + ' 张待审单。需要修改时，请在列表中打开对应单据。';
+        emit('reloadList');
+        message.success('已生成 ' + employees.length + ' 张待审单');
+      } else {
+        const id = batch ? undefined : data.id ?? result?.data;
+        emit('reloadList', typeof id === 'string' ? id : undefined);
+        if (typeof id !== 'string' || !id || (data.id && result?.data != null && result.data !== id)) return unavailable();
+        const { data: latest } = await attendanceApi.detail(props.mode, id);
+        if (!active()) return false;
+        if (!latest || latest.id !== id || !Number.isSafeInteger(latest.version) || latest.version < (data.version ?? 0) ||
+            !design.schema.value || revision !== design.schema.value.revision) return unavailable();
+        fill(latest, true);
+        message.success('保存成功');
+      }
+      await nextTick();
+      if (!active()) return false;
+      panel.value?.resetChanges?.();
+      await restore?.();
+      return true;
+    } catch (e) {
+      if (!active()) return false;
+      errorReporter.captureError(e);
+      if (saved) return unavailable();
+      const { code } = readSaveFailure(e);
+      if (code == null || code === 30004 || code === 30038 || code === 30005) {
+        blocked.value = code === 30038 || code === 30005 ? '资料或权限已变化，请重新打开核对' : '提交结果未知，请刷新列表核对';
         emit('reloadList');
       }
-    } catch (e) {
-      if (isCurrentSession(session)) {
-        errorReporter.captureError(e);
-        const { code } = readSaveFailure(e);
-        if (code == null || code === 30004 || code === 30038) {
-          open.value = false;
-          emit('reloadList');
-        }
-      }
+      return false;
     } finally {
-      saving.value = false;
+      if (seq === epoch) saving.value = false;
     }
   }
-  watch(
-    () => user.permissionVersion,
-    () => {
-      ++epoch;
-      open.value = false;
-      draft.value = {};
-      employeeIds.value = [];
-      ruleOptions.value = [];
-      ++optionsEpoch;
-    }
-  );
+  function unavailable() {
+    blocked.value = '已保存，未能读取最新记录，请刷新列表核对';
+    message.warning(blocked.value);
+    return false;
+  }
+  watch([() => user.permissionVersion, () => user.fieldPermissionMap, canQuery], close, { flush: 'sync' });
+  onBeforeUnmount(() => { ++epoch; ++optionsEpoch; });
   defineExpose({ open, saving, showModal, requestClose: () => panel.value?.requestClose() });
+
+  const ruleNote = useOptionNotes(() => ruleOptions.value, () =>
+    open.value && !blocked.value && canQuery() && canReadRules.value && write('ruleId'), [
+    { source: 'attendanceRule', slot: 'ruleChoice', label: '规则', id: (row) => row.value },
+  ]);
 </script>
 <style scoped>
   .attendance-help {

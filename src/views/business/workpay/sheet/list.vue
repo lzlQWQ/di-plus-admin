@@ -53,7 +53,13 @@
           />
         </div>
         <div class="table-setting-block">
-          <TableOperator :table-id="TABLE_ID_CONST.BUSINESS.WORKPAY_SHEET" :model-value="columns" :refresh="load" @update:model-value="setColumns" />
+          <TableOperator
+            :table-id="TABLE_ID_CONST.BUSINESS.WORKPAY_SHEET"
+            :model-value="columns"
+            :refresh="load"
+            @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <RecordTable
@@ -62,7 +68,7 @@
         row-key="id"
         bordered
         :query="query"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :loading="busy"
         :pagination="false"
@@ -95,7 +101,7 @@
         />
       </div>
     </main>
-    <SheetForm ref="form" :navigation="list.navigation" @reload-list="load" />
+    <SheetForm ref="form" :navigation="list.navigation" @reload-list="afterSave" />
     <a-modal v-if="canHistory && history" open title="工资变更记录" :footer="null" @cancel="history = undefined">
       <a-list :data-source="history" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }">
         <template #renderItem="{ item }"
@@ -114,6 +120,8 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useSourceColumns } from '/@/components/business/workforce/references';
   import { computed, reactive, ref, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
@@ -162,9 +170,14 @@
   const query = reactive<Query>({ pageNum: 1, pageSize: PAGE_SIZE });
   const form = ref<InstanceType<typeof SheetForm>>();
   const company = ref<InstanceType<typeof CompanyTools>>();
+  let refreshing: Promise<void> | undefined;
   const list = useRecordList<Saved>(() => rows.value, {
     disabled: () => busy.value,
-    beforeLeave: () => form.value?.requestClose() ?? true,
+    beforeLeave: async () => {
+      if (form.value?.open && !(await form.value.requestClose())) return false;
+      await refreshing;
+      return true;
+    },
     isOpen: () => !!form.value?.open,
     open: (row) => (company.value ? company.value.detail(row.id, () => form.value!.showModal(row.id)) : form.value?.showModal(row.id)),
   });
@@ -189,13 +202,18 @@
     columns.value = permittedColumns(next, (c) => keys.includes(c.dataIndex) && view(c.dataIndex));
   }
   let sequence = 0;
-  async function load() {
+  function afterSave(id?: string) {
+    refreshing = list.refreshAfterSave(() => load(true), id);
+  }
+  async function load(retain = false) {
     const token = ++sequence,
       session = captureSession();
-    list.clear();
-    list.locate(undefined);
-    rows.value = [];
-    total.value = 0;
+    if (!retain || !can('query')) {
+      list.clear();
+      list.locate(undefined);
+      rows.value = [];
+      total.value = 0;
+    }
     if (!can('query')) return;
     busy.value = true;
     try {
@@ -203,6 +221,12 @@
       if (token !== sequence || !isCurrentSession(session)) return;
       rows.value = data.list;
       total.value = data.total;
+    } catch {
+      if (token === sequence && isCurrentSession(session)) {
+        rows.value = [];
+        total.value = 0;
+        message.warning('列表加载失败，请手动刷新核对');
+      }
     } finally {
       if (token === sequence) busy.value = false;
     }
@@ -284,6 +308,14 @@
     },
     { immediate: true }
   );
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => [...(company.value?.arranged ?? columns.value), ...employeeFields.value],
+  );
+  const employeeFields = useSourceColumns<Saved>(() => rows.value, () => can('query') && view('employeeId') &&
+    referenceVisible('employeeId'), [
+    { source: 'personnelEmployee', slot: 'employee', label: '员工', id: (row) => row.employeeId },
+  ]);
 </script>
 <style scoped>
   .workpay,

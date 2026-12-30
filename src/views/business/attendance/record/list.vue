@@ -49,13 +49,20 @@
           <CompanyTools ref="tools" :module="resource" :columns="columns" :rows="rows" :targets="list.targets" inline-values />
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="signature" :table-id="tableId" :model-value="columns" :refresh="refresh" @update:model-value="setColumns" />
+          <TableOperator
+            :key="signature"
+            :table-id="tableId"
+            :model-value="columns"
+            :refresh="refresh"
+            @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="!rule && !hasEmployee" type="warning" message="请先取得业务员工查询权及姓名查看权。" />
       <RecordTable
         :empty-hint="rule ? undefined : '考勤与人事记录包括员工排班、打卡、请假等登记。'"
-        :columns="tools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :pagination="false"
         size="small"
@@ -91,11 +98,13 @@
         />
       </div>
     </a-card>
-    <AttendanceForm ref="form" :mode="mode" :navigation="list.navigation" @reload-list="refresh" />
+    <AttendanceForm ref="form" :mode="mode" :navigation="list.navigation" @reload-list="afterSave" />
   </div>
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useSourceColumns } from '/@/components/business/workforce/references';
   import { computed, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { useRecordAction } from '/@/components/business/record-action';
@@ -204,8 +213,11 @@
   const loading = ref(false);
   const busy = ref(false);
   const locked = computed(() => loading.value || busy.value || !!form.value?.saving);
+  let refreshing: Promise<void> | undefined;
   async function leave() {
-    return !form.value?.open || !!(await form.value.requestClose());
+    if (form.value?.open && !(await form.value.requestClose())) return false;
+    await refreshing;
+    return true;
   }
   const list = useRecordList<Attendance>(() => rows.value, {
     disabled: () => locked.value,
@@ -214,7 +226,10 @@
     beforeLeave: leave,
   });
   let epoch = 0;
-  async function refresh() {
+  function afterSave(id?: Attendance['id']) {
+    refreshing = list.refreshAfterSave(() => refresh(true), id);
+  }
+  async function refresh(retain = false) {
     const ticket = ++epoch,
       session = captureSession();
     if (!can('query')) return;
@@ -222,7 +237,7 @@
     try {
       const { data } = await attendanceApi.page(mode, { ...query.value });
       if (ticket !== epoch || !isCurrentSession(session)) return;
-      list.clear();
+      if (!retain) list.clear();
       rows.value = data.list;
       total.value = data.total;
     } catch (e) {
@@ -300,4 +315,15 @@
       },
     });
   }
+
+  const { columns: personalListColumns, visible: sourceShown, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => tools.value, () => [...(tools.value?.arranged ?? columns.value), ...recordFields.value],
+  );
+  const recordFields = useSourceColumns<Attendance>(() => rows.value, () => !rule && can('query'), [
+    { source: 'personnelEmployee', slot: 'employee', label: '员工', id: (row) => row.employeeId,
+      enabled: () => hasEmployee.value && view('employeeId') && sourceShown('employeeName') },
+    { source: 'attendanceRule', slot: 'rule', label: '规则', id: (row) => row.ruleId,
+      enabled: () => view('ruleId') && sourceShown('ruleName') && user.hasPermission('attendance:rule:query') &&
+        ['kind', 'name'].every((key) => user.canViewField('attendanceRule', key)) },
+  ]);
 </script>
