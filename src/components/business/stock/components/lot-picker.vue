@@ -34,6 +34,10 @@
         <strong>{{ warehouseName }}</strong>
         <strong v-if="partyName">{{ partyName }}</strong>
       </a-space>
+      <ReferenceValues v-if="warehouseName" source="basicWarehouse" label="仓库" :id="warehouse" :enabled="canPick() && view('warehouseId')" />
+      <ReferenceValues v-if="partyName && partyId" :source="kind === 'factoryreject' ? 'partnerFactory' : 'customer'"
+        :label="kind === 'factoryreject' ? '加工厂' : '客户'" :id="partyId"
+        :enabled="canPick() && view(kind === 'factoryreject' ? 'factoryId' : 'customerId')" />
       <span v-if="quota" class="hint">当前销售行可配 {{ displayDecimal(quota) }}，仅显示匹配规格{{ salesPo ? '且 PO 为 ' + salesPo : '' }}的批次。</span>
       <span v-if="selfin" class="hint">可跨次查询勾选多张报工单。按合格余量分批入库，保存时会再次核对生产订单余量。</span>
       <span v-else-if="sourceLine" class="hint">
@@ -46,7 +50,11 @@
         >批号唯一匹配时自动勾选，连续扫码保留已选。可先选批次，带入后再填{{ caption }}。{{ count ? '相同批次只能盘点一次。' : '' }}</span
       >
       <a-alert v-if="failed" :message="'读取' + sourceName + '失败，已保留勾选。请重新查询。'" type="error" show-icon />
+      <span v-if="referenceFailed" class="hint" role="status">
+        部分引用字段未加载 <a-button type="link" size="small" @click="retryReferences">重试</a-button>
+      </span>
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         ref="detailTable"
         :table-id="TABLE_ID_CONST.EMBEDDED.STOCK_LOT"
         :loading="loading"
@@ -126,12 +134,15 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { ref, computed, nextTick, onBeforeUnmount, watch } from 'vue';
   import { canScanStock } from '../document-permissions';
   import { message } from 'ant-design-vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useUserStore } from '/@/store/modules/system/user';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { useBatchReferences } from './batch-references';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
@@ -139,7 +150,7 @@
   import { displayDecimal } from '/@/lib/decimal';
   import { taskApi } from '/@/api/business/tasks/tasks-api';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { quotaTakes, choices, quantityTitle, exceeds, numberIssue, type LotChoice } from '/@/components/business/stock/components/detail-lines';
+  import { quotaTakes, choices, quantityTitle, exceeds, numberIssue, stockVariants, type LotChoice } from '/@/components/business/stock/components/detail-lines';
   const props = defineProps<{
     kind: Kind;
     warehouse: string;
@@ -223,6 +234,14 @@
     if (count && props.lines.some((row) => ids.value.has(String(row.lotId)))) return '批次已在盘点明细中，请重新查询';
     return selected.value.map(issue).find(Boolean);
   });
+  // 仅对当前分页和筛选范围批读，跨页已选项在核对清单中按实际可见行加载。
+  const rowAnchors = useReferenceAnchors();
+  const { columns: referenceColumns, failed: referenceFailed, retry: retryReferences } = useBatchReferences({
+    shown: rowAnchors.visible,
+    kind: props.kind, sourceLine,
+    active: () => canPick() && !failed.value && !loading.value,
+    rows: () => matched.value.slice((page.value - 1) * size.value, page.value * size.value),
+  });
   const columns = computed(() => [
     {
       dataIndex: sourceLine ? 'sourceLineName' : selfin ? 'label' : 'lotName',
@@ -245,6 +264,7 @@
         width: k.endsWith('Id') ? 140 : 108,
         ...detailHeader(['price', 'balance', 'available'].includes(k), (row: Line) => view(k, row) ? row[k.replace(/Id$/, 'Name')] : undefined),
       })),
+    ...referenceColumns.value,
     { dataIndex: 'take', title: quantityTitle(props.kind), width: 148, fixed: 'right', ...detailHeader(true, (row: Line) => row.take) },
   ]);
   function productName(row: Line) {
@@ -252,12 +272,7 @@
     return view(key, row) ? row[key.replace(/Id$/, 'Name')] || '—' : '—';
   }
   function variants(row: Line) {
-    const sku = row.skuId && view('skuId', row) ? String(row.skuName ?? '') : '';
-    const parts = sku.split(' · ');
-    const extra = ['po', 'color', 'size', 'spec'].filter((key) =>
-      view(key, row) && row[key] != null && row[key] !== '' && (!['color', 'size'].includes(key) || !parts.includes(String(row[key])))
-    );
-    return [sku, ...extra.map((key) => captions[key] + ' ' + row[key])].filter(Boolean).join(' · ');
+    return stockVariants(row, key => view(key, row), captions);
   }
   let epoch = 0;
   // 扫码枪连续回车时必须按输入次序处理，不能因上一批尚未响应就丢失勾选。

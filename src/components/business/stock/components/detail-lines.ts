@@ -1,3 +1,4 @@
+import { toRaw } from 'vue';
 import Decimal from 'decimal.js';
 import type { Kind, Line, Option } from '/@/api/business/stock/stock-api';
 import { displayDecimal } from '/@/lib/decimal';
@@ -5,6 +6,52 @@ import { displayDecimal } from '/@/lib/decimal';
 const Exact = Decimal.clone({ precision: 80 });
 export function text(value: unknown) {
   return typeof value === 'string' ? value : undefined;
+}
+// 单头和子行的主键不可互换。候选携带的单头键只做展示，单独保存，不进入草稿、复制载荷或提交体。
+const parentKeys = { salesLineId: 'salesOrderId', sourceLineId: 'sourceDocumentId', mpsLineId: 'mpsId' } as const;
+type SourceLine = keyof typeof parentKeys;
+const selectedParents = new WeakMap<Line, Partial<Record<SourceLine, { line?: string; parent?: string }>>>();
+
+export function stockParentId(row: Line, field: SourceLine) {
+  const line = text(row[field]);
+  if (!line) return;
+  const picked = selectedParents.get(toRaw(row))?.[field];
+  if (picked) return line === picked.line ? picked.parent : undefined;
+  return text(row[parentKeys[field]]);
+}
+
+export function rememberStockParent(row: Line, field: SourceLine, option?: Line) {
+  const raw = toRaw(row);
+  const links = selectedParents.get(raw) ?? {};
+  const line = text(row[field]);
+  links[field] = {
+    line,
+    parent: line && option
+      ? option[field] === line ? stockParentId(option, field) : option.value === line ? text(option[parentKeys[field]]) : undefined
+      : undefined,
+  };
+  selectedParents.set(raw, links);
+}
+
+export function copyStockParents(source: Line, target: Line) {
+  for (const field of Object.keys(parentKeys) as SourceLine[]) {
+    if (target[field]) rememberStockParent(target, field, source);
+  }
+}
+
+// 候选批次和单据明细共用配码说明。后端可能已把颜色、尺码并入含品牌、子款号的完整规格名。
+export function stockVariants(row: Line, visible: (key: string) => boolean, labels: Record<string, string>) {
+  const sku = row.skuId && visible('skuId') ? text(row.skuName)?.trim() ?? '' : '';
+  const parts = new Set(sku.split(/\s*·\s*|\s+\/\s+/).filter(Boolean));
+  const extra = ['po', 'color', 'size', 'spec'].filter(key =>
+    visible(key) && row[key] != null && row[key] !== '' && (!['color', 'size'].includes(key) || !parts.has(text(row[key])?.trim() ?? ''))
+  );
+  return [sku, ...extra.map(key => labels[key] + ' ' + row[key])].filter(Boolean).join(' · ');
+}
+
+export function salesReference(label: string) {
+  const matched = /^(.+?)\s*·\s*(第\s*\d+\s*行)(?:\s*·|$)/.exec(label);
+  return matched ? matched[1] + '\n' + matched[2] : label;
 }
 function number(value: unknown) {
   const s = displayDecimal(value);
@@ -104,7 +151,8 @@ export function choices(
         ...option,
         balance: visible('balance', option) ? option.balance : undefined,
         available: available?.toFixed(),
-        sourceLimit: sourceLine ? current?.toFixed() : undefined,
+        // 报工总参考量须保留扣除本单拆行前的值，不能把选择器的剩余量再扣一次。
+        sourceLimit: sourceLine || kind === 'selfin' ? current?.toFixed() : undefined,
       },
     ];
   });
@@ -181,6 +229,7 @@ export function fromLot(kind: Kind, source: LotChoice, visible: (key: string) =>
   }
   if (kind === 'selfin' && row.mpsLineId && row.skuId) row.skuPinned = true;
   if (row.materialId) row.materialType = source.materialType;
+  copyStockParents(source, row);
   return row;
 }
 

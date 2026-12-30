@@ -13,6 +13,9 @@ export interface FinishedSnapshot {
 
 export interface FinishedTrace {
   id: Id;
+  /** 只在来源单号可见时返回，id 仍是占用或历史行键。 */
+  referenceModule?: string;
+  documentId?: Id;
   sourceKind?: string;
   sourceNumber?: string;
   sourceStatus?: string;

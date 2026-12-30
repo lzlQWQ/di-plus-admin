@@ -72,7 +72,11 @@
         本单还可带入 {{ capacity }} 批。
       </div>
       <div v-else class="hint">条件留空可查当前仓库全部有权批次。勾选后带入，实盘数在盘点明细填写。</div>
+      <span v-if="referenceFailed" class="hint" role="status">
+        部分引用字段未加载 <a-button type="link" size="small" @click="retryReferences">重试</a-button>
+      </span>
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         ref="detailTable"
         :table-id="TABLE_ID_CONST.EMBEDDED.STOCK_COUNT_COLLECTION"
         :loading="loading"
@@ -143,9 +147,11 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { countApi, type Selection } from '/@/api/business/stock/count-api';
+  import { useBatchReferences } from './batch-references';
   import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -228,6 +234,15 @@
     );
     return [sku, ...extra.map((key) => captions[key] + ' ' + row[key])].filter(Boolean).join(' · ');
   }
+  // 仅对当前分页和筛选范围批读，跨页已选项在核对清单中按实际可见行加载。
+  const rowAnchors = useReferenceAnchors();
+  const { columns: referenceColumns, failed: referenceFailed, retry: retryReferences } = useBatchReferences({
+    shown: rowAnchors.visible,
+    kind: 'count',
+    active: () => open.value && !scanning.value && !loading.value && !props.disabled &&
+      can('count', 'collect') && canView('count', 'lotId'),
+    rows: () => matched.value.slice((page.value - 1) * size.value, page.value * size.value),
+  });
   const columns = computed(() => [
     {
       title: captions.lotId, dataIndex: 'lotName', width: 168, configurable: false,
@@ -247,6 +262,7 @@
           ...detailHeader(numeric, (row: Option) => canView('count', key, row) ? row[dataIndex] : undefined),
         };
       }),
+    ...referenceColumns.value,
   ]);
   function switchPart(value: number) {
     part.value = value;

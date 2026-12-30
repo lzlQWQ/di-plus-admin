@@ -104,7 +104,14 @@
           />
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="columnKey" :table-id="meta.tableId" :model-value="columns" :refresh="refresh" @update:model-value="setColumns" />
+          <TableOperator
+            :key="columnKey"
+            :table-id="meta.tableId"
+            :model-value="columns"
+            :refresh="refresh"
+            @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="failed" message="加载失败，请刷新重试" type="error" show-icon />
@@ -114,7 +121,7 @@
         :empty-hint="emptyHints[kind]"
         row-key="id"
         :query="query"
-        :columns="visibleColumns"
+        :columns="personalListColumns"
         :data-source="rows"
         :loading="loading"
         :pagination="false"
@@ -150,8 +157,8 @@
         />
       </div>
     </a-card>
-    <StockForm ref="editor" :kind="kind" :ids="ids" @saved="refresh" @transfer="transfer([$event])" />
-    <StockForm v-if="target && transferring" ref="destination" :kind="target.kind" @saved="refresh" />
+    <StockForm ref="editor" :kind="kind" :ids="ids" @saved="refreshSaved" @transfer="transfer([$event])" />
+    <StockForm v-if="target && transferring" ref="destination" :kind="target.kind" @saved="refreshSaved()" />
     <a-modal v-model:open="historyOpen" title="变更记录 · 最近 100 次操作" :footer="null">
       <a-list :data-source="events" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }" size="small">
         <template #renderItem="{ item }"
@@ -165,6 +172,7 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { DownOutlined, UpOutlined, SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
@@ -178,6 +186,7 @@
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { permittedColumns } from '/@/components/business/design/company-order';
+  import { useStockReferences } from './stock-references';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import FilterSettings from '/@/components/business/design/filter-settings.vue';
@@ -536,6 +545,15 @@
   const columnKey = computed(() => Array.from(baseKeys.value).join(','));
   const columns = ref([...baseColumns.value]);
   const visibleColumns = computed(() => company.value?.arranged ?? columns.value);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => displayColumns.value
+  );
+  // 公司与个人布局共同决定可见锚列，源值仍按档案权限读取。
+  const references = useStockReferences(kind, 'list', () => rows.value, (key) =>
+    !failed.value && !!company.value && !schema.value?.appearance?.hidden?.includes(key) &&
+    referenceVisible(key)
+  );
+  const displayColumns = computed(() => [...visibleColumns.value, ...references.value]);
   watch(visibleColumns, (next) => {
     // 公司布局和个人列偏好都可能隐藏已有条件，避免用户无法清除隐形筛选。
     const visible = new Set<string>();
@@ -576,6 +594,10 @@
   }
   function refresh() {
     return load(applied.value ?? conditions());
+  }
+  function refreshSaved(id?: DocumentRow['id']) {
+    if (id && list.single?.id !== id) list.clear();
+    return list.refreshAfterSave(refresh, id);
   }
   function page(num: number, size: number) {
     query.pageNum = query.pageSize === size ? num : 1;

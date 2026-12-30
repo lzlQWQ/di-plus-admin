@@ -1,6 +1,8 @@
 <template>
   <section class="quota-grid" aria-label="销售订单配货额度">
+    <ReferenceValues v-if="orderId" source="salesOrder" label="销售订单" :id="orderId" :enabled="canView('allocate', 'salesLineId')" />
     <RecordTable
+      @column-visibility="rowAnchors.changed"
       ref="table"
       :table-id="TABLE_ID_CONST.BUSINESS.SALES_ALLOCATION_QUOTAS"
       row-key="value"
@@ -38,7 +40,11 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, ref, shallowRef, watch } from 'vue';
+  import { canView } from '/@/api/business/stock/stock-api';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { detailHeader } from '/@/components/business/design/detail-page';
@@ -77,6 +83,21 @@
   function quantity(key: 'available' | 'assigned' | 'remaining', title: string) {
     return { dataIndex: key, title, width: key === 'available' ? 98 : 112, align: 'right', ...detailHeader(true, (row: AllocationQuota) => row[key]) };
   }
+  // 额度的 value 是销售行主键。整单只展示一次订单头字段，不能按行号或单号推断。
+  const orderId = computed(() => {
+    const id = props.rows[0]?.salesOrderId;
+    return id && props.rows.every((row) => row.salesOrderId === id) ? id : undefined;
+  });
+  const rowAnchors = useReferenceAnchors();
+  const { columns: skuColumns } = useReferenceFields<AllocationQuota>({
+    source: 'productBarcode',
+    slot: 'allocationSku',
+    label: '款号',
+    view: 'detail',
+    enabled: () => rowAnchors.visible('specification') && canView('allocate', 'salesLineId') && canView('allocate', 'skuId'),
+    rows: () => props.rows,
+    id: (row) => row.skuId,
+  });
   const columns = computed(() => [
     { dataIndex: 'lineNo', title: '行号', width: 96, fixed: 'left', ...detailHeader(true, (row: AllocationQuota) => row.lineNo) },
     { dataIndex: 'specification', title: '款号与规格', width: 162, configurable: false },
@@ -84,6 +105,7 @@
     quantity('available', '可配量'),
     quantity('assigned', '本单已配'),
     quantity('remaining', '剩余可配'),
+    ...skuColumns.value,
   ]);
 </script>
 

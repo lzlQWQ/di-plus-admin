@@ -1,5 +1,7 @@
 <template>
-  <span v-if="readonly" class="reading">{{ field === 'releaseTrack' && value === 'true' ? '释放' : display }}</span>
+  <span v-if="readonly" class="reading" :title="field === 'salesLineId' ? display : undefined">{{
+    field === 'salesLineId' ? salesReference(display) : field === 'releaseTrack' && value === 'true' ? '释放' : display
+  }}</span>
   <a-checkbox v-else-if="field === 'releaseTrack'" :checked="value === 'true'" :aria-label="label" @change="set(value === 'true' ? undefined : 'true')">
     释放
   </a-checkbox>
@@ -7,12 +9,15 @@
     v-else-if="field.endsWith('Id') || field === 'materialBarcode'"
     :value="value"
     :options="choices"
+    :class="[$attrs.class, { 'sales-reference': field === 'salesLineId' }]"
+    :option-label-prop="field === 'salesLineId' ? 'reference' : undefined"
+    :title="field === 'salesLineId' && value ? display : undefined"
     :aria-label="label"
     :placeholder="missingContext || (field === 'skuId' && row.id && !row.skuId ? '历史未分规格' : skuHint || '请选择' + label)"
     :disabled="!!missingContext"
     :loading="loading"
     :filter-option="field === 'skuId' ? matchingSku : false"
-    :dropdown-style="field === 'skuId' ? { maxWidth: 'min(560px, calc(100vw - 24px))' } : undefined"
+    :dropdown-style="{ maxWidth: 'min(620px, calc(100vw - 24px))' }"
     :dropdown-match-select-width="false"
     :allow-clear="field !== 'materialBarcode'"
     show-search
@@ -20,8 +25,11 @@
     @search="search"
     @change="pick"
   >
-    <template v-if="field === 'skuId'" #option="item">
-      <span class="sku-option">{{ item.label }}</span>
+    <template #option="item">
+      <div class="sku-option">
+        {{ item.label }}
+        <ReferenceValues v-for="choice in optionReferences(item)" :key="choice.source" v-bind="choice" enabled view="list" />
+      </div>
     </template>
   </a-select>
   <a-auto-complete
@@ -57,16 +65,19 @@
   />
   <a-input v-else-if="field === 'frameCode'" :value="value" :aria-label="label" :maxlength="100" placeholder="扫码装框，留空只登记唯一码" allow-clear @update:value="set" />
   <a-input v-else :value="value" :aria-label="label" allow-clear @update:value="set" />
+  <ReferenceValues v-if="selectedReference" v-bind="selectedReference" enabled />
 </template>
 <script setup lang="ts">
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { stockChoice } from '../stock-references';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { skuAccess } from '/@/components/business/product/sku/access';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import { stockApi, numeric, labelKey, type Kind, type Option, type Line } from '/@/api/business/stock/stock-api';
-  import { text } from '/@/components/business/stock/components/detail-lines';
+  import { salesReference, text } from '/@/components/business/stock/components/detail-lines';
 
   // 此处候选依赖单据类型、来源、仓库、物料或款号，不可复用全局平铺候选。
   const props = defineProps<{
@@ -76,6 +87,7 @@
     label: string;
     warehouse?: string;
     warehouseFilter?: boolean;
+    showReference?: boolean;
     customer?: string;
     readonly?: boolean;
   }>();
@@ -103,11 +115,20 @@
   function matchingSku(keyword: string, option?: { value?: unknown }) {
     return !keyword || option?.value !== value.value || items.value.some((item) => item.value === value.value);
   }
-  const choices = computed(() =>
-    value.value && props.field.endsWith('Id') && !items.value.some((o) => o.value === value.value)
+  const choices = computed(() => {
+    const options = value.value && props.field.endsWith('Id') && !items.value.some((o) => o.value === value.value)
       ? [{ value: value.value, label: display.value }, ...items.value]
-      : items.value
-  );
+      : items.value;
+    return props.field === 'salesLineId' ? options.map(item => ({ ...item, reference: salesReference(item.label) })) : options;
+  });
+  const expanded = ref(false);
+  const selectedReference = computed(() => props.showReference
+    ? stockChoice(props.kind, props.field, props.row) : undefined);
+  function optionReferences(item: Option) {
+    if (!expanded.value || props.readonly) return [];
+    const reference = stockChoice(props.kind, props.field, props.row, item);
+    return reference?.id ? [reference] : [];
+  }
   const loading = ref(false);
   let epoch = 0;
   let timer: ReturnType<typeof setTimeout>;
@@ -130,12 +151,14 @@
     );
   }
   function reset() {
+    expanded.value = false;
     ++epoch;
     clearTimeout(timer);
     loading.value = false;
     items.value = [];
   }
   function opened(open: boolean) {
+    expanded.value = open;
     if (open) void load();
     else {
       ++epoch;
@@ -205,6 +228,17 @@
   .sku-option {
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+  .sales-reference.ant-select-single :deep(.ant-select-selector) {
+    min-height: 32px;
+    height: auto;
+    align-items: center;
+  }
+  .sales-reference.ant-select-single :deep(.ant-select-selection-item) {
+    padding-block: 4px;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
   }
   .reading {
     display: block;

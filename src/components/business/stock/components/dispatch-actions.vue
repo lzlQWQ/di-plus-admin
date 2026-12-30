@@ -32,10 +32,10 @@
       </template>
       <template v-else-if="selected === 'relocate'">
         <a-form-item label="调入仓库" required>
-          <EntryField kind="transfer" field="targetWarehouseId" label="调入仓库" :row="target" @change="changeWarehouse" />
+          <EntryField kind="transfer" field="targetWarehouseId" :show-reference="true" label="调入仓库" :row="target" @change="changeWarehouse" />
         </a-form-item>
         <a-form-item v-if="canWrite('transfer', 'targetBinId', true)" label="指定目标库位">
-          <EntryField kind="transfer" field="targetBinId" label="目标库位" :row="target" :warehouse="target.targetWarehouseId" @change="changeBin" />
+          <EntryField kind="transfer" field="targetBinId" :show-reference="true" label="目标库位" :row="target" :warehouse="target.targetWarehouseId" @change="changeBin" />
         </a-form-item>
         <p>关闭原配货余量并生成调拨草稿。未指定库位时，按原库位名称匹配调入仓的启用库位。原批次没有库位时留空。</p>
       </template>

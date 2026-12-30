@@ -7,6 +7,7 @@ import { numberIssue } from './detail-lines';
 export type SalesTransfer = { salesOrderId: Id; version: number; lineIds: Id[] };
 export type Quota = {
   value: Id;
+  salesOrderId: Id;
   label: string;
   number: string;
   lineNo: number;
@@ -34,7 +35,7 @@ export function selectedQuotas(input: SalesTransfer, order: SalesOrder, rows: Sa
     const detail = [specification, entry.row.po].filter(Boolean).join(' / ');
     const label = [order.number, '第 ' + lineNo + ' 行', detail].filter(Boolean).join(' · ');
     selected.push({
-      value: id, skuId: entry.row.skuId, po: entry.row.po, available: entry.row.available,
+      salesOrderId: order.id, value: id, skuId: entry.row.skuId, po: entry.row.po, available: entry.row.available,
       number: order.number, lineNo, specification, label,
     });
   }

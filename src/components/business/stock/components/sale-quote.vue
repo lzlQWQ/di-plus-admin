@@ -8,9 +8,12 @@
         <a-tag>{{ colorName }} · {{ sizeName }}</a-tag>
         <a-button :disabled="loading || !!fetching" @click="reset">重置筛选</a-button>
       </a-space>
+      <ReferenceValues source="customer" label="客户" :id="customerId"
+        :enabled="active() && rights.view('customerId') && canView('sale', 'customerId')" />
       <div class="note">点击规格行查价。按业务日期依次查找已审核且有效的{{ po?.trim() ? '当前 PO 专价、' : '' }}客户授权价、等级价和常规价。只更新当前明细。</div>
       <a-alert v-if="failed" type="error" show-icon message="读取规格失败，请重试" />
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         :table-id="TABLE_ID_CONST.EMBEDDED.STOCK_SALE_QUOTE"
         size="small"
         bordered
@@ -64,7 +67,11 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { canView } from '/@/api/business/stock/stock-api';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -93,9 +100,6 @@
   const existing = computed(() => !!props.current?.trim());
   const user = useUserStore();
   const rights = customerPriceAccess('customer', user);
-  const columns = computed(() =>
-    skuFields.filter((field) => rights.view(field)).map((field) => ({ dataIndex: field, title: labels[field], width: 132, headerQuery: true }))
-  );
   const rows = ref<PriceSku[]>([]);
   const selected = ref<PriceQuote>();
   const page = ref(1);
@@ -110,6 +114,21 @@
   let alive = true;
   onBeforeUnmount(() => (alive = false));
   const active = () => alive && isCurrentSession(session) && canQuoteSale() && (!props.po?.trim() || rights.view('po'));
+  // 规格候选已有授权款号键。规格与款号共用字段，不重复展示，也不把报价 SKU 当成客户价主键。
+  const rowAnchors = useReferenceAnchors();
+  const { columns: itemColumns } = useReferenceFields<PriceSku>({
+    source: 'productItem',
+    slot: 'saleQuoteItem',
+    label: '款号',
+    enabled: () => active() && !loading.value && !failed.value && rights.view('itemId') &&
+      canView('sale', 'styleId') && rowAnchors.visible('itemCode', 'itemName'),
+    rows: () => rows.value,
+    id: (row) => row.itemId,
+  });
+  const columns = computed(() => [
+    ...skuFields.filter((field) => rights.view(field)).map((field) => ({ dataIndex: field, title: labels[field], width: 132, headerQuery: true })),
+    ...itemColumns.value,
+  ]);
   const selection = computed(() => ({
     type: 'radio' as const,
     selectedRowKeys: fetching.value ? [fetching.value] : selected.value ? [selected.value.skuId] : [],
