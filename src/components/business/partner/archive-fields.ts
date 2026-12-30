@@ -1,8 +1,8 @@
-import { computed } from 'vue';
+import { computed, watch, type Ref } from 'vue';
 import { useUserStore } from '/@/store/modules/system/user';
 import { modules, type Module } from '/@/components/business/design/modules';
 import { useReferenceFields, type ReferenceColumn } from '/@/components/business/design/reference-fields';
-import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
+import type { SavedColumn, TableColumn } from '/@/components/support/table-operator/table-column-merge';
 import type { Id } from '/@/types/id';
 import { usePartyTable } from './party-fields';
 
@@ -53,6 +53,13 @@ const links: Record<Archive, Link[]> = {
 /** 合并同一行的多选项时保持顺序。无权或历史缺失的值留空位，不拿名称反推关联。 */
 export function formatReferences(values: string[]) {
   return values.some(Boolean) ? values.map((value) => value || '—').join('、') : '';
+}
+
+// “列表设置”按钮权限只控制齿轮入口，未挂载 TableOperator 时按公司默认列读取引用列，不冻结或沿用旧个人隐藏。
+export function useArchiveSettingsFallback(canSettings: Readonly<Ref<boolean>>, changed: (settings?: readonly SavedColumn[]) => void) {
+  watch(canSettings, (ok) => {
+    if (!ok) changed([]);
+  }, { immediate: true });
 }
 
 export function useArchiveTable<Row extends object, Column extends TableColumn>(

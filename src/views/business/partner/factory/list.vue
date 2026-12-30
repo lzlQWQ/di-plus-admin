@@ -378,7 +378,7 @@
 </template>
 
 <script setup lang="ts">
-  import { useArchiveTable } from '/@/components/business/partner/archive-fields';
+  import { useArchiveTable, useArchiveSettingsFallback } from '/@/components/business/partner/archive-fields';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
   const extensionFilter = filterRef<string>();
@@ -665,6 +665,7 @@
     RESOURCE_CODE, () => rows.value, () => columns.value, () => companyTools.value?.arranged ?? columns.value,
     () => !loading.value && !failed.value && companyTools.value?.referencesReady === true
   );
+  useArchiveSettingsFallback(canSettings, referenceSettingsChanged);
   const columnSignature = computed(() => allowedColumns.value.map((col) => col.dataIndex).join(','));
 
   watch(
