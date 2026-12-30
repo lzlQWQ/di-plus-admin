@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   preview: vi.fn(),
   submit: vi.fn(),
   approve: vi.fn(),
+  withdraw: vi.fn(),
   reassign: vi.fn(),
 }));
 const denied = new Set<string>();
@@ -53,9 +54,9 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   }),
 }));
 let dispose: (() => void) | undefined;
-function mount(archiveReadonly = false) {
+function mount(supplyBlocked = false) {
   const root = node('root');
-  const app = renderer.createApp(ScoreForm, { archiveReadonly });
+  const app = renderer.createApp(ScoreForm, { supplyBlocked });
   for (const tag of [
     'skeleton',
     'alert',
@@ -113,7 +114,7 @@ afterEach(() => {
 });
 
 describe('评分面板', () => {
-  it('外部供方当前只读时，即使有评分与审核权限也只能查阅详情和原申请', async () => {
+  it('供货受限时禁止发起评分及批准，原节点仍能按权限驳回', async () => {
     const { form, root, button } = mount(true);
     await form.showModal('7', 'DEV');
     await settle();
@@ -123,8 +124,34 @@ describe('评分面板', () => {
     await form.showApplication('8');
     await settle();
     expect(api.application).toHaveBeenCalledWith('8');
+    expect(button('批准')?.props.disabled).toBe(true);
+    expect(button('批准')?.props.title).toContain('供货资格');
+    all(root).find((item) => item.type === 'textarea')!.props['onUpdate:value']('请补充依据');
+    await button('批准')!.props.onClick();
+    await settle();
+    expect(api.approve).not.toHaveBeenCalled();
+    api.approve.mockResolvedValueOnce({ data: 'REJECTED' });
+    await click(root, '驳回');
+    await click(root, '确定');
+    expect(api.approve).toHaveBeenCalledExactlyOnceWith({ id: '8', version: 2, opinion: '请补充依据', decision: 'REJECTED', confirmVersion: 9 });
+  });
+  it.each([true, false])('供货受限时原评分申请可按服务端标志和操作权撤回，操作权 %s', async (allowed) => {
+    if (!allowed) denied.add('srm:score:withdraw');
+    api.application.mockResolvedValueOnce({ data: { id: '8', version: 3, canApprove: false, canWithdraw: true, status: 'PENDING' } });
+    const { form, root, button } = mount(true);
+    await form.showApplication('8');
+    await settle();
     expect(button('批准')).toBeUndefined();
-    expect(button('驳回')).toBeUndefined();
+    if (allowed) {
+      all(root).find((item) => item.type === 'textarea')!.props['onUpdate:value']('撤回核实');
+      api.withdraw.mockResolvedValueOnce({ data: 'WITHDRAWN' });
+      await click(root, '撤回');
+      await click(root, '确定');
+      expect(api.withdraw).toHaveBeenCalledExactlyOnceWith({ id: '8', version: 3, opinion: '撤回核实' });
+    } else {
+      expect(button('撤回')).toBeUndefined();
+      expect(api.withdraw).not.toHaveBeenCalled();
+    }
   });
   it('本中心首评先核实再试算，输入变化必须重算，送审只提交本中心，拦截连点', async () => {
     const { form, root, button } = mount();

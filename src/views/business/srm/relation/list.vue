@@ -1,16 +1,18 @@
 <template>
   <div v-if="canQuery" class="product-catalog material-catalog relations">
-    <a-tabs v-if="!mine && !scanFailed && mayQueryChanges" :active-key="tab" @change="switchTab">
-      <a-tab-pane key="srmRelation" tab="供货组合" />
-      <a-tab-pane key="srmRelationChange" tab="变更与审批" />
-    </a-tabs>
-    <a-alert v-if="summaryFailed" type="error" message="分类汇总加载失败，请刷新核对" />
-    <div v-else-if="!changes && overview.length" class="overview">
-      <div v-for="group in overview" :key="group.title">
-        <strong>{{ group.title }}（{{ group.paths.length }}）</strong>
-        {{ group.paths.slice(0, expanded ? undefined : 3).join('、') || '—' }}
+    <div :class="{ 'relation-heading': archiveId }">
+      <a-tabs v-if="!mine && !scanFailed && mayQueryChanges" :active-key="tab" @change="switchTab">
+        <a-tab-pane key="srmRelation" tab="供货组合" />
+        <a-tab-pane key="srmRelationChange" tab="变更与审批" />
+      </a-tabs>
+      <a-alert v-if="summaryFailed" type="error" message="分类汇总加载失败，请刷新核对" />
+      <div v-else-if="!changes && overview.length" class="overview">
+        <div v-for="group in overview" :key="group.title">
+          <strong>{{ group.title }}（{{ group.paths.length }}）</strong>
+          {{ group.paths.slice(0, expanded ? undefined : 3).join('、') || '—' }}
+        </div>
+        <a-button v-if="canExpand" type="link" @click="expanded = !expanded">{{ expanded ? '收起' : '展开全部' }}</a-button>
       </div>
-      <a-button v-if="canExpand" type="link" @click="expanded = !expanded">{{ expanded ? '收起' : '展开全部' }}</a-button>
     </div>
     <a-form class="query-form" :model="query" :disabled="busy" @finish="search">
       <a-row class="query-form-row">
@@ -97,7 +99,7 @@
             :title="list.single ? '' : '请选择一条记录'"
             @click="list.single && list.open(list.single)"
           >
-            {{ changes && !archiveReadonly ? '详情与处理' : '详情' }}
+            {{ changes ? '详情与处理' : '详情' }}
           </a-button>
           <IncidentRetry
             v-if="scanFailed"
@@ -192,8 +194,8 @@
         />
       </div>
     </a-card>
-    <RelationForm :key="context" ref="form" :navigation="list.navigation" :archive-type="archiveType" :allow-actions="!scanFailed && !archiveReadonly"
-      :archive-readonly="archiveReadonly" @reload-list="saved" />
+    <RelationForm :key="context" ref="form" :navigation="list.navigation" :archive-type="archiveType" :allow-actions="!scanFailed && !supplyBlocked"
+      :supply-blocked="supplyBlocked" @reload-list="saved" />
   </div>
   <a-result v-else status="403" title="请检查供货组合及往来单位查询和字段权限" />
 </template>
@@ -236,7 +238,7 @@
   import '/@/components/business/product/catalog.less';
 
   const props = defineProps<{ archiveId?: Id; archiveType?: 'SUPPLIER' | 'FACTORY'; mine?: boolean; transfers?: boolean; scanFailed?: boolean;
-    archiveReadonly?: boolean; externalManaged?: boolean }>();
+    supplyBlocked?: boolean; externalManaged?: boolean }>();
   const emit = defineEmits<{ changed: [] }>();
   const user = useUserStore();
   const mayQueryChanges = computed(() => !props.archiveId || user.canViewField('srmRelationChange', 'archiveId'));
@@ -293,20 +295,24 @@
     isOpen: () => !!form.value?.open,
     beforeLeave: () => form.value?.requestClose() ?? true,
   });
-  const actions = computed(() => props.archiveReadonly ? [] : relationActions(user, list.single));
+  const actions = computed(() => props.supplyBlocked ? [] : relationActions(user, list.single));
   const emptyText = computed(() => {
     if (loading.value) return '正在查询';
     if (props.scanFailed) return '暂无评估补扫异常';
     if (props.transfers) return '暂无待接手的供货组合';
     if (changes.value) return props.mine || query.value.mine ? '暂无待我处理的申请' : '没有符合条件的变更申请';
-    if (props.archiveReadonly) return '暂无可查看的供货组合';
-    if (props.externalManaged) return '没有符合条件的组合。如尚未建立组合，请在来源系统同步首个供货分类及维护人。';
+    if (props.supplyBlocked) return '暂无可查看的供货组合';
+    if (props.externalManaged) {
+      return user.hasPermission('srm:profile:query') && user.hasPermission('srm:profile:admit') && user.hasPermission('partner:supplier:detail')
+        ? '没有符合条件的组合。尚未准入时，可在「供方准入与变更」选择「关联准入」，填写供货分类和维护人。'
+        : '没有符合条件的供货组合';
+    }
     return user.hasPermission('srm:profile:query')
       ? '没有符合条件的组合。新供方请先在「供方准入与变更」完成准入。'
       : '没有符合条件的供货组合';
   });
   function start(action: RelationAction) {
-    if (!props.archiveReadonly && !busy.value && list.single && !actionIssue(user, action, list.single)) void form.value?.showModal(list.single, action);
+    if (!props.supplyBlocked && !busy.value && list.single && !actionIssue(user, action, list.single)) void form.value?.showModal(list.single, action);
   }
 
   const relationColumns = [
@@ -499,6 +505,21 @@
 <style scoped lang="less">
   .relations {
     min-width: 0;
+  }
+  .relation-heading:not(:empty) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 24px;
+    margin-bottom: 8px;
+    :deep(.ant-tabs-nav), .overview {
+      margin-bottom: 0;
+    }
+  }
+  @media (max-width: 480px) {
+    .relations .table-operate-block :deep(.ant-btn) {
+      padding-inline: 8px;
+    }
   }
   .context-note {
     margin: 0 0 12px;

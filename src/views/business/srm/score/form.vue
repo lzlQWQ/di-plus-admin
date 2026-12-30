@@ -227,7 +227,7 @@
           <template v-if="canApprove">
             <a-button :disabled="busy" @click="ask('RETURNED')">退回</a-button>
             <a-button danger :disabled="busy" @click="ask('REJECTED')">驳回</a-button>
-            <a-button type="primary" :disabled="busy || !canConfirm" :title="canConfirm ? '' : '缺少核对分值或等级的查看权'" @click="ask('APPROVED')"
+            <a-button type="primary" :disabled="busy || !canConfirm" :title="approvalIssue" @click="ask('APPROVED')"
               >批准</a-button
             >
           </template>
@@ -252,7 +252,7 @@
       <div style="text-align: left">
         <a-space>
           <a-button :disabled="busy" @click="decision = undefined">取消</a-button>
-          <a-button type="primary" :disabled="needsCheck && !confirmed" :loading="saving" @click="decide">确定</a-button>
+          <a-button type="primary" :disabled="(decision === 'APPROVED' && !canConfirm) || (needsCheck && !confirmed)" :loading="saving" @click="decide">确定</a-button>
         </a-space>
       </div>
     </template>
@@ -298,14 +298,15 @@
   import ScoreBreakdown from '/@/views/business/srm/score/components/score-breakdown.vue';
   import ScoreEvidence from '/@/views/business/srm/evidence/form.vue';
   const RuleForm = defineAsyncComponent(() => import('/@/views/business/srm/rules/form.vue'));
-  const props = defineProps<{ navigation?: RecordNavigation; archiveReadonly?: boolean }>();
+  const props = defineProps<{ navigation?: RecordNavigation; supplyBlocked?: boolean }>();
   const emit = defineEmits(['reloadList']);
   const panel = shallowRef<InstanceType<typeof RecordPanel>>(),
     rules = shallowRef<InstanceType<typeof RuleForm>>();
   const user = useUserStore(),
     extra = useInlineFields('srmScore'),
     columns = useRowColumns(extra.design);
-  const can = (action: string) => (!props.archiveReadonly || action === 'query' || action === 'history') &&
+  // 新评和批准会改变评分。既有申请的其他办理动作继续核对节点、意见字段和真实操作权。
+  const can = (action: string) => (!props.supplyBlocked || action !== 'submit') &&
     user.permissionsReady && user.hasPermission('srm:score:' + action);
   const view = (k: string) =>
     user.canViewField('srmScore', k) && (!['applicantName', 'approverName'].includes(k) || user.canViewField('systemUser', 'realName'));
@@ -385,7 +386,7 @@
   const notice = computed(() => {
     const row = result.value;
     if (!row) return '';
-    if (props.archiveReadonly) return '当前供应商仅可查看评分记录。';
+    if (props.supplyBlocked) return '当前供方暂不能发起评分。';
     if (!can('submit')) return '当前账号没有发起评分权限，仅可查阅评分档案。';
     const required = { relationId: '供货组合', center: '评分中心', items: '评分项目', score: '分值' };
     const missing = Object.entries(required)
@@ -412,11 +413,14 @@
     opinion: opinion.value,
   }));
   const dirty = computed(() => !!panel.value?.dirty);
-  const editOpinion = computed(() => user.canEditField('srmScore', 'opinion'));
+  const editOpinion = computed(() => view('opinion') && user.canEditField('srmScore', 'opinion'));
   const canApprove = computed(() => can('approve') && !!application.value?.canApprove);
-  const canConfirm = computed(() =>
-    ['items', 'code', 'score', 'oldScore', 'devScore', 'supplyScore', 'totalScore', 'effectiveGrade', 'ruleId', 'center'].every(view)
-  );
+  const approvalIssue = computed(() => {
+    if (props.supplyBlocked) return '当前供方暂不能批准评分，请核对供货资格';
+    return ['items', 'code', 'score', 'oldScore', 'devScore', 'supplyScore', 'totalScore', 'effectiveGrade', 'ruleId', 'center'].every(view)
+      ? '' : '缺少核对分值或等级的查看权';
+  });
+  const canConfirm = computed(() => !approvalIssue.value);
   const canWithdraw = computed(() => can('withdraw') && !!application.value?.canWithdraw);
   const canReassign = computed(() => can('reassign') && !!application.value?.canReassign);
   const canAct = computed(() => can('query') && !blocked.value && (canApprove.value || canWithdraw.value || canReassign.value));

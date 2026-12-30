@@ -46,31 +46,43 @@ const createFields: Record<string, string> = {
   replacementId: '替代主要分类',
 };
 
-export function actionIssue(user: Access, action: RelationAction, row?: RelationVO) {
+// 评分档案的快捷入口也要按组合变更权限判断。关联状态和维护人由组合详情再核实。
+export function relationEntryIssue(user: Access, action: RelationAction, primaryFlag?: boolean) {
   if (!canAct(user, action)) return '缺少操作权限';
-  if (!row) return '请选中一条供货组合';
   const missing = ['action', 'archiveId', 'reason', action === 'ADD' ? 'categoryIds' : 'relationId'];
   if (action === 'STATE') missing.push('targetState');
   if (action === 'TRANSFER') missing.push('targetOwnerId');
-  if (action === 'REMOVE' && row.primaryFlag) missing.push('replacementId');
+  if (action === 'REMOVE' && primaryFlag) missing.push('replacementId');
   const denied = missing.filter((key) => !user.canEditField('srmRelationChangeCreate', key)).map((key) => createFields[key]);
   if (denied.length) return '缺少新增填写权限（' + denied.join('、') + '）';
   if (
     !user.canEditField('srmRelation', targetFields[action]) ||
-    (action === 'REMOVE' && row.primaryFlag && !user.canEditField('srmRelation', 'primaryFlag'))
+    (action === 'REMOVE' && primaryFlag && !user.canEditField('srmRelation', 'primaryFlag'))
   )
     return '缺少对应组合字段修改权限';
-  if (!row.archiveId || !user.canViewField('srmRelation', 'archiveId') || !canReference(user)) return '无权查看供方';
+  if (!user.canViewField('srmRelation', 'archiveId') || !canReference(user)) return '无权查看供方';
   if (!canSeePath(user) || !user.canViewField('srmRelation', 'categoryId')) return '请检查供货分类和路径查看权限';
   if (action === 'ADD') return canQueryDirectory(user) ? '' : '请检查分类目录查看权限';
-  if (row.enabled == null || !user.canViewField('srmRelation', 'enabled')) return '无法核对关联状态';
+  if (!user.canViewField('srmRelation', 'enabled')) return '无法核对关联状态';
+  if (action === 'PRIMARY' && !user.canViewField('srmRelation', 'primaryFlag')) return '无法核对主要分类';
+  if (action === 'PRIMARY' && primaryFlag === true) return '当前已是主要分类';
+  if (action === 'TRANSFER' && !canSelectUser(user)) return '请检查员工查询和姓名权限';
+  return '';
+}
+
+export function actionIssue(user: Access, action: RelationAction, row?: RelationVO) {
+  if (!row) return canAct(user, action) ? '请选中一条供货组合' : '缺少操作权限';
+  const issue = relationEntryIssue(user, action, row.primaryFlag);
+  if (issue) return issue;
+  if (!row.archiveId) return '无权查看供方';
+  if (action === 'ADD') return '';
+  if (row.enabled == null) return '无法核对关联状态';
   if (action === 'RESTORE') return row.enabled ? '只能恢复已解除的关联' : '';
   if (!row.enabled) return '请先恢复关联';
   if (action === 'STATE' && row.ownerId && row.ownerId !== user.id && !row.adminTrial) return '仅当前分类维护人可发起合作状态变更';
   if (action === 'PRIMARY' && row.primaryFlag !== false) return '请选中其他分类';
   if (action === 'REMOVE' && (row.primaryFlag == null || !user.canViewField('srmRelation', 'primaryFlag'))) return '无法核对主要分类';
   if (action === 'TRANSFER') {
-    if (!canSelectUser(user)) return '请检查员工查询和姓名权限';
     if (row.ownerId !== user.id && !user.hasPermission('srm:relation:delegate')) {
       return '仅现任维护人可移交，原维护人离职需主管代发权限';
     }

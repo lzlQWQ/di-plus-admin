@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   batch: vi.fn(),
   keep: vi.fn(),
   score: vi.fn(),
+  application: vi.fn(),
   scan: vi.fn(),
   warning: vi.fn(),
   denied: new Set<string>(),
@@ -89,7 +90,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
 vi.mock('/@/views/business/srm/score/form.vue', () => ({
   default: defineComponent({
     setup(_, ctx) {
-      ctx.expose({ showModal: mocks.score, requestClose: () => true });
+      ctx.expose({ showModal: mocks.score, showApplication: mocks.application, requestClose: () => true });
       return () => null;
     },
   }),
@@ -205,13 +206,27 @@ describe('评估任务交互', () => {
     expect(mocks.scan).toHaveBeenCalledOnce();
     expect(mocks.warning).toHaveBeenCalledWith('已处理 3 条，发送提醒 2 条，失败 1 条');
   });
-  it('外部档案只读时保留历史评估记录，选中任务后也不能发起评估或批量保持原评分', async () => {
-    const { root, select } = await mount({ archiveId: '90071992547409919', archiveReadonly: true });
+  it('供货受限时保留历史评估记录，选中任务后也不能发起评估或批量保持原评分', async () => {
+    const { root, select } = await mount({ archiveId: '90071992547409919', supplyBlocked: true });
     select([task.id, first.id]);
     await settle();
     expect(content(root)).toContain('详情');
     expect(content(root)).not.toMatch(/发起评估|保持原评分/);
     expect(mocks.page).toHaveBeenCalledWith(expect.objectContaining({ archiveId: '90071992547409919' }));
+  });
+  it('供货受限时可按权查阅来源申请，任务详情不能发起新评估或保持原分', async () => {
+    const row = { ...task, applicationId: '91' };
+    mocks.page.mockResolvedValueOnce({ data: { list: [row], total: 1 } });
+    mocks.detail.mockResolvedValueOnce({ data: row });
+    const { root, select } = await mount({ archiveId: '90071992547409919', supplyBlocked: true });
+    select([row.id]);
+    await settle();
+    await click(root, '详情');
+    expect(content(root)).not.toMatch(/发起评估|保持原评分/);
+    await click(root, '查看评分申请及差异');
+    expect(mocks.application).toHaveBeenCalledExactlyOnceWith(row.applicationId);
+    expect(mocks.score).not.toHaveBeenCalled();
+    expect(mocks.keep).not.toHaveBeenCalled();
   });
   it('保留父档范围，额外条件可重置，嵌入页没有公司补扫', async () => {
     const { root, find } = await mount({ archiveId: '90071992547409919' });

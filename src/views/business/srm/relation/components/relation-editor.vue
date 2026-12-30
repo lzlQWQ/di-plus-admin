@@ -159,7 +159,7 @@
         <a-form v-if="mayDecide" layout="vertical" :model="draft" :disabled="saving">
           <a-form-item label="处理结果" name="decision" required>
             <a-radio-group v-model:value="draft.decision">
-              <a-radio value="APPROVED">{{ change?.action === 'TRANSFER' ? (change.adminTrial ? '确认移交' : '同意接手') : '批准' }}</a-radio>
+              <a-radio value="APPROVED" :disabled="supplyBlocked">{{ change?.action === 'TRANSFER' ? (change.adminTrial ? '确认移交' : '同意接手') : '批准' }}</a-radio>
               <a-radio value="RETURNED">退回</a-radio>
               <a-radio value="REJECTED">驳回</a-radio>
             </a-radio-group>
@@ -227,7 +227,7 @@
   import '/@/components/business/product/catalog.less';
 
   const props = defineProps<{ id: Id; mode: RelationMode; archiveType?: 'SUPPLIER' | 'FACTORY'; navigation?: RecordNavigation; allowActions?: boolean;
-    archiveReadonly?: boolean }>();
+    supplyBlocked?: boolean }>();
   const emit = defineEmits<{ close: []; reloadList: []; startAction: [row: RelationVO, action: RelationAction] }>();
   const user = useUserStore();
   const action = props.mode === 'DETAIL' || props.mode === 'CHANGE' ? undefined : props.mode;
@@ -281,13 +281,14 @@
   };
   const extra = useInlineFields(props.mode === 'DETAIL' ? 'srmRelation' : 'srmRelationChange');
   const tracked = computed(() => ({ ...draft.value, extensions: extra.patch.value }));
-  const mayDecide = computed(() => !props.archiveReadonly && !!change.value && canDecide(user, change.value));
+  // 退回、驳回、撤回都不改变供货组合，仍核验申请节点及各操作权。
+  const mayDecide = computed(() => !!change.value && canDecide(user, change.value));
   const mayWithdraw = computed(
     () =>
-      !props.archiveReadonly && change.value?.canWithdraw === true && change.value.status === 'PENDING' && changeView('status') && user.hasPermission('srm:relation:withdraw')
+      change.value?.canWithdraw === true && change.value.status === 'PENDING' && changeView('status') && user.hasPermission('srm:relation:withdraw')
   );
   const editable = computed(
-    () => !props.archiveReadonly && !!row.value && (action ? !actionIssue(user, action, row.value) : user.hasPermission('srm:relation:update') && row.value.enabled === true)
+    () => !props.supplyBlocked && !!row.value && (action ? !actionIssue(user, action, row.value) : user.hasPermission('srm:relation:update') && row.value.enabled === true)
   );
   const canSave = computed(() => !loading.value && !failed.value && (mayDecide.value || (editable.value && (!!action || extra.writable.value))));
   const immediate = action && !['STATE', 'TRANSFER'].includes(action);
@@ -329,6 +330,8 @@
   const state = computed(() => draft.value.targetState ?? change.value?.targetState);
   const warning = computed(() => action === 'REMOVE' || action === 'RESTORE' || ['ELIMINATED', 'PAUSED', 'LIMITED'].includes(state.value ?? ''));
   const hint = computed(() => {
+    if (props.supplyBlocked && mayDecide.value) return '当前供方暂不能变更组合，可退回或驳回申请。';
+    if (props.supplyBlocked && row.value) return '当前供方暂不能变更组合。';
     const prior = row.value?.cooperationState ?? change.value?.previousState;
     const target = prior === state.value ? undefined : state.value;
     const impact = target && Object.hasOwn(stateImpact, target) ? stateImpact[target as keyof typeof stateImpact] : '';
@@ -424,6 +427,7 @@
           const decision = draft.value.decision;
           const opinion = draft.value.opinion?.trim();
           if (!decision || !opinion) return message.warning('请选择处理结果并填写审批意见');
+          if (decision === 'APPROVED' && props.supplyBlocked) return message.warning('当前供方暂不能变更组合，请核对供货资格');
           const operation = request.action === 'TRANSFER' ? relationApi.accept : relationApi.decide;
           await operation({ ...position, decision, opinion }, config);
         }

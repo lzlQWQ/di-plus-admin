@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   impact: vi.fn(),
   accept: vi.fn(),
   decide: vi.fn(),
+  withdraw: vi.fn(),
 }));
 const denied = reactive(new Set<string>());
 vi.mock('/@/lib/session-response', () => ({
@@ -47,7 +48,12 @@ vi.mock('/@/components/business/design/company-tools.vue', () => ({
   }),
 }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: () => null }));
-vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
+  default: defineComponent({
+    props: ['dataSource'],
+    setup: (props, { attrs, slots }) => () => h('table', attrs, props.dataSource?.length ? [] : slots.emptyText?.()),
+  }),
+}));
 vi.mock('/@/components/framework/enum-select/index.vue', () => ({ default: () => null }));
 vi.mock('/@/components/framework/boolean-select/index.vue', () => ({ default: () => null }));
 vi.mock('/@/components/framework/enum-tag/index.vue', () => ({ default: () => null }));
@@ -134,9 +140,32 @@ describe('嵌入供货组合', () => {
     expect(content(root)).not.toContain('更多筛选（2）');
     expect(api.queryPage.mock.lastCall?.[0]).not.toHaveProperty('enabled');
   });
-  it('外部只读档案保留组合详情和历史查询，列表及详情均不允许变更组合', async () => {
+  it('核准物料的外部供方无组合时按准入权限提示关联准入，避免误导必须等来源系统初始化', async () => {
+    api.queryPage.mockResolvedValueOnce({ data: { list: [], total: 0 } });
+    api.archive.mockResolvedValueOnce({ data: [] });
+    const root = await mount({ archiveId: '3', archiveType: 'SUPPLIER', externalManaged: true });
+    expect(content(root)).toContain('关联准入');
+    expect(content(root)).not.toContain('请在来源系统同步');
+    denied.add('srm:profile:admit');
+    await settle();
+    expect(content(root)).not.toContain('关联准入');
+    expect(content(root)).toContain('没有符合条件的供货组合');
+  });
+  it('有权用户可在外部供方的有效组合中发起变更，撤权后不显示变更入口', async () => {
     api.queryDetail.mockResolvedValue({ data: { ...active, cooperationState: 'FORMAL', ownerId: '17' } });
-    const root = await mount({ archiveId: '3', archiveType: 'SUPPLIER', externalManaged: true, archiveReadonly: true });
+    const root = await mount({ archiveId: '3', archiveType: 'SUPPLIER', externalManaged: true });
+    all(root).find((item) => item.type === 'table')!.props.rowSelection.onChange([active.id]);
+    await settle();
+    await click(root, '详情');
+    const panel = all(root).find((item) => item.type === 'panel')!;
+    expect(content(panel)).toContain('追加分类');
+    denied.add('srm:relation:add');
+    await settle();
+    expect(content(root)).not.toContain('追加分类');
+  });
+  it('不具备供货资格的档案保留组合详情和历史查询，列表及详情均不允许变更组合', async () => {
+    api.queryDetail.mockResolvedValue({ data: { ...active, cooperationState: 'FORMAL', ownerId: '17' } });
+    const root = await mount({ archiveId: '3', archiveType: 'SUPPLIER', externalManaged: true, supplyBlocked: true });
     all(root).find((item) => item.type === 'table')!.props.rowSelection.onChange([active.id]);
     await settle();
     expect(content(root)).toContain('变更记录');
@@ -144,6 +173,46 @@ describe('嵌入供货组合', () => {
     await settle();
     expect(content(all(root).find((item) => item.type === 'panel')!)).toContain('面料 / 网纱');
     expect(content(root)).not.toMatch(/追加分类|变更合作状态|移交维护人/);
+  });
+  it.each(['RETURNED', 'REJECTED'] as const)('供方失去供货资格后在审交接可按原节点 %s，不能批准接手', async (decision) => {
+    const root = await mount({ archiveId: active.archiveId, archiveType: 'SUPPLIER', externalManaged: true, supplyBlocked: true });
+    await all(root).find((item) => item.type === 'tabs')!.props.onChange('srmRelationChange');
+    await settle();
+    expect(api.changes).toHaveBeenLastCalledWith(expect.objectContaining({ archiveId: active.archiveId }));
+    all(root).find((item) => item.type === 'table')!.props.rowSelection.onChange([task.id]);
+    await settle();
+    await click(root, '详情与处理');
+    const decisionField = all(root).find((item) => item.type === 'radio-group')!.props['onUpdate:value'];
+    const approval = all(root).find((item) => item.type === 'radio' && item.props.value === 'APPROVED');
+    expect(approval?.props.disabled).toBe(true);
+    expect(all(root).find((item) => item.type === 'alert')?.props.message).toContain('可退回或驳回');
+    all(root).find((item) => item.type === 'textarea')!.props['onUpdate:value']('请核实分类');
+    decisionField('APPROVED');
+    await click(root, '提交处理结果');
+    expect(api.accept).not.toHaveBeenCalled();
+    decisionField(decision);
+    await click(root, '提交处理结果');
+    expect(api.accept).toHaveBeenCalledExactlyOnceWith({ id: task.id, version: task.version, decision, opinion: '请核实分类' }, expect.anything());
+  });
+  it('停用后允许原发起人撤回在审申请，撤权后旧确认框不再提交', async () => {
+    const root = await mount({ archiveId: active.archiveId, archiveType: 'SUPPLIER', supplyBlocked: true });
+    api.change.mockResolvedValueOnce({ data: { ...task, canDecide: false, canWithdraw: true } });
+    await all(root).find((item) => item.type === 'tabs')!.props.onChange('srmRelationChange');
+    await settle();
+    all(root).find((item) => item.type === 'table')!.props.rowSelection.onChange([task.id]);
+    await settle();
+    await click(root, '详情与处理');
+    expect(content(root)).not.toContain('提交处理结果');
+    const confirm = all(root).find((item) => item.type === 'popconfirm')!.props.onConfirm;
+    denied.add('srm:relation:withdraw');
+    await settle();
+    expect(content(root)).not.toContain('撤回申请');
+    await confirm();
+    expect(api.withdraw).not.toHaveBeenCalled();
+    denied.clear();
+    await settle();
+    await all(root).find((item) => item.type === 'popconfirm')!.props.onConfirm();
+    expect(api.withdraw).toHaveBeenCalledExactlyOnceWith({ id: task.id, version: task.version }, expect.anything());
   });
   it('详情可以对当前组合发起状态变更，操作权限失效时同步隐藏入口', async () => {
     api.queryDetail.mockResolvedValue({ data: { ...active, cooperationState: 'FORMAL', ownerId: '17' } });

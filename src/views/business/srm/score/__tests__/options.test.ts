@@ -5,15 +5,24 @@ import ArchiveScores from '/@/views/business/srm/score/components/archive-scores
 import Applications from '/@/views/business/srm/score/components/applications.vue';
 import ScoreList from '/@/views/business/srm/score/list.vue';
 
-const api = vi.hoisted(() => ({ queryPage: vi.fn(), applications: vi.fn(), showModal: vi.fn(), denied: new Set<string>() }));
+const api = vi.hoisted(() => ({
+  queryPage: vi.fn(),
+  applications: vi.fn(),
+  showModal: vi.fn(),
+  showRelation: vi.fn(),
+  denied: new Set<string>(),
+  permissions: new Set<string>(),
+}));
 vi.mock('/@/api/business/srm/score/score-api', () => ({ scoreApi: api }));
 vi.mock('vue-router', () => ({ useRouter: () => ({}) }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
     hasPermission: (key: string) =>
-      !api.denied.has(key) && ['srm:score:query', 'srm:score:submit', 'srm:score:approve', 'srm:relation:query', 'system:user:query'].includes(key),
-    canViewField: (_: string, key: string) => !api.denied.has(key),
+      !api.denied.has(key) &&
+      (api.permissions.has(key) || ['srm:score:query', 'srm:score:submit', 'srm:score:approve', 'srm:relation:query', 'system:user:query'].includes(key)),
+    canViewField: (module: string, key: string) => !api.denied.has(key) && !api.denied.has(module + '.' + key),
+    canEditField: (module: string, key: string) => !api.denied.has(module + '.' + key),
   }),
 }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
@@ -27,6 +36,15 @@ vi.mock('/@/components/framework/enum-select/index.vue', () => ({ default: conta
 vi.mock('/@/components/framework/boolean-select/index.vue', () => ({ default: container('boolean') }));
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('user') }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('tools') }));
+vi.mock('/@/views/business/srm/relation/form.vue', () => ({
+  __esModule: true,
+  default: defineComponent({
+    setup(_, { expose }) {
+      expose({ requestClose: () => true, showModal: api.showRelation });
+      return () => h('relation-form');
+    },
+  }),
+}));
 vi.mock('/@/views/business/srm/score/form.vue', () => ({
   default: defineComponent({
     setup(_, { expose, emit }) {
@@ -50,8 +68,8 @@ const table = defineComponent({
   },
 });
 let dispose: (() => void) | undefined;
-async function mount(mine: boolean | 'tabs' = false) {
-  const app = mine === 'tabs' ? renderer.createApp(ScoreList) : mine ? renderer.createApp(Applications, { mine }) : renderer.createApp(ArchiveScores);
+async function mount(mine: boolean | 'tabs' = false, archive?: { archiveId: string; supplyBlocked: boolean }) {
+  const app = mine === 'tabs' ? renderer.createApp(ScoreList) : mine ? renderer.createApp(Applications, { mine }) : renderer.createApp(ArchiveScores, archive);
   app.component('a-tabs', container('tabs'));
   app.component('a-tab-pane', container('tab-pane'));
   app.component('a-result', container('result'));
@@ -68,6 +86,7 @@ async function mount(mine: boolean | 'tabs' = false) {
 beforeEach(() => {
   vi.clearAllMocks();
   api.denied.clear();
+  api.permissions.clear();
   api.queryPage.mockResolvedValue({ data: { list: [], total: 0 } });
   api.applications.mockResolvedValue({ data: { list: [], total: 0 } });
 });
@@ -123,6 +142,44 @@ describe('分类评分列表', () => {
     await settle();
     await click(root, '发起评分');
     expect(api.showModal).toHaveBeenCalledExactlyOnceWith('21', 'SUPPLY');
+  });
+  it.each([true, false])('档案内评分保留供方范围，按供货状态复核评分操作，受限 %s', async (supplyBlocked) => {
+    const row = { id: '1', relationId: '21', ruleId: '8', allowedCenters: ['DEV'] };
+    api.queryPage.mockResolvedValue({ data: { list: [row], total: 1 } });
+    const { root, find } = await mount(false, { archiveId: '9', supplyBlocked });
+    expect(api.queryPage).toHaveBeenCalledWith(expect.objectContaining({ archiveId: '9' }));
+    find('table').props.rowSelection.onChange([row.id]);
+    await settle();
+    expect(find('score-form').props['supply-blocked']).toBe(supplyBlocked);
+    const button = all(root).find((item) => item.type === 'button' && content(item) === '发起评分')!;
+    expect(button.props.disabled).toBe(supplyBlocked);
+    await button.props.onClick();
+    if (supplyBlocked) expect(api.showModal).not.toHaveBeenCalled();
+    else expect(api.showModal).toHaveBeenCalledExactlyOnceWith(row.relationId, 'DEV');
+  });
+  it.each([
+    [true, '', '当前已是主要分类'],
+    [false, 'srmRelationChangeCreate.reason', '申请原因'],
+    [false, 'srmRelation.primaryFlag', '组合字段修改权限'],
+    [true, 'srmScore.primaryFlag', ''],
+    [false, '', ''],
+  ] as const)('切主快捷入口复用组合权限，不读取隐藏的评分属性，已有主要分类 %s，缺少 %s', async (primaryFlag, denied, reason) => {
+    for (const key of ['srm:relation:primary', 'partner:supplier:query', 'srm:directory:query']) api.permissions.add(key);
+    api.denied.add(denied);
+    api.queryPage.mockResolvedValue({ data: { list: [{ id: '1', relationId: '21', primaryFlag }], total: 1 } });
+    const { root, find } = await mount(false, { archiveId: '9', supplyBlocked: false });
+    find('table').props.rowSelection.onChange(['1']);
+    await settle();
+    const button = all(root).find((item) => item.type === 'button' && content(item) === '设为主要分类')!;
+    expect(button.props.disabled).toBe(!!reason);
+    expect(button.props.title).toContain(reason);
+    await button.props.onClick();
+    if (reason) expect(api.showRelation).not.toHaveBeenCalled();
+    else expect(api.showRelation).toHaveBeenCalledExactlyOnceWith({ id: '21' }, 'PRIMARY');
+    api.showRelation.mockClear();
+    api.denied.add('srm:relation:primary');
+    await button.props.onClick();
+    expect(api.showRelation).not.toHaveBeenCalled();
   });
   it('审批末页办结后回退到有效页，始终限定本人待审批', async () => {
     const { root, find } = await mount(true);

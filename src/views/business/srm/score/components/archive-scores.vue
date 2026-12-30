@@ -44,9 +44,9 @@
           <a-button v-if="user.hasPermission('srm:score:submit')" type="primary" :disabled="!!scoreHint" :title="scoreHint" @click="startScore"
             >发起评分</a-button
           >
-          <a-button v-for="action in actions" :key="action.key" :disabled="disabled" :title="hint" @click="changeRelation(action)">{{
-            action.label
-          }}</a-button>
+          <a-button v-for="action in actions" :key="action.key" :disabled="!!action.issue" :title="action.issue" @click="changeRelation(action.key)">
+            {{ action.label }}
+          </a-button>
           <a-button v-if="canReview" :disabled="disabled" :title="hint" @click="review">评估任务</a-button>
           <a-button
             v-if="view('ruleId') && user.hasPermission('srm:rules:query')"
@@ -122,8 +122,8 @@
         />
       </div>
     </a-card>
-    <ScoreForm ref="form" :key="epoch" :navigation="list.navigation" :archive-readonly="archiveReadonly" @reload-list="changed" />
-    <RelationForm v-if="actions.length" ref="relation" :key="'r' + epoch" @reload-list="changed" />
+    <ScoreForm ref="form" :key="epoch" :navigation="list.navigation" :supply-blocked="supplyBlocked" @reload-list="changed" />
+    <RelationForm v-if="actions.length" ref="relation" :key="'r' + epoch" :archive-type="archiveType" :supply-blocked="supplyBlocked" @reload-list="changed" />
     <RuleForm v-if="view('ruleId') && user.hasPermission('srm:rules:query')" ref="rules" :key="'v' + epoch" readonly />
   </section>
 </template>
@@ -152,10 +152,11 @@
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import ScoreForm from '/@/views/business/srm/score/form.vue';
   import { scoreHintFor } from '/@/views/business/srm/score/score-hint';
+  import { canAct, relationEntryIssue } from '/@/views/business/srm/relation/change';
   import ScoreBreakdown from '/@/views/business/srm/score/components/score-breakdown.vue';
   const RelationForm = defineAsyncComponent(() => import('/@/views/business/srm/relation/form.vue'));
   const RuleForm = defineAsyncComponent(() => import('/@/views/business/srm/rules/form.vue'));
-  const props = defineProps<{ archiveId?: Id; archiveType?: 'SUPPLIER' | 'FACTORY'; archiveReadonly?: boolean }>();
+  const props = defineProps<{ archiveId?: Id; archiveType?: 'SUPPLIER' | 'FACTORY'; supplyBlocked?: boolean }>();
   const emit = defineEmits(['changed']);
   const user = useUserStore(),
     router = useRouter();
@@ -202,7 +203,7 @@
   const disabled = computed(() => !!hint.value);
   const available = computed(() => list.single?.allowedCenters?.filter((c) => !list.single?.pendingCenters?.includes(c)) ?? []);
   const scoreHint = computed(() => {
-    if (props.archiveReadonly) return '当前供应商仅可查看评分记录';
+    if (props.supplyBlocked) return '当前供方暂不能发起评分';
     if (hint.value) return hint.value;
     if (!list.single) return '';
     const reason = scoreHintFor(list.single, view);
@@ -217,17 +218,18 @@
     await form.value?.showModal(row.relationId, available.value.length === 1 ? available.value[0] : undefined);
   }
   const options = [
-    { key: 'STATE', label: '变更合作状态', permission: 'state' },
-    { key: 'PRIMARY', label: '设为主要分类', permission: 'primary' },
-    { key: 'TRANSFER', label: '变更维护人', permission: 'transfer' },
+    { key: 'STATE', label: '变更合作状态' },
+    { key: 'PRIMARY', label: '设为主要分类' },
+    { key: 'TRANSFER', label: '变更维护人' },
   ] as const;
-  const actions = computed(() =>
-    props.archiveReadonly ? [] : options.filter((a) => user.hasPermission('srm:relation:query') && user.hasPermission('srm:relation:' + a.permission))
-  );
-  async function changeRelation(action: (typeof options)[number]) {
+  type Shortcut = (typeof options)[number]['key'];
+  const shortcutIssue = (key: Shortcut) =>
+    props.supplyBlocked ? '当前供方暂不能变更组合' : hint.value || relationEntryIssue(user, key, view('primaryFlag') ? list.single?.primaryFlag : undefined);
+  const actions = computed(() => props.supplyBlocked ? [] : options.filter((a) => canAct(user, a.key)).map((a) => ({ ...a, issue: shortcutIssue(a.key) })));
+  async function changeRelation(key: Shortcut) {
     const target = list.single;
-    if (!target || disabled.value || !(await requestClose()) || list.single?.id !== target.id || disabled.value || !actions.value.includes(action)) return;
-    relation.value?.showModal({ id: target.relationId }, action.key);
+    if (!target || shortcutIssue(key) || !(await requestClose()) || list.single?.id !== target.id || shortcutIssue(key)) return;
+    relation.value?.showModal({ id: target.relationId }, key);
   }
   async function ruleDetail() {
     const id = list.single?.ruleId;
