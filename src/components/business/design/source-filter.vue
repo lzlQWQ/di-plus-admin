@@ -26,7 +26,10 @@
   import { modules, type Module } from '/@/components/business/design/modules';
   const props = defineProps<{ module: Module; value?: string }>();
   const emit = defineEmits<{ apply: [value?: string] }>();
-  const { searchable, fields, schema, filters, columns: published, display } = provideDesign(props.module, true);
+  const { searchable, fields: available, schema, filters, columns: published, display, layoutStale } = provideDesign(props.module, true);
+  // 订单进度、采购进度和制单成本的详情按来源表单控显，不能沿用列表列集或发布前的定义。
+  const fields = computed(() => layoutStale.value || !schema.value ? [] : available.value.filter(({ field }) =>
+    field.active && !schema.value?.appearance.formHidden.includes(field.code)));
   // 已发布布局仍可能保留早期 inList 标记，来源表格以公司隐藏设置为准。
   const columns = computed(() => published.value.filter((c) => !schema.value?.appearance.hidden.includes(c.dataIndex)));
   const open = ref(false);

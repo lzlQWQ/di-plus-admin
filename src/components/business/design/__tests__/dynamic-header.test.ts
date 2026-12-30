@@ -12,10 +12,14 @@ import { useRowColumns } from '../row-columns';
 import { designKey, type provideDesign, type Visible, type Values } from '../page-design';
 import Workspace from '../workspace.vue';
 import FieldFilters from '../field-filters.vue';
+import SourceFilter from '../source-filter.vue';
+import { invalidatePublished, published } from '../published';
 
 const read = vi.hoisted(() => vi.fn());
 vi.mock('/@/lib/axios', () => ({ getRequest: read }));
-vi.mock('/@/store/modules/system/user', () => ({}));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({ permissionsReady: true, hasPermission: () => true, canViewField: () => true }),
+}));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => 1, isCurrentSession: () => true }));
 vi.mock('../field-input.vue', () => ({ default: { render: () => null } }));
 vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: { value: {} } }) } }));
@@ -35,7 +39,7 @@ vi.mock('/@/components/support/table-operator/index.vue', () => ({
   }),
 }));
 
-for (const [file, component] of [['workspace', Workspace], ['field-filters', FieldFilters]] as const) {
+for (const [file, component] of [['workspace', Workspace], ['field-filters', FieldFilters], ['source-filter', SourceFilter]] as const) {
   const client = component as unknown as Record<string, unknown>;
   if (client.render || !client.ssrRender) continue;
   const filename = fileURLToPath(new URL('../' + file + '.vue', import.meta.url));
@@ -71,7 +75,7 @@ function mount(render: () => ReturnType<typeof h>) {
   app.provide(ssrContextKey, { modules: new Set() });
   app.config.globalProperties.$privilege = (permission: string) => permission === 'support:tableColumn:query';
   app.component('a-button', container('button'));
-  for (const name of ['a-form', 'a-row', 'a-form-item', 'a-input', 'a-drawer', 'a-pagination', 'a-alert']) app.component(name, container(name));
+  for (const name of ['a-form', 'a-row', 'a-form-item', 'a-input', 'a-drawer', 'a-pagination', 'a-alert', 'a-popover', 'a-space']) app.component(name, container(name));
   app.component('a-table', defineComponent({
     inheritAttrs: false,
     setup: (_, { attrs, slots }) => () => h('table', attrs, (attrs.columns as object[]).map(column => slots.headerCell?.({ column }))),
@@ -82,6 +86,43 @@ function mount(render: () => ReturnType<typeof h>) {
 }
 
 describe('业务动态表头', () => {
+  it('报表的来源列表和详情分别控显，发布回读期间不保留旧字段名与值', async () => {
+    const column = (code: string, inList: boolean) => {
+      const f = field(code, 'TEXT');
+      Object.assign(f.field, { anchor: 'record', searchable: false, inList });
+      return f;
+    };
+    const schema = (revision: number, formHidden: string[]) => ({ data: {
+      revision, appearance: { hidden: ['ext_1'], formHidden },
+      fields: [column('ext_1', true), column('ext_2', true), column('ext_3', false), field('ext_4', 'TEXT')],
+    } });
+    read.mockResolvedValueOnce(schema(1, ['ext_2']));
+    const source = shallowRef<InstanceType<typeof SourceFilter>>();
+    const view = mount(() => h(SourceFilter, { module: 'productionOrder', ref: source }));
+    const detail = () => source.value!.fields.map(item => item.field.code);
+    const list = () => source.value!.columns.map(item => item.dataIndex);
+    const row = { extensions: { ext_1: ['许可'] } };
+    try {
+      await settle();
+      expect(list()).toEqual(['ext_2']);
+      expect(detail()).toEqual(['ext_1', 'ext_3']);
+      expect(source.value!.display('ext_1', row)).toBe('许可');
+      let done!: (result: unknown) => void;
+      read.mockReturnValueOnce(new Promise(resolve => { done = resolve; }));
+      invalidatePublished('productionOrder', 1);
+      await settle();
+      expect(list()).toEqual([]);
+      expect(detail()).toEqual([]);
+      expect(source.value!.display('ext_1', row)).toBe('');
+      done(schema(2, ['ext_1']));
+      await settle();
+      expect(list()).toEqual(['ext_2']);
+      expect(detail()).toEqual(['ext_2', 'ext_3']);
+    } finally {
+      view.unmount();
+      published.value = {};
+    }
+  });
   it('明细偏好仅处理当前授权列，新增列和必填、操作列保留，切换表号清除上张表的偏好', async () => {
     const id = ref(31502);
     const required = { dataIndex: 'quantity', title: '数量 *' };
