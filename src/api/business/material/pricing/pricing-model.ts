@@ -9,7 +9,11 @@ export interface PricingImport {
   orderNos: string[];
   supplierId: Id;
   validFrom: string;
+  /** 未传时保留原整单客户端行为。浏览框始终提交明确选择的行和单头版本。 */
+  rows?: { orderId: Id; lineId: Id; version: number }[];
 }
+export type PricingSelection = Required<PricingImport>;
+export type PricingDecision = 'ADD' | 'MERGE' | 'EXISTS' | 'CONFLICT' | 'UNAVAILABLE' | 'INVALID';
 export interface PricingQuery extends PageParamModel {
   materialId?: Id;
   accessoryFlag?: boolean;

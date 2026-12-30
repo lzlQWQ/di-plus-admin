@@ -5,6 +5,8 @@ import type { Id } from '/@/types/id';
 import type {
   PricingPart,
   PricingImport,
+  PricingSelection,
+  PricingDecision,
   ReviewAction,
   MatchQuery,
   MaterialPricingVO,
@@ -28,6 +30,7 @@ export const materialPricingApi = {
   updateParts: (data: PricingKey & { rows: Record<string, unknown>[] }) => response<void>(putRequest(`${base}/parts`, data)),
   refreshColor: (rows: PricingKey[]) => response<void>(putRequest(`${base}/refresh-colors`, { rows })),
   review: (action: ReviewAction, rows: PricingKey[]) => response<void>(putRequest(`${base}/reviews/${action}`, { rows })),
+  previewImports: (input: PricingSelection) => response<PricingDecision[]>(postRequest(`${base}/purchase-imports/preview`, input)),
   importPrices: (input: PricingImport) => response<number>(postRequest(`${base}/purchase-imports`, input)),
   disable: (body: PricingKey) => response<void>(putRequest(`${base}/disables`, body)),
   matches: (params: MatchQuery) => response<MaterialPricingVO | null>(getRequest(`${base}/matches`, params)),

@@ -56,7 +56,7 @@
             @click="partRule = list.single"
             >报价分项</a-button
           >
-          <a-button v-if="sources.length" :disabled="blocked" @click="beginImport">批量引价</a-button>
+          <a-button v-if="sources.length" :disabled="blocked" @click="!blocked && (importOpen = true)">批量引价</a-button>
           <a-button v-for="op in actions" :key="op" :danger="op === 'disable'" :disabled="!allowed(op)" @click="transition(op)">{{
             pricingActions[op]
           }}</a-button>
@@ -131,30 +131,12 @@
         />
       </div>
     </a-card>
-    <a-modal
-      v-model:open="importOpen"
-      title="从已审原单引入采购价"
-      ok-text="生成草稿"
-      :confirm-loading="running"
-      :mask-closable="false"
-      :closable="!running"
-      :cancel-button-props="{ disabled: running }"
-      @ok="importPrices"
-    >
-      <a-form layout="vertical" :disabled="running">
-        <a-form-item label="来源类型" required><a-select v-model:value="sourceKind" :options="sources" /></a-form-item>
-        <a-form-item label="原单号" required>
-          <a-textarea v-model:value="orderNumbers" :rows="4" :maxlength="1300" placeholder="每行一张，最多 20 张单、100 行明细" />
-        </a-form-item>
-        <a-form-item label="报价供应商" required>
-          <PartnerSelect kind="supplier" :value="supplierId" :disabled="running" placeholder="与原单供应商一致" @pick="chooseSupplier" />
-        </a-form-item>
-        <a-form-item label="生效日" required>
-          <a-date-picker v-model:value="validFrom" value-format="YYYY-MM-DD" style="width: 100%" />
-        </a-form-item>
-        <a-alert type="info" show-icon message="按原单的币种、单位和价格建立零起点草稿。同档同价合并，缺价或价格冲突时整批取消。" />
-      </a-form>
-    </a-modal>
+    <PricingImportBrowser
+      v-if="importOpen && sources.length"
+      :sources="sources"
+      @close="importOpen = false"
+      @saved="imported"
+    />
     <PricingParts
       v-if="partRule"
       :rule="partRule"
@@ -173,7 +155,6 @@
   import { computed, ref, shallowRef, reactive, watch, nextTick, onBeforeUnmount } from 'vue';
   import dayjs from 'dayjs';
   import { Modal, message } from 'ant-design-vue';
-  import type { Id } from '/@/types/id';
   import { SearchOutlined, ReloadOutlined, PlusOutlined, CloseOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -199,6 +180,7 @@
   import { pricingSources, pricingActions, pricingColumns, pricingStates, decimalKeys } from '/@/constants/business/material/pricing/pricing-const';
   import PricingForm from './form.vue';
   import PricingParts from './parts.vue';
+  import PricingImportBrowser from './components/pricing-import-browser.vue';
 
   defineOptions({ name: 'MaterialPricingList' });
   const user = useUserStore();
@@ -230,46 +212,10 @@
       label: pricingSources[value].label,
     }))
   );
-  const sourceKind = ref<PricingSource>();
-  const orderNumbers = ref('');
-  const supplierId = ref<Id>();
-  const validFrom = ref('');
-  function chooseSupplier(row?: { id: Id }) {
-    supplierId.value = row?.id;
-  }
-  function beginImport() {
-    if (blocked.value || !sources.value.length) return;
-    sourceKind.value = sources.value[0].value;
-    supplierId.value = undefined;
-    orderNumbers.value = '';
-    validFrom.value = dayjs().format('YYYY-MM-DD');
-    importOpen.value = true;
-  }
-  async function importPrices() {
-    const kind = sourceKind.value;
-    if (!importOpen.value || busy.value || !kind || !canImport(kind)) return;
-    const orderNos = orderNumbers.value
-      .split(/[\n,，]+/)
-      .map((no) => no.trim())
-      .filter(Boolean);
-    if (!supplierId.value || !validFrom.value || !orderNos.length || orderNos.length > 20 || new Set(orderNos).size !== orderNos.length) {
-      message.warning('请选择供应商和生效日，填写 1 至 20 个不重复的单号');
-      return;
-    }
-    const session = captureSession();
-    running.value = true;
-    try {
-      const result = await api.importPrices({ kind, orderNos, supplierId: supplierId.value, validFrom: validFrom.value });
-      if (!isCurrentSession(session)) return;
-      importOpen.value = false;
-      message.success(result.data ? `已新增 ${result.data} 条报价草稿` : '同档报价已存在，本次没有重复创建');
-      clear();
-      await reload();
-    } catch (error) {
-      if (isCurrentSession(session)) errorReporter.captureError(error);
-    } finally {
-      running.value = false;
-    }
+  function imported() {
+    importOpen.value = false;
+    clear();
+    void reload();
   }
   const list = useRecordList<MaterialPricingVO>(() => rows.value, {
     disabled: () => busy.value,
