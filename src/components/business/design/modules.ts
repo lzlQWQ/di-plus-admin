@@ -366,29 +366,53 @@ export function canCreateRecord(resource: Module, user: UserAccess) {
   return can('add') || can('create');
 }
 
+/** 制单关联订单与款号的查看条件。制单自身的明细权限由使用场景另外检查。 */
+export function mpsSourceVisible(user: FieldAccess) {
+  return user.canViewField('mpsOrder', 'productionId') && user.hasPermission('order:productionorder:query') &&
+    ['orderNo', 'status', 'adjustmentStatus', 'lines'].every((field) => user.canViewField('productionOrder', field)) &&
+    user.canViewField('productionOrderLine', 'itemId') && user.hasPermission('product:item:query') && user.canViewField('productItem', 'code');
+}
+
 function sourceWritable(resource: Module, user: FieldAccess) {
   if (resource === 'basicWarehouseRule') {
     return user.hasPermission('basic:warehouse:query') && user.canViewField('basicWarehouse', 'code') && user.canViewField('basicWarehouse', 'name');
   }
   if (isDelivery(resource)) return deliverySourceWritable(user, resource === 'supplyFabricDelivery' ? 'FabricDelivery' : 'AccessoryDelivery');
-  if (resource === 'mpsOrder') {
-    return user.canViewField(resource, 'productionId') && user.hasPermission('order:productionorder:query') &&
-      ['orderNo', 'status', 'adjustmentStatus', 'lines'].every((field) => user.canViewField('productionOrder', field)) &&
-      user.canViewField('productionOrderLine', 'itemId') && user.hasPermission('product:item:query') && user.canViewField('productItem', 'code');
-  }
+  if (resource === 'mpsOrder') return mpsSourceVisible(user);
   return true;
+}
+
+/** 款号查询与编码已授权时，成品检验的可见范围是否会包含制单来源。 */
+export function inspectionIncludesMps(user: FieldAccess) {
+  return user.hasPermission('mps:order:query') &&
+    ['mpsId', 'mpsLineId'].every((field) => user.canViewField('finishedInspection', field)) &&
+    ['number', 'lines', 'productionLineId'].every((field) => user.canViewField('mpsOrder', field)) &&
+    user.canViewField('productionOrder', 'lines') && user.canViewField('productionOrderLine', 'itemId');
 }
 
 /** 送检来源二选一，工作簿只展示业务接口按实际来源复核过的单据。 */
 function inspectionSourceVisible(user: FieldAccess) {
   if (!user.hasPermission('product:item:query') || !user.canViewField('productItem', 'code')) return false;
-  const fromMps = user.hasPermission('mps:order:query') &&
-    ['mpsId', 'mpsLineId'].every((field) => user.canViewField('finishedInspection', field)) &&
-    ['number', 'lines', 'productionLineId'].every((field) => user.canViewField('mpsOrder', field)) &&
-    user.canViewField('productionOrder', 'lines') && user.canViewField('productionOrderLine', 'itemId');
-  return fromMps || user.hasPermission('sample:order:query') && user.canViewField('productItem', 'name') &&
+  return inspectionIncludesMps(user) || user.hasPermission('sample:order:query') && user.canViewField('productItem', 'name') &&
     ['sampleId', 'sampleLineId'].every((field) => user.canViewField('finishedInspection', field)) &&
     ['number', 'status', 'lines', 'quantity', 'styleId'].every((field) => user.canViewField('sampleOrder', field));
+}
+
+/** 只约束来源动态字段的筛选、工作簿和引用，普通业务列沿用各页面自己的权限。 */
+function projectionVisible(resource: Module, user: FieldAccess) {
+  const view = (module: Module, ...fields: string[]) => fields.every((field) => user.canViewField(module, field));
+  switch (resource) {
+    case 'productBarcode':
+    case 'productPrice':
+      return view(resource, 'itemId') && view('productItem', 'skus', 'code');
+    case 'materialPlan':
+      return view(resource, 'orderNo') && view('productionOrder', 'orderNo', 'status');
+    case 'supplyInventory':
+      return user.hasPermission('basic:warehouse:query') && view('basicWarehouse', 'code', 'name') &&
+        view('supplyInbound', 'warehouseId', 'materialId');
+    default:
+      return true;
+  }
 }
 
 export function workspaceRights(resource: Module, user: FieldAccess) {
@@ -400,8 +424,11 @@ export function workspaceRights(resource: Module, user: FieldAccess) {
       ['orderNo', 'status', 'adjustmentStatus'].every((field) => user.canViewField('productionOrder', field))) &&
     (resource !== 'finishedInspection' || inspectionSourceVisible(user)) &&
     (resource !== 'workday' || user.canViewField(resource, 'day')) &&
+    (resource !== 'basicLocation' || user.hasPermission('basic:warehouse:query')) &&
+    (resource !== 'partnerSupplierAddress' || user.hasPermission('partner:supplier:query') &&
+      user.canViewField('partnerSupplier', 'name') && user.canViewField(resource, 'supplierId')) &&
     (resource === 'supplyInventory' ? user.hasPermission('supply:inbound:inventory') : can('query')) &&
-    (meta.source !== 'productItem' || resource === 'productItem' || user.canViewField('productItem', 'skus'));
+    projectionVisible(resource, user);
   if (extensionOnly(resource) || resource.startsWith('aps')) return { query, update: false, import: false, export: false };
   // 工作簿沿用 PageRecords 的状态限制。来源、仓库和锁定状态仍逐单复核。
   const supply = resource.startsWith('supply') && resource !== 'supplyInventory';

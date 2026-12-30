@@ -92,6 +92,14 @@ export const useUserStore = defineStore({
     sessionGeneration(): number {
       return getSessionGeneration();
     },
+    // 一个权限版本只建立一份索引。无可见扩展时，引用浏览框无需逐个向档案请求空列。
+    dynamicResources(state): ReadonlySet<string> {
+      const resources = new Set<string>();
+      for (const grant of state.fieldPermissionMap.values()) {
+        if (grant.canView && grant.fieldCode.startsWith('ext_')) resources.add(grant.resourceCode);
+      }
+      return resources;
+    },
     getNeedUpdatePwdFlag(state): boolean {
       return state.needUpdatePwdFlag;
     },
@@ -168,6 +176,45 @@ export const useUserStore = defineStore({
       if (!this.permissionsReady) return false;
       const grant = this.fieldPermissionMap.get(fieldPermissionKey(resourceCode, fieldCode));
       return Boolean(grant?.canView && grant?.canEdit);
+    },
+    // 发布只核对授权目录中的扩展字段。保留 Map 身份，避免普通布局变化触发整页撤权和草稿重置。
+    applyPublishedFields(sources: readonly string[], data: LoginResultInput, session: SessionSnapshot, version: string): boolean {
+      if (!this.permissionsReady || this.permissionRefreshing || !version || version !== this.permissionVersion ||
+          !session.token || !isCurrentSession(session) || !this.hasBoundSession(session.token, session.loginStamp) ||
+          !this.id || data?.id !== this.id || data.token !== session.token || data.permissionVersion !== version ||
+          data.administratorFlag !== this.administratorFlag || !Array.isArray(data.fieldPermissions)) return false;
+      const owned = new Set(sources);
+      const targeted = (grant: FieldPermission) => owned.has(grant.resourceCode) && /^ext_[a-zA-Z0-9_]+$/.test(grant.fieldCode);
+      const fields: FieldPermission[] = [];
+      for (const grant of data.fieldPermissions) {
+        if (!grant || typeof grant.fieldCode !== 'string' || typeof grant.resourceCode !== 'string') return false;
+        if (!targeted(grant)) continue;
+        if (typeof grant.canView !== 'boolean' || typeof grant.canEdit !== 'boolean') return false;
+        fields.push(grant);
+      }
+      const next = normalizeFieldPermissions(fields).map;
+      const current = this.fieldPermissionMap;
+      let changed = false;
+      for (const [key, previous] of current) {
+        if (targeted(previous) && !next.get(key)?.canView) {
+          current.delete(key);
+          changed = true;
+        }
+      }
+      for (const [key, grant] of next) {
+        const previous = current.get(key);
+        if (!grant.canView) continue;
+        // 普通账号的新增授权走原有权限换代流程，目录发布只能收窄该代已有权限。
+        if (!this.administratorFlag) {
+          if (!previous?.canView) continue;
+          grant.canEdit = grant.canEdit && previous.canEdit;
+        }
+        if (previous?.canView && previous.canEdit === grant.canEdit) continue;
+        current.set(key, grant);
+        changed = true;
+      }
+      if (changed) this.fieldPermissions = Array.from(current.values());
+      return true;
     },
     async queryUnreadMessageCount() {
       const snapshot = captureSession();

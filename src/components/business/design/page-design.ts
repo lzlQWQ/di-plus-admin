@@ -1,5 +1,6 @@
 import { violation, type FieldRule } from './value-rule';
 import { companyRuleAvailable } from './required-fields';
+import { invalidatePublished, published } from './published';
 import { modules, designRights, workspaceRights, isDelivery, isNotice, isStatement, type Module } from './modules';
 import { computed, inject, provide, ref, watch, type InjectionKey } from 'vue';
 import { getRequest, postRequest, putRequest } from '/@/lib/axios';
@@ -291,6 +292,22 @@ export function changedValues(fields: Visible[], values: Values, initial: Values
   return changes;
 }
 
+// 页面发布可能同时更换字段含义和操作权限。只合并兼容的可编辑输入，基线不能跟着草稿重置。
+export function reconcileDraft(previous: Visible[], shown: Visible[], values: Values, initial: Values, creating: boolean, editable: boolean) {
+  const changes = changedValues(previous, values, initial, creating);
+  const old = new Map(previous.map(({ field }) => [field.code, field]));
+  const kept: Values = {}, baseline: Values = {};
+  for (const item of shown) {
+    const { code, kind, dictionary, active } = item.field;
+    const before = old.get(code);
+    if (!before || !active || before.kind !== kind || before.dictionary !== dictionary) continue;
+    if (!creating && Object.hasOwn(initial, code)) baseline[code] = [...initial[code]];
+    if (editable && (creating ? item.create : item.edit) && Object.hasOwn(changes, code)) kept[code] = [...changes[code]];
+  }
+  const count = Object.keys(kept).length;
+  return { initial: baseline, values: { ...structuredClone(baseline), ...kept }, count, discarded: Object.keys(changes).length - count };
+}
+
 // 查询条件按当前授权重新构造。只整理查询文本，保留编辑草稿和原始数值精度。
 export function filterValues(fields: Visible[], values: Values) {
   const active: Values = {};
@@ -321,7 +338,6 @@ export function markDetailOpened(resource: Module, id: string) {
   if (request?.id === id) request.ready = true;
 }
 
-const published = ref<Partial<Record<Module,number>>>({});
 export function provideDesign(resource: Resource, workspace = false) {
   const user = useUserStore();
   const base = workspace ? '/admin/pageFields/' + resource : '/admin/' + paths[resource as keyof typeof paths];
@@ -334,6 +350,15 @@ export function provideDesign(resource: Resource, workspace = false) {
   // 跨部门责任人可在本人任务中读取授权扩展值，工作簿仍需来源权限。
   const mayLoadSchema = computed(() => access.value.query ||
     (resource === 'orderTask' && user.permissionsReady && user.hasPermission(modules.orderTask.permission + ':query')));
+  const canLoad = computed(() => workspace ? mayLoadSchema.value
+    : ['query', 'add'].some((op) => user.hasPermission(modules[resource].permission + ':' + op)));
+  const owner = modules[resource].source;
+  // 仅约束本实例尚未完成的读取，不能把上个登录会话的版本强加给新页面。
+  const minimum = ref<number>();
+  // 保留原草稿和比较基线。置空 schema 会被业务表单视为撤权，触发关窗和数据重置。
+  const layoutStale = computed(() => user.permissionsReady && canLoad.value &&
+    minimum.value != null && (schema.value?.revision ?? -1) < minimum.value);
+  const readingLayout = ref(false);
   const designing = ref(false);
   const publishing = ref(false);
   const anchor = ref('');
@@ -342,8 +367,8 @@ export function provideDesign(resource: Resource, workspace = false) {
   const initial = ref<Values>({});
   const filters = ref<Values>({});
   const busy = ref(false);
-  const rowFields = computed(() => (schema.value?.fields ?? []).filter(f => f.field.anchor?.startsWith('rows.')));
-  const searchable = computed(() => [...(schema.value?.staffFilters ?? []), ...fields.value, ...rowFields.value.map(f => ({
+  const rowFields = computed(() => layoutStale.value ? [] : (schema.value?.fields ?? []).filter(f => f.field.anchor?.startsWith('rows.')));
+  const searchable = computed(() => layoutStale.value ? [] : [...(schema.value?.staffFilters ?? []), ...fields.value, ...rowFields.value.map(f => ({
     ...f, field: { ...f.field, name: rowLabel(resource, f.field.anchor.slice(5)) + ' · ' + f.field.name },
   }))].filter(f => f.field.searchable));
   const filterKey = () => 'di-plus:filters:v1:' + user.id + ':' + resource;
@@ -365,7 +390,7 @@ export function provideDesign(resource: Resource, workspace = false) {
   const patch = computed(() => changedValues(fields.value, values.value, initial.value, creating.value));
   const writable = computed(() => fields.value.some((f) => (creating.value ? f.create : f.edit)));
   const columns = computed(() =>
-    fields.value
+    layoutStale.value ? [] : fields.value
       .filter((f) => f.field.active && f.field.inList)
       .map(({ field }) => ({
         title: field.name,
@@ -376,26 +401,60 @@ export function provideDesign(resource: Resource, workspace = false) {
       }))
   );
   let version = 0;
-  async function refresh() {
-    if (workspace && !mayLoadSchema.value) return;
+  let reading: { seq: number; revision: number; task: Promise<void> } | undefined;
+  function refresh(): Promise<void> {
+    if (!user.permissionsReady || !canLoad.value) return Promise.resolve();
+    const revision = minimum.value;
+    if (layoutStale.value && reading?.seq === version && reading.revision === revision) return reading.task;
     const seq = ++version;
+    const task = readLayout(seq).finally(() => {
+      if (reading?.seq === seq) {
+        reading = undefined;
+        readingLayout.value = false;
+      }
+    });
+    // 同一实例的发布、父子布局同步和显式重试合用一次回读。普通手动刷新仍以后一次为准。
+    if (layoutStale.value && revision != null) {
+      reading = { seq, revision, task };
+      readingLayout.value = true;
+    }
+    return task;
+  }
+  async function readLayout(seq: number) {
     const session = captureSession();
     const result = (await getRequest(base + '/extensions')) as unknown as { data: Schema };
-    if (seq !== version || !isCurrentSession(session)) return;
-    const firstLoad = !schema.value;
+    if (seq !== version || !isCurrentSession(session) || !user.permissionsReady || !canLoad.value) return;
+    const revision = result.data?.revision;
+    if (!Array.isArray(result.data?.fields) || (minimum.value != null && (!Number.isSafeInteger(revision) || revision < minimum.value))) {
+      throw new Error('未取得最新页面设置');
+    }
+    const previous = schema.value;
+    const firstLoad = !previous;
+    const appearance = normalizeAppearance(result.data.appearance);
+    const header = result.data.fields.filter((f: Visible) => !f.field.anchor?.startsWith('rows.'));
+    // 款号、面料和辅料主档直接提供设计上下文，不经过内联工作簿的回读流程。
+    if (!workspace && previous && previous.revision !== revision) {
+      const shown = header.filter(item => !appearance.formHidden.includes(item.field.code));
+      const draft = reconcileDraft(fields.value, shown, values.value, initial.value, creating.value, true);
+      initial.value = draft.initial;
+      values.value = draft.values;
+      if (draft.discarded) message.warning('页面设置已更新，已移除隐藏、失权或类型变化的字段修改');
+      else if (draft.count) message.warning('页面设置已更新，已保留尚未保存的修改，请核对后再保存');
+    }
     loadPersonal();
-    schema.value = { ...result.data, buttons: result.data.buttons ?? [], appearance: normalizeAppearance(result.data.appearance) };
-    fields.value = result.data.fields.filter((f: Visible) => !f.field.anchor?.startsWith('rows.'));
+    schema.value = { ...result.data, buttons: result.data.buttons ?? [], appearance };
+    fields.value = header;
     filters.value = firstLoad ? structuredClone(defaults.value.values)
       : activePreset({pins:[], values:filters.value},searchable.value).values;
   }
   // 按授权值逐项比较。权限依赖重算但实际值未变时，不清空当前详情和未提交的动态字段。
-  const canLoad = computed(() => workspace ? mayLoadSchema.value
-    : ['query', 'add'].some((op) => user.hasPermission(modules[resource].permission + ':' + op)));
   watch(
     [() => user.permissionsReady, () => user.permissionVersion, () => user.fieldPermissionMap, canLoad],
     () => {
       version++;
+      reading = undefined;
+      readingLayout.value = false;
+      minimum.value = undefined;
       fields.value = [];
       schema.value = undefined;
       values.value = {};
@@ -409,15 +468,30 @@ export function provideDesign(resource: Resource, workspace = false) {
     },
     { immediate: true }
   );
-  watch(() => published.value[modules[resource].source], revision => {
-    if (schema.value && revision != null && revision !== schema.value.revision)
-      void refresh().catch(() => message.warning('页面设置已变化，请刷新页面'));
-  });
+  async function retryLayout() {
+    const session = captureSession();
+    try {
+      await refresh();
+      return isCurrentSession(session) && canLoad.value && user.permissionsReady && !!schema.value && !layoutStale.value;
+    } catch {
+      if (isCurrentSession(session) && layoutStale.value && !publishing.value)
+        message.warning({ key: 'layout-' + owner, content: '页面设置已变化，请重新读取设置' });
+      return false;
+    }
+  }
+  watch(() => published.value[owner], revision => {
+    if (revision == null || !user.permissionsReady || !canLoad.value) return;
+    minimum.value = Math.max(revision, minimum.value ?? 0);
+    if (!layoutStale.value) return;
+    // 即使首次读取尚未结束，也立即使发布前的请求失效。
+    version++;
+    void retryLayout();
+  }, { flush: 'sync' });
   const pending=new Map<string,number>();
   watch(() => schema.value?.revision, () => pending.clear());
   function callable(key:string,trigger?:string) {
     const appearance=schema.value?.appearance,flow=appearance?.flows?.[key];
-    return !!flow && (!trigger||trigger===flow.trigger) && !appearance?.buttons.includes(key)
+    return !layoutStale.value && !!flow && (!trigger||trigger===flow.trigger) && !appearance?.buttons.includes(key)
       && user.permissionsReady && modules[resource].source === resource && user.hasPermission('system:webhook:send') && user.hasPermission(webhookPermission(resource))
       && user.hasPermission(modules[resource].permission+':query');
   }
@@ -450,6 +524,10 @@ export function provideDesign(resource: Resource, workspace = false) {
   }
   let copying=false;
   function actionConfig(){
+    if (layoutStale.value) {
+      message.warning('页面设置已变化，请重新读取设置后再保存');
+      throw new Error('页面设置已变化');
+    }
     const revision=schema.value?.revision;
     const buttons=[...pending].filter(([key,rev])=>rev===revision&&callable(key,'saved')).map(([key])=>key);
     return buttons.length||copying ? {params:{pageActions:JSON.stringify({revision,buttons,copy:copying})}} : undefined;
@@ -462,16 +540,20 @@ export function provideDesign(resource: Resource, workspace = false) {
     const source = (row as { extensions?: Values })?.extensions ?? {};
     initial.value = isNew ? {} : source;
     values.value = isNew
-      ? Object.fromEntries(fields.value.filter((f) => f.create).map((f) => [f.field.code, source[f.field.code] ?? []]))
+      // 直接从业务详情复制时也只带入当前表单能填写的主表字段。保留原档和列表各自的显示规则。
+      ? Object.fromEntries(fields.value
+          .filter(({ field, create }) => create && field.active && !schema.value?.appearance?.formHidden.includes(field.code))
+          .map(({ field }) => [field.code, [...(source[field.code] ?? [])]]))
       : { ...source };
   }
   function display(key: string, row: { extensions?: Values }) {
+    if (layoutStale.value) return '';
     const entry = fields.value.find((f) => f.field.code === key);
     if (!entry) return '';
     return extensionLabel(entry, row.extensions) || '—';
   }
   async function notify(id: string) {
-    if (!id || busy.value || !schema.value?.buttons.length) return;
+    if (!id || busy.value || layoutStale.value || !schema.value?.buttons.length) return;
     busy.value = true;
     const session = captureSession();
     try {
@@ -484,23 +566,28 @@ export function provideDesign(resource: Resource, workspace = false) {
   async function publish(page: Designer['page']) {
     const session = captureSession();
     if (!rights.value.publish) throw new Error('没有发布页面权限');
+    if (layoutStale.value || (schema.value && schema.value.revision > page.revision))
+      throw new Error('页面设置已更新，请重新读取后再发布');
     if (publishing.value) throw new Error('正在发布页面');
+    // 服务端为无编码的新字段分配主键，删除则必须显式列出。排序、显隐和启停不改变授权目录。
+    const catalogChanged = !!page.removed?.length || page.fields.some(field => !field.code?.trim());
     publishing.value = true;
     try {
       await putRequest(path, page);
-      if (!isCurrentSession(session) || !rights.value.edit) return;
+      if (!isCurrentSession(session)) return;
+      invalidatePublished(owner, page.revision, catalogChanged);
+      if (!rights.value.edit) return;
       // 发布接口不返回版本或新字段编码。运行时授权字段和完整设计稿均以服务端回读为准。
       const [runtime, editor] = await Promise.allSettled([refresh(), configure()]);
       if (!isCurrentSession(session) || !rights.value.edit) return;
       const revision = schema.value?.revision;
-      if (runtime.status === 'fulfilled' && revision != null && revision > page.revision) {
-        published.value[modules[resource].source] = revision;
+      if (runtime.status === 'fulfilled' && !layoutStale.value && revision != null && revision > page.revision) {
         if (editor.status === 'fulfilled' && editor.value.data?.page?.revision === revision) {
           message.success('页面已发布，适用于全公司');
           return editor.value.data;
         }
       }
-      message.warning('页面已发布，未能读取最新设置，请关闭后重新打开');
+      message.warning('页面已发布，未能读取最新设置，请重新读取后核对');
     } finally {
       publishing.value = false;
     }
@@ -541,7 +628,11 @@ export function provideDesign(resource: Resource, workspace = false) {
     publish,
     configure,
     refresh,
-    shown: (key: string) => designing.value || !schema.value?.appearance?.formHidden.includes(key),
+    layoutStale,
+    readingLayout,
+    retryLayout,
+    shown: (key: string) => !(layoutStale.value && key.startsWith('ext_')) &&
+      (designing.value || !schema.value?.appearance?.formHidden.includes(key)),
   };
   provide(designKey, design);
   return design;
