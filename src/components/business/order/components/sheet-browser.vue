@@ -258,7 +258,7 @@
       rowAnchors.visible('sizeName') &&
       user.hasPermission('order:productionorder:query') && user.canViewField('productionOrder', 'ratioPlans') &&
       user.hasPermission('product:item:query') && user.canViewField('productItem', 'sizes') &&
-      user.canViewField('productItemSize', 'name') && filtered.value.some(entry => entry.kind === '新增' && !!entry.sizeId),
+      filtered.value.some(entry => entry.kind === '新增' && !!entry.sizeId),
   });
 </script>
 <style scoped>

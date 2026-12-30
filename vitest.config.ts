@@ -74,6 +74,7 @@ export default defineConfig({
         '**/item-packing-browser.test.ts',
         '**/criterion-picker.test.ts',
         '**/sheet-browser.test.ts',
+        '**/size-source-access.test.ts',
         '**/tech-source.test.ts',
         '**/design-allocation.test.ts',
         '**/capacity-calendar.test.ts',

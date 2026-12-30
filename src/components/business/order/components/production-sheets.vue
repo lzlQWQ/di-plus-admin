@@ -552,7 +552,7 @@
   );
   const canBringSizes = computed(() => props.group === 'ratioPlans' && canAdd.value &&
     user.hasPermission('product:item:query') && ['disabledFlag', 'sizes'].every((k) => user.canViewField('productItem', k)) &&
-    ['name', 'disabledFlag'].every((k) => user.canViewField('productItemSize', k)) &&
+    user.canViewField('productItemSize', 'disabledFlag') &&
     ['color', 'sizeName', 'po'].every(lineView) && ['color', 'po'].every((k) => writable(k, {})));
   interface BrowseInput {
     item: string;
