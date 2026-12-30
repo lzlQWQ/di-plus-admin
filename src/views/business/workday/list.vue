@@ -125,6 +125,7 @@
         <template v-else>
           <RecordTable
             row-key="day"
+            :pin-leading="['day']"
             size="small"
             bordered
             :columns="company?.arranged ?? columns"

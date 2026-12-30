@@ -59,6 +59,7 @@
       <a-alert v-if="failed" type="error" show-icon message="成本盘点读取失败，请刷新核对" />
       <a-empty v-else-if="!columns.length" description="请在列设置中恢复可见列" />
       <RecordTable v-else v-bind="list.table" :query="paging" :columns="columns" :data-source="rows" row-key="id"
+        :pin-leading="['itemCode', 'batch']"
         bordered size="small" :loading="loading || busy" :pagination="false" @query-change="firstPage">
         <template #bodyCell="{ column, text }">
           <template v-if="numeric(column.dataIndex)">{{ displayDecimal(text) }}</template>

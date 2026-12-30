@@ -1,5 +1,23 @@
 export const selectionColumnWidth = 48;
 
+// 只固定当前列设置中连续排在最左边的标识列。始终留出可读的一列以及边框、滚动条空间。
+export function pinLeadingColumns<T extends { dataIndex?: string; key?: string; width?: number | string; fixed?: unknown }>(
+  columns: T[], fields: readonly string[], width: number, selectionWidth: number
+): T[] {
+  if (!width || !fields.length || columns.some((column) => column.fixed)) return columns;
+  let room = width - selectionWidth - 20;
+  let count = 0;
+  while (count + 1 < columns.length) {
+    const column = columns[count];
+    if (!fields.includes(column.dataIndex || column.key || '')) break;
+    room -= Number(column.width) || 160;
+    if (room < Math.max(128, Math.min(220, Number(columns[count + 1].width) || 160))) break;
+    count++;
+  }
+  if (!count) return columns;
+  return columns.map((column, index) => index < count ? { ...column, fixed: 'left' } : column);
+}
+
 // 计算可完整显示的连续列数。额外为原生纵向滚动条与表格边框留出空间。
 export function fittingColumns(width: number, fields: readonly { width: number }[], required: number) {
   let remaining = width - selectionColumnWidth - 20;

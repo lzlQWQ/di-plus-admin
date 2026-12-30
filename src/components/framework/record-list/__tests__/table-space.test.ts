@@ -1,7 +1,32 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { observeTableSpace } from '../table-space';
+import { observeTableSpace, pinLeadingColumns, selectionColumnWidth } from '../table-space';
 
 afterEach(() => { vi.unstubAllGlobals(); });
+
+describe('宽表仅保留左侧可见标识', () => {
+  const fields = ['itemCode', 'batch'];
+  const code = { dataIndex: 'itemCode', width: 168 };
+  const batch = { dataIndex: 'batch', width: 168 };
+  const amount = { dataIndex: 'amount', width: 134 };
+  const columns = [code, batch, amount, { dataIndex: 'price', width: 134 }];
+  const pinned = (width: number) => pinLeadingColumns(columns, fields, width, selectionColumnWidth);
+  it('宽度含勾选框和滚动条，停靠时只保留一列，手机释放全部可用空间', () => {
+    expect(pinned(538)).toEqual([{ ...code, fixed: 'left' }, { ...batch, fixed: 'left' }, amount, columns[3]]);
+    expect(pinned(537)).toEqual([{ ...code, fixed: 'left' }, ...columns.slice(1)]);
+    expect(pinned(272)).toBe(columns);
+    expect(pinned(0)).toBe(columns);
+    expect(code).not.toHaveProperty('fixed');
+    expect(batch).not.toHaveProperty('fixed');
+  });
+  it('隐藏、换序、手动拖宽、原有固定列及只有标识列的场景都不强行锁列', () => {
+    expect(pinLeadingColumns([batch, amount], fields, 540, 0)).toEqual([{ ...batch, fixed: 'left' }, amount]);
+    expect(pinLeadingColumns([batch, amount, code], fields, 540, 0)).toEqual([{ ...batch, fixed: 'left' }, amount, code]);
+    for (const input of [[amount, code], [{ ...code, width: 750 }, amount], [code, { ...amount, fixed: 'right' }], [code]]) {
+      expect(pinLeadingColumns(input, fields, 760, 0)).toBe(input);
+    }
+    expect(pinLeadingColumns(columns, [], 760, 0)).toBe(columns);
+  });
+});
 
 function observeList(embedded = false, inPanel = false) {
   const targets = new Set<object>();

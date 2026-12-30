@@ -8,7 +8,7 @@
   import { queryLocal, type HeaderQuery } from './header-query';
   import { useHeaderFilters } from './header-filters';
   import RecordHeader from './record-header.vue';
-  import { observeTableSpace, selectionColumnWidth } from './table-space';
+  import { observeTableSpace, pinLeadingColumns, selectionColumnWidth } from './table-space';
   import './record-table.less';
   import { mergeColumn, type SavedColumn, type TableColumn } from '/@/components/support/table-operator/table-column-merge';
 
@@ -49,6 +49,7 @@
     inheritAttrs: false,
     props: {
       columns: { type: Array as PropType<readonly object[]>, default: () => [] },
+      pinLeading: Array as PropType<readonly string[]>,
       tableId: Number,
       dataSource: { type: Array as PropType<readonly object[]>, default: () => [] },
       emptyHint: String,
@@ -273,6 +274,16 @@
       // Ant 的 scroll.y 只限制表体。把剩余高度留给表格外壳，末页不足一屏时分页位置保持不变。
       const bodyHeight = ref<number>();
       const tableRef = shallowRef<{ $el: HTMLElement } | null>(null);
+      const pinWidth = ref(0);
+      watch([tableRef, () => !!props.pinLeading?.length], ([instance, enabled], _, cleanup) => {
+        const el = instance?.$el;
+        if (!enabled || !el?.closest || typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(([entry]) => {
+          pinWidth.value = Math.floor(entry.contentRect.width);
+        });
+        observer.observe(el);
+        cleanup(() => observer.disconnect());
+      }, { flush: 'post' });
       watch(tableRef, (instance, _, cleanup) => {
         if (typeof ResizeObserver === 'undefined' || !instance?.$el?.closest) return;
         const stop = observeTableSpace(instance.$el, height => { bodyHeight.value = height; });
@@ -290,6 +301,7 @@
         const { action, ...tableSlots } = slots;
         // Ant 默认在触发 onChange 前丢掉当前 dataSource 之外的键。仅对共用列表的本地分页开启保留，筛选范围仍由 recordView 校准。
         const selection = attrs.rowSelection as { preserveSelectedRowKeys?: boolean; type?: string } | undefined;
+        const check = (attrs.rowSelection ?? attrs['row-selection']) as { columnWidth?: number | string } | undefined;
         const preservePageKeys = props.localPage && !props.query && props.recordView && selection &&
           selection.type !== 'radio' && selection.preserveSelectedRowKeys == null;
         const grid = h(
@@ -308,7 +320,9 @@
               },
             ],
             dataSource: rows.value,
-            columns: columns.value,
+            columns: props.pinLeading
+              ? pinLeadingColumns(columns.value, props.pinLeading, pinWidth.value, check ? Number(check.columnWidth) || selectionColumnWidth : 0)
+              : columns.value,
             tableLayout: 'fixed',
             scroll: {
               ...props.scroll,

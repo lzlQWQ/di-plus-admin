@@ -38,6 +38,7 @@ function mount(data: Row[] = [first, second, third], usePageRows = false) {
   const table = detail.detailTable;
   const columns = shallowRef([{ dataIndex: 'name', title: '材料' }]);
   const tableId = ref<number>();
+  const pinLeading = ref<string[]>();
   const matches = shallowRef<Row[]>();
   const total = ref<number>();
   const app = renderer.createApp({
@@ -48,6 +49,7 @@ function mount(data: Row[] = [first, second, third], usePageRows = false) {
           ref: i ? undefined : table,
           ...(enabled.value ? list.table : {}),
           columns: columns.value,
+          pinLeading: pinLeading.value,
           tableId: tableId.value,
           dataSource: source.value,
           localPage: page.value,
@@ -81,8 +83,55 @@ function mount(data: Row[] = [first, second, third], usePageRows = false) {
     await settle();
   };
   return { source, page, query, copies, enabled, list, header, displayed, filter, reset: () => table.value!.reset(),
-    root, table, columns, tableId, matches, total, pageRows, grid, operator, setVisible, detail, checked };
+    root, table, columns, tableId, matches, total, pageRows, grid, operator, setVisible, detail, checked, pinLeading };
 }
+
+it('宽表按个人可见顺序和实际拖动后的列宽固定首列，保留原筛选和勾选', async () => {
+  const { root, grid, columns, pinLeading, header, filter, list, displayed } = mount();
+  const target = all(root).find((el) => el.type === 'table')!;
+  Object.assign(target, { closest: () => null });
+  let measure!: (width: number) => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: (entries: object[]) => void) {
+      measure = (width) => callback([{ contentRect: { width } }]);
+    }
+    observe = vi.fn();
+    disconnect = disconnect;
+  });
+  try {
+    const label = { dataIndex: 'name', title: '材料' };
+    const price = { dataIndex: 'price', title: '价格' };
+    columns.value = [label, price];
+    pinLeading.value = ['name'];
+    await settle();
+    measure(560);
+    await settle();
+    expect(grid().columns[0].fixed).toBe('left');
+    expect(grid().columns).toHaveLength(2);
+    await filter('棉');
+    list.table.rowSelection.onChange([first.id]);
+    header().onResize(550);
+    await settle();
+    expect(grid().columns[0].fixed).toBeUndefined();
+    header().onResize();
+    await settle();
+    expect(grid().columns[0].fixed).toBe('left');
+    expect(displayed()).toEqual([first, second]);
+    expect(list.selected).toEqual([first]);
+    columns.value = [price, label];
+    await settle();
+    expect(grid().columns.every((column: { fixed?: string }) => !column.fixed)).toBe(true);
+    columns.value = [price];
+    await settle();
+    expect(grid().columns.map((column: { dataIndex: string }) => column.dataIndex)).toEqual(['price']);
+    pinLeading.value = undefined;
+    await settle();
+    expect(disconnect).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 // Ant 的默认实现会先对本页数据执行键查找。直接在替身上调用 onChange 无法复现页外选择丢失。
 function toggleAntCheckbox(props: Record<string, unknown>, selectAll = false) {

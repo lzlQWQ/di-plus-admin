@@ -53,6 +53,7 @@
         size="small"
         bordered
         row-key="period"
+        :pin-leading="['period']"
         :custom-row="canAct ? list.customRow : undefined"
         :local-value="localValue"
         :scroll="{ x: 'max-content' }"
