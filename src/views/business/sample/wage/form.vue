@@ -1,6 +1,7 @@
 <template>
   <a-modal v-model:open="open" title="批量转样衣工资" width="min(820px, 96vw)" :closable="!busy" :mask-closable="false" :keyboard="!busy">
-    <a-form layout="vertical" :disabled="busy">
+    <a-alert v-if="completed" :type="unconfirmed ? 'warning' : 'success'" :message="completed" show-icon />
+    <a-form layout="vertical" :disabled="locked">
       <a-form-item label="工资日期" required><a-date-picker v-model:value="date" value-format="YYYY-MM-DD" /></a-form-item>
       <a-form-item label="已审核的生产记录" required>
         <a-space wrap>
@@ -15,7 +16,12 @@
             @focus="search()"
             @search="search"
             @select="pick"
-          />
+          >
+            <template #option="{ label, value }">
+              {{ label }}
+              <small v-if="choiceNote(value)" style="display: block; white-space: normal">{{ choiceNote(value) }}</small>
+            </template>
+          </a-select>
         </a-space>
       </a-form-item>
       <p>整单引入该生产记录的所有计件行，每单可填不同工价。按员工合并生成工资草稿，已计薪来源不能重复使用。</p>
@@ -24,17 +30,21 @@
         <template #renderItem="{ item }"
           ><a-list-item
             ><a-space wrap>
-              <strong>{{ item.label }}</strong
-              ><template v-if="item.patternId">
+              <strong>{{ item.label }}</strong>
+              <small v-if="item.kind === 'progress' ? progressNote(item.id) : capacityNote(item.id)">
+                {{ item.kind === 'progress' ? progressNote(item.id) : capacityNote(item.id) }}
+              </small>
+              <template v-if="item.patternId">
                 <span>{{ item.patternLabel }} · 按节点取价</span>
-                <a-button type="link" @click="clearPattern(item)">改为手填</a-button>
+                <small v-if="selectedPattern(item.patternId)">{{ selectedPattern(item.patternId) }}</small>
+                <a-button v-if="!completed" type="link" :disabled="busy" @click="clearPattern(item)">改为手填</a-button>
               </template>
               <template v-else>
                 <span>单价（元）</span>
-                <DecimalNumber v-model:value="item.price" :min="0" :precision="8" :controls="false" />
+                <DecimalNumber v-model:value="item.price" :disabled="locked" :min="0" :precision="8" :controls="false" />
               </template>
-              <a-button v-if="canPrice && item.kind === 'progress'" @click="openPatterns(item)">选择版单</a-button>
-              <a-button type="link" danger @click="remove(item.id)">移除</a-button>
+              <a-button v-if="!completed && canPrice && item.kind === 'progress'" :disabled="busy" @click="openPatterns(item)">选择版单</a-button>
+              <a-button v-if="!completed" :disabled="busy" type="link" danger @click="remove(item.id)">移除</a-button>
             </a-space></a-list-item
           ></template
         >
@@ -43,19 +53,23 @@
     <template #footer
       ><div style="text-align: left">
         <a-space>
-          <a-button :disabled="busy" @click="open = false">取消</a-button>
-          <a-button type="primary" :disabled="!rows.length" :loading="busy" @click="save">生成工资草稿</a-button>
+          <a-button :disabled="busy" @click="open = false">{{ completed ? '关闭' : '取消' }}</a-button>
+          <a-button v-if="!completed" type="primary" :disabled="!rows.length" :loading="busy" @click="save">生成工资草稿</a-button>
         </a-space>
       </div></template
     >
   </a-modal>
   <a-modal :open="!!choosing" title="选择同款已审核版单" :mask-closable="false"
     :body-style="{ display: 'flex', flexDirection: 'column', gap: '8px' }" @cancel="cancelChoice">
+    <ReferenceValues v-if="styleId" source="productItem" label="款号" :id="styleId" :enabled="open && canPrice && !!choosing" />
     <a-input-search v-model:value.trim="patternCode" style="flex: none" placeholder="按版号搜索" :maxlength="48" @search="findPatterns(1)" />
     <a-list :loading="loading" :data-source="patterns" style="min-height: 72px; overflow: auto; overflow-wrap: anywhere">
       <template #renderItem="{ item }">
         <a-list-item>
-          <span>{{ item.itemCode }} · {{ patternLabel(item) }}</span>
+          <span>
+            {{ item.itemCode }} · {{ patternLabel(item) }}
+            <small v-if="patternNote(item.id)" style="display: block">{{ patternNote(item.id) }}</small>
+          </span>
           <a-button :disabled="loading || !item.ieApproved" @click="setPattern(item)">{{ item.ieApproved ? '选用' : '工时未审' }}</a-button>
         </a-list-item>
       </template>
@@ -66,7 +80,9 @@
   </a-modal>
 </template>
 <script setup lang="ts">
-  import { computed, ref, watch } from 'vue';
+  import { useOptionNotes } from '/@/components/business/workforce/references';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { computed, ref, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { sampleApi } from '/@/api/business/sample/sample-api';
@@ -83,6 +99,9 @@
   const open = ref(false),
     busy = ref(false),
     date = ref<string>();
+  const completed = ref('');
+  const unconfirmed = ref(false);
+  const locked = computed(() => busy.value || !!completed.value);
   const kind = ref<Production['kind']>('progress');
   type Entry = Production & { label: string; patternLabel?: string };
   const rows = ref<Entry[]>([]);
@@ -121,13 +140,14 @@
     total.value = 0;
   }
   function clearPattern(item: Entry) {
+    if (locked.value) return;
     item.patternId = undefined;
     item.patternVersion = undefined;
     item.patternLabel = undefined;
   }
   function setPattern(row: PatternVO) {
     const item = choosing.value;
-    if (!item || !canPrice.value || loading.value || !row.approved || !row.ieApproved || row.itemId !== styleId.value) return;
+    if (locked.value || !item || !canPrice.value || loading.value || !row.approved || !row.ieApproved || row.itemId !== styleId.value) return;
     item.patternId = row.id;
     item.patternVersion = row.version;
     item.patternLabel = patternLabel(row);
@@ -135,6 +155,7 @@
     cancelChoice();
   }
   async function openPatterns(item: Entry) {
+    if (locked.value) return;
     if (busy.value || !canPrice.value || item.kind !== 'progress') return;
     cancelChoice();
     choosing.value = item;
@@ -191,8 +212,9 @@
     }
   }
   watch(
-    () => user.permissionVersion,
+    () => [user.permissionVersion, user.loginStamp],
     () => {
+      ++seq;
       cancelChoice();
       rows.value = [];
       options.value = [];
@@ -213,10 +235,15 @@
     )
   );
   let seq = 0;
+  onBeforeUnmount(() => { ++seq; ++pickSeq; });
   function remove(id: string) {
+    if (locked.value) return;
     rows.value = rows.value.filter((r) => r.id !== id);
   }
   function showModal() {
+    if (busy.value || open.value) return;
+    completed.value = '';
+    unconfirmed.value = false;
     // 同一会话内关闭后立即重开时，上一轮生产记录查询也必须失效。
     ++seq;
     cancelChoice();
@@ -231,6 +258,7 @@
     open.value = true;
   }
   async function search(keyword?: string) {
+    if (locked.value || !open.value) return;
     const token = ++seq,
       session = captureSession();
     options.value = [];
@@ -243,6 +271,7 @@
     );
   }
   function pick(id: string) {
+    if (locked.value || !open.value) return;
     const source = options.value.find((o) => o.value === id);
     if (!source || rows.value.some((r) => r.id === id)) return;
     if (rows.value.length >= 50) {
@@ -252,7 +281,8 @@
     rows.value.push({ id, version: source.version, kind: kind.value, label: source.label, price: '' });
   }
   async function save() {
-    if (!open.value || busy.value || !rows.value.length || choosing.value) return;
+    if (!open.value || locked.value || !rows.value.length || choosing.value || rows.value.some((row) => !available.value.some((o) => o.value === row.kind))) return;
+    const token = ++seq;
     const session = captureSession();
     busy.value = true;
     try {
@@ -261,17 +291,20 @@
         return;
       }
       const { data } = await wageApi.batch(date.value, rows.value.map(wageSource));
-      if (!isCurrentSession(session)) return;
-      message.success('已生成 ' + data.length + ' 张工资草稿');
-      open.value = false;
+      if (!open.value || token !== seq || !isCurrentSession(session)) return;
+      unconfirmed.value = !Array.isArray(data) || !data.length || data.some((id) => typeof id !== 'string' || !id);
+      completed.value = unconfirmed.value ? '已保存，请到工资列表核对生成结果' : '已生成 ' + data.length + ' 张工资草稿，请到工资列表核对';
+      if (unconfirmed.value) message.warning(completed.value);
+      else message.success(completed.value);
       emit('reloadList');
     } catch (error) {
-      if (!isCurrentSession(session)) return;
+      if (!open.value || token !== seq || !isCurrentSession(session)) return;
       errorReporter.captureError(error);
       const e = error as { data?: { code?: number }; response?: { status?: number } };
       if (e.data?.code === 30004 || e.data?.code === 30038 || (e.data?.code == null && e.response?.status !== 403)) {
-        message.warning('工资草稿生成结果未明，请刷新核对后再操作');
-        open.value = false;
+        unconfirmed.value = true;
+        completed.value = '工资草稿生成结果未明，请刷新核对后再操作';
+        message.warning(completed.value);
         emit('reloadList');
       }
     } finally {
@@ -279,4 +312,28 @@
     }
   }
   defineExpose({ showModal });
+
+  const canReadSource = (source: Production['kind']) => open.value && available.value.some((entry) => entry.value === source);
+  const choiceNote = useOptionNotes(() => options.value, () => canReadSource(kind.value) && !!options.value.length && !locked.value, [
+    { source: () => kind.value === 'progress' ? 'sampleProgress' : 'sampleCapacity', label: '来源', slot: 'production', id: (row) => row.value },
+  ]);
+  function rowNotes(source: Production['kind']) {
+    return useOptionNotes(
+      () => rows.value.filter((entry) => entry.kind === source),
+      () => canReadSource(source) && rows.value.some((row) => row.kind === source),
+      [{ source: source === 'progress' ? 'sampleProgress' : 'sampleCapacity', slot: source, label: '来源', id: (row) => row.id }]
+    );
+  }
+  const progressNote = rowNotes('progress');
+  const capacityNote = rowNotes('capacity');
+  const patternNote = useOptionNotes(
+    () => patterns.value.filter((item) => item.itemId === styleId.value),
+    () => open.value && canPrice.value && !!choosing.value && !!styleId.value && !loading.value,
+    [{ source: 'productPattern', slot: 'pattern', label: '版单', id: (row) => row.id }]
+  );
+  const selectedPattern = useOptionNotes(
+    () => rows.value.filter((row) => row.kind === 'progress' && !!row.patternId),
+    () => canPrice.value && canReadSource('progress') && rows.value.some((row) => !!row.patternId),
+    [{ source: 'productPattern', slot: 'pattern', label: '版单', id: (row) => row.patternId }]
+  );
 </script>

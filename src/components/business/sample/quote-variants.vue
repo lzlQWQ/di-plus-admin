@@ -6,9 +6,10 @@
           <a-alert v-if="options.excluded" type="warning" show-icon message="已排除名称或编码重复、缺失或不可用的选项，请核对款号档案。" />
           <template v-if="mode">
             <RecordTable
+              @column-visibility="rowAnchors.changed"
               :query="query"
               :table-id="TABLE_ID_CONST.BUSINESS.SAMPLE_BATCH_VARIANTS"
-              :columns="columns"
+              :columns="[...columns, ...axes]"
               :data-source="rows"
               :row-selection="selection"
               :custom-row="customRow"
@@ -73,7 +74,10 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useSourceColumns } from '/@/components/business/workforce/references';
   import { computed, reactive, ref, watch } from 'vue';
+  import { useUserStore } from '/@/store/modules/system/user';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { queryLocal, type HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -158,7 +162,10 @@
       const color = colors.value[bySize ? b : a],
         size = sizes.value[bySize ? a : b];
       const variant = { color: color?.name, size: size?.name };
-      return { ...variant, colorCode: color?.code, sizeCode: size?.code, key: variantKey(variant) };
+      return {
+        ...variant, colorCode: color?.code, sizeCode: size?.code, key: variantKey(variant),
+        colorId: color?.colorId, sizeId: size?.sizeId,
+      };
     });
   });
   type Row = (typeof rows.value)[number];
@@ -213,6 +220,18 @@
       props.empty && reuse.value
     );
   }
+
+  const user = useUserStore();
+  const rowAnchors = useReferenceAnchors();
+  const axes = useSourceColumns<Row>(() => rows.value, () => !!props.options && !!mode.value &&
+    user.hasPermission('sample:quote:query') && user.hasPermission('product:item:query') && user.canViewField('sampleQuote', 'styleId'), [
+    { source: 'productColor', slot: 'color', label: '颜色', id: (row) => row.colorId,
+      enabled: () => mode.value !== 'size' && rowAnchors.visible('color') &&
+        user.canViewField('sampleQuote', 'color') && user.canViewField('productItem', 'colors') },
+    { source: 'productSize', slot: 'size', label: '尺码', id: (row) => row.sizeId,
+      enabled: () => mode.value !== 'color' && rowAnchors.visible('size') &&
+        user.canViewField('sampleQuote', 'size') && user.canViewField('productItem', 'sizes') },
+  ]);
 </script>
 <style scoped>
   .picker {

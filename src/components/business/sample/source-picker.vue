@@ -33,7 +33,7 @@
             title="历史用料"
             :table-id="TABLE_ID_CONST.BUSINESS.SAMPLE_HISTORY_MATERIAL"
             :rows="materials"
-            :columns="columns"
+            :columns="[...columns, ...materialFields]"
             :disabled="checking"
             @pick="rows = $event"
           />
@@ -68,6 +68,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useSourceColumns } from '/@/components/business/workforce/references';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -77,6 +78,7 @@
   import { captions, configs, sampleApi, type DocumentRow, type Line } from '/@/api/business/sample/sample-api';
   import { quoteChoices, quoteFill, wageFill, type SourceKind } from '/@/api/business/sample/sample-drafts';
   import SampleSourceBrowser from './sample-source-browser.vue';
+  import { materialLinks } from './references';
   import SampleImportLines from './sample-import-lines.vue';
 
   const props = defineProps<{
@@ -129,6 +131,7 @@
     choices.value.rows.map(({ seq, row, issue, target, values: patch }) => ({
       seq,
       id: row.id,
+      materialId: row.materialId,
       materialName: row.materialName,
       spec: row.spec || '通用',
       issue,
@@ -224,6 +227,10 @@
   }
   watch(() => [props.draft, props.draft.styleId, props.draft.employeeId, props.disabled, sources.value], close);
   onBeforeUnmount(close);
+
+  const materialFields = useSourceColumns(() => materials.value,
+    () => visible.value && !!picked.value && source.value === 'quote' && sources.value.includes('quote'),
+    materialLinks<{ materialId: unknown }>((row) => row.materialId, () => props.view('materialId') && props.view('lines')), 'detail');
 </script>
 
 <style scoped>

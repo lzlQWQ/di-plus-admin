@@ -16,6 +16,9 @@
         <span v-if="source.customerName && customerVisible">{{ source.customerName }}</span>
         <span>{{ source.color || '不限颜色' }} · {{ source.size || '不限尺码' }}</span>
         <strong class="amount">报价 ¥ {{ displayDecimal(source.amount) }}</strong>
+        <ReferenceValues v-if="user.canViewField('sampleQuote', 'number')" source="sampleQuote" label="报价单" :id="source.id" :enabled="open && allowed" />
+        <ReferenceValues source="productItem" label="款号" :id="referenceId(source.styleId)" :enabled="open && allowed" />
+        <ReferenceValues v-if="source.customerId && customerVisible" source="customer" label="客户" :id="referenceId(source.customerId)" :enabled="open && allowed" />
       </div>
       <div>只更新勾选规格的通用出货价，吊牌价、成本价和客户专属价格保持不变。已审核的规格价格不可更改。</div>
       <a-tabs :active-key="tab" size="small" @change="(k: string | number) => switchTab(String(k))">
@@ -45,10 +48,11 @@
         </div>
       </div>
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         :table-id="TABLE_ID_CONST.EMBEDDED.SAMPLE_TRANSFER"
         :loading="loading"
         row-key="id"
-        :columns="columns"
+        :columns="[...columns, ...skuFields, ...standardFields]"
         :query="preview ? undefined : headers"
         @query-change="load(1)"
         :data-source="preview ? selected : rows"
@@ -109,6 +113,9 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { referenceId, useSourceColumns } from '/@/components/business/workforce/references';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, ref, onBeforeUnmount, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
@@ -122,6 +129,7 @@
   import { labels, type SkuOption } from '/@/api/business/product/sku-model';
   import { productPriceApi } from '/@/api/business/product/price/price-api';
   import { skuAccess } from '../product/sku/access';
+  import { useStandardSources } from '../product/sku/standard-sources';
   import { sampleApi, type DocumentRow } from '/@/api/business/sample/sample-api';
   import { quoteBatchApi } from '/@/api/business/sample/quote-batch-api';
   import { skuProblem, quoteProblem, transferRows } from './quote-actions';
@@ -305,6 +313,23 @@
       saving.value = false;
     }
   }
+
+  // 价格引用以规格主键读取，款色款码行的主键不等于颜色、尺码档案主键。
+  const skuRows = () => preview.value ? selected.value : rows.value;
+  const canReadSku = () => open.value && allowed.value && !!source.value && !loading.value && !blocked.value &&
+    user.canViewField('productItem', 'skus');
+  const matchesQuote = (row: SkuOption) => !!row.itemId && row.itemId === source.value?.styleId;
+  const rowAnchors = useReferenceAnchors();
+  const skuFields = useSourceColumns<SkuOption>(skuRows,
+    () => canReadSku() && rowAnchors.visible('colorName', 'sizeName', 'brandName', 'subItemCode', 'barcode', 'outPrice'), [
+    { source: 'productPrice', slot: 'sku', label: '规格', id: (row) => matchesQuote(row) ? row.id : undefined },
+  ]);
+  const { columns: standardFields } = useStandardSources<SkuOption>({
+    rows: skuRows,
+    read: key => access.view(key) && rowAnchors.visible(key),
+    ids: (row) => matchesQuote(row) ? row : undefined,
+    enabled: canReadSku,
+  });
 </script>
 <style scoped>
   .sheet {

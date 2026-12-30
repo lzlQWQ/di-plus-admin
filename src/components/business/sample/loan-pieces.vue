@@ -2,6 +2,7 @@
   <a-button data-design-button="逐件借样" data-design-trigger="saved" :disabled="disabled" @click="open">逐件借样</a-button>
   <a-modal :open="visible" title="逐件借样" :width="780" :mask-closable="false" @cancel="close">
     <div class="piece-picker">
+      <ReferenceValues source="sampleOrder" label="样品订单" :id="sourceId" :enabled="visible && !disabled" />
       <div class="piece-tools">
         <a-input
           ref="reader"
@@ -72,6 +73,7 @@
 </template>
 
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';

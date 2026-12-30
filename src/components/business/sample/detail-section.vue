@@ -14,9 +14,10 @@
     <span v-if="section.key === 'experiments'">颜色取样品订单明细中的颜色名称</span>
   </div>
   <RecordTable
+    @column-visibility="rowAnchors.changed"
     ref="table"
     :table-id="section.tableId"
-    :columns="columns"
+    :columns="[...columns, ...materialFields]"
     :data-source="rows"
     :row-key="identity"
     :local-value="display"
@@ -39,6 +40,8 @@
   </RecordTable>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useSourceColumns } from '/@/components/business/workforce/references';
   import { computed, ref } from 'vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -51,7 +54,9 @@
   import { sectionLabels, sectionNumbers, type Section } from '/@/api/business/sample/sample-sections';
   import { previewCraftCost } from './quote-actions';
   import SampleField from './field.vue';
+  import { materialLinks } from './references';
   const props = defineProps<{
+    active?: boolean;
     section: Section; rows: Line[]; kind: Kind; view: (key: string) => boolean; write: (key: string) => boolean; busy: boolean; dirty: boolean;
   }>();
   const emit = defineEmits<{ replace: [rows: Line[]]; upload: [row: Line, pending: boolean] }>();
@@ -105,6 +110,11 @@
     emit('replace', props.rows.filter((item) => item !== row));
     emit('upload', row, false);
   }
+
+  const rowAnchors = useReferenceAnchors();
+  const materialFields = useSourceColumns<Line>(() => props.rows,
+    () => !!props.active && props.section.keys.includes('materialId') && props.view(props.section.key),
+    materialLinks<Line>((row) => row.materialId, () => props.view('materialId') && rowAnchors.visible('materialId')), 'detail');
 </script>
 <style scoped>
   .tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }

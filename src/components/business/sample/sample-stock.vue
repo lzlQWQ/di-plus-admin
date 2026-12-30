@@ -11,6 +11,7 @@
     :dirty="!!code"
     @close="close"
   >
+    <ReferenceValues v-if="page" source="sampleOrder" label="样品订单" :id="sourceId" :enabled="showSources()" />
     <RecordSection v-if="writable" title="逐件收发" hint="首次入库后，该样单只能逐件扫码借还。每次过账一件。">
       <a-space wrap>
         <a-select
@@ -24,7 +25,12 @@
           show-search
           option-filter-prop="label"
           allow-clear
-        />
+        >
+          <template #option="{ label, id }">
+            {{ label }}
+            <small v-if="warehouseNote(id)" style="display: block; white-space: normal">{{ warehouseNote(id) }}</small>
+          </template>
+        </a-select>
         <a-input
           v-model:value="code"
           :maxlength="64"
@@ -38,6 +44,7 @@
         <a-button v-if="can('stockIn')" :disabled="!ready" @click="confirmPost('stockIn')">入库过账</a-button>
         <a-button v-if="can('stockOut')" :disabled="!ready" @click="confirmPost('stockOut')">出库过账</a-button>
       </a-space>
+      <ReferenceValues v-if="permitted(warehouse)" source="basicWarehouse" label="样衣仓" :id="warehouse" :enabled="showSources() && writable" />
     </RecordSection>
     <RecordSection title="逐件库存" hint="结存是本次动作完成后的实存，借单草稿占用仍不能发出。">
       <a-tabs :active-key="tab" @change="changeTab">
@@ -65,6 +72,7 @@
         </div>
       </div>
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         v-if="open"
         :key="tab"
         v-bind="list.table"
@@ -74,7 +82,7 @@
         :table-id="tab === 'pieces' ? TABLE_ID_CONST.EMBEDDED.SAMPLE_PIECES : TABLE_ID_CONST.EMBEDDED.SAMPLE_STOCK"
         :query="headers"
         :pagination="false"
-        :columns="tab === 'pieces' ? columns.slice(0, 3) : columns"
+        :columns="tab === 'pieces' ? columns.slice(0, 3) : [...columns, ...warehouseFields]"
         :data-source="rows"
         :loading="loading"
         :scroll="{ y: 'max(160px, calc(100dvh - 540px))' }"
@@ -102,6 +110,9 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useSourceColumns, useOptionNotes } from '/@/components/business/workforce/references';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -293,4 +304,13 @@
       },
     });
   }
+
+  const showSources = () => open.value && visible.value && !!page.value && !loading.value && props.sourceId === source;
+  const rowAnchors = useReferenceAnchors();
+  const warehouseFields = useSourceColumns<Row>(() => rows.value, () => showSources() && tab.value !== 'pieces' && rowAnchors.visible('warehouse'), [
+    { source: 'basicWarehouse', slot: 'warehouse', label: '样衣仓', id: (row) => row.warehouseId },
+  ]);
+  const warehouseNote = useOptionNotes(() => page.value?.warehouses ?? [], () => showSources() && writable.value, [
+    { source: 'basicWarehouse', slot: 'warehouseChoice', label: '样衣仓', id: (row) => row.id },
+  ]);
 </script>

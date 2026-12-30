@@ -123,7 +123,14 @@
           />
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="columnEpoch" :table-id="tableIds[kind]" :model-value="columns" :refresh="refresh" @update:model-value="setColumns" />
+          <TableOperator
+            :key="columnEpoch"
+            :table-id="tableIds[kind]"
+            :model-value="columns"
+            :refresh="refresh"
+            @columns-state="referenceSettingsChanged"
+            @update:model-value="setColumns"
+          />
         </div>
       </div>
       <RecordTable
@@ -133,7 +140,7 @@
         bordered
         :query="query"
         @query-change="search"
-        :columns="visibleColumns"
+        :columns="personalListColumns"
         :data-source="rows"
         :pagination="false"
         size="small"
@@ -166,7 +173,7 @@
       ref="panel"
       :navigation="original && !embedded ? list.navigation : undefined"
       :open="open"
-      :title="title + ' · ' + (original?.number ?? (original ? '详情' : '新建'))"
+      :title="title + ' · ' + (blocked ? '办理结果' : original?.number ?? (original ? '详情' : '新建'))"
       :initial-dock-width="1100"
       :draft="draft"
       :dirty="dirty"
@@ -176,7 +183,8 @@
       :save-changes="editable ? save : undefined"
       @close="close"
     >
-      <div class="sample-sheet">
+      <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
+      <div v-else class="sample-sheet">
         <div class="sheet-summary">
           <a-tag v-if="original?.status" :color="tint(original.status)">{{ states[original.status] }}</a-tag>
           <span v-if="kind === 'wage'">仅登记内部计件工资，不发起付款</span>
@@ -199,19 +207,23 @@
               :field="key"
               :parent="['color', 'size', 'repairReviewId'].includes(key) ? parent : undefined"
               :label="names[key]"
-              :readonly="!write(key) || busy || lockedOrigin(key) || ((!!item || embedded) && key === 'styleId') || (key === 'employeeId' && hasWork)"
+              :readonly="headReadonly(key)"
               @change="(v?: string, label?: string) => change(draft, key, v, label)"
             />
+            <ReferenceValues v-if="sampleSource(key) && (key !== 'repairReviewId' || headReadonly(key))"
+              :source="sampleSource(key) ?? ''" :label="names[key]" :id="referenceId(draft[key])"
+              :enabled="open && can('query') && view(key)" />
           </a-form-item>
         </a-form>
         <InlineFields :disabled="busy || !editable" :unsaved="dirty" />
         <a-tabs v-model:activeKey="tab" size="small">
           <a-tab-pane v-if="view('lines')" key="lines" :tab="lineTitle + '（' + lines.length + '）'">
             <RecordTable
+              @column-visibility="lineAnchors.changed"
               :table-id="TABLE_ID_CONST.SAMPLE_LINES[kind]"
               ref="lineTable"
               class="sample-scroller"
-              :columns="lineColumns"
+              :columns="[...lineColumns, ...lineReferences]"
               :data-source="lines"
               :local-value="display"
               :row-key="rowKey"
@@ -279,7 +291,7 @@
                   @apply="(next: Line[]) => { if (!busy && write('lines')) draft.lines = next }"
                 />
                 <LoanReturns
-                  v-if="original && (canPartialReturn || canReturnHistory)"
+                  v-if="original && loanDetails"
                   :record="original"
                   :partial="canPartialReturn"
                   :history="canReturnHistory"
@@ -337,6 +349,7 @@
             <DetailSection
               :kind="kind"
               :section="section"
+              :active="open && tab === section.key && !blocked && can('query')"
               :rows="sectionRows(draft, section.key)"
               :view="view"
               :write="write"
@@ -363,7 +376,7 @@
       </div>
       <template #footer="{ close: leave }">
         <div class="toolbar">
-          <a-button @click="leave">{{ editable ? '取消' : '关闭' }}</a-button>
+          <a-button :disabled="busy" @click="leave">{{ editable && (!original || dirty) ? '取消' : '关闭' }}</a-button>
           <a-button v-if="editable" data-design-button="保存" type="primary" :disabled="uploads.size > 0 || (!!original && !dirty)" :loading="busy" @click="save"
             >保存草稿</a-button
           >
@@ -372,7 +385,7 @@
             :key="op"
             :data-design-button="actions[op]"
             :data-design-key="actions[op]"
-            :disabled="busy || dirty || !allowed(original, op)"
+            :disabled="busy || !!blocked || dirty || !allowed(original, op)"
             :danger="op === 'void'"
             @click="transition(original, op)"
             >{{ actions[op] }}</a-button
@@ -403,8 +416,11 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors, useReferenceTable } from '/@/components/business/design/reference-table';
+  import { referenceId, useSourceColumns } from '/@/components/business/workforce/references';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { mainViolation } from '/@/components/business/design/value-rule';
-  import { ref, computed, watch, reactive, onBeforeUnmount } from 'vue';
+  import { ref, computed, watch, reactive, onBeforeUnmount, nextTick } from 'vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useRecordList } from '/@/components/framework/record-list';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
@@ -417,7 +433,7 @@
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import { displayDecimal } from '/@/lib/decimal';
   import InlineFields from '../design/inline-fields.vue';
@@ -443,6 +459,7 @@
     type Line,
   } from '/@/api/business/sample/sample-api';
   import SampleField from './field.vue';
+  import { documentLinks, materialLinks, sampleSource } from './references';
   import DetailSection from './detail-section.vue';
   import { sectionRows, sections, sectionLabels } from '/@/api/business/sample/sample-sections';
   import LoanReturns from './loan-returns.vue';
@@ -594,7 +611,12 @@
   });
   const company = ref<InstanceType<typeof CompanyTools>>();
   const panel = ref<InstanceType<typeof RecordPanel>>();
-  const leave = () => panel.value?.requestClose() ?? true;
+  let refreshing: Promise<void> | undefined;
+  async function leave() {
+    if (open.value && !(await panel.value?.requestClose())) return false;
+    await refreshing;
+    return true;
+  }
   const list = useRecordList<DocumentRow>(() => rows.value, {
     disabled: () => loading.value || busy.value,
     beforeLeave: leave,
@@ -623,10 +645,11 @@
   const canExportReviews = computed(() => canExportReview.value && view('number') && view('status'));
   const original = ref<DocumentRow>(),
     draft = ref<DocumentRow & { remark?: string }>({});
+  const blocked = ref('');
   const initial = ref(''),
     extra = useInlineFields(resource),
     cols = useRowColumns(extra.design);
-  const dirty = computed(() => open.value && (extra.dirty.value || initial.value !== JSON.stringify(draft.value)));
+  const dirty = computed(() => open.value && !blocked.value && (extra.dirty.value || initial.value !== JSON.stringify(draft.value)));
   const canSaveSource = computed(() => kind !== 'loan' || (view('color') && view('size') && user.canViewField('sampleOrder', 'quantity')));
   const canCreate = computed(
     () =>
@@ -637,7 +660,8 @@
       ['lines', ...mandatory.split(' ')].every((key) => view(key) && user.canEditField(resource + 'Create', key))
   );
   const editable = computed(() =>
-    original.value ? view('status') && canSaveSource.value && original.value.status === 'DRAFT' && can('update') : canCreate.value
+    !blocked.value && can('query') &&
+    (original.value ? view('status') && canSaveSource.value && original.value.status === 'DRAFT' && can('update') : canCreate.value)
   );
   const required = (key: string) => mandatory.split(' ').includes(key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
   const write = (k: string) =>
@@ -711,6 +735,9 @@
     message.success(kind === 'quote' ? '已补齐空值，请核对后保存' : '已带入计件行，请逐行核准单价');
   }
   const headFields = computed(() => fields.filter((k) => view(k) && extra.design.shown(k)));
+  // 有已关联返修行时控件切为只读，不再有 CommonSelect 的已选值入口。
+  const headReadonly = (key: string) => !write(key) || busy.value || lockedOrigin(key) ||
+    ((!!props.item || !!props.embedded) && key === 'styleId') || (key === 'employeeId' && hasWork.value);
   const returnSource = computed(
     () => kind === 'loan' && canSaveSource.value && ['status', 'sourceId', 'lines', 'quantity', 'color', 'size'].every(view)
   );
@@ -899,20 +926,23 @@
     ++epoch;
     scheduleSource.value = undefined;
     open.value = false;
+    blocked.value = '';
     original.value = undefined;
     draft.value = {};
     creating.value = false;
     busy.value = false;
     if (notify) emit('close');
   }
-  async function load() {
+  async function load(retain = false) {
     const token = ++seq,
       s = captureSession();
-    list.clear();
-    list.locate(undefined);
     loading.value = false;
-    rows.value = [];
-    total.value = 0;
+    if (!retain || !can('query')) {
+      list.clear();
+      list.locate(undefined);
+      rows.value = [];
+      total.value = 0;
+    }
     if (props.embedded || !can('query') || (props.item && !view('styleId'))) return;
     loading.value = true;
     try {
@@ -1108,6 +1138,10 @@
     try {
       const record = r?.id ? (await api.detail(r.id)).data : undefined;
       if (token !== epoch || !isCurrentSession(s)) return;
+      if (r && (!record || record.id !== r.id || !Number.isSafeInteger(record.version))) {
+        message.warning('单据或版本不可用，请刷新后重新打开');
+        return;
+      }
       if (record && props.item && record.styleId !== props.item.id) {
         message.warning('单据关联的款号已变更，请刷新列表');
         return;
@@ -1137,7 +1171,7 @@
     return keys.find((k) => required(k) && write(k) && (!old || old[k]) && !String(r[k] ?? '').trim());
   }
   async function save() {
-    if (!editable.value || busy.value || !isCurrentSession(session) || !extra.validate()) return;
+    if (!open.value || !editable.value || busy.value || (original.value && !dirty.value) || !isCurrentSession(session) || !extra.validate()) return false;
     if (uploads.value.size) return message.warning('请等待样衣图片上传完成');
     const old = original.value;
     const absent = missing(draft.value, old, [...fields, 'remark']);
@@ -1208,24 +1242,82 @@
       return message.warning(error.message);
     }
     const token = epoch;
+    const restore = panel.value?.captureScroll?.();
     busy.value = true;
     try {
-      await api.save(extra.attach(body), extra.design.actionConfig());
-      if (token !== epoch || !isCurrentSession(session)) return;
+      let id: string | undefined;
+      try {
+        const saved = await api.save(extra.attach(body), extra.design.actionConfig());
+        id = saved?.data ?? old?.id;
+      } catch (error) {
+        if (!currentRecord(token)) return false;
+        const { code } = readSaveFailure(error);
+        if (!code || [30004, 30005, 30038].includes(code)) {
+          blocked.value = code === 30038 || code === 30005 ? '资料或权限已变化，请重新打开核对' : '提交结果未知，请刷新列表核对';
+          message.warning(blocked.value);
+          refreshRows(old?.id, token);
+        }
+        return false;
+      }
+      if (!currentRecord(token)) return false;
       message.success('已保存草稿');
-      close();
-      await load();
+      return await refreshDetail(id, token, restore);
     } finally {
       if (token === epoch) busy.value = false;
     }
   }
+  function currentRecord(token: number) {
+    return token === epoch && open.value && isCurrentSession(session) && can('query');
+  }
+  function refreshRows(id: string | undefined, token: number) {
+    if (props.embedded) return;
+    refreshing = list.refreshAfterSave(() => load(true), id).catch(() => {
+      if (currentRecord(token)) message.warning('列表刷新失败，请手动刷新核对');
+    });
+  }
+  async function refreshDetail(id: string | undefined, token: number, restore?: () => Promise<void>, loan = false) {
+    const previous = original.value;
+    const matches = typeof id === 'string' && !!id && (!previous || previous.id === id);
+    refreshRows(matches ? id : previous?.id, token);
+    try {
+      if (matches && id) {
+        const { data } = await api.detail(id);
+        if (!currentRecord(token)) return false;
+        if (data && data.id === id && data.version != null && Number.isSafeInteger(data.version) &&
+            data.version >= (previous?.version ?? 0) && (!props.item || data.styleId === props.item.id)) {
+          await extra.load(id, data.version, false, undefined, undefined, true);
+          if (!currentRecord(token)) return false;
+          if (extra.ready.value && !extra.problem.value) {
+            original.value = data;
+            initial.value = JSON.stringify(data);
+            draft.value = JSON.parse(initial.value);
+            await nextTick();
+            if (!currentRecord(token)) return false;
+            panel.value?.resetChanges?.();
+            await restore?.();
+            return true;
+          }
+        }
+      }
+    } catch {
+      if (!currentRecord(token)) return false;
+    }
+    blocked.value = loan ? '未能读取最新借单，请重新打开核对归还结果' : '草稿已保存，未能读取最新资料，请刷新列表核对';
+    message.warning(blocked.value);
+    return false;
+  }
   async function refreshLoan() {
-    const row = original.value;
-    close();
-    if (row?.id) await Promise.all([load(), start(row)]);
+    if (!original.value?.id || !currentRecord(epoch) || busy.value || dirty.value) return;
+    const token = epoch;
+    busy.value = true;
+    try {
+      await refreshDetail(original.value.id, token, panel.value?.captureScroll?.(), true);
+    } finally {
+      if (token === epoch) busy.value = false;
+    }
   }
   async function transition(r: DocumentRow | undefined, op: string) {
-    if (!r || !allowed(r, op) || busy.value || dirty.value) return;
+    if (!r || blocked.value || !allowed(r, op) || busy.value || dirty.value) return;
     const s = captureSession(),
       token = epoch;
     if (op === 'return' && !open.value) {
@@ -1272,7 +1364,7 @@
     });
   }
   watch(
-    () => [user.permissionsReady, can('query'), can('amount'), ...keys.map(view), ...details.map(view)],
+    () => [user.permissionsReady, user.permissionVersion, user.loginStamp, user.fieldPermissionMap, props.item?.id, can('query'), can('amount'), ...keys.map(view), ...details.map(view)],
     () => {
       close();
       ++columnEpoch.value;
@@ -1285,6 +1377,19 @@
     ++seq;
     ++epoch;
   });
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => [...visibleColumns.value, ...headerReferences.value],
+  );
+  const headerReferences = useSourceColumns<DocumentRow>(() => rows.value, () => !props.embedded && can('query'),
+    documentLinks((key) => view(key) && referenceVisible(key)));
+  const lineAnchors = useReferenceAnchors();
+  const lineReferences = useSourceColumns<Line>(() => lines.value, () =>
+    open.value && tab.value === 'lines' && !blocked.value && can('query') && view('lines'), [
+    ...materialLinks<Line>((row) => row.materialId, () => kind === 'quote' && view('materialId') && lineAnchors.visible('materialId')),
+    { source: 'sampleOrder', slot: 'sampleOrder', label: '样品订单', id: (row) => row.sourceId,
+      enabled: () => kind === 'wage' && view('sourceId') && lineAnchors.visible('sourceId') },
+  ], 'detail');
 </script>
 <style scoped>
   .sample-list {

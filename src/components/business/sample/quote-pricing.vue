@@ -18,6 +18,7 @@
     :width="action === 'copy' ? 1240 : 510"
   >
     <p>目标报价 {{ target?.number || '当前草稿' }}</p>
+    <ReferenceValues source="sampleQuote" label="目标报价" :id="target?.id" :enabled="open && ready && view('number')" />
     <template v-if="action === 'copy' && open && target">
       <p v-if="!details"><a-spin size="small" /> 正在核对报价工序…</p>
       <p v-else-if="!Array.isArray(details.crafts)">报价工序不可见，请核对权限。</p>
@@ -72,6 +73,7 @@
 </template>
 
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, ref, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';

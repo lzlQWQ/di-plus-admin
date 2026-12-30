@@ -10,14 +10,20 @@
     :mask-closable="!saving && !editing"
     @cancel="close"
   >
-    <div class="return-sheet">
-      <div v-if="editing" class="return-tools">
+    <div ref="sheet" class="return-sheet">
+      <ReferenceValues source="sampleLoan" label="借单" :id="record.id" :enabled="visible && (partial || history || !!receipt)" />
+      <div v-if="receipt" class="return-tools" role="status">
+        <span>已登记 {{ receipt.lines.size }} 行，共 {{ receipt.total }} 件</span>
+        <span v-if="!synchronized">{{ disabled || saving ? '正在更新借单' : '请重新打开借单核对归还结果' }}</span>
+        <a-tag v-else-if="record.status === 'RETURNED'" color="green">已还清</a-tag>
+      </div>
+      <div v-else-if="editing" class="return-tools">
         <span>{{
           pendingPieces ? '逐件借样须扫码归还。按数量借出的行可直接填写件数。' : '只填写本次归还的行，留空不处理。还清后借单自动完成。'
         }}</span>
       </div>
-      <span v-if="editing && !showCode">当前无逐件码查看权限。请只填按数量借出的行，逐件借出的样衣需由有权限的同事扫码归还。</span>
-      <div v-if="editing && pendingPieces" class="return-tools">
+      <span v-if="entering && !showCode">当前无逐件码查看权限。请只填按数量借出的行，逐件借出的样衣需由有权限的同事扫码归还。</span>
+      <div v-if="entering && pendingPieces" class="return-tools">
         <template v-if="canScan">
           <a-input
             ref="reader"
@@ -50,11 +56,11 @@
         bordered
       >
         <template #action>
-          <template v-if="editing">
+          <template v-if="entering">
             <RowSettings group="returns" :disabled="saving" />
             <a-button :disabled="saving" @click="clear">清空填写</a-button>
           </template>
-          <a-button v-else :disabled="loading" @click="resetHistory">重置筛选</a-button>
+          <a-button v-else-if="!editing" :disabled="loading" @click="resetHistory">重置筛选</a-button>
         </template>
         <template #bodyCell="{ column, record: row }">
           <RowCell
@@ -62,11 +68,13 @@
             :rows="[row]"
             :item="column.dynamic"
             group="returns"
-            :editable="editing && partial && !disabled && !saving && row.remainingQuantity !== '0'"
+            :editable="entering && partial && !disabled && !saving && row.remainingQuantity !== '0'"
           />
           <span v-else-if="column.dataIndex === 'returnDate'">{{ row.returnDate?.replace('T', ' ') }}</span>
           <span v-else-if="column.dataIndex === 'variant'">{{ variant(row.lineId) }}</span>
           <span v-else-if="column.dataIndex === 'pieceCode'">{{ pieces.get(row.lineId) || '—' }}</span>
+          <span v-else-if="receipt && column.dataIndex === 'returnQuantity'">{{ receipt.lines.get(row.lineId)?.quantity ?? '—' }}</span>
+          <span v-else-if="receipt && !synchronized && ['remainingQuantity', 'returnedQuantity'].includes(column.dataIndex)">—</span>
           <template v-else-if="editing && column.dataIndex === 'returnQuantity'">
             <a-tag v-if="row.remainingQuantity === '0'" color="green">已还清</a-tag>
             <div v-else-if="row.pieceCode" class="return-tools">
@@ -114,11 +122,12 @@
     </div>
     <template #footer>
       <a-space wrap>
-        <a-button :disabled="saving" @click="close">{{ editing ? '取消' : '关闭' }}</a-button>
-        <a-button v-if="editing" type="primary" :loading="saving" :disabled="!batch.lines?.length || disabled || !!code.trim()" @click="submit">
+        <a-button :disabled="saving" @click="close">{{ entering ? '取消' : '关闭' }}</a-button>
+        <a-button v-if="canContinue" type="primary" @click="continueReturn">继续归还</a-button>
+        <a-button v-if="entering" type="primary" :loading="saving" :disabled="!batch.lines?.length || disabled || !!code.trim()" @click="submit">
           确认归还
         </a-button>
-        <template v-if="editing">
+        <template v-if="entering">
           <span v-if="batch.error" role="alert" class="error">{{ batch.error }}</span>
           <span v-else>本次归还 {{ batch.lines?.length }} 行，共 {{ batch.total }} 件</span>
         </template>
@@ -128,11 +137,13 @@
 </template>
 
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { captureScroll } from '/@/components/framework/record-panel/scroll';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -141,7 +152,7 @@
   import { provideRowSheet, useRowColumns } from '../design/row-columns';
   import { fieldIssue } from '../design/page-design';
   import type { DocumentRow } from '/@/api/business/sample/sample-api';
-  import { recordReturn, returnHistory, type ReturnEntry } from '/@/api/business/sample/loan-returns';
+  import { recordReturn, returnHistory, type ReturnBatch, type ReturnEntry } from '/@/api/business/sample/loan-returns';
   import { hasPendingPieces, matchReturn, returnBatch, returnDrafts } from './return-batch';
 
   const props = defineProps<{ record: DocumentRow; partial: boolean; history: boolean; disabled: boolean; showReturned: boolean }>();
@@ -163,12 +174,18 @@
   const code = ref('');
   const scans = ref(new Map<string, string>());
   const rows = computed(() => props.record.lines ?? []);
+  const sheet = ref<HTMLElement>();
+  const receipt = ref<{ version: number; verified: boolean; total: string; lines: Map<string, ReturnBatch['lines'][number]> }>();
+  const entering = computed(() => editing.value && !receipt.value);
+  const synchronized = computed(() => receipt.value?.verified && props.record.version != null && props.record.version > receipt.value.version);
+  const canContinue = computed(() => synchronized.value && props.partial && !props.disabled && !saving.value
+    && props.record.status === 'APPROVED' && rows.value.some((row) => /^[1-9]\d*$/.test(String(row.remainingQuantity ?? ''))));
   // 归还事件没有旧主键，不能把原借出行的动态值、编辑权限或标识当成本次归还的值。
   const cols = useRowColumns();
   const returnRows = ref<ReturnType<typeof returnDrafts>>([]);
   provideRowSheet(
     () => ({ returns: returnRows.value }),
-    () => editing.value && props.partial && !props.disabled
+    () => entering.value && props.partial && !props.disabled && !saving.value
   );
   const pieces = computed(() => new Map(rows.value.map((row) => [row.id, row.pieceCode])));
   const pendingPieces = computed(() => hasPendingPieces(rows.value));
@@ -199,6 +216,7 @@
   let session = captureSession();
 
   function clear() {
+    if (receipt.value || saving.value) return;
     returnRows.value = [];
     if (editing.value && visible.value) initReturnRows();
     scans.value.clear();
@@ -208,6 +226,7 @@
   function close() {
     ++epoch;
     visible.value = loading.value = saving.value = false;
+    receipt.value = undefined;
     headers.value = {};
     events.value = [];
     total.value = 0;
@@ -217,15 +236,21 @@
     returnRows.value = returnDrafts(rows.value);
   }
   function begin() {
-    if (props.disabled || !props.partial) return;
+    if (props.disabled || !props.partial || visible.value || saving.value) return;
     close();
     session = captureSession();
     editing.value = visible.value = true;
     initReturnRows();
     void nextTick(() => reader.value?.focus());
   }
+  function continueReturn() {
+    if (!visible.value || !canContinue.value || !isCurrentSession(session)) return;
+    receipt.value = undefined;
+    clear();
+    void nextTick(() => reader.value?.focus());
+  }
   function scan(event?: KeyboardEvent) {
-    if (event?.isComposing || !editing.value || !canScan.value || !props.partial || saving.value || props.disabled || !isCurrentSession(session))
+    if (event?.isComposing || !entering.value || !canScan.value || !props.partial || saving.value || props.disabled || !isCurrentSession(session))
       return;
     const result = matchReturn(rows.value, scans.value, code.value);
     code.value = '';
@@ -238,7 +263,7 @@
     void load(1);
   }
   async function load(next: number, size = pageSize.value) {
-    if (props.disabled || !props.history || !props.record.id || saving.value) return;
+    if (props.disabled || !props.history || !props.record.id || saving.value || (editing.value && visible.value)) return;
     const token = ++epoch;
     session = captureSession();
     editing.value = false;
@@ -261,8 +286,9 @@
   async function submit() {
     const { id, version } = props.record;
     if (code.value.trim() || (scans.value.size && !canScan.value)) return;
+    const { total } = batch.value;
     const lines = batch.value.lines?.map((line) => ({ ...line }));
-    if (!id || version == null || !lines?.length || !props.partial || !editing.value || props.disabled || saving.value || !isCurrentSession(session))
+    if (!id || version == null || !lines?.length || !total || !props.partial || !entering.value || !visible.value || props.disabled || saving.value || !isCurrentSession(session))
       return;
     // 仅验证实际还样的行，扫码和手工填写都按原借单行主键匹配。
     const drafts = new Map(returnRows.value.map((row) => [row.lineId, row]));
@@ -274,13 +300,17 @@
       cols.patch('returns', draft, undefined, line);
     }
     const token = ++epoch;
+    const restore = captureScroll(sheet.value);
     saving.value = true;
     try {
-      await recordReturn(id, { version, lines });
+      const result = await recordReturn(id, { version, lines });
       if (token !== epoch || !isCurrentSession(session)) return;
-      message.success('已登记归还');
-      close();
+      // 每次归还都是独立流水。保留本次提交内容，借单回读取得新版本后才可继续登记。
+      receipt.value = { version, verified: result?.data === id, total, lines: new Map(lines.map((line) => [line.lineId, line])) };
+      if (receipt.value.verified) message.success('已登记归还');
+      else message.warning('归还已提交，返回单号不符，请重新打开借单核对');
       emit('saved');
+      await restore();
     } catch (error) {
       if (token !== epoch || !isCurrentSession(session)) return;
       const { code: reason } = readSaveFailure(error);
@@ -292,7 +322,15 @@
       if (token === epoch) saving.value = false;
     }
   }
-  watch(() => [props.record.id, props.record.version, props.partial, props.history, props.showReturned, canScan.value, showCode.value], close);
+  watch([() => props.record.id, () => props.history, () => props.showReturned, canScan, showCode], close);
+  watch([() => props.record.version, () => props.partial], () => {
+    if (!visible.value) return;
+    if (!receipt.value || !isCurrentSession(session) || (!props.partial && props.record.status !== 'RETURNED')) return close();
+    const restore = captureScroll(sheet.value);
+    const submitted = receipt.value.lines;
+    returnRows.value = returnDrafts(rows.value).map((row) => ({ ...row, rowExtensions: submitted.get(row.lineId)?.rowExtensions }));
+    void restore();
+  });
   watch(
     () => PAGE_SIZE_OPTIONS.join(','),
     () => {

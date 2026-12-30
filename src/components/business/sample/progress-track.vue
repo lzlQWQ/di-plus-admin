@@ -1,6 +1,7 @@
 <template>
   <a-button v-if="available" :disabled="disabled || !orderId" :loading="loading" @click="show">节点跟踪</a-button>
   <a-modal v-if="available && open" open :title="'节点跟踪 · ' + orderNumber" :width="1050" :footer="null" @cancel="close">
+    <ReferenceValues source="sampleOrder" label="样品订单" :id="orderId" :enabled="open && available && !!orderId" />
     <div class="track-summary">
       <a-typography-text type="secondary">
         按节点、员工汇总可见的已审排期和进度。件数达成率按上报件数除以计划件数计算，关单仍以人工填报的进度为准。
@@ -43,6 +44,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { canTrackProgress, trackProgress, type ProgressRow } from '/@/api/business/sample/repair';
   import type { DocumentRow } from '/@/api/business/sample/sample-api';

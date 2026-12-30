@@ -1,18 +1,20 @@
 <template>
   <a-button v-if="allowed" data-design-button="批量报价" :disabled="disabled || !targets.length || busy || open" @click="start">批量报价</a-button>
   <RecordPanel
+    ref="panel"
     :open="open"
     title="批量报价"
     :initial-dock-width="1120"
     :busy="busy"
     :dirty="dirty"
     :draft="{ common, entries }"
-    :save-changes="uncertain ? undefined : submit"
+    :save-changes="uncertain || completed ? undefined : submit"
     save-label="生成报价草稿"
     @close="close"
   >
-    <div v-if="current" ref="batch" class="batch" :inert="checking ? '' : undefined">
+    <div v-if="current" ref="batch" class="batch" :inert="!!checking">
       <a-alert v-if="uncertain" type="warning" show-icon :message="uncertain" />
+      <a-alert v-else-if="completed" type="success" show-icon :message="completed" />
       <div class="shared">
         <a-form layout="vertical" class="fields">
           <a-form-item v-for="k in sharedKeys" :key="k" :label="captions[k]" required>
@@ -24,16 +26,18 @@
               :readonly="unavailable"
               @change="(v?: string, label?: string) => assign(common, k, v, label)"
             />
+            <ReferenceValues v-if="k === 'customerId'" source="customer" label="客户" :id="referenceId(common.customerId)" :enabled="open && allowed" />
           </a-form-item>
         </a-form>
         <span>共 {{ styleCount }} 款，{{ entries.length }} 张草稿。客户、日期和单头动态字段共用。</span>
       </div>
       <InlineFields v-if="extra.visible.value.length || extra.problem.value" :disabled="locked" :unsaved="true" />
       <RecordTable
+        @column-visibility="styleAnchors.changed"
         ref="styleTable"
         class="quote-styles"
         :table-id="TABLE_ID_CONST.BUSINESS.SAMPLE_BATCH_STYLES"
-        :columns="styleColumns"
+        :columns="[...styleColumns, ...styleFields]"
         :data-source="entries"
         :custom-row="styles.customRow"
         :row-key="styleKey"
@@ -98,11 +102,12 @@
       <p v-if="!currentVisible" class="hint">当前款号已被筛选隐藏，请选中其他可见款号或清除筛选。</p>
       <template v-else>
         <RecordTable
+          @column-visibility="lineAnchors.changed"
           ref="lineTable"
           :table-id="TABLE_ID_CONST.EMBEDDED.SAMPLE_QUOTES"
           @local-rows="syncLines"
           :key="'lines-' + current.key"
-          :columns="columns"
+          :columns="[...columns, ...materialFields]"
           :data-source="current.quote.lines"
           :row-key="rowKey"
           :row-selection="selection"
@@ -164,13 +169,16 @@
     </div>
     <template #footer="{ close: leave }">
       <a-space wrap>
-        <a-button :disabled="busy" @click="leave">{{ uncertain ? '关闭' : '取消' }}</a-button>
-        <a-button type="primary" :disabled="locked" :loading="busy" @click="submit">生成 {{ entries.length }} 张报价草稿</a-button>
+        <a-button :disabled="busy" @click="leave">{{ uncertain || completed ? '关闭' : '取消' }}</a-button>
+        <a-button v-if="!completed" type="primary" :disabled="locked" :loading="busy" @click="submit">生成 {{ entries.length }} 张报价草稿</a-button>
       </a-space>
     </template>
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { referenceId, useSourceColumns } from '/@/components/business/workforce/references';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, ref, shallowRef, watch, onBeforeUnmount, nextTick } from 'vue';
   import { message } from 'ant-design-vue';
   import dayjs from 'dayjs';
@@ -192,6 +200,7 @@
   import { mainViolation } from '../design/value-rule';
   import SampleField from './field.vue';
   import QuoteMaterials from './quote-materials.vue';
+  import { materialLinks } from './references';
   import QuoteVariants from './quote-variants.vue';
   import { axisKeys, readVariants, validVariant, variantKey, type Axis, type QuoteVariant, type VariantOptions } from './quote-variants';
   import { invalidDecimal, previewAmount, quoteLineWidths } from './quote-actions';
@@ -222,6 +231,8 @@
       ].some(([op, mod]) => user.hasPermission(op) && user.canViewField(mod, 'name') && user.canViewField(mod, 'code')) &&
       fixed.every(write)
   );
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const completed = ref('');
   const open = ref(false),
     busy = ref(false),
     uncertain = ref(''),
@@ -287,9 +298,9 @@
     () => write('lines')
   );
   const dirty = computed(
-    () => open.value && !uncertain.value && (extra.dirty.value || initial.value !== JSON.stringify([common.value, entries.value]))
+    () => open.value && !uncertain.value && !completed.value && (extra.dirty.value || initial.value !== JSON.stringify([common.value, entries.value]))
   );
-  const unavailable = computed(() => !open.value || props.disabled || busy.value || !!uncertain.value || !allowed.value || !extra.ready.value);
+  const unavailable = computed(() => !open.value || props.disabled || busy.value || !!uncertain.value || !!completed.value || !allowed.value || !extra.ready.value);
   const locked = computed(() => unavailable.value || !!checking.value || !!picker.value);
   const appearance = computed(() => extra.design.schema.value?.appearance);
   const required = (key: string) => fixed.includes(key) || !!appearance.value?.requiredFields?.includes(key);
@@ -540,7 +551,7 @@
     visibleStyles.value = entries.value;
     styles.locate(styleKey(entries.value[0]));
     initial.value = JSON.stringify([common.value, entries.value]);
-    uncertain.value = '';
+    uncertain.value = completed.value = '';
     open.value = true;
     await extra.load();
   }
@@ -646,19 +657,41 @@
     busy.value = true;
     try {
       if (!(await verifyBatch()) || !open.value || !allowed.value || props.disabled || !isCurrentSession(session)) return;
+      const restore = panel.value?.captureScroll?.();
       const result = await quoteBatchApi.create(body);
-      if (!isCurrentSession(session) || !open.value) return;
-      message.success('已生成 ' + result.data.length + ' 张草稿，请到报价单核对并审核');
-      close();
+      if (!isCurrentSession(session) || !open.value || !allowed.value) return false;
+      const ids = result?.data;
+      if (!Array.isArray(ids) || ids.length !== body.length || ids.some((id) => typeof id !== 'string' || !id) || new Set(ids).size !== body.length) {
+        uncertain.value = '报价草稿已保存，返回的单据数量不符，请到报价单核对';
+        message.warning(uncertain.value);
+        return false;
+      }
+      completed.value = '已生成 ' + ids.length + ' 张报价草稿。需要修改时，请在报价单中打开对应单据。';
+      message.success('已生成 ' + ids.length + ' 张报价草稿');
+      await nextTick();
+      if (!open.value || !isCurrentSession(session)) return false;
+      panel.value?.resetChanges?.();
+      await restore?.();
+      return true;
     } catch (e) {
       if (!isCurrentSession(session) || !open.value) return;
       const { code } = readSaveFailure(e);
       if (!code || code === 30004) uncertain.value = '提交结果未确认，请关闭并到报价单核对，避免重复制单。';
       else if ([30038, 30002, 30005].includes(code)) uncertain.value = '数据或权限已变化，请关闭窗口后重新查询';
+      return false;
     } finally {
       busy.value = false;
     }
   }
+
+  const styleAnchors = useReferenceAnchors();
+  const lineAnchors = useReferenceAnchors();
+  const styleFields = useSourceColumns<Entry>(() => entries.value, () => open.value && allowed.value && styleAnchors.visible('code'), [
+    { source: 'productItem', label: '款号', slot: 'style', id: (entry) => entry.quote.styleId },
+  ], 'detail');
+  const materialFields = useSourceColumns<Line>(() => current.value?.quote.lines ?? [],
+    () => open.value && allowed.value && currentVisible.value,
+    materialLinks<Line>((row) => row.materialId, () => write('materialId') && lineAnchors.visible('materialId')), 'detail');
 </script>
 <style scoped>
   .batch {

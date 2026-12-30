@@ -7,6 +7,7 @@
       <div class="preview">
         <a-alert v-if="problem" type="warning" show-icon :message="problem" />
         <template v-else-if="source">
+          <ReferenceValues source="productItem" label="款号" :id="source.id" :enabled="canSeeSource()" />
           <div class="variants">
             <a-select
               v-if="colors.length"
@@ -16,7 +17,14 @@
               placeholder="款色 · 仅通用"
               allow-clear
               :options="colors"
-            />
+              :dropdown-match-select-width="false"
+              @change="pickColor"
+            >
+              <template #option="{ label, colorId }">
+                {{ label }}
+                <small v-if="colorNote(colorId)" class="source-note">{{ colorNote(colorId) }}</small>
+              </template>
+            </a-select>
             <a-select
               v-if="sizes.length"
               v-model:value="size"
@@ -25,18 +33,30 @@
               placeholder="款码 · 仅通用"
               allow-clear
               :options="sizes"
-            />
+              :dropdown-match-select-width="false"
+              @change="pickSize"
+            >
+              <template #option="{ label, sizeId }">
+                {{ label }}
+                <small v-if="sizeNote(sizeId)" class="source-note">{{ sizeNote(sizeId) }}</small>
+              </template>
+            </a-select>
             <a-checkbox v-if="canPrice" v-model:checked="prices" :disabled="loading">带入同单位采购价</a-checkbox>
             <a-checkbox v-if="loss && spec && lines.some((row: Line) => row.materialId)" v-model:checked="refresh" :disabled="loading"
               >更新已有行用量</a-checkbox
             >
           </div>
+          <div v-if="colorNote(selectedColor) || sizeNote(selectedSize)" class="variants">
+            <small v-if="colorNote(selectedColor)" class="source-note">{{ colorNote(selectedColor) }}</small>
+            <small v-if="sizeNote(selectedSize)" class="source-note">{{ sizeNote(selectedSize) }}</small>
+          </div>
           <div v-if="refresh" class="hint">只更新物料和规格唯一匹配的净用量和损耗率。勾选带价时仅补同单位的空白单价。</div>
           <div v-else class="hint">按款色和款码追加单件{{ loss ? '净用量和损耗率' : '含损耗用量' }}，包含通用行。单价缺失或单位不一致请手填。</div>
           <RecordTable
+            @column-visibility="rowAnchors.changed"
             ref="table"
             :table-id="TABLE_ID_CONST.BUSINESS.SAMPLE_QUOTE_MATERIALS_PICKER"
-            :columns="columns"
+            :columns="[...columns, ...materialFields]"
             :data-source="choices"
             :row-selection="selection"
             :custom-row="choiceRow"
@@ -82,6 +102,9 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useSourceColumns, useOptionNotes, referenceId } from '/@/components/business/workforce/references';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -96,6 +119,7 @@
   import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import type { Line } from '/@/api/business/sample/sample-api';
   import { uniqueChoices } from './quote-variants';
+  import { materialLinks } from './references';
   const props = defineProps<{
     loss: boolean;
     id: string;
@@ -123,8 +147,12 @@
     prices = ref(false);
   const color = ref<string>(),
     size = ref<string>();
-  const options = (rows: { code: string; name: string; disabledFlag?: boolean }[] = []) =>
-    rows.filter((x) => x.code && !x.disabledFlag).map((x) => ({ value: x.code, label: [x.code, x.name].filter(Boolean).join(' · ') }));
+  const selectedColor = ref<string>();
+  const selectedSize = ref<string>();
+  const options = (rows: { code: string; name: string; disabledFlag?: boolean; colorId?: string; sizeId?: string }[] = []) =>
+    rows.filter((x) => x.code && !x.disabledFlag).map((x) => ({
+      value: x.code, label: [x.code, x.name].filter(Boolean).join(' · '), colorId: x.colorId, sizeId: x.sizeId,
+    }));
   const colors = computed(() => options(source.value?.colors)),
     sizes = computed(() => options(source.value?.sizes));
   const canUse = (accessory?: boolean) =>
@@ -169,6 +197,7 @@
           key: rowKey(row),
           seq: index + 1,
           materialId: row.materialId,
+          accessory: snap.accessory,
           materialName: snap.code + ' · ' + snap.name,
           quantity,
           lossRate: props.loss ? row.lossRate ?? '0' : undefined,
@@ -253,6 +282,7 @@
     matched.value = new Set();
     problem.value = '';
     size.value = color.value = undefined;
+    selectedColor.value = selectedSize.value = undefined;
     prices.value = refresh.value = false;
   }
   watch(choices, () => {
@@ -347,6 +377,27 @@
     );
     close();
   }
+
+  const canSeeSource = () => visible.value && !loading.value && allowed.value && !problem.value && source.value?.id === props.id &&
+    user.hasPermission('sample:quote:query') && user.canViewField('sampleQuote', 'styleId');
+  const rowAnchors = useReferenceAnchors();
+  const materialFields = useSourceColumns<Choice>(() => choices.value, () => canSeeSource() && rowAnchors.visible('materialName'),
+    materialLinks<Choice>((row) => row.materialId,
+      () => user.canViewField('sampleQuote', 'materialId') && user.canViewField('sampleQuote', 'lines'),
+      (row) => row.accessory));
+  const colorNote = useOptionNotes(() => colors.value, () => canSeeSource() && user.canViewField('sampleQuote', 'color'), [
+    { source: 'productColor', slot: 'color', label: '颜色', id: (row) => row.colorId },
+  ]);
+  const sizeNote = useOptionNotes(() => sizes.value, () => canSeeSource() && user.canViewField('sampleQuote', 'size'), [
+    { source: 'productSize', slot: 'size', label: '尺码', id: (row) => row.sizeId },
+  ]);
+  // 初始筛选可以来自历史色码文字。仅用候选自带的档案键显示选中值，绝不从色码文字反推。
+  function pickColor(value: unknown, option?: { colorId?: unknown }) {
+    selectedColor.value = value ? referenceId(option?.colorId) : undefined;
+  }
+  function pickSize(value: unknown, option?: { sizeId?: unknown }) {
+    selectedSize.value = value ? referenceId(option?.sizeId) : undefined;
+  }
 </script>
 <style scoped>
   .preview {
@@ -367,6 +418,12 @@
   .preview :deep(.ant-table-row) {
     cursor: pointer;
     overflow-wrap: anywhere;
+  }
+  .source-note {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: min(560px, 80vw);
   }
   .hint {
     color: var(--di-secondary);

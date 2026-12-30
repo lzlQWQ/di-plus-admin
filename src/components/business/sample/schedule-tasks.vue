@@ -5,6 +5,8 @@
       <p>
         <span v-if="canSee('number') && source.number">排期 {{ source.number }} · </span>样品订单 {{ plan.sourceName }}
       </p>
+      <ReferenceValues v-if="canSee('number')" source="sampleSchedule" label="排期" :id="plan.id" :enabled="allowed" />
+      <ReferenceValues source="sampleOrder" label="样品订单" :id="referenceId(plan.sourceId)" :enabled="allowed && !!plan.sourceName" />
       <p class="hint">
         只预填勾选任务的计划件数。请在草稿中核对实际件数，并另填{{ target === 'progress' ? '进度' : '工时' }}。
         <span v-if="carryCode">任务条码将带入计件工作号。</span>
@@ -31,6 +33,8 @@
 </template>
 
 <script setup lang="ts">
+  import { referenceId } from '/@/components/business/workforce/references';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';

@@ -3,7 +3,7 @@ import { sampleApi, type Option } from '/@/api/business/sample/sample-api';
 
 export type Axis = 'color' | 'size';
 export type QuoteVariant = Partial<Record<Axis, string>>;
-export type AxisChoice = { name: string; code: string };
+export type AxisChoice = { name: string; code: string; colorId?: string; sizeId?: string };
 export type VariantOptions = Record<Axis, AxisChoice[]> & { excluded: boolean };
 export const variantKey = (row: { color?: unknown; size?: unknown }) => JSON.stringify([row.color || '', row.size || '']);
 export const axisKeys: Axis[] = ['color', 'size'];
@@ -20,9 +20,11 @@ export function uniqueChoices(rows: (AxisChoice & { disabledFlag?: boolean })[] 
     names.set(name, (names.get(name) ?? 0) + 1);
     codes.set(code, (codes.get(code) ?? 0) + 1);
   }
-  return enabled.flatMap(({ name, code }) =>
-    name && code && names.get(name) === 1 && codes.get(code) === 1 && (!granted || granted.has(name)) ? [{ name, code }] : []
-  );
+  return enabled.flatMap(({ name, code, colorId, sizeId }) => {
+    if (!name || !code || names.get(name) !== 1 || codes.get(code) !== 1 || (granted && !granted.has(name))) return [];
+    // id 是款号子行主键，只保留真实颜色/尺码外键供预览读取，仍以名称提交报价。
+    return [{ name, code, ...(colorId ? { colorId } : {}), ...(sizeId ? { sizeId } : {}) }];
+  });
 }
 
 export async function readVariants(id: string, version: number, axes: Axis[]) {

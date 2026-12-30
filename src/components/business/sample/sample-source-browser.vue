@@ -14,8 +14,9 @@
         <a-button :disabled="disabled" @click="reset">重置</a-button>
       </div>
       <RecordTable
+        @column-visibility="rowAnchors.changed"
         :table-id="tableIds[kind]"
-        :columns="columns"
+        :columns="[...columns, ...sourceFields]"
         :query="query"
         :loading="loading || disabled"
         :data-source="rows"
@@ -56,13 +57,19 @@
     </div>
     <div class="source-details">
       <div v-if="reading" role="status" class="reading"><a-spin /> 正在读取来源明细…</div>
-      <slot v-else-if="picked" />
+      <template v-else-if="picked">
+        <ReferenceValues :source="sampleModule(kind)" :label="configs[kind][0]" :id="picked.id" :enabled="access && !changed" />
+        <slot />
+      </template>
       <a-empty v-else :description="hint || '请选择一张已审核的' + configs[kind][0] + '查看明细'" />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useSourceColumns } from '/@/components/business/workforce/references';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { configs, sampleApi, type DocumentRow } from '/@/api/business/sample/sample-api';
@@ -74,6 +81,8 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+
+  import { sampleModule } from './references';
 
   const props = defineProps<{ kind: SourceKind | 'order'; draft: DocumentRow; disabled: boolean }>();
   const emit = defineEmits<{ pick: [value?: DocumentRow] }>();
@@ -236,6 +245,15 @@
     { immediate: true }
   );
   onBeforeUnmount(() => ++epoch);
+
+  const rowAnchors = useReferenceAnchors();
+  const sourceFields = useSourceColumns<DocumentRow>(() => rows.value, () => access.value && !changed.value && rowAnchors.visible('number'), [
+    { source: () => sampleModule(props.kind), slot: 'source', label: '来源单据', id: (row) => row.id },
+    { source: 'customer', slot: 'customer', label: '客户', id: (row) => row.customerId,
+      enabled: () => sameStyle.value && view('customerId') && user.hasPermission('customer:archive:query') && user.canViewField('customer', 'name') },
+    { source: 'sampleOrder', slot: 'sampleOrder', label: '样品订单', id: (row) => row.sourceId,
+      enabled: () => !sameStyle.value && view('sourceId') && user.hasPermission('sample:order:query') && user.canViewField('sampleOrder', 'number') },
+  ]);
 </script>
 
 <style scoped>
