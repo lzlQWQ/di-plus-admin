@@ -30,7 +30,7 @@
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <ReportNote :notes="notes" :row="list.single" :save="saveNote" :disabled="blocked" @saved="refresh" />
+          <ReportNote :notes="notes" :row="list.single" :save="saveNote" :disabled="blocked" :refresh-after-save="refreshNote" @saved="refresh" />
           <a-button type="primary" :disabled="blocked || !list.single" @click="list.open(list.single)">试算详情</a-button>
           <a-button v-if="access.can('history')" :disabled="blocked || !list.single" @click="showHistory">核算记录</a-button>
           <a-button
@@ -79,6 +79,7 @@
           <span v-else-if="column.align === 'right'" class="amount" :class="{ total: ['totalAmount', 'unitCost'].includes(column.dataIndex) }">{{
             displayDecimal(text)
           }}</span>
+          <template v-else-if="column.dataIndex?.startsWith('note_')">{{ notes.display(record, column.dataIndex) }}</template>
           <template v-else-if="!Object.hasOwn(titles, column.dataIndex)">{{ source?.display(column.dataIndex, record) || '—' }}</template>
           <template v-else>{{ text || '—' }}</template>
         </template>
@@ -107,7 +108,7 @@
       :fields="source?.fields"
       :display="source?.display"
       @close="current = undefined"
-      @reload-list="refresh"
+      @reload-list="reloadSaved"
     />
   </section>
   <a-alert v-else-if="user.permissionsReady" type="warning" show-icon message="请检查制单成本、生产制单、生产订单和款号的查询及来源字段权限" />
@@ -117,6 +118,7 @@
   import { useRoute, useRouter } from 'vue-router';
   import { ArrowLeftOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
+  import type { Id } from '/@/types/id';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import { displayDecimal } from '/@/lib/decimal';
@@ -142,8 +144,15 @@
   const source = ref<InstanceType<typeof SourceFilter>>();
   const notes = useReportNote('mpsCostNote');
   async function saveNote(value: NoteValue) {
-    if (!list.single || blocked.value) throw new Error('请重新选择制单');
-    await costApi.saveNote({ id: list.single.id, ...value });
+    if (!access.allowed() || !list.single || blocked.value) throw new Error('请重新选择制单');
+    return costApi.saveNote({ id: list.single.id, ...value });
+  }
+  function refreshNote() {
+    return reloadSaved(list.single?.id);
+  }
+  function reloadSaved(id?: Id) {
+    if (!id) return refresh();
+    return list.refreshAfterSave(() => loadRows(true), id);
   }
   const detail = ref<InstanceType<typeof CostDetail>>();
   const current = ref<CostRow>();
@@ -208,6 +217,10 @@
   let generation = 0;
   async function refresh() {
     if (!access.allowed() || !applied.value || (current.value && !(await detail.value?.requestClose()))) return;
+    return loadRows(false);
+  }
+  async function loadRows(retain: boolean) {
+    if (!access.allowed() || !applied.value) return;
     const token = ++generation,
       session = captureSession();
     const valid = () => token === generation && isCurrentSession(session) && access.allowed();
@@ -217,10 +230,12 @@
       access,
       source.value?.columns
     );
-    list.clear();
-    list.locate(undefined);
-    rows.value = [];
-    total.value = 0;
+    if (!retain) {
+      list.clear();
+      list.locate(undefined);
+      rows.value = [];
+      total.value = 0;
+    }
     loading.value = true;
     failed.value = false;
     try {
@@ -230,13 +245,15 @@
       const last = Math.max(1, Math.ceil(total.value / paging.pageSize));
       if (paging.pageNum > last) {
         paging.pageNum = last;
-        await refresh();
+        await loadRows(retain);
         return;
       }
       rows.value = data.list;
       applied.value = query;
     } catch {
       if (valid()) {
+        rows.value = [];
+        total.value = 0;
         failed.value = true;
         errorReporter.captureError(new Error('制单成本查询失败'));
       }

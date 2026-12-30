@@ -2,7 +2,7 @@
   <RecordPanel
     ref="panel"
     :open="opened"
-    :title="creating ? '新建待摊单' : sheet.number || '成本分摊'"
+    :title="creating && !savedWarning ? '新建待摊单' : sheet.number || '成本分摊'"
     :navigation="creating ? undefined : navigation"
     :busy="busy"
     :dirty="dirty"
@@ -14,8 +14,9 @@
     @close="opened = false"
   >
     <a-spin :spinning="busy">
-      <a-alert v-if="failed" type="error" show-icon message="未能读取分摊单或来源，请检查授权后重试" />
-      <a-form v-else-if="ready" layout="vertical" :model="draft" :disabled="busy">
+      <a-alert v-if="savedWarning" type="warning" show-icon :message="savedWarning" />
+      <a-alert v-else-if="failed" type="error" show-icon message="未能读取分摊单或来源，请检查授权后重试" />
+      <a-form v-else-if="ready" layout="vertical" :model="draft" :disabled="busy || stale">
         <a-card size="small" :bordered="false">
           <template #title>
             <a-space wrap>
@@ -33,7 +34,7 @@
               <strong v-if="sheet.amount != null">待摊 {{ displayDecimal(sheet.amount) }} 元</strong>
             </a-space>
           </template>
-          <template #extra><DesignTools :disabled="busy || dirty" :id="sheet.id" :anchors="[{ value: 'record', label: '主单' }]" /></template>
+          <template #extra><DesignTools :disabled="busy || dirty || stale" :id="sheet.id" :anchors="[{ value: 'record', label: '主单' }]" /></template>
           <a-row v-show="!collapsed" :gutter="16">
             <a-col v-if="view('date')" :xs="24" :sm="12" :xl="8">
               <a-form-item label="归属日期" :required="creating">
@@ -65,19 +66,38 @@
               <a-form-item label="本月已结转工资单">
                 <a-select
                   v-model:value="sheet.wageId"
-                  :disabled="!sheet.date"
+                  :disabled="busy || stale || !sheet.date"
                   allow-clear
                   show-search
                   :filter-option="false"
                   placeholder="按工资单号搜索，可不选"
                   :options="wages"
+                  :virtual="!wageOptions.columns.value.length"
+                  @dropdown-visible-change="pickingWage = $event"
                   @focus="loadWages('')"
                   @search="loadWages"
-                />
+                >
+                  <template #option="{ label, value }">
+                    {{ label }}
+                    <small v-for="field in wageOptions.columns.value" :key="field.key" class="reference-option">
+                      {{ field.title }} {{ field.companyDisplay({ label, value }) }}
+                    </small>
+                  </template>
+                </a-select>
+                <ReferenceValues v-if="sheet.wageId" source="workpaySheet" label="工资单" :id="sheet.wageId" :enabled="choosingWage" />
               </a-form-item>
             </a-col>
-            <a-col v-if="sheet.wageNumber" :xs="24" :md="12">
-              <a-form-item label="工资单与金额">{{ sheet.wageNumber }} · {{ displayDecimal(sheet.wageAmount) }} 元</a-form-item>
+            <a-col v-if="sheet.wageNumber && view('wageNumber') && view('wageAmount')" :xs="24" :md="12">
+              <a-form-item label="工资单与金额">
+                {{ sheet.wageNumber }} · {{ displayDecimal(sheet.wageAmount) }} 元
+                <ReferenceValues
+                  v-if="sheet.wageId && !creating"
+                  source="workpaySheet"
+                  label="工资单"
+                  :id="sheet.wageId"
+                  :enabled="referencesReady && !collapsed && canReadWage"
+                />
+              </a-form-item>
             </a-col>
             <a-col v-if="!creating && view('adjustment')" :xs="24" :md="12">
               <a-form-item label="调账">{{ displayDecimal(sheet.adjustment) }} {{ view('reason') ? sheet.reason : '' }}</a-form-item>
@@ -91,7 +111,7 @@
                 <span v-else>{{ sheet.remark || '—' }}</span>
               </a-form-item>
             </a-col>
-            <FieldSlot after="record" :disabled="!editable" />
+            <FieldSlot after="record" :disabled="!editable || busy || stale" />
           </a-row>
         </a-card>
         <a-card v-if="!creating && view('projects')" size="small" :bordered="false" class="projects">
@@ -101,7 +121,7 @@
                 <a-button v-if="canAccumulate" :disabled="busy || dirty" @click="toggleAllocations">
                   {{ allocations ? '收起月末归集' : '查看月末归集' }}
                 </a-button>
-                <RowSettings group="projects" :disabled="busy || dirty" />
+                <RowSettings group="projects" :disabled="busy || dirty || stale" />
               </a-space>
               <a-alert
                 v-if="canAccumulate && allocations"
@@ -110,6 +130,7 @@
                 :message="`截至 ${sheet.date?.slice(0, 7)} 月末，按当前权限汇总同一制单、同一核算版本的有效结转。累计额含本月，独立项目不跨单合并。`"
               />
               <RecordTable
+                @column-visibility="rowAnchors.changed"
                 row-key="id"
                 size="small"
                 bordered
@@ -120,7 +141,7 @@
                 :scroll="{ x: 'max-content' }"
               >
                 <template #bodyCell="{ column, text, record }">
-                  <RowCell v-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="projects" :editable="editable && edit('projects')" />
+                  <RowCell v-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="projects" :editable="!busy && !stale && editable && edit('projects')" />
                   <template v-else-if="column.align === 'right'">{{ text == null ? '—' : displayDecimal(text) }}</template>
                   <template v-else>{{ text || '—' }}</template>
                 </template>
@@ -142,9 +163,19 @@
                   :filter-option="false"
                   placeholder="输入制单号查询"
                   :options="orders"
+                  :virtual="!orderOptions.columns.value.length"
+                  @dropdown-visible-change="pickingOrder = $event"
                   @focus="loadOrders('')"
                   @search="loadOrders"
-                />
+                >
+                  <template #option="{ label, value }">
+                    {{ label }}
+                    <small v-for="field in orderOptions.columns.value" :key="field.key" class="reference-option">
+                      {{ field.title }} {{ field.companyDisplay({ label, value }) }}
+                    </small>
+                  </template>
+                </a-select>
+                <ReferenceValues v-if="item.mpsId" source="mpsOrder" label="制单" :id="item.mpsId" :enabled="choosingOrder" />
               </a-form-item>
               <a-row v-else :gutter="16">
                 <a-col :xs="24" :md="8"
@@ -174,7 +205,7 @@
               <a-form-item v-if="lineAdd('quote')" label="对比报价单价（本币）">
                 <a-input-number v-model:value="item.quote" :min="0" :precision="4" :string-mode="true" :formatter="decimalInput" />
               </a-form-item>
-              <RowFields :row="item" group="projects" editable />
+              <RowFields :row="item" group="projects" :editable="!busy && !stale" />
             </a-tab-pane>
             <a-tab-pane v-if="can('recalculate')" key="recalculate" tab="重算">
               <a-form-item label="分摊依据">
@@ -195,7 +226,7 @@
     </a-spin>
     <template #footer>
       <a-space wrap>
-        <a-button :disabled="busy" @click="requestClose">取消</a-button>
+        <a-button :disabled="busy" @click="requestClose">{{ dirty || (creating && !savedWarning) ? '取消' : '关闭' }}</a-button>
         <a-button v-if="ready && (creating || can(tab))" type="primary" :loading="busy" :disabled="stale" @click="save">{{ button }}</a-button>
         <a-popconfirm
           v-for="op in transitions"
@@ -211,6 +242,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, ref, watch, nextTick, onBeforeUnmount } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
@@ -224,6 +256,8 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useDesign, fieldIssue } from '/@/components/business/design/page-design';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { isRequired, missingRequired } from '/@/components/business/design/required-fields';
   import { mainViolation } from '/@/components/business/design/value-rule';
   import { provideRowSheet, useRowColumns } from '/@/components/business/design/row-columns';
@@ -252,7 +286,7 @@
   } from '/@/api/business/cost/share/share-model';
 
   defineProps<{ navigation: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore(),
     design = useDesign(),
     rowFields = useRowColumns();
@@ -260,6 +294,7 @@
   const opened = ref(false),
     busy = ref(false),
     failed = ref(false),
+    savedWarning = ref(''),
     ready = ref(false),
     stale = ref(false),
     collapsed = ref(false);
@@ -296,14 +331,16 @@
     const rows = sheet.value.projects ?? [];
     return canAccumulate.value && allocations.value ? withAllocations(rows, allocations.value) : rows;
   });
-  const canWage = computed(
+  const canReadWage = computed(
     () =>
-      edit('wageId') &&
+      view('date') &&
+      view('wageId') &&
       view('wageNumber') &&
       view('wageAmount') &&
       user.hasPermission('workpay:sheet:query') &&
       ['number', 'month', 'status', 'amount', 'employeeId'].every((k) => user.canViewField('workpaySheet', k))
   );
+  const canWage = computed(() => canReadWage.value && edit('wageId'));
   function can(op: Action) {
     if (!user.hasPermission('cost:share:' + op) || !allowed(sheet.value.status).includes(op)) return false;
     if (!['projects', 'amount', 'expense', 'adjustment', 'byQuantity', 'status'].every(view) || !['quantity', 'cost', 'allocated'].every(lineView))
@@ -321,6 +358,18 @@
     () => original.value
   );
   const button = computed(() => (creating.value ? '生成待摊单' : actions[tab.value]));
+  const referencesReady = computed(() => opened.value && ready.value && !failed.value && !stale.value && user.hasPermission('cost:share:query'));
+  const rowAnchors = useReferenceAnchors();
+  const projectOrders = useReferenceFields<Project>({
+    source: 'mpsOrder',
+    slot: 'shareOrder',
+    label: '制单',
+    view: 'detail',
+    rows: () => projectRows.value,
+    id: (row) => row.number ? row.mpsId : undefined,
+    enabled: () => referencesReady.value && !creating.value && tab.value === 'update' && view('projects') && rowAnchors.visible('number') &&
+      ['mpsId', 'number', 'cost', 'quantity'].every(lineView) && access.allowed() && access.view('number'),
+  });
   const columns = computed(() => {
     const { number, ...remaining } = projectHeadings;
     const visible = canAccumulate.value && allocations.value ? { number, ...allocationHeadings, ...remaining } : projectHeadings;
@@ -332,7 +381,7 @@
         width: ['number', 'project', 'cumulativeAllocated'].includes(dataIndex) ? 180 : 146,
         align: ['number', 'project'].includes(dataIndex) ? undefined : ('right' as const),
       }));
-    return [...fixedColumns, ...rowFields.columns('projects')];
+    return [...fixedColumns, ...rowFields.columns('projects'), ...projectOrders.columns.value];
   });
   const labels = {
     ...headings,
@@ -353,16 +402,37 @@
   }));
   const edited = computed(() => JSON.stringify(sheet.value) !== JSON.stringify(original.value) || Object.keys(design.patch.value).length > 0);
   const changed = computed(() => Object.values(item.value).some((v) => v != null && v !== ''));
-  const adjusted = computed(() => !!reason.value || adjustment.value != null);
+  const adjusted = computed(() => reason.value !== (sheet.value.reason ?? '') || adjustment.value !== sheet.value.adjustment);
   const recalculated = computed(() => byQuantity.value !== (sheet.value.byQuantity ?? true));
   const dirty = computed(() => ready.value && !stale.value && (edited.value || changed.value || adjusted.value || recalculated.value));
   function switchTab(next: string | number) {
+    if (busy.value || stale.value) return;
     if (dirty.value) return message.info('请先保存当前页签，或取消并放弃修改');
     tab.value = next as Action;
   }
   type Option = { label: string; value: Id };
   const wages = ref<Option[]>([]),
     orders = ref<Option[]>([]);
+  const pickingWage = ref(false),
+    pickingOrder = ref(false);
+  const choosingWage = computed(() => referencesReady.value && creating.value && !!sheet.value.date && canWage.value && user.hasPermission('cost:share:add'));
+  const choosingOrder = computed(() => referencesReady.value && tab.value === 'append' && fromMps.value && can('append') && canMps.value);
+  const wageOptions = useReferenceFields<Option>({
+    source: 'workpaySheet',
+    slot: 'shareWageOption',
+    label: '工资单',
+    rows: () => wages.value,
+    id: (row) => row.value,
+    enabled: () => choosingWage.value && pickingWage.value && wages.value.length > 0,
+  });
+  const orderOptions = useReferenceFields<Option>({
+    source: 'mpsOrder',
+    slot: 'shareOrderOption',
+    label: '制单',
+    rows: () => orders.value,
+    id: (row) => row.value,
+    enabled: () => choosingOrder.value && pickingOrder.value && orders.value.length > 0,
+  });
   let wageSeq = 0,
     orderSeq = 0,
     sequence = 0;
@@ -419,18 +489,36 @@
       if (token === sequence) busy.value = false;
     }
   }
+  async function applySheet(doc: Partial<Sheet>, keepDesigner = false) {
+    const projectIds = (doc.projects ?? []).map((row) => row.id);
+    if (projectIds.some((id) => !id) || new Set(projectIds).size !== projectIds.length) throw new Error('分摊项目主键缺失或重复');
+    sheet.value = doc;
+    original.value = JSON.parse(JSON.stringify(doc));
+    byQuantity.value = doc.byQuantity ?? true;
+    adjustment.value = doc.adjustment;
+    reason.value = doc.reason ?? '';
+    item.value = {};
+    design.reset(doc, !doc.id, keepDesigner);
+    if (tab.value !== 'update' && !can(tab.value)) tab.value = 'update';
+    ready.value = true;
+    await nextTick();
+    panel.value?.resetChanges();
+  }
   async function showModal(id?: Id) {
     if (busy.value || !user.hasPermission('cost:share:query')) return;
     const token = ++sequence,
       session = captureSession();
     wageSeq++;
     orderSeq++;
+    pickingWage.value = false;
+    pickingOrder.value = false;
     orders.value = [];
     wages.value = [];
     ready.value = false;
     busy.value = true;
     opened.value = true;
     failed.value = false;
+    savedWarning.value = '';
     stale.value = false;
     collapsed.value = false;
     sheet.value = {};
@@ -444,16 +532,11 @@
     try {
       if (!design.schema.value) await design.refresh();
       if (!isCurrentSession(session) || token !== sequence) return;
-      const doc = id ? (await costShareApi.detail(id)).data : {};
+      const doc: Partial<Sheet> = id ? (await costShareApi.detail(id)).data : {};
       if (!isCurrentSession(session) || token !== sequence) return;
-      sheet.value = doc;
-      original.value = JSON.parse(JSON.stringify(doc));
-      byQuantity.value = sheet.value.byQuantity ?? true;
-      design.reset(doc, !id);
-      if (id) design.opened(id);
-      ready.value = true;
-      await nextTick();
-      panel.value?.resetChanges();
+      if (id && (doc?.id !== id || doc.version == null)) throw new Error('分摊单或版本不匹配');
+      await applySheet(doc);
+      if (id && isCurrentSession(session) && token === sequence) design.opened(id);
     } catch {
       if (isCurrentSession(session) && token === sequence) {
         failed.value = true;
@@ -468,7 +551,10 @@
     if (op === 'create' ? !creating.value || !user.hasPermission('cost:share:add') : !can(op)) return;
     const token = sequence,
       session = captureSession();
-    const valid = () => token === sequence && isCurrentSession(session);
+    const valid = () => token === sequence && isCurrentSession(session) && opened.value;
+    const restore = panel.value?.captureScroll?.();
+    let saved = false;
+    let id = sheet.value.id;
     busy.value = true;
     try {
       const doc = sheet.value;
@@ -492,7 +578,7 @@
       }
       if (op === 'create') {
         if (!doc.date || !doc.subject?.trim() || doc.expense == null) return message.warning('请填写日期、费用科目和待摊费用');
-        await costShareApi.create({
+        const result = await costShareApi.create({
           date: doc.date,
           subject: doc.subject.trim(),
           expense: doc.expense,
@@ -500,6 +586,7 @@
           wageId: canWage.value ? doc.wageId : undefined,
           extensions: design.patch.value,
         });
+        id = result?.data;
       } else {
         if (!doc.id || doc.version == null) return;
         const body: Change = { id: doc.id, version: doc.version };
@@ -523,26 +610,69 @@
           rowFields.patch('projects', item.value, undefined, selected);
           body.projects = [selected];
         } else if (op === 'adjust') {
+          if (!adjusted.value) return message.info('没有需要保存的修改');
           if (adjustment.value == null || !reason.value.trim()) return message.warning('请填写调账金额及原因');
           body.adjustment = adjustment.value;
           body.reason = reason.value.trim();
         } else if (op === 'recalculate') body.byQuantity = byQuantity.value;
         await costShareApi[op](body);
       }
-      if (!valid()) return;
+      if (!valid()) return false;
+      if (op !== 'create' && op !== 'update' && op !== 'adjust' && op !== 'append' && op !== 'recalculate') {
+        message.success('成本分摊已' + actions[op]);
+        opened.value = false;
+        ready.value = false;
+        emit('reloadList');
+        return;
+      }
+      saved = true;
+      if (typeof id !== 'string' || !id.trim() || !user.hasPermission('cost:share:query')) throw new Error('不能读取已保存的分摊单');
+      const { data } = await costShareApi.detail(id);
+      if (!valid()) return false;
+      if (
+        !user.hasPermission('cost:share:query') ||
+        data?.id !== id ||
+        data.version == null ||
+        (doc.version != null && data.version <= doc.version)
+      ) throw new Error('分摊单或版本不匹配');
+      if (op === 'append') {
+        const prior = new Set(doc.projects?.map((row) => row.id));
+        if (!data.projects?.some((row) => row.id && !prior.has(row.id))) throw new Error('未读到新分摊项目');
+      }
+      await applySheet(data, true);
+      if (!valid()) return false;
       message.success('成本分摊已保存');
-      opened.value = false;
-      ready.value = false;
-      emit('reloadList');
+      emit('reloadList', id);
     } catch (error) {
-      if (!valid()) return;
+      if (!valid()) return false;
+      if (saved) {
+        ready.value = false;
+        stale.value = true;
+        savedWarning.value = '分摊单已保存，未能读取最新详情。请关闭后查询核对，勿重复提交。';
+        sheet.value = typeof id === 'string' && id ? { id } : {};
+        original.value = {};
+        item.value = {};
+        design.reset(undefined, false);
+        emit('reloadList', sheet.value.id);
+        return false;
+      }
       const { code } = readSaveFailure(error);
-      if (code == null || code === 30004) {
+      if (code === 30038 || code === 30005) {
+        stale.value = true;
+        ready.value = false;
+        failed.value = true;
+        sheet.value = { id };
+        original.value = {};
+        item.value = {};
+        design.reset(undefined, false);
+      } else if (code == null || code === 30004) {
         stale.value = true;
         Modal.warning({ title: '保存结果待核对', content: '请关闭详情并重新查询分摊单，核实状态后再操作。' });
       }
+      return false;
     } finally {
       if (token === sequence) busy.value = false;
+      if (saved && valid() && ready.value) await restore?.();
     }
   }
   const save = () => submit(creating.value ? 'create' : tab.value);
@@ -555,6 +685,12 @@
   defineExpose({ showModal, requestClose, busy, opened });
 </script>
 <style scoped>
+  .reference-option {
+    display: block;
+    color: var(--di-secondary);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .projects {
     margin-top: 12px;
   }

@@ -91,7 +91,7 @@
         />
       </div>
     </a-card>
-    <AccountingForm ref="form" :kind="kind" :navigation="list.navigation" @reload-list="refresh" />
+    <AccountingForm ref="form" :kind="kind" :navigation="list.navigation" @reload-list="afterSave" />
     <a-modal v-model:open="historyOpen" title="变更记录" :footer="null"
       ><a-list :data-source="events" :pagination="{ pageSize: PAGE_SIZE }"
         ><template #renderItem="{ item }"
@@ -291,6 +291,9 @@
     defaults({});
   }
   let epoch = 0;
+  function afterSave(id?: Entry['id']) {
+    return list.refreshAfterSave(refresh, id);
+  }
   async function refresh() {
     if (!can('query')) return;
     const session = captureSession(),

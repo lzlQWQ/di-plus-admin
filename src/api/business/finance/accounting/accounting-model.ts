@@ -39,6 +39,8 @@ export type Entry = {
   adjustmentId?: Id;
   adjustmentName?: string;
   sourceNumbers?: string[];
+  /** 授权详情返回的原单头主键，与 sourceNumbers 按序对应。不能从单号反推。 */
+  readonly sourceDocumentIds?: Id[];
   sources?: Pick<Origin, 'id' | 'version'>[];
   sourceType?: string;
   sourceId?: Id;

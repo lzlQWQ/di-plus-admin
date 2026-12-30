@@ -53,14 +53,21 @@
           />
         </div>
         <div class="table-setting-block">
-          <TableOperator v-if="user.permissionsReady" v-model="columns" :table-id="meta.tableId" :refresh="refresh" />
+          <TableOperator
+            v-if="user.permissionsReady"
+            :model-value="settings"
+            :table-id="meta.tableId"
+            :refresh="refresh"
+            @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="failed" type="error" show-icon message="读取失败，请刷新重试" />
       <RecordTable
         v-else
         v-bind="list.table"
-        :columns="tools?.arranged ?? columns"
+        :columns="displayColumns"
         :data-source="rows"
         :loading="loading"
         size="small"
@@ -91,7 +98,7 @@
         />
       </div>
     </a-card>
-    <ContractForm ref="editor" :resource="resource" :navigation="list.navigation" @reload-list="load" />
+    <ContractForm ref="editor" :resource="resource" :navigation="list.navigation" @reload-list="afterSave" />
   </div>
   <a-result v-else status="403" title="需要当前模块查询权" />
 </template>
@@ -110,6 +117,10 @@
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import { useFinanceColumns } from '/@/components/business/finance/reference-columns';
+  import { usePartyTable } from '/@/components/business/partner/party-fields';
+  import { canReadContractSource, contractSources, type ContractKey } from './references';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import ContractForm from '/@/components/business/contract/form.vue';
   import { contractApi } from '/@/api/business/basic/contract/contract-api';
@@ -132,12 +143,38 @@
   const busy = ref(false);
   const locked = computed(() => !isCurrentSession(session) || loading.value || busy.value || !!editor.value?.saving || !!editor.value?.loading);
   const columns = ref<TableColumn[]>([]);
+  const arranged = () => tools.value?.arranged ?? columns.value;
+  const fieldName = (key: string) => key.replace(/Id$/, 'Name');
+  const {
+    settings, columns: displayColumns, visible: referenceVisible, changed: referenceSettingsChanged,
+  } = usePartyTable<ContractRow, TableColumn>(
+    () => columns.value,
+    arranged,
+    () => Object.fromEntries(projections.map(({ anchor, values }) => [anchor, values.value])),
+    () => tools.value?.referencesReady === true
+  );
+  const projections = (Object.keys(contractSources) as ContractKey[]).map((key) => {
+    const anchor = fieldName(key);
+    const values = useFinanceColumns<ContractRow>({
+      ...contractSources[key],
+      slot: key,
+      rows: () => rows.value,
+      id: (row) => row[key],
+      enabled: (): boolean => !loading.value && !failed.value && isCurrentSession(session) && can('query') && view(key)
+        && referenceVisible(anchor) && canReadContractSource(key),
+    });
+    return { anchor, values };
+  });
+  function setColumns(next: TableColumn[]) {
+    columns.value = permittedColumns(next, (column) => meta.fields.some((field) => field.key !== 'sharedIds'
+      && view(field.key) && column.dataIndex === (field.kind === 'ref' ? fieldName(field.key) : field.key)));
+  }
   const decimalKeys = new Set(meta.fields.filter((f) => f.kind === 'decimal').map((f) => f.key));
   watch(
     () => meta.fields.filter((f) => f.key !== 'sharedIds' && view(f.key)),
     (fields) => {
       columns.value = fields.map((f) => ({
-        dataIndex: f.kind === 'ref' ? f.key.replace(/Id$/, 'Name') : f.key,
+        dataIndex: f.kind === 'ref' ? fieldName(f.key) : f.key,
         title: f.label,
         width: f.kind === 'ref' || (f.max ?? 0) > 100 ? 195 : 150,
         ellipsis: true,
@@ -156,6 +193,9 @@
     return !locked.value && (!editor.value?.open || (await editor.value.requestClose())) && isCurrentSession(session);
   }
   let seq = 0;
+  function afterSave(id?: ContractRow['id']) {
+    return list.refreshAfterSave(load, id);
+  }
   async function load() {
     if (!can('query') || !isCurrentSession(session)) return;
     const token = ++seq;

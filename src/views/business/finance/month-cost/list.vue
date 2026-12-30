@@ -48,17 +48,18 @@
             :danger="['force','reopen','revoke','unlock'].includes(action)" @click="confirm(action)">{{ labels[action] }}</a-button>
           <a-button v-if="can('export')" v-privilege="'finance:monthCost:export'" :disabled="blocked || !result?.total"
             :loading="exporting" @click="exportExcel"><DownloadOutlined />导出</a-button>
-          <ReportNote :notes="notes" :row="list.single" :save="saveNote" :disabled="busy || loading"
+          <ReportNote :notes="notes" :row="list.single" :save="saveNote" :disabled="busy || loading" :refresh-after-save="refreshNote"
             :readonly="!result?.canOperate || !editable" @saved="refresh" />
         </div>
         <div class="table-setting-block">
           <TableOperator :key="columnKey" :table-id="TABLE_ID_CONST.BUSINESS.FINANCE_MONTH_COST"
-            :model-value="columns" :refresh="refresh" @update:model-value="setColumns" />
+            @columns-state="referenceSettingsChanged"
+            :model-value="settings" :refresh="refresh" @update:model-value="setColumns" />
         </div>
       </div>
       <a-alert v-if="failed" type="error" show-icon message="成本盘点读取失败，请刷新核对" />
       <a-empty v-else-if="!columns.length" description="请在列设置中恢复可见列" />
-      <RecordTable v-else v-bind="list.table" :query="paging" :columns="columns" :data-source="rows" row-key="id"
+      <RecordTable v-else v-bind="list.table" :query="paging" :columns="displayColumns" :data-source="rows" row-key="id"
         :pin-leading="['itemCode', 'batch']"
         bordered size="small" :loading="loading || busy" :pagination="false" @query-change="firstPage">
         <template #bodyCell="{ column, text }">
@@ -72,16 +73,17 @@
         <a-pagination :current="paging.pageNum" :page-size="paging.pageSize" :total="result?.total || 0" :disabled="blocked"
           :page-size-options="PAGE_SIZE_OPTIONS" :show-total="showTableTotal" show-size-changer show-less-items show-quick-jumper @change="page" />
       </div>
-      <RecordPreview title="批次成本" :list="list" :columns="baseColumns">
+      <RecordPreview title="批次成本" :list="list" :columns="previewColumns">
         <template #value="{ value, column }">{{ numeric(column.dataIndex || '') ? displayDecimal(value) : value || '—' }}</template>
       </RecordPreview>
     </a-card>
-    <PriceForm ref="form" :writable="writable" :can-record-cost="canRecordCost" @reload-list="refresh" />
+    <PriceForm ref="form" :writable="writable" :can-record-cost="canRecordCost" :active-id="list.single?.id"
+      :refresh-after-save="refreshPrice" />
   </section>
 </template>
 
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import dayjs, { type Dayjs } from 'dayjs';
   import { Modal, message } from 'ant-design-vue';
   import { SearchOutlined, ReloadOutlined, DownloadOutlined } from '@ant-design/icons-vue';
@@ -95,6 +97,8 @@
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { permittedColumns } from '/@/components/business/design/company-order';
+  import { usePartyTable } from '/@/components/business/partner/party-fields';
+  import { useCostReferences } from './references';
   import ReportNote from '/@/components/business/report-note/index.vue';
   import { useReportNote, type NoteValue } from '/@/components/business/report-note/notes';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -167,6 +171,19 @@
   }
   const rows = computed(() => (result.value?.list || []).map((row) => ({ ...row, ...notes.values(row) })));
   const list = useRecordList<CostRow>(() => rows.value, { disabled: () => blocked.value });
+  const currentBook = () => applied.value?.book;
+  const showItem = () => !!result.value && !failed.value && !loading.value && view('itemCode')
+    && books.value.some(({ value }) => value === currentBook());
+  const {
+    settings, columns: displayColumns, visible: referenceVisible, changed: referenceSettingsChanged,
+  } = usePartyTable(
+    () => columns.value, () => columns.value, () => ({ itemCode: itemFields.value })
+  );
+  const itemFields = useCostReferences(() => rows.value, currentBook,
+    () => showItem() && referenceVisible('itemCode'), 'list');
+  const details = useCostReferences(() => list.current ? [list.current] : [], currentBook,
+    () => showItem() && list.previewOpen, 'detail');
+  const previewColumns = computed(() => [...baseColumns.value, ...details.value]);
   const editable = computed(() => ['未盘点', '草稿'].includes(result.value?.status || ''));
   const operable = computed(() => !blocked.value && !!result.value?.stockClosed && !!result.value.canOperate && Object.keys(coreTitles).every(view));
   const writable = computed(() => can('adjust') && editable.value && operable.value && !!list.single &&
@@ -211,14 +228,19 @@
     paging.pageSize = size;
     void refresh();
   }
-  async function refresh() {
+  function refresh() {
+    return load();
+  }
+  async function load(locate?: CostRow['id']) {
     if (busy.value) return;
     const current = ++revision;
     const session = captureSession();
-    list.clear();
-    list.closePreview();
-    list.locate(undefined);
-    result.value = undefined;
+    if (!locate) {
+      list.clear();
+      list.closePreview();
+      list.locate(undefined);
+      result.value = undefined;
+    }
     loading.value = false;
     failed.value = false;
     const period = applied.value;
@@ -231,11 +253,13 @@
       const last = Math.max(1, Math.ceil(data.total / paging.pageSize));
       if (paging.pageNum > last) {
         paging.pageNum = last;
-        return void refresh();
+        await load(locate);
+        return;
       }
       result.value = data;
     } catch (error) {
       if (current !== revision || !isCurrentSession(session)) return;
+      result.value = undefined;
       failed.value = true;
       errorReporter.captureError(error);
     } finally {
@@ -246,10 +270,33 @@
     if (!applied.value || !result.value) throw new Error('请先查询盘点月份');
     return { ...applied.value, version: result.value.version, stockVersion: result.value.stockVersion };
   }
+  function selectedLot() {
+    return list.single ? { ...list.single, weightedPrice: view('weightedPrice') ? list.single.weightedPrice : undefined } : undefined;
+  }
+  async function refreshLot(id: CostRow['id'], period: Period) {
+    const samePeriod = () => applied.value?.book === period.book && applied.value.month === period.month &&
+      applied.value.warehouseId === period.warehouseId;
+    if (busy.value || loading.value || !samePeriod() || list.single?.id !== id) throw new Error('批次或盘点期间已变化');
+    await list.refreshAfterSave(() => load(id), id);
+    await nextTick();
+    if (failed.value || loading.value || !samePeriod() || list.single?.id !== id || !result.value) {
+      throw new Error('该批次已不在当前查询结果中');
+    }
+  }
+  async function refreshPrice(before: Change, id: CostRow['id']) {
+    await refreshLot(id, before);
+    const row = selectedLot();
+    if (!row || !result.value) throw new Error('无法读取已保存的批次');
+    return { row, change: change(), warehouse: result.value.warehouseName };
+  }
+  async function refreshNote() {
+    if (!list.single) throw new Error('请重新选择批次');
+    await refreshLot(list.single.id, change());
+  }
   function adjust(inbound: boolean) {
     if (!(inbound ? canRecordCost.value : writable.value) || !list.single || !result.value) return;
-    const row = { ...list.single, weightedPrice: view('weightedPrice') ? list.single.weightedPrice : undefined };
-    form.value?.showModal(change(), row, result.value.warehouseName, inbound);
+    const row = selectedLot();
+    if (row) form.value?.showModal(change(), row, result.value.warehouseName, inbound);
   }
   async function saveNote(body: NoteValue) {
     if (blocked.value || !editable.value || !result.value?.canOperate || !list.single?.note) throw new Error('请选择可维护的批次');
@@ -296,6 +343,7 @@
   }
   watch(columnKey, () => setColumns(baseColumns.value), { immediate: true });
   watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, books], () => {
+    form.value?.cancel();
     saving.value = undefined;
     exporting.value = false;
     reset();

@@ -13,13 +13,14 @@
     @close="close"
   >
     <div v-if="opening" class="opening" role="status"><a-spin />正在加载{{ meta.title }}…</div>
+    <a-alert v-else-if="readbackIssue" type="warning" show-icon :message="readbackIssue" />
     <RecordSection v-else title="基本信息">
       <template #meta
         ><a-tag v-if="draft.status">{{ states[draft.status] }}</a-tag
         ><a-button type="link" @click="collapsed = !collapsed">{{ collapsed ? '展开' : '收起' }}</a-button></template
       >
       <a-form v-show="!collapsed" :model="draft" layout="vertical" :disabled="busy">
-        <div class="grid">
+        <div class="grid" :inert="busy || undefined">
           <a-form-item v-if="kind !== 'voucher' && view('name')" label="名称" required
             ><a-input v-model:value="draft.name" :disabled="!write('name')" :maxlength="100"
           /></a-form-item>
@@ -36,6 +37,7 @@
               </template>
             </a-input>
             <a-typography-text v-if="editable && !write('bookId')" type="danger">【无修改权限】</a-typography-text>
+            <ReferenceValues source="financeBook" label="账套" :id="draft.bookId" :enabled="bookVisible" />
           </a-form-item>
           <a-form-item v-if="kind === 'template' && view('sourceType')" label="来源类型" required>
             <a-select v-model:value="draft.sourceType" :disabled="!write('sourceType')"
@@ -53,8 +55,12 @@
                 tree-node-filter-prop="title"
                 show-search
                 placeholder="选择已审核科目"
-              />
+                tree-node-label-prop="title"
+              >
+                <template #title="{ title, value }">{{ title }} <ReferenceLabel :detail="subjectInfo(value)" /></template>
+              </a-tree-select>
               <span v-else>{{ key === 'debitId' ? draft.debitName : draft.creditName }}</span>
+              <ReferenceValues source="supplySubject" :label="labels[key]" :id="draft[key]" :enabled="!collapsed && subjectsVisible" />
             </a-form-item>
             <a-form-item
               v-if="(draft.sourceType === 'payablestatement' || draft.adjustmentId) && view('adjustmentId')"
@@ -71,8 +77,12 @@
                 show-search
                 allow-clear
                 placeholder="选择与借贷双方不同的科目"
-              />
+                tree-node-label-prop="title"
+              >
+                <template #title="{ title, value }">{{ title }} <ReferenceLabel :detail="subjectInfo(value)" /></template>
+              </a-tree-select>
               <span v-else>{{ draft.adjustmentName || '未拆分' }}</span>
+              <ReferenceValues source="supplySubject" label="调价差额科目" :id="draft.adjustmentId" :enabled="!collapsed && subjectsVisible" />
             </a-form-item>
           </template>
           <template v-if="kind === 'voucher'">
@@ -80,6 +90,7 @@
               <a-input :value="draft.templateName" readonly
                 ><template #suffix><a-button v-if="mode === 'generate'" size="small" :disabled="!!templateIssue" @click="pick('template')">选择</a-button></template></a-input
               >
+              <ReferenceValues source="financeTemplate" label="制证模板" :id="draft.templateId" :enabled="templateVisible" />
             </a-form-item>
             <a-form-item v-if="generated && view('sourceId')" :label="sourceNames[draft.sourceType ?? ''] || '来源单据'" required
               :extra="mode === 'generate' && draft.templateId ? originIssue : undefined">
@@ -88,9 +99,10 @@
                 <span v-if="draft.sourceNumbers?.length">已选 {{ draft.sourceNumbers.length }} 张</span>
               </a-space>
               <div class="source-list">
-                <a-tag v-for="(number, index) in draft.sourceNumbers ?? (draft.sourceNumber ? [draft.sourceNumber] : [])" :key="index">{{
-                  number
-                }}</a-tag>
+                <div v-for="(row, index) in documents" :key="row.id ?? index" class="source-info">
+                  <a-tag>{{ row.number }}</a-tag>
+                  <span v-for="column in documentFields" :key="column.dataIndex">{{ column.title }} {{ column.companyDisplay(row) }}</span>
+                </div>
               </div>
             </a-form-item>
             <a-form-item v-if="view('date') && mode !== 'generate'" label="记账日期" :required="!generated && write('date')"
@@ -115,7 +127,7 @@
       message="同一业务日可合并最多 100 张原单。按原单逐笔取本币金额，负数反向，合计不超过 200 条分录。"
     />
     <a-alert v-if="!opening && draft.failure" type="warning" :message="draft.failure" />
-    <RecordSection v-if="!opening && kind === 'voucher' && mode !== 'generate' && view('lines')" title="凭证分录">
+    <RecordSection v-if="!opening && !readbackIssue && kind === 'voucher' && mode !== 'generate' && view('lines')" title="凭证分录">
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button v-if="canAppend" :disabled="busy" @click="append()">新增分录</a-button>
@@ -123,6 +135,7 @@
         </div>
       </div>
       <RecordTable
+        @column-visibility="lineAnchors.changed"
         :table-id="TABLE_ID_CONST.BUSINESS.ACCOUNTING_LINES"
         :row-key="rowKey"
         :columns="columns"
@@ -146,7 +159,10 @@
               show-search
               placeholder="选择科目"
               style="width: 100%"
-            />
+              tree-node-label-prop="title"
+            >
+              <template #title="{ title, value }">{{ title }} <ReferenceLabel :detail="subjectInfo(value)" /></template>
+            </a-tree-select>
             <template v-else>{{ record.subjectName || '—' }}</template>
           </template>
           <template v-else-if="['debit', 'credit'].includes(column.dataIndex)">
@@ -170,7 +186,7 @@
     </RecordSection>
     <template #footer
       ><a-space
-        ><a-button :disabled="busy" @click="requestClose">取消</a-button
+        ><a-button :disabled="busy" @click="requestClose">{{ dirty ? '取消' : '关闭' }}</a-button
         ><a-button v-if="editable && !opening" type="primary" :disabled="!!original && !dirty" :loading="busy" @click="save">{{
           mode === 'generate' ? '生成草稿' : '保存'
         }}</a-button></a-space
@@ -203,14 +219,19 @@
     <a-alert v-else-if="picker === 'template' && selected.length" type="warning" show-icon
       :message="'更换模板或改用新版本将清空已选的 ' + selected.length + ' 张原单。'" />
     <div v-if="picker === 'source' && pending.length" class="source-list">
-      <a-tag v-for="row in pending" :key="row.id" closable @close.prevent="toggleSource(row)">{{ row.number }}</a-tag>
+      <div v-for="row in pending" :key="row.id" class="source-info">
+        <a-tag closable @close.prevent="toggleSource(row)">{{ row.number }}</a-tag>
+        <span v-for="column in pendingFields" :key="column.dataIndex">{{ column.title }} {{ column.companyDisplay(row) }}</span>
+      </div>
     </div>
     <RecordTable
+      @column-visibility="choiceAnchors.changed"
       :key="pickerTable"
       :table-id="pickerTable"
       row-key="id"
       :columns="choices"
       :data-source="origins"
+      :scroll="{ x: 'max-content' }"
       :query="selection"
       :record-view="pickerList.table.recordView"
       :custom-row="pickerList.customRow"
@@ -255,8 +276,9 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { treeScrollProps } from '/@/utils/tree-select';
-  import { computed, ref, reactive, watch, onScopeDispose } from 'vue';
+  import { computed, nextTick, ref, reactive, watch, onScopeDispose } from 'vue';
   import { message } from 'ant-design-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
@@ -270,11 +292,16 @@
   import RowCell from '/@/components/business/design/row-cell.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
   import { useRowColumns, provideRowSheet } from '/@/components/business/design/row-columns';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useFinanceColumns } from '/@/components/business/finance/reference-columns';
+  import { voucherDocuments, voucherSource, type VoucherDocument } from './references';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { displayDecimal } from '/@/lib/decimal';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import { accountingApi as api } from '/@/api/business/finance/accounting/accounting-api';
   import {
@@ -298,7 +325,7 @@
   import { costShareApi } from '/@/api/business/cost/share/share-api';
   import type { Id } from '/@/types/id';
   const { kind } = defineProps<{ kind: Kind; navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore(),
     meta = pages[kind],
     extra = useInlineFields(meta.resource),
@@ -310,6 +337,7 @@
     visible = ref(false),
     collapsed = ref(false);
   const mode = ref<Save>('add'),
+    readbackIssue = ref(''),
     draft = ref<Partial<Entry>>({}),
     original = ref<Entry>(),
     subjects = ref<Subject[]>([]);
@@ -320,7 +348,7 @@
   const can = (op: string) => user.hasPermission('finance:' + kind + ':' + op);
   const view = (key: string) => user.canViewField(meta.resource, key);
   const editable = computed(
-    () => can('query') && can(mode.value) && (original.value ? original.value.status === (kind === 'voucher' ? 'DRAFT' : 'DISABLED') : can('add'))
+    () => !readbackIssue.value && can('query') && can(mode.value) && (original.value ? original.value.status === (kind === 'voucher' ? 'DRAFT' : 'DISABLED') : can('add'))
   );
   const write = (key: string) => editable.value && view(key) && user.canEditField(meta.resource + (original.value ? '' : 'Create'), key);
   const canQueryBooks = computed(
@@ -336,8 +364,30 @@
   });
   const lineWrite = (key: string) => write('lines') && write(key) && (!generated.value || key === 'memo');
   const canAppend = computed(() => ['subjectId', 'debit', 'credit'].every(lineWrite));
+  const readyForReferences = () => visible.value && !opening.value && !readbackIssue.value && can('query');
+  const bookVisible = computed(() => readyForReferences() && !collapsed.value && user.hasPermission('finance:book:query')
+    && user.canViewField('financeBook', 'name') && (!generated.value || user.canViewField('financeTemplate', 'bookId')));
+  const templateVisible = computed(() => readyForReferences() && !collapsed.value && user.hasPermission('finance:template:query')
+    && ['name', 'sourceType'].every(key => user.canViewField('financeTemplate', key)));
+  const subjectsVisible = computed(() => readyForReferences() && user.hasPermission('supply:subject:query')
+    && ['number', 'name', 'status'].every((key) => user.canViewField('supplySubject', key)));
+  const lineSubjectsVisible = () => subjectsVisible.value && kind === 'voucher' && mode.value !== 'generate' && view('lines') && view('subjectId')
+    && (!generated.value || subjectKeys.every((key) => user.canViewField('financeTemplate', key)));
+  const subjectInfo = useReferenceOptions({
+    source: 'supplySubject', label: '科目', rows: () => tree.value,
+    enabled: () => subjectsVisible.value && (kind === 'template'
+      ? !collapsed.value && (subjectKeys.some(write) || write('adjustmentId'))
+      : lineSubjectsVisible() && lineWrite('subjectId')),
+  });
+  const lineAnchors = useReferenceAnchors();
+  const choiceAnchors = useReferenceAnchors();
+  const lineFields = useFinanceColumns<Line>({
+    source: 'supplySubject', label: '科目', slot: 'subject', view: 'detail',
+    rows: () => draft.value.lines ?? [], id: (row) => row.subjectId,
+    enabled: () => lineSubjectsVisible() && lineAnchors.visible('subjectId'),
+  });
   const initial = ref('');
-  const dirty = computed(() => visible.value && !opening.value && (extra.dirty.value || draftValue(draft.value) !== initial.value));
+  const dirty = computed(() => visible.value && !opening.value && !readbackIssue.value && (extra.dirty.value || draftValue(draft.value) !== initial.value));
   provideRowSheet(
     () => draft.value,
     () => write('lines') && !busy.value,
@@ -347,6 +397,7 @@
     ...['subjectId', 'debit', 'credit', 'memo']
       .filter(view)
       .map((key) => ({ dataIndex: key, title: labels[key], width: key === 'subjectId' ? 184 : 132, headerQuery: 'resize' as const })),
+    ...lineFields.value,
     ...dynamic.columns('lines'),
     ...(canAppend.value ? [{ dataIndex: 'operations', title: '操作', width: 128 }] : []),
   ]);
@@ -393,12 +444,36 @@
     open: choose,
   });
   const showPickerNumber = computed(() => picker.value === 'source' || !!picker.value && user.canViewField(pages[picker.value].resource, 'number'));
+  const sourceResource = computed(() => voucherSource(draft.value.sourceType));
+  const documents = computed(() => voucherDocuments(draft.value, selected.value));
+  const documentFields = useFinanceColumns<VoucherDocument>({
+    source: () => sourceResource.value, label: '原单', slot: 'voucherOrigin', view: 'detail',
+    rows: () => documents.value, id: (row) => row.id,
+    enabled: () => !!sourceResource.value && templateVisible.value && view('sourceId') && view('sourceType') && generated.value
+      && (mode.value === 'generate' ? !originIssue.value
+        : draft.value.sourceType === 'costshare'
+        ? user.hasPermission('cost:share:query') && user.canViewField('costShare', 'number')
+        : useFinanceAccess(draft.value.sourceType as FinanceKind).view('number')),
+  });
+  const pendingFields = useFinanceColumns<Origin>({
+    source: () => sourceResource.value, label: '原单', slot: 'pendingOrigin', view: 'detail',
+    rows: () => pending.value, id: (row) => row.id,
+    enabled: () => !!sourceResource.value && picker.value === 'source' && canPick('source') && pending.value.length > 0,
+  });
+  const choiceFields = useFinanceColumns<Origin>({
+    source: () => picker.value === 'source' ? sourceResource.value : picker.value && pages[picker.value].resource,
+    label: '候选', slot: 'voucherChoice',
+    rows: () => origins.value, id: (row) => row.id,
+    enabled: () => !!picker.value && !searching.value && !pickerError.value && canPick(picker.value) &&
+      choiceAnchors.visible('number', 'name'),
+  });
   const choices = computed(() => [
     ...(showPickerNumber.value ? [{ dataIndex: 'number', title: '编号', width: 210, configurable: picker.value !== 'source' }] : []),
     ...(picker.value === 'source' ? [
       { dataIndex: 'date', title: '日期', width: 140 },
       { dataIndex: 'amount', title: '本币金额', width: 176, align: 'right' },
     ] : [{ dataIndex: 'name', title: '名称', width: 230, configurable: false }]),
+    ...choiceFields.value.map((column) => ({ ...column, headerQuery: 'resize' as const })),
     { dataIndex: 'choose', title: '操作', width: 76, fixed: 'right', headerQuery: false },
   ]);
   let session = captureSession(),
@@ -436,7 +511,10 @@
     pickerError.value = '';
     pickerList.locate(undefined);
   }
-  onScopeDispose(() => { originEpoch++; });
+  onScopeDispose(() => {
+    epoch++;
+    originEpoch++;
+  });
   function pick(type: Picker) {
     if (picker.value || !canPick(type)) return;
     pending.value = type === 'source' ? [...selected.value] : [];
@@ -578,11 +656,24 @@
   async function requestClose() {
     return !visible.value || !!(await panel.value?.requestClose());
   }
+  async function loadFields(row: Entry | undefined, token: number) {
+    const needSubjects =
+      (kind === 'template' && (subjectKeys.some(write) || write('adjustmentId'))) ||
+      (kind === 'voucher' && mode.value !== 'generate' && lineWrite('subjectId'));
+    const [options] = await Promise.all([
+      needSubjects ? api.subjects() : undefined,
+      extra.load(row?.id, row?.version, false, row, editable.value),
+    ]);
+    if (token !== epoch || !isCurrentSession(session) || !can('query') || !extra.ready.value || extra.problem?.value) return false;
+    subjects.value = options?.data ?? [];
+    return true;
+  }
   async function showModal(op: Save, id?: Id) {
     if (busy.value || visible.value || !can('query')) return;
     const token = ++epoch;
     session = captureSession();
     mode.value = op;
+    readbackIssue.value = '';
     busy.value = true;
     opening.value = true;
     visible.value = true;
@@ -622,19 +713,12 @@
           return;
         }
       }
-      const needSubjects =
-        (kind === 'template' && (subjectKeys.some(write) || write('adjustmentId'))) ||
-        (kind === 'voucher' && mode.value !== 'generate' && lineWrite('subjectId'));
-      const [options] = await Promise.all([
-        needSubjects ? api.subjects() : undefined,
-        extra.load(row?.id, row?.version, false, row, editable.value),
-      ]);
+      const loaded = await loadFields(row, token);
       if (token !== epoch || !isCurrentSession(session) || !can('query')) return;
-      if (!extra.ready.value) {
+      if (!loaded) {
         message.warning(extra.problem.value || '请刷新列表后重新打开');
         return;
       }
-      subjects.value = options?.data ?? [];
       if (kind === 'voucher' && !row && op !== 'generate') {
         append();
         append();
@@ -654,6 +738,7 @@
   async function save() {
     if (!editable.value || busy.value || !isCurrentSession(session) || !visible.value || (!dirty.value && original.value)) return;
     const token = epoch;
+    let submitted = false;
     busy.value = true;
     try {
       if (!extra.validate()) return;
@@ -691,13 +776,56 @@
         dynamic.prepare('lines', row, old, body.lines);
       }
       if (old && !extra.dirty.value && Object.keys(body).length === 2) return;
-      await api.save(kind, mode.value, extra.attach(body));
-      if (token !== epoch || !isCurrentSession(session)) return;
-      message.success('已保存');
-      close();
-      emit('reloadList');
+      const restore = panel.value?.captureScroll?.();
+      const input = extra.attach(body);
+      submitted = true;
+      const response = await api.save(kind, mode.value, input);
+      const id = response?.data;
+      const current = () => token === epoch && visible.value && isCurrentSession(session);
+      if (!current()) return false;
+      emit('reloadList', old?.id ?? id);
+      // 生成和外来凭证均已落单，只能按新版本继续修改。原单、分录及字段权以回读结果为准。
+      try {
+        const latest = id && (!old || id === old.id) && can('query') ? (await api.detail(kind, id)).data : undefined;
+        if (!current()) return false;
+        if (!latest || latest.id !== id || latest.version == null || (old && latest.version <= old.version) || !can('query')) {
+          throw new Error('保存后无法确认最新记录');
+        }
+        mode.value = 'update';
+        selected.value = [];
+        original.value = latest;
+        draft.value = JSON.parse(JSON.stringify(latest));
+        if (!(await loadFields(latest, token))) throw new Error('保存后无法确认最新字段');
+        if (!current()) return false;
+        initial.value = draftValue(draft.value);
+        await nextTick();
+        if (!current()) return false;
+        panel.value?.resetChanges?.();
+        await restore?.();
+        if (current()) message.success('已保存');
+      } catch (error) {
+        if (current()) {
+          readbackIssue.value = '已保存，但无法读取最新资料。请关闭后从列表重新打开。';
+          mode.value = 'update';
+          original.value = undefined;
+          draft.value = {};
+          subjects.value = [];
+          selected.value = [];
+          errorReporter.captureError(error);
+        }
+        return false;
+      }
     } catch (e) {
-      if (token === epoch && isCurrentSession(session)) errorReporter.captureError(e);
+      if (token === epoch && isCurrentSession(session)) {
+        errorReporter.captureError(e);
+        const { code } = readSaveFailure(e);
+        if (submitted && (!code || code === 30004 || code === 30038)) {
+          readbackIssue.value = code === 30038 ? '单据已变化，请关闭后重新打开。' : '请求结果未知，请关闭后重新核对，避免重复提交。';
+          mode.value = 'update';
+          emit('reloadList', original.value?.id);
+        }
+      }
+      return false;
     } finally {
       if (token === epoch) busy.value = false;
     }
@@ -721,6 +849,14 @@
     max-height: 128px;
     overflow-y: auto;
     margin: 8px 0;
+  }
+  .source-info {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    overflow-wrap: anywhere;
+    min-width: 0;
   }
   .grid {
     display: grid;

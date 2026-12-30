@@ -6,7 +6,7 @@
           <a-tag v-if="view('confirmed') && confirmed != null" :color="confirmed ? 'success' : 'default'">{{
             confirmed ? '已确认' : '未确认'
           }}</a-tag>
-          <span v-if="view('date') && record?.date">开单 {{ record.date }}</span>
+          <span v-if="view('date') && identity?.date">开单 {{ identity.date }}</span>
           <a-button v-if="orderPath" type="link" size="small" :disabled="busy" @click="openSource()">查看制单</a-button>
         </a-space>
         <span class="hint">仅用于内部核算，不生成财务凭证。</span>
@@ -16,7 +16,7 @@
         <a-tab-pane key="history" tab="核算记录" />
       </a-tabs>
       <a-spin :spinning="loading">
-        <a-alert v-if="failed" type="error" show-icon message="核算数据加载失败">
+        <a-alert v-if="failed" :type="saveNotice ? 'warning' : 'error'" show-icon :message="saveNotice || '核算数据加载失败'">
           <template #action><a-button size="small" @click="load">重新加载</a-button></template>
         </a-alert>
         <a-empty v-else-if="!loading && !current" description="暂无核算记录" />
@@ -28,6 +28,13 @@
           <div v-else-if="view('changed') && current.changed" role="status">
             <a-alert type="warning" show-icon message="来源已变化，当前试算未覆盖已确认结果。请核对核算记录，需更新时先撤销确认。" />
           </div>
+          <ReferenceValues
+            v-if="tab === 'history' && current.number && view('number')"
+            source="mpsOrder"
+            label="当前制单"
+            :id="current.id"
+            :enabled="rights.can('history') && current.id === record?.id && !!orderPath"
+          />
           <dl v-if="metrics.length" class="metrics">
             <div v-for="key in metrics" :key="key" :class="{ important: key === 'totalAmount' || key === 'unitCost' }">
               <dt>{{ titles[key] }}</dt>
@@ -61,6 +68,7 @@
                     :show-fullscreen="false"
                     :refresh="load"
                     @update:model-value="setColumns"
+                    @columns-state="referenceSettingsChanged"
                   />
                 </div>
               </div>
@@ -71,7 +79,7 @@
                 size="small"
                 bordered
                 row-key="key"
-                :columns="columns"
+                :columns="personalListColumns"
                 :data-source="lines"
                 :scroll="{ x: 'max-content', y: 'min(44vh, 500px)' }"
                 :pagination="false"
@@ -124,11 +132,15 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, ref, watch, onBeforeUnmount } from 'vue';
   import { useRouter } from 'vue-router';
   import { Modal, message } from 'ant-design-vue';
   import { ReloadOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import type { Id } from '/@/types/id';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -161,13 +173,14 @@
     fields?: Visible[];
     display?: (key: string, row: CostRow) => string;
   }>();
-  const emit = defineEmits<{ close: []; reloadList: [] }>();
+  const emit = defineEmits<{ close: []; reloadList: [id?: Id] }>();
   const user = useUserStore(),
     router = useRouter();
   const rights = costAccess(user),
     { view } = rights;
   const busy = ref(false),
     loading = ref(false),
+    saveNotice = ref(''),
     failed = ref(false);
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const tab = ref<'trial' | 'history'>('trial');
@@ -175,8 +188,9 @@
   const index = ref(0),
     onlyIssues = ref(false);
   const current = computed(() => entries.value[index.value]);
-  const confirmed = computed(() => (tab.value === 'trial' ? current.value?.confirmed : entries.value[0]?.confirmed) ?? props.record?.confirmed);
-  const title = computed(() => '制单成本核算' + (view('number') && props.record?.number ? ' · ' + props.record.number : ''));
+  const identity = computed(() => failed.value ? undefined : tab.value === 'trial' && current.value ? current.value : props.record);
+  const confirmed = computed(() => tab.value === 'trial' ? identity.value?.confirmed : entries.value[0]?.confirmed);
+  const title = computed(() => '制单成本核算' + (view('number') && identity.value?.number ? ' · ' + identity.value.number : ''));
   const time = (text?: string) => text?.replace('T', ' ') || '—';
   const metrics = computed(() => (['totalQuantity', ...Object.keys(amounts)] as ('totalQuantity' | keyof typeof amounts)[]).filter(view));
   const notices = computed(() => (view('issues') ? current.value?.issues || [] : []));
@@ -193,22 +207,6 @@
     }))
   );
   const lineWidths: Record<string, number> = { kind: 88, sourceNo: 178, name: 177, quantity: 100, price: 94, amount: 104, issue: 200 };
-  const linesBase = computed<TableColumn[]>(() =>
-    Object.entries(lineTitles)
-      .filter(([key]) => rights.line(key))
-      .map(([dataIndex, title]) => ({
-        dataIndex,
-        title,
-        width: lineWidths[dataIndex],
-        align: ['quantity', 'price', 'amount'].includes(dataIndex) ? 'right' : undefined,
-      }))
-  );
-  const columnKey = computed(() => linesBase.value.map((c) => c.dataIndex).join('/'));
-  const columns = ref<TableColumn[]>([]);
-  function setColumns(next: TableColumn[]) {
-    columns.value = permittedColumns(next, (c) => linesBase.value.some((base) => base.dataIndex === c.dataIndex));
-  }
-  watch(columnKey, () => setColumns(linesBase.value), { immediate: true });
   const hasIssue = computed(() => rights.line('issue') && current.value?.lines?.some((line) => line.issue));
   const tableKey = computed(() => [props.record?.id, tab.value, index.value].join('/'));
   watch(tableKey, () => {
@@ -219,7 +217,7 @@
     (current.value?.lines ?? []).map((line, i) => ({ ...line, key: i })).filter((line) => !onlyIssues.value || !hasIssue.value || line.issue)
   );
   const orderPath = computed(() =>
-    view('number') && props.record?.number && user.canViewField('mpsOrder', 'lines') ? modules.mpsOrder.path : undefined
+    view('number') && identity.value?.number && user.canViewField('mpsOrder', 'lines') ? modules.mpsOrder.path : undefined
   );
   function tracePath(line: CostLine) {
     const resource = sourceModule(line, rights);
@@ -227,6 +225,46 @@
     const meta = modules[resource];
     if (user.hasPermission(meta.permission + ':query') && user.canViewField(resource, 'number')) return meta.path;
   }
+  // 来源类型沿用穿透的大小写敏感映射。历史页关联列显示当前原单资料，不写入核算快照。
+  const lineSources: NonNullable<ReturnType<typeof sourceModule>>[] = [
+    'supplyIssue', 'supplyExtra', 'supplyRefund', 'supplyProgress', 'supplyAccept',
+    'cooperationProcess', 'cooperationProcessin', 'cooperationProcessreturn', 'cooperationFabricpick', 'cooperationAccessorypick',
+    'cooperationConsume', 'cooperationRefund', 'cooperationSettle', 'stockFactoryreject',
+  ];
+  const columns = ref<TableColumn[]>([]);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => [...columns.value, ...referenceColumns.value],
+  );
+  const lineReferences = lineSources.map((source) => {
+    const id = (row: CostLine) => sourceModule(row, rights) === source && tracePath(row) ? row.sourceId : undefined;
+    return useReferenceFields<CostLine>({
+      source,
+      slot: 'costLine',
+      label: '当前' + modules[source].title,
+      view: 'detail',
+      rows: () => lines.value,
+      id,
+      enabled: () => !!props.record && current.value?.id === props.record.id && !failed.value &&
+        (!loading.value && referenceVisible('sourceNo')) && (tab.value === 'trial' || rights.can('history')) &&
+        lines.value.some((row) => !!id(row)),
+    });
+  });
+  const referenceColumns = computed(() => lineReferences.flatMap((field) => field.columns.value));
+  const linesBase = computed<TableColumn[]>(() => [
+    ...Object.entries(lineTitles)
+      .filter(([key]) => rights.line(key))
+      .map(([dataIndex, title]) => ({
+        dataIndex,
+        title,
+        width: lineWidths[dataIndex],
+        align: ['quantity', 'price', 'amount'].includes(dataIndex) ? 'right' : undefined,
+      })),
+  ]);
+  const columnKey = computed(() => linesBase.value.map((c) => c.dataIndex + ':' + c.title).join('/'));
+  function setColumns(next: TableColumn[]) {
+    columns.value = permittedColumns(next, (c) => linesBase.value.some((base) => base.dataIndex === c.dataIndex));
+  }
+  watch(columnKey, () => setColumns(linesBase.value), { immediate: true });
   async function openSource(line?: CostLine) {
     const path = line ? tracePath(line) : orderPath.value,
       usageId = line ? line.sourceId : props.record?.id;
@@ -256,6 +294,7 @@
       if (!valid()) return;
       if (result.some((row) => row.id !== id)) throw new Error('制单不匹配');
       entries.value = result;
+      saveNotice.value = '';
     } catch {
       if (valid()) {
         failed.value = true;
@@ -273,6 +312,7 @@
   watch(
     () => props.record,
     () => {
+      saveNotice.value = '';
       tab.value = props.historyFirst && rights.can('history') ? 'history' : 'trial';
       void load();
     },
@@ -293,8 +333,9 @@
     busy.value = true;
     const token = generation,
       session = captureSession();
-    const valid = () => token === generation && isCurrentSession(session) && rights.authorized(op);
-    let reload = false;
+    const valid = () => token === generation && isCurrentSession(session) && props.record?.id === body.id && rights.allowed();
+    let saved = false;
+    let restore: (() => Promise<void>) | undefined;
     try {
       const accepted = await new Promise<boolean>((resolve) =>
         Modal.confirm({
@@ -310,25 +351,43 @@
         })
       );
       if (!accepted || !valid() || payload.value !== body) return;
+      restore = panel.value?.captureScroll?.();
       await costApi[op](body);
       if (!valid()) return;
-      message.success(op === 'confirm' ? '制单成本已确认' : '已撤销成本确认');
-      reload = true;
+      if (op === 'revoke') {
+        message.success('已撤销成本确认');
+        emit('close');
+        emit('reloadList');
+        return;
+      }
+      saved = true;
+      const { data } = await costApi.detail(body.id);
+      if (!valid()) return;
+      if (data?.id !== body.id || data.revision == null || data.revision <= body.revision || data.version == null) {
+        throw new Error('制单或核算版本不匹配');
+      }
+      entries.value = [data];
+      message.success('制单成本已确认');
+      emit('reloadList', body.id);
     } catch (error) {
       if (!valid()) return;
       const { code } = readSaveFailure(error);
-      reload = code == null || code === 30004;
-      // 业务冲突须重新取数。阻止在旧版本或已变化的成本上再次确认。
-      if (!reload) {
-        entries.value = [];
-        failed.value = true;
-      }
-    } finally {
-      busy.value = false;
-      if (reload && valid()) {
+      const unknown = code == null || code === 30004;
+      entries.value = [];
+      failed.value = true;
+      if (saved) {
+        saveNotice.value = '制单成本已确认，暂时无法读取最新试算，请重新加载核对。';
+        emit('reloadList', body.id);
+      } else if (unknown && op === 'confirm') {
+        saveNotice.value = '确认结果未知，请重新加载核对。';
+        emit('reloadList', body.id);
+      } else if (unknown) {
         emit('close');
         emit('reloadList');
       }
+    } finally {
+      if (token === generation) busy.value = false;
+      if (saved && valid() && !failed.value) await restore?.();
     }
   }
   onBeforeUnmount(() => {

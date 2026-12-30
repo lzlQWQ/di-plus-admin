@@ -13,7 +13,12 @@
             style="width: 240px"
             placeholder="选择一组或多组方式"
             @dropdown-visible-change="loadGroups"
-          />
+            tree-node-label-prop="title"
+          >
+            <template #title="{ title, value }">
+              {{ title }} <ReferenceLabel :detail="categoryInfo(value)" />
+            </template>
+          </a-tree-select>
         </a-form-item>
         <a-form-item class="query-form-item" label="关键字">
           <a-input v-model:value.trim="query.keyword" allow-clear :placeholder="account ? '变更单号 / 备注' : '编码 / 名称 / 备注'" />
@@ -64,9 +69,10 @@
             v-if="user.permissionsReady"
             :key="signature"
             :table-id="page.table"
-            :model-value="columns"
+            :model-value="settings"
             :refresh="refresh"
             @update:model-value="changeColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -74,7 +80,7 @@
       <RecordTable
         v-else
         v-bind="list.table"
-        :columns="tools?.arranged ?? columns"
+        :columns="displayColumns"
         :data-source="rows"
         :loading="loading"
         size="small"
@@ -115,7 +121,7 @@
       ref="form"
       :resource="resource"
       :navigation="list.navigation"
-      @reload-list="refresh"
+      @reload-list="afterSave"
     />
   </div>
   <a-result v-else status="403" title="请检查查询权限" />
@@ -138,6 +144,10 @@
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { permittedColumns } from '/@/components/business/design/company-order';
+  import { usePartyTable, canReadParty } from '/@/components/business/partner/party-fields';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
+  import { useFinanceColumns } from '/@/components/business/finance/reference-columns';
   import PaymentForm from '/@/components/business/payment/form.vue';
   import '/@/components/business/product/catalog.less';
 
@@ -157,6 +167,9 @@
   const categories = ref<PaymentRow[]>([]);
   const paymentTree = computed(() => categoryTree(categories.value));
   const showGroups = computed(() => resource === 'basicPayMethod' && ['name', 'category', 'parentId'].every(view));
+  const categoryInfo = useReferenceOptions({
+    source: 'basicPayMethod', label: '付款分类', rows: () => paymentTree.value, enabled: () => can('query') && showGroups.value,
+  });
   let groupSeq = 0;
   async function loadGroups(visible: boolean) {
     if (!visible || !showGroups.value || !can('query')) return;
@@ -189,6 +202,33 @@
   ]);
   const signature = computed(() => authorized.value.map((c) => c.dataIndex).join('|'));
   const columns = shallowRef<TableColumn[]>([]);
+  const arranged = () => tools.value?.arranged ?? columns.value;
+  const {
+    settings, columns: displayColumns, visible: referenceVisible, changed: referenceSettingsChanged,
+  } = usePartyTable<PaymentRow, TableColumn>(
+    () => columns.value, arranged, () => ({ archiveId: [...suppliers.value, ...factories.value], parentId: parents.value }),
+    () => tools.value?.referencesReady === true
+  );
+  const hasColumn = (key: string): boolean => can('query') && !loading.value && !failed.value && view(key) && referenceVisible(key);
+  const parents = useFinanceColumns<PaymentRow>({
+    source: 'basicPayMethod', label: '上级分类', slot: 'parent',
+    rows: () => rows.value, id: (row) => row.parentId,
+    enabled: () => resource === 'basicPayMethod' && view('name') && hasColumn('parentId'),
+  });
+  function archiveFields(supplier: boolean) {
+    const selected = computed(() => rows.value.filter((row) => row.supplier === supplier && !!row.archiveId));
+    return useFinanceColumns<PaymentRow>({
+      source: supplier ? 'partnerSupplier' : 'partnerFactory',
+      label: supplier ? '供应商' : '加工厂',
+      slot: supplier ? 'supplier' : 'factory',
+      rows: () => selected.value,
+      id: (row) => row.supplier === supplier ? row.archiveId : undefined,
+      enabled: () => account && hasColumn('archiveId') && view('supplier') && canReadParty(supplier ? 'SUPPLIER' : 'FACTORY')
+        && selected.value.length > 0,
+    });
+  }
+  const suppliers = archiveFields(true);
+  const factories = archiveFields(false);
   watch(
     authorized,
     (value) => {
@@ -230,13 +270,19 @@
     }
   }
   let seq = 0;
-  async function refresh() {
+  function afterSave(id?: PaymentRow['id']) {
+    return list.refreshAfterSave(() => load(true), id);
+  }
+  function refresh() {
+    return load(false);
+  }
+  async function load(saved: boolean) {
     if (!can('query')) return;
     const session = captureSession();
     const ticket = ++seq;
     loading.value = true;
     failed.value = false;
-    list.clear();
+    if (!saved) list.clear();
     try {
       const { data } = await page.api.queryPage(props.sourceAccount ? { ...query, accountId: props.sourceAccount.id } : { ...query });
       if (ticket !== seq || !isCurrentSession(session) || !can('query')) return;

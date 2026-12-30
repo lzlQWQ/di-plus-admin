@@ -31,6 +31,7 @@
             :table-id="TABLE_ID_CONST.BUSINESS.COST_SHARE"
             :refresh="refresh"
             @update:model-value="applyColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -43,7 +44,7 @@
         row-key="id"
         bordered
         size="small"
-        :columns="columns"
+        :columns="personalListColumns"
         :query="paging"
         :data-source="rows"
         :loading="busy"
@@ -54,8 +55,9 @@
         <template #bodyCell="{ column, text, record }">
           <a v-if="column.dataIndex === 'number'" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
           <a-tag v-else-if="column.dataIndex === 'status'" :color="text === 'POSTED' ? 'green' : text === 'DRAFT' ? 'blue' : undefined">{{
-            states[text as keyof typeof states]
+            statusText(text)
           }}</a-tag>
+          <template v-else-if="column.dataIndex === 'wageNumber'">{{ showWages && wageId(record) ? text : '—' }}</template>
           <template v-else-if="!Object.hasOwn(headings, column.dataIndex)">{{ design.display(column.dataIndex, record) }}</template>
           <template v-else-if="column.align === 'right'">{{ text == null ? '—' : displayDecimal(text) }}</template>
           <template v-else>{{ text || '—' }}</template>
@@ -75,11 +77,13 @@
         />
       </div>
     </a-card>
-    <ShareForm ref="detail" :navigation="list.navigation" @reload-list="refresh" />
+    <ShareForm ref="detail" :navigation="list.navigation" @reload-list="reloadSaved" />
   </section>
 </template>
 <script setup lang="ts">
-  import { computed, reactive, ref, watch } from 'vue';
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+  import type { Id } from '/@/types/id';
   import { message } from 'ant-design-vue';
   import { SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -94,6 +98,7 @@
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { permittedColumns } from '/@/components/business/design/company-order';
   import { provideDesign } from '/@/components/business/design/page-design';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import { costShareApi } from '/@/api/business/cost/share/share-api';
   import { headings, states, type Query, type Sheet } from '/@/api/business/cost/share/share-model';
@@ -101,6 +106,7 @@
 
   const user = useUserStore(),
     design = provideDesign('costShare', true);
+  const statusText = (value: string) => Object.hasOwn(states, value) ? states[value as keyof typeof states] : '—';
   const view = (key: string) => user.canViewField('costShare', key);
   const can = (key: string) => user.permissionsReady && user.hasPermission('cost:share:' + key);
   const choices = Object.entries(states).map(([value, label]) => ({ value, label }));
@@ -113,15 +119,44 @@
     generation = ref(0);
   const detail = ref<InstanceType<typeof ShareForm>>();
   const opened = computed(() => !!detail.value?.opened);
+  let pendingReload: Promise<void> | undefined;
   const list = useRecordList(() => rows.value, {
     disabled: () => busy.value || !!detail.value?.busy,
     isOpen: () => opened.value,
-    beforeLeave: () => detail.value?.requestClose() ?? true,
+    beforeLeave: async () => {
+      const session = captureSession(), key = generation.value;
+      if (detail.value && !(await detail.value.requestClose())) return false;
+      // 用户选择保存并退出后，等保存触发的分页重读完成，再由列表按目标主键换行。
+      if (pendingReload) await pendingReload;
+      return isCurrentSession(session) && key === generation.value && can('query');
+    },
     open: (row) => {
       return detail.value?.showModal(row.id);
     },
   });
-  const base = computed<TableColumn[]>(() => [
+  // 与详情一致，只有服务端复核过结转月份、工资版本和可见范围的记录才带工资单键和单号。
+  const wageId = (row: Sheet) => row.wageNumber ? row.wageId : undefined;
+  const showWages = computed(() => can('query') && !failed.value &&
+    ['date', 'wageId', 'wageNumber', 'wageAmount'].every(view) &&
+    !!design.schema.value && !design.layoutStale.value && !design.schema.value.appearance.hidden.includes('wageNumber') &&
+    user.hasPermission('workpay:sheet:query') &&
+    user.hasPermission('personnel:employee:query') && user.canViewField('personnelEmployee', 'name') &&
+    ['number', 'month', 'status', 'amount', 'employeeId'].every((key) => user.canViewField('workpaySheet', key)) &&
+    rows.value.some((row) => !!wageId(row))
+  );
+  const columns = ref<TableColumn[]>([]);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => undefined, () => [...columns.value, ...wages.columns.value], () => false,
+  );
+  const wages = useReferenceFields<Sheet>({
+    source: 'workpaySheet',
+    label: '工资单',
+    slot: 'shareWage',
+    rows: () => rows.value,
+    id: wageId,
+    enabled: () => !busy.value && showWages.value && referenceVisible('wageNumber'),
+  });
+  const localColumns = computed<TableColumn[]>(() => [
     ...Object.entries(headings)
       .filter(([key]) => view(key) && !design.schema.value?.appearance.hidden.includes(key))
       .map(([dataIndex, title]) => ({
@@ -133,36 +168,55 @@
       })),
     ...design.columns.value.filter((column) => !design.schema.value?.appearance.hidden.includes(column.dataIndex)),
   ]);
+  const base = computed<TableColumn[]>(() => [
+    ...localColumns.value,
+    ...(showWages.value ? [{ title: '工资单号', dataIndex: 'wageNumber', width: 172, headerQuery: 'resize' as const }] : []),
+  ]);
   const columnKey = computed(() => base.value.map((c) => c.dataIndex + ':' + c.title).join('/'));
-  const columns = ref<TableColumn[]>([]);
   function applyColumns(next: TableColumn[]) {
     columns.value = permittedColumns(next, (c) => base.value.some((item) => item.dataIndex === c.dataIndex));
   }
-  watch(base, () => applyColumns(base.value), { immediate: true });
+  watch([localColumns, columnKey], () => applyColumns(base.value), { immediate: true });
   function create() {
     const missing = (['date', 'subject', 'expense'] as const).filter((key) => !view(key) || !user.canEditField('costShareCreate', key));
     if (missing.length) return message.warning('需要新增及查看权限 ' + missing.map((key) => headings[key]).join('、'));
     void detail.value?.showModal();
   }
   let sequence = 0;
+  let applied: Query | undefined;
+  function reloadSaved(id?: Id) {
+    if (!opened.value) return refresh();
+    pendingReload = list.refreshAfterSave(() => loadRows(true), id);
+    return pendingReload;
+  }
   async function refresh() {
     if (!can('query') || (opened.value && !(await detail.value?.requestClose()))) return;
+    return loadRows(false);
+  }
+  async function loadRows(retain: boolean) {
+    if (!can('query')) return;
     const session = captureSession(),
       token = ++sequence;
-    const valid = () => token === sequence && isCurrentSession(session);
-    list.clear();
-    list.locate(undefined);
-    rows.value = [];
-    total.value = 0;
+    const valid = () => token === sequence && isCurrentSession(session) && can('query');
+    if (!retain) {
+      list.clear();
+      list.locate(undefined);
+      rows.value = [];
+      total.value = 0;
+    }
     busy.value = true;
     failed.value = false;
     try {
-      const { data } = await costShareApi.page({ ...filters.value, ...paging });
+      const query = retain && applied ? applied : { ...filters.value, ...paging };
+      const { data } = await costShareApi.page(query);
       if (!valid()) return;
+      applied = query;
       rows.value = data.list;
       total.value = data.total;
     } catch {
       if (valid()) {
+        rows.value = [];
+        total.value = 0;
         failed.value = true;
         errorReporter.captureError(new Error('成本分摊查询失败'));
       }
@@ -190,12 +244,17 @@
     () => {
       sequence++;
       generation.value++;
+      applied = undefined;
+      pendingReload = undefined;
       busy.value = false;
       rows.value = [];
       reset();
     },
     { immediate: true }
   );
+  onBeforeUnmount(() => {
+    sequence++;
+  });
 </script>
 <style scoped>
   .share-list {

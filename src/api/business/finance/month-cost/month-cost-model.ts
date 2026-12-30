@@ -15,6 +15,11 @@ export interface Change extends Period {
 }
 export interface CostRow extends NoteRow {
   id: Id;
+  /** 仅供已授权成本报表投影。id 是历史批次键，不能当作款号、物料、入库单或 SKU 的主键。 */
+  readonly styleId?: Id;
+  readonly skuId?: Id;
+  readonly materialId?: Id;
+  readonly accessoryFlag?: boolean;
   itemCode?: string;
   batch?: string;
   opening?: string;
