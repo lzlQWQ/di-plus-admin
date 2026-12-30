@@ -3,10 +3,11 @@
     <template #meta>
       <a-button :disabled="disabled || rows.length >= 50" @click="open">选择收货单</a-button>
     </template>
-    <RecordTable :table-id="TABLE_ID_CONST.INSPECTION_BATCH[kind]" :columns="columns" :data-source="rows" :row-key="rowKey" :scroll="{ x: 'max-content' }" size="small" bordered :pagination="false">
-      <template #bodyCell="{ column, record, index }">
-        <template v-if="column.key === 'sourceId'">
-          {{ index + 1 }} · {{ record.source.label }}
+    <RecordTable ref="batchTable" :table-id="TABLE_ID_CONST.INSPECTION_BATCH[kind]" :columns="columns" :data-source="rows" :row-key="rowKey" :scroll="{ x: 'max-content' }" size="small" bordered :pagination="false">
+      <template #bodyCell="{ column, record }">
+        <span v-if="column.key === 'idx'" :ref="trackNumber(record)">{{ rowNumber(record) }}</span>
+        <template v-else-if="column.key === 'sourceId'">
+          {{ record.source.label }}
           <div v-if="record.source.remaining != null">剩余可检 {{ displayDecimal(record.source.remaining) }}</div>
         </template>
         <EnumSelect
@@ -80,7 +81,8 @@
   </RecordSection>
 </template>
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, ref } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, ref, type ComponentPublicInstance } from 'vue';
+  import { useSourceRowNumber } from '/@/components/business/design/detail-page';
   import { message } from 'ant-design-vue';
   import { supplyApi, type InspectionSource } from '/@/api/business/supply/supply-api';
   import { inspectionAccess, inspectionLabels, limit, type InspectionKind, type BatchInspection } from '/@/api/business/supply/quality-model';
@@ -100,6 +102,20 @@
   const { can, canExempt } = inspectionAccess(props.kind);
   const api = supplyApi(props.kind);
   const rowKey = (row: BatchInspection) => row.source.value;
+  const rowNumber = useSourceRowNumber(computed(() => props.rows));
+  const batchTable = ref<{ reset(): void; hasQuery: boolean }>();
+  const anchors = new Map<string, Element>();
+  function trackNumber(row: BatchInspection) {
+    return (el: Element | ComponentPublicInstance | null) => {
+      if (el && 'scrollIntoView' in el) anchors.set(rowKey(row), el);
+      else anchors.delete(rowKey(row));
+    };
+  }
+  function reveal(row: BatchInspection) {
+    if (batchTable.value?.hasQuery) batchTable.value.reset();
+    void nextTick(() => anchors.get(rowKey(row))?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+  }
+  defineExpose({ reveal });
   function remove(record: BatchInspection) {
     if (!props.disabled)
       emit(
@@ -109,6 +125,7 @@
   }
   const columns = computed(() =>
     [
+      { key: 'idx', dataIndex: 'idx', title: '行', width: 50, headerQuery: false },
       ...['sourceId', 'inspectionType', 'quantity', 'sampleQuantity', 'rejected', 'defect']
         .filter(props.write)
           .map((key) => ({

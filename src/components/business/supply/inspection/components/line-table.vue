@@ -1,8 +1,9 @@
 <template>
-  <RecordSection :title="names[group]" :hint="hint">
+  <RecordSection ref="section" :title="names[group]" :hint="hint">
     <template #meta>
       <a-space wrap :size="8">
         <span>{{ rows.length }} / {{ limited ? 1 : 200 }}</span>
+        <a-button v-if="detailTable?.hasQuery" :disabled="busy" @click="detailTable.reset()">清除筛选与排序</a-button>
         <RowSettings :group="group" :disabled="busy || unsaved || !valid" />
         <a-button v-if="canGenerate" :disabled="!mayAdd" @click="generating = !generating">
           {{ generating ? '取消生成' : '生成卷匹' }}
@@ -11,8 +12,12 @@
           v-if="canPick"
           :kind="group === 'tests' ? 'ITEM' : 'BAD'"
           with-levels
+          :target="draft"
           :disabled="!mayAdd"
-          @pick="pickCriterion"
+          :remaining="200 - rows.length"
+          :unique-names="group === 'tests'"
+          :existing="existingCriterion"
+          :apply-batch="pickCriteria"
         />
         <a-button v-if="write(group)" :disabled="!mayAdd" type="primary" @click="add">
           {{ group === 'rolls' ? '新增卷匹' : group === 'tests' ? '新增理化项目' : '新增疵点' }}
@@ -30,6 +35,7 @@
     <a-alert v-if="!valid" type="warning" show-icon message="明细格式异常，已保留历史记录，请联系管理员。" />
     <a-typography-text v-else-if="editable && !write(group)" type="danger">【无修改权限】请核对整组及明细列权限。</a-typography-text>
     <RecordTable
+      ref="detailTable"
       :table-id="kind === 'FabricQuality' ? TABLE_ID_CONST.FABRIC_INSPECTION[group] : TABLE_ID_CONST.ACCESSORY_INSPECTION[group]"
       v-if="valid && columns.length"
       :columns="columns"
@@ -45,8 +51,8 @@
         <RowCell v-else-if="column.dynamic" :item="column.dynamic" :rows="[record.row]" :group="group" :editable="write(group) && !busy" />
         <a-space v-else-if="column.key === 'remove'" :size="8">
           <a-button type="link" size="small" :disabled="!mayAdd" @click="copyLine(record.row)">复制</a-button>
-          <a-button type="link" size="small" :disabled="busy || !record.index" @click="moveLine(record.index, -1)">上移</a-button>
-          <a-button type="link" size="small" :disabled="busy || record.index === rows.length - 1" @click="moveLine(record.index, 1)">下移</a-button>
+          <a-button type="link" size="small" :disabled="busy || detailTable?.hasQuery || !record.index" @click="moveLine(record.index, -1)">上移</a-button>
+          <a-button type="link" size="small" :disabled="busy || detailTable?.hasQuery || record.index === rows.length - 1" @click="moveLine(record.index, 1)">下移</a-button>
           <a-button type="link" danger size="small" :disabled="busy" @click="remove(record.index)">移除</a-button>
         </a-space>
         <template v-else-if="column.key === 'testResult'">
@@ -132,7 +138,7 @@
   </RecordSection>
 </template>
 <script setup lang="ts">
-  import { computed, ref } from 'vue';
+  import { computed, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { convertedRoll, criterionKeys, fixedCriterionCell, generateRolls, levelChoices, levelFields, unitFields } from '/@/api/business/supply/quality-lines';
   import { compareNumber, displayDecimal } from '/@/lib/decimal';
@@ -187,6 +193,15 @@
   const rows = computed(() => lines.value?.map((row, index) => ({
     row, index, key: row.id || row.draftKey || 'legacy-' + index, rowExtensions: row.rowExtensions,
   })) || []);
+  const detailTable = shallowRef<{ hasQuery: boolean; reset: () => void }>();
+  const section = shallowRef<InstanceType<typeof RecordSection>>();
+  const wide = ref(false);
+  watch(section, (instance, _, cleanup) => {
+    if (!instance?.$el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => (wide.value = entry.contentRect.width >= 640));
+    observer.observe(instance.$el);
+    cleanup(() => observer.disconnect());
+  }, { flush: 'post' });
   const lotCount = computed(() => new Set(rows.value.map(({ row }) => row.dyeLot?.trim()).filter(Boolean)).size);
   const verdict = (row: InspectionLine) => {
     const keys = levelFields.some(key => row[key]) ? levelFields : ['testMin', 'testMax', 'testValue'];
@@ -240,7 +255,7 @@
     if (!canGenerate.value || !mayAdd.value) return;
     const result = generateRolls(props.draft, rollPrefix.value, props.rollNumber ? '1' : rollCount.value, props.rollNumber);
     if (!result.rows) return message.warning(result.error);
-    change(result.rows.map(row => Object.assign(newLine(), row)));
+    append(result.rows.map(row => Object.assign(newLine(), row)));
     generating.value = false;
   }
   const hint = computed(() => {
@@ -276,7 +291,7 @@
             width: key === 'flawImages' ? 264 : key === 'flawPoints' ? 128 : 174,
           })),
           ...extensions,
-          ...(props.write(props.group) ? [{ key: 'remove', dataIndex: 'remove', title: '操作', width: 224, fixed: 'right', headerQuery: 'resize' }] : []),
+          ...(props.write(props.group) ? [{ key: 'remove', dataIndex: 'remove', title: '操作', width: 224, fixed: wide.value ? 'right' : undefined, headerQuery: 'resize' }] : []),
         ]
       : [];
   });
@@ -329,35 +344,56 @@
       if (writable(key) && source[key]) copy[key] = source[key];
     }
     dynamic.copy(props.group, source, copy);
-    change([...lines.value, copy]);
+    append([copy]);
   }
   function moveLine(index: number, offset: number) {
-    if (!lines.value?.[index + offset]) return;
+    if (detailTable.value?.hasQuery || !lines.value?.[index + offset]) return;
     const next = [...lines.value];
     next.splice(index + offset, 0, next.splice(index, 1)[0]);
     change(next);
   }
   const canPick = computed(() => props.group !== 'rolls' && props.write(props.group) && requiredLineKeys[props.group].every(writable));
-  function pickCriterion(source: QualityCriterionVO, levels: QualityCriterionVO[]) {
-    if (!canPick.value || !mayAdd.value || !lines.value || !source.name) return;
-    const row = newLine();
-    if (props.group === 'tests' && source.kind === 'ITEM') {
-      if (lines.value.some(item => item.criterionId === source.id || item.testName?.trim() === source.name))
-        return message.warning('本次检验已有该项目或同名项目');
-      if (!levels.length && (!writable('testValue') || !(writable('testMin') || writable('testMax'))))
-        return message.warning('请先取得数值项目的实测值和限值填写权限');
-      if (levels.length && !levelFields.every(writable)) return message.warning('请先取得级别值域、合格级别和实测值的填写权限');
-      const text = levelText(levels);
-      if (!text) return message.warning('请先核对该项目的值域并指定合格级别');
-      Object.assign(row, { testName: source.name, criterionId: source.id, criterionVersion: String(source.version) }, text);
-    } else if (props.group === 'flaws' && source.kind === 'BAD') {
-      row.flawName = source.name;
-    } else return;
-    change([...lines.value, row]);
+  function existingCriterion(item: QualityCriterionVO) {
+    if (props.group !== 'tests') return;
+    if (lines.value?.some((line) => line.criterionId === item.id)) return '已带入';
+    if (lines.value?.some((line) => line.testName?.trim() === item.name?.trim())) return '已有同名项目';
+  }
+  function pickCriteria(choices: { item: QualityCriterionVO; levels: QualityCriterionVO[] }[]) {
+    if (!choices.length || !canPick.value || !mayAdd.value || !lines.value) return '当前检验单不可添加项目。';
+    if (lines.value.length + choices.length > 200) return '本组明细不能超过 200 行。';
+    const ids = new Set<string>();
+    const names = new Set<string>();
+    const additions: InspectionLine[] = [];
+    for (const { item, levels } of choices) {
+      if (!item.id || !item.name?.trim() || item.version == null || item.disabledFlag !== false) return '来源已变化，请重新选择。';
+      if (ids.has(item.id)) return '本次带入不可重复选择同一项。';
+      ids.add(item.id);
+      const row = newLine();
+      if (props.group === 'tests' && item.kind === 'ITEM') {
+        if (existingCriterion(item) || names.has(item.name.trim())) return '本次检验已有该项目或同名项目。';
+        names.add(item.name.trim());
+        if (!levels.length && (!writable('testValue') || !(writable('testMin') || writable('testMax'))))
+          return '请先取得数值项目的实测值和限值填写权限。';
+        if (levels.length && !levelFields.every(writable)) return '请先取得级别值域、合格级别和实测值的填写权限。';
+        const text = levelText(levels);
+        if (!text) return '请先核对“' + item.name + '”的值域并指定合格级别。';
+        Object.assign(row, { testName: item.name, criterionId: item.id, criterionVersion: String(item.version) }, text);
+      } else if (props.group === 'flaws' && item.kind === 'BAD') {
+        // 同一不良定义可能在不同卷匹、部位再次出现。疵点只带入本次名称，不对历史行强制去重。
+        row.flawName = item.name;
+      } else return '来源类型已变化，请重新选择。';
+      additions.push(row);
+    }
+    append(additions);
+  }
+  function append(additions: InspectionLine[]) {
+    if (!lines.value || !mayAdd.value || !props.write(props.group)) return;
+    if (detailTable.value?.hasQuery) detailTable.value.reset();
+    change([...lines.value, ...additions]);
   }
   function add() {
     if (!lines.value || !mayAdd.value) return;
-    change([...lines.value, newLine()]);
+    append([newLine()]);
   }
   function remove(index: number) {
     if (lines.value) change(lines.value.filter((_, i) => i !== index));

@@ -54,11 +54,22 @@ vi.mock('/@/components/business/design/quick-filter.vue', () => ({default: conta
 vi.mock('/@/components/support/table-operator/index.vue', () => ({default: () => null}));
 vi.mock('/@/components/support/file-upload/index.vue', () => ({default: container('files')}));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({default: defineComponent({
-  setup: (_, { attrs, slots }) => () => {
-    const columns = attrs.columns as { key: string }[];
-    const lab = columns.some(column => ['testName', 'deltaE', 'flawName'].includes(column.key));
-    const source = (attrs['data-source'] ?? attrs.dataSource) as object[];
-    return h('table', attrs, lab ? source.flatMap(record => columns.map(column => slots.bodyCell?.({ record, column }))) : []);
+  setup: (_, { attrs, slots, expose }) => {
+    const hasQuery = ref(false);
+    const hideSource = ref(false);
+    expose({ hasQuery, reset: () => { hasQuery.value = false; } });
+    return () => {
+      const columns = attrs.columns as { key: string }[];
+      const lab = columns.some(column => ['testName', 'deltaE', 'flawName'].includes(column.key));
+      const source = (attrs['data-source'] ?? attrs.dataSource) as object[];
+      if (columns.some(column => column.key === 'sourceId')) {
+        const visible = hasQuery.value ? source.slice(1) : source;
+        const shown = columns.filter(column => column.key === 'idx' || (!hideSource.value && column.key === 'sourceId'));
+        return h('table', { ...attrs, filter: () => { hasQuery.value = true; }, hideSource: () => { hideSource.value = true; } },
+          visible.flatMap((record, index) => shown.map(column => slots.bodyCell?.({ record, column, index }))));
+      }
+      return h('table', { ...attrs, filter: () => { hasQuery.value = true; } }, lab ? source.flatMap(record => columns.map(column => slots.bodyCell?.({ record, column }))) : []);
+    };
   },
 })}));
 vi.mock('/@/components/framework/record-panel/record-section.vue', () => ({default: defineComponent({
@@ -109,14 +120,15 @@ describe('送货前检与分项质检', () => {
     await vm.showModal(row);
     await settle();
     const picker = all(root).find(item => item.type === 'criterion-picker' && item.props.kind === 'ITEM')!;
-    const item = { id: '9007199254740993891', version: 0, kind: 'ITEM', name: '色牢度' };
+    const item = { id: '9007199254740993891', version: 0, kind: 'ITEM', name: '色牢度', disabledFlag: false };
     const levels = ['A', 'B'].map(name => ({ name, kind:'LEVEL', disabledFlag:false, accepted: name === 'A' }));
-    picker.props.onPick(item, levels);
+    const pick = picker.props['apply-batch'];
+    expect(pick([{ item, levels }])).toBeUndefined();
     await settle();
     expect(content(root)).toContain('档案版本 0');
     expect(all(root).some(node => node.type === 'a-input' && ['色牢度', 'A,B', 'A'].includes(node.props.value))).toBe(false);
-    picker.props.onPick(item, levels);
-    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('同名项目'));
+    expect(picker.props.existing(item)).toBe('已带入');
+    expect(pick([{ item, levels }])).toContain('同名项目');
     const actual = all(root).find(node => node.type === 'enum' && node.props.placeholder === '先填值域')!;
     actual.props.onChange('A');
     await settle();
@@ -125,6 +137,44 @@ describe('送货前检与分项质检', () => {
     expect(JSON.parse(api.putRequest.mock.calls[0][1].values.tests)).toEqual([{
       criterionId:item.id, criterionVersion:'0', testName:item.name, levelValues:'A,B', levelAccepted:'A', levelActual:'A',
     }]);
+  });
+  it.each(['FabricQuality', 'AccessoryQuality'] as const)('%s 批量带入数值和级别，重复名称或级别缺合格项时整批不改', async kind => {
+    const { vm, root, draft } = await mount(kind);
+    await vm.showModal(row);
+    await settle();
+    const picker = all(root).find(item => item.type === 'criterion-picker' && item.props.kind === 'ITEM')!;
+    const pick = picker.props['apply-batch'];
+    const first = { id: '9007199254740993891', version: 0, kind: 'ITEM', name: '色牢度', disabledFlag: false };
+    const second = { ...first, id: '9007199254740993892', version: 9, name: '缩水率' };
+    const levels = ['A', 'B'].map(name => ({ name, kind:'LEVEL', disabledFlag:false, accepted: name === 'A' }));
+    expect(pick([{ item: first, levels }, { item: { ...second, name: first.name }, levels: [] }])).toContain('同名项目');
+    expect(pick([{ item: second, levels: [] }, { item: first, levels: [levels[1]] }])).toContain('合格级别');
+    expect(pick(Array(201).fill({ item: first, levels }))).toContain('200');
+    expect(draft().tests).toBeFalsy();
+    expect(pick([{ item: second, levels: [] }, { item: first, levels }])).toBeUndefined();
+    await settle();
+    const added = JSON.parse(draft().tests);
+    expect(added).toMatchObject([
+      { testName: second.name, criterionVersion: '9' },
+      { testName: first.name, criterionVersion: '0', levelValues: 'A,B', levelAccepted: 'A' },
+    ]);
+    expect(added[0].draftKey).not.toBe(added[1].draftKey);
+    expect(picker.props.remaining).toBe(198);
+    expect(api.putRequest).not.toHaveBeenCalled();
+  });
+  it('同一批不良定义按勾选顺序带入，另一卷可以再次登记相同缺陷', async () => {
+    const { vm, root, draft } = await mount('FabricQuality');
+    await vm.showModal();
+    await settle();
+    const picker = all(root).find(item => item.type === 'criterion-picker' && item.props.kind === 'BAD')!;
+    const pick = picker.props['apply-batch'];
+    const first = { item: { id: '11', version: 0, kind:'BAD', name:'跳针', disabledFlag:false }, levels: [] };
+    const second = { item: { ...first.item, id: '12', name:'破洞' }, levels: [] };
+    expect(pick([first, second])).toBeUndefined();
+    await settle();
+    expect(pick([first])).toBeUndefined();
+    await settle();
+    expect(JSON.parse(draft().flaws)).toMatchObject([{ flawName:'跳针' }, { flawName:'破洞' }, { flawName:'跳针' }]);
   });
   it('疵点行拍照同时关联本单与当前行，图片键不进入打印内容', async () => {
     const { vm, root, draft } = await mount('FabricQuality');
@@ -467,6 +517,28 @@ describe('按送检日锁定方案和抽样档位', () => {
     expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('实验室'));
     expect(api.putRequest).not.toHaveBeenCalled();
   });
+  it('筛选或排序期间不能移动到隐含行，恢复原顺序后可移动，新增时自动清除筛选', async () => {
+    const tests = ['硬度', '耐磨'].map((testName, index) => ({ id: '900719925474099398' + index, testName, testMin:'1', testValue:'3' }));
+    api.getRequest.mockResolvedValueOnce({data: { ...row, tests: JSON.stringify(tests) }});
+    const { vm, root, draft } = await mount('AccessoryQuality');
+    await vm.showModal(row);
+    await settle();
+    const table = all(root).find(item => item.type === 'table' && item.props.columns.some((column: { key: string }) => column.key === 'testName'))!;
+    const move = () => all(root).find(item => item.type === 'a-button' && content(item) === '下移')!;
+    table.props.filter();
+    await settle();
+    expect(move().props.disabled).toBe(true);
+    move().props.onClick();
+    expect(JSON.parse(draft().tests)[0].testName).toBe('硬度');
+    await click(root, '清除筛选与排序');
+    await click(root, '下移');
+    expect(JSON.parse(draft().tests)[0].testName).toBe('耐磨');
+    table.props.filter();
+    await settle();
+    await click(root, '新增理化项目');
+    expect(content(root)).not.toContain('清除筛选与排序');
+    expect(JSON.parse(draft().tests)).toHaveLength(3);
+  });
   it('理化复制仅带可新增动态值，移动和移除保留正确行，新增不带临时键', async () => {
     api.labColumns = true;
     const lab = { id:'9007199254740993987', testName:'硬度', testMin:'1', testValue:'3', rowExtensions:{ lab:['A区'], locked:['内部'] } };
@@ -740,6 +812,35 @@ describe.each(['FabricQuality','AccessoryQuality'] as const)('%s 独立授权检
     expect(api.postRequest).toHaveBeenCalledWith(path, expect.objectContaining({values:expect.objectContaining({
       sourceType:'MATERIAL', sourceId:row.sourceId, quantity:'9', defectImages:'9007199254740993005,9007199254740993006',
     })}),undefined);
+  });
+  it('批量检验筛选后按原单编号，隐藏行未通过校验时恢复可见', async () => {
+    const { vm, root, draft } = await mount(kind);
+    await vm.showModal(undefined, undefined, true);
+    await settle();
+    draft().inspectorId = row.inspectorId;
+    api.getRequest.mockResolvedValueOnce({data:[
+      {value:'9007199254740993004',label:'收货A',remaining:'1'},
+      {value:'9007199254740993005',label:'收货B',remaining:'2'},
+    ]});
+    await click(root,'选择收货单');
+    all(root).find(item => item.type === 'table' && item.props['row-selection'])!.props['row-selection']
+      .onChange(['9007199254740993004', '9007199254740993005']);
+    await settle();
+    await click(root,'带入所选');
+    const table = all(root).find(el => el.type === 'table' && content(el).includes('收货B'))!;
+    const rows = table.props['data-source'] ?? table.props.dataSource;
+    rows[0].values.inspectionType = 'EXEMPT';
+    table.props.filter();
+    await settle();
+    expect(content(table)).toContain('2收货B');
+    expect(content(table)).not.toContain('收货A');
+    table.props.hideSource();
+    await settle();
+    expect(content(table)).toBe('2');
+    await click(root,'批量保存（2）');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('第 1 行不符合免检条件'));
+    expect(content(table)).toBe('12');
+    expect(api.postRequest).not.toHaveBeenCalled();
   });
   it('收货批量选取在两次搜索间保留已选，明细与动态字段逐单提交', async () => {
     api.dynamic = true;

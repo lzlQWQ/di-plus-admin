@@ -164,7 +164,7 @@
             </a-space>
           </RecordSection>
           <InlineFields :unsaved="dirty" :disabled="busy || !editable" />
-          <BatchRows v-if="batch" v-model:rows="batchRows" :kind="kind" :disabled="busy" :write="write" />
+          <BatchRows v-if="batch" ref="batchEditor" v-model:rows="batchRows" :kind="kind" :disabled="busy" :write="write" />
           <a-descriptions v-if="current && summary.length" bordered size="small" :column="{ xs: 1, sm: 1, md: 2 }">
             <a-descriptions-item v-for="key in summary" :key="key" :label="names[key]">{{ inspectionDisplay(current, key) }}</a-descriptions-item>
           </a-descriptions>
@@ -287,6 +287,7 @@
   const initial = ref<InspectionDraft>({});
   const batch = ref(false);
   const batchRows = ref<BatchInspection[]>([]);
+  const batchEditor = ref<InstanceType<typeof BatchRows>>();
   const tab = ref('base');
   const source = ref<InspectionSource>();
   const sourceType = computed(() => draft.value.sourceType || 'RECEIPT');
@@ -664,6 +665,7 @@
         for (const [index, row] of batchRows.value.entries()) {
           const values: InspectionDraft = { ...draft.value, ...row.values, sourceId: row.source.value };
           if (values.inspectionType === 'EXEMPT' && (!canExempt() || !row.source.exempt)) {
+            batchEditor.value?.reveal(row);
             message.warning('第 ' + (index + 1) + ' 行不符合免检条件，请重新选择检验方式');
             return;
           }
@@ -674,6 +676,7 @@
           const issue =
             inspectionIssue(kind, values, undefined, write, needed) ?? mainViolation(extra.design.schema.value?.appearance, values, undefined, write);
           if (issue) {
+            batchEditor.value?.reveal(row);
             message.warning('第 ' + (index + 1) + ' 行：' + issue.message);
             return;
           }
