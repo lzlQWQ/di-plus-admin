@@ -22,12 +22,28 @@
         </div>
       </aside>
       <main>
-        <h3>相似图片</h3>
+        <h3>相似图片<span v-if="searched">（{{ visible.length }}）</span></h3>
         <p aria-live="polite">
-          <template v-if="running || searched">已比对 {{ scanned }} 张，跳过 {{ skipped }} 张缺失或无法解码的图片。</template>
-          <template v-if="searched && skipped">请在原档案中检查图片，补齐后再次检索。</template>
-          按相似度排序，最多显示 50 张。{{ strict ? '已筛选相似度约 84.4% 及以上的图片。' : '' }}
+          <template v-if="running || searched">已比对 {{ scanned }} 张，跳过 {{ skipped.length }} 张。</template>
+          按相似度排序，最多显示 50 张。{{ strict ? '仅显示相似度约 84.4% 及以上的图片。' : '' }}
         </p>
+        <details v-if="searched && skipped.length" class="skipped">
+          <summary>查看跳过的 {{ skipped.length }} 张图片及原档案</summary>
+          <p>请在原档案中核对图片，补齐或替换后重新检索。</p>
+          <ul>
+            <li v-for="(row, index) in skippedRows" :key="row.id + '/' + row.fileId + '/' + row.kind" class="missing-line">
+              <span class="missing-source">
+                <span v-if="row.code && user.canViewField(archive(source), 'code')">{{ row.code }}</span>
+                <span v-else>第 {{ skippedStart + index + 1 }} 张</span>
+                · {{ row.kind }}
+              </span>
+              <span>{{ row.reason }}</span>
+              <a-button type="link" @click="open(row)">查看原档案</a-button>
+            </li>
+          </ul>
+          <a-pagination v-if="skipped.length > skippedSize" v-model:current="skippedPage" size="small" simple
+            :total="skipped.length" :page-size="skippedSize" :show-size-changer="false" />
+        </details>
         <a-alert v-if="error" :message="error" show-icon type="error" />
         <a-empty v-else-if="!visible.length && !running" :description="searched ? (results.length ? '没有高相似图片，可取消筛选查看其他结果' : '当前范围内没有可比对的图片') : '选择参考图和图库后开始检索'" />
         <a-spin v-if="running" />
@@ -54,6 +70,7 @@
   import { modules } from '/@/components/business/design/modules';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { PAGE_SIZE } from '/@/constants/common-const';
   import type { Id } from '/@/types/id';
 
   const router = useRouter();
@@ -69,7 +86,11 @@
   const decoding = ref(false);
   const searched = ref(false);
   const scanned = ref(0);
-  const skipped = ref(0);
+  const skipped = ref<(Candidate & { reason: '原图已失效' | '无法解码' })[]>([]);
+  const skippedPage = ref(1);
+  const skippedSize = ref(PAGE_SIZE);
+  const skippedStart = computed(() => (skippedPage.value - 1) * skippedSize.value);
+  const skippedRows = computed(() => skipped.value.slice(skippedStart.value, skippedStart.value + skippedSize.value));
   const error = ref('');
   let selection = 0;
   let current: AbortController | undefined;
@@ -79,7 +100,10 @@
     current = undefined;
     results.value = [];
     running.value = searched.value = false;
-    scanned.value = skipped.value = 0;
+    scanned.value = 0;
+    skipped.value = [];
+    skippedPage.value = 1;
+    skippedSize.value = PAGE_SIZE;
     error.value = '';
   }
   function clear() {
@@ -127,8 +151,9 @@
       void select(file);
     }
   }
-  function open(row: (typeof results.value)[number]) {
-    if (!available.value.includes(source.value) || !results.value.includes(row)) return;
+  function open(row: Candidate) {
+    if (!available.value.includes(source.value)) return;
+    if (!visible.value.some((hit) => hit === row) && !(searched.value && skippedRows.value.some((item) => item === row))) return;
     void router.push({ path: modules[archive(source.value)].path, query: { usageId: row.id } });
   }
 
@@ -163,7 +188,7 @@
           for (const [index, row] of chunk.entries()) {
             const blob = blobs[index];
             if (!blob) {
-              skipped.value++;
+              skipped.value.push({ ...row, reason: '原图已失效' });
               continue;
             }
             let image;
@@ -171,7 +196,7 @@
               image = await readImage(blob);
             } catch {
               if (!active()) return;
-              skipped.value++;
+              skipped.value.push({ ...row, reason: '无法解码' });
               continue;
             }
             if (!active()) return;
@@ -216,7 +241,28 @@
     }
     .search-actions { display: flex; flex-wrap: wrap; gap: 8px; }
     h3 { margin: 0 0 12px; font-size: 16px; }
-    p { margin: 12px 0 18px; opacity: .72; }
+    p { margin: 8px 0 14px; color: var(--di-secondary); line-height: 1.55; }
+    .skipped {
+      padding: 8px 12px;
+      margin-bottom: 14px;
+      border: 1px solid var(--di-line);
+      border-radius: 6px;
+      background: var(--di-surface);
+      summary { color: var(--di-link); cursor: pointer; line-height: 1.6; }
+      p { margin-bottom: 6px; }
+      ul { padding: 0; margin: 0; list-style: none; }
+      .missing-line {
+        display: flex;
+        align-items: center;
+        gap: 2px 12px;
+        flex-wrap: wrap;
+        border-top: 1px solid var(--di-line);
+        padding: 4px 0;
+        .missing-source { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+        button { padding-inline: 0; margin-inline-start: auto; }
+      }
+      .ant-pagination { margin-top: 8px; }
+    }
     .threshold { display: flex; margin-bottom: 16px; }
     .ant-radio-group { display: flex; flex-wrap: wrap; row-gap: 8px; margin-bottom: 20px; }
     .drop-zone {
@@ -238,5 +284,12 @@
     .matches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(162px, 100%), 1fr)); gap: 12px; }
     article { text-align: center; padding: 10px; border: 1px solid #8899aa40; border-radius: 8px; min-width: 0; }
     .code { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    @container image-search (max-width: 628px) {
+      .drop-zone {
+        height: 132px;
+        img { max-height: 120px; }
+      }
+      .ant-radio-group, .threshold { margin-bottom: 12px; }
+    }
   }
 </style>
