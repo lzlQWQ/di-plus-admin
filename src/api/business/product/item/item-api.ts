@@ -53,9 +53,13 @@ export const itemApi = {
     putRequest('/admin/product/item/material/sample', input) as unknown as Result,
   unconfirmMaterial: ({ id, version, ownerSetId }: Identity, lineIds: Id[]) =>
     putRequest('/admin/product/item/material/unconfirm', { id, version, ownerSetId, lineIds }) as unknown as Result,
-  generate: (data: Identity, barcodes?: Combination[], rowExtensions?: Sku['rowExtensions'], itemBrandIds?: Id[]) =>
-    postRequest('/admin/product/item/sku', { ...data, barcodes, rowExtensions, ...(itemBrandIds?.length ? { itemBrandIds } : {}) }) as unknown as Result<number>,
-  prices: (data: Identity) => putRequest('/admin/product/item/sku/price', data) as unknown as Result<number>,
+  generate: (data: Identity & { skuCombinations?: Omit<Combination, 'barcode'>[] }, barcodes?: Combination[],
+    rowExtensions?: Sku['rowExtensions'], itemBrandIds?: Id[]) =>
+    postRequest('/admin/product/item/sku', {
+      ...data, barcodes, rowExtensions, ...(itemBrandIds === undefined ? {} : { itemBrandIds }),
+    }) as unknown as Result<number>,
+  prices: (data: Identity & { priceTargets?: Pick<Sku, 'id' | 'version'>[] }) =>
+    putRequest('/admin/product/item/sku/price', data) as unknown as Result<number>,
   approval: (data: Identity, skuId: Id, priceApprovedFlag: boolean) =>
     putRequest('/admin/product/item/sku/approval', { ...data, skuId, priceApprovedFlag }) as unknown as Result,
   skuStatus: (data: Identity, skuId: Id, disabledFlag: boolean) =>

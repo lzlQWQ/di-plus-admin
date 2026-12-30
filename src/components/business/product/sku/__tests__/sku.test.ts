@@ -11,6 +11,7 @@ import SkuForm from '/@/components/business/product/sku/form.vue';
 import CreateFields from '/@/components/business/product/sku/create-fields.vue';
 import { designKey, type provideDesign, type Visible } from '/@/components/business/design/page-design';
 import ItemSkus from '/@/views/business/product/item/detail.vue';
+import SkuScope from '/@/views/business/product/item/components/sku-scope.vue';
 import PricePage from '/@/views/business/product/price/list.vue';
 import BatchPrices from '/@/components/business/product/sku/components/batch-prices.vue';
 import DispatchCharge from '/@/components/business/product/sku/components/dispatch-charge.vue';
@@ -366,16 +367,17 @@ describe('条码与价格列表', () => {
 describe('款号内嵌货品规格', () => {
   async function mountVariants(extra = {}) {
     prepare(ItemSkus, '../../../../../views/business/product/item/detail.vue');
+    prepare(SkuScope, '../../../../../views/business/product/item/components/sku-scope.vue');
     prepare(SkuForm, '../form.vue');
     prepare(CreateFields, '../create-fields.vue');
     const skus = [row, { ...row, id: '11', version: 3, subItemCode: '001' }];
-    const item = { id: row.itemId, version: 8, code: row.itemCode, disabledFlag: false, skus, ...extra };
+    const item = { id: row.itemId, version: 8, code: row.itemCode, disabledFlag: false, skuScopeSupported: true, skus, ...extra };
     const root = node('root');
     const refresh = vi.fn();
     const app = renderer.createApp(ItemSkus, { item, colors: [], blocked: false, onRefresh: refresh });
     app.provide(runtime.ssrContextKey, { modules: new Set() });
     for (const name of ['a-spin', 'a-space', 'a-button', 'a-alert', 'a-form', 'a-form-item', 'a-date-picker', 'a-input', 'a-input-search',
-      'a-row', 'a-col', 'a-pagination', 'a-tag', 'a-popconfirm', 'a-select', 'a-select-option', 'a-checkbox']) app.component(name, container(name));
+      'a-row', 'a-col', 'a-pagination', 'a-tag', 'a-popconfirm', 'a-select', 'a-select-option', 'a-checkbox', 'a-empty']) app.component(name, container(name));
     app.mount(root);
     cleanup.push(() => app.unmount());
     await settle();
@@ -386,33 +388,80 @@ describe('款号内嵌货品规格', () => {
     await settle();
     return { root, refresh, item, skus, table };
   }
-  it('分品牌生成传款号品牌关系主键，手填外部条码不能跨选定范围', async () => {
+  const variants = {
+    colors: [{ id: '21', code: 'R', name: '红', disabledFlag: false }],
+    sizes: [{ id: '32', code: 'L', name: '大', disabledFlag: false }],
+  };
+  it('旧服务未确认支持选中范围时不发起整款写入，绕过禁用按钮也不能发起', async () => {
+    const { root } = await mountVariants({ ...variants, splitBrandFlag: false, skuScopeSupported: undefined });
+    expect(all(root).some((entry) => entry.props.message?.includes('避免整款写入'))).toBe(true);
+    for (const label of ['生成规格', '更新未审核价格']) {
+      const button = all(root).find((entry) => entry.type === 'a-button' && content(entry).trim() === label)!;
+      expect(button.props.disabled).toBe(true);
+      await button.props.onClick();
+      await settle();
+    }
+    expect(content(root)).not.toMatch(/确认生成|确认更新/);
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(api.putRequest).not.toHaveBeenCalled();
+  });
+  it('分品牌生成只提交勾选组合及对应外码，保留长品牌关系主键', async () => {
     const brands = [{ id: '9223372036854775801', brandId: '10', brandName: '甲' }, { id: '102', brandId: '20', brandName: '乙' }];
-    const { root } = await mountVariants({ splitBrandFlag: true, brands });
+    api.getRequest.mockImplementation(async (url) => ({ data: url.endsWith('/brand/options')
+      ? brands.map((entry) => ({ value: entry.brandId, label: entry.brandName })) : { fields: [] } }));
+    const { root } = await mountVariants({ ...variants, splitBrandFlag: true, brands });
     await click(root, '生成规格');
     const panel = all(root).find((el) => el.props.title === '按组合补齐规格')!;
-    const select = all(panel).find((el) => el.props.mode === 'multiple')!;
-    select.props['onUpdate:value']([brands[0].id]);
+    const table = all(panel).find((el) => el.type === 'record-table')!.props;
+    const id = table['data-source'][0].id;
+    table['row-selection'].onChange([id]);
     await settle();
-    await click(panel, '指定外部条码');
-    const brand = all(panel).find((el) => el.props.placeholder === '品牌')!;
-    expect(brand.props.options).toEqual([{ value: brands[0].id, label: '甲' }]);
-    Object.assign(panel.props.draft.manual[0], { itemColorId: '21', itemSizeId: '32', barcode: '001', itemBrandId: '102' });
-    await click(panel, '确认生成');
-    expect(api.postRequest).not.toHaveBeenCalled();
-    expect(notices.warning).toHaveBeenCalledWith('外部条码的组合须属于本次生成范围');
-    brand.props['onUpdate:value'](brands[0].id);
+    panel.props.draft.manual[id] = '001';
     await settle();
-    await click(panel, '确认生成');
+    await click(panel, '确认生成（1）');
     expect(api.postRequest).toHaveBeenCalledWith('/admin/product/item/sku', expect.objectContaining({
+      skuCombinations: [{ itemColorId: '21', itemSizeId: '32', itemBrandId: brands[0].id }],
       itemBrandIds: [brands[0].id], barcodes: [{ itemColorId: '21', itemSizeId: '32', barcode: '001', itemBrandId: brands[0].id }],
     }));
   });
-  it('不选择品牌时省略范围参数，保留全部生成', async () => {
-    const { root } = await mountVariants({ splitBrandFlag: true, brands: [{ id: '101', brandName: '甲' }] });
+  it('规格详情按唯一勾选打开，多选禁用，双击明确指定行时独立打开', async () => {
+    const { root, table, skus } = await mountVariants();
+    const [first, second] = skus;
+    const details = () => all(root).find((entry) => entry.type === 'a-button' && content(entry).trim() === '规格详情')!.props;
+    const preview = () => all(root).find((entry) => entry.type === 'record-preview')!.props.list;
+    expect(details().disabled).toBe(true);
+    table().customRow(first).onClick({ detail: 1, target: {} });
+    await settle();
+    await details().onClick();
+    expect(preview().previewOpen).toBe(false);
+    table().rowSelection.onChange([second.id]);
+    await settle();
+    await click(root, '规格详情');
+    expect(preview().current.id).toBe(second.id);
+    expect(preview().previewOpen).toBe(true);
+    preview().closePreview();
+    table().customRow(first).onDblclick({ target: {} });
+    await settle();
+    expect(preview().current.id).toBe(first.id);
+    expect(preview().single.id).toBe(second.id);
+  });
+  it('未选择组合时不能按整款生成', async () => {
+    const { root } = await mountVariants({ ...variants, splitBrandFlag: false });
     await click(root, '生成规格');
-    await click(root, '确认生成');
-    expect(api.postRequest.mock.calls[0][1]).not.toHaveProperty('itemBrandIds');
+    const button = all(root).find((el) => el.type === 'a-button' && content(el).includes('确认生成'))!;
+    expect(button.props.disabled).toBe(true);
+    await button.props.onClick();
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+  it('更新价格继承主表勾选，排除子款并提交原版号', async () => {
+    const { root, refresh } = await mountVariants({ ...variants, splitBrandFlag: false, tagPrice: '0' });
+    await click(root, '更新未审核价格');
+    expect(api.putRequest).not.toHaveBeenCalled();
+    await click(root, '确认更新（1）');
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/product/item/sku/price', {
+      id: row.itemId, version: 8, priceTargets: [{ id: row.id, version: 0 }],
+    });
+    expect(refresh).toHaveBeenCalledOnce();
   });
   it('无价格查询权时隐藏价格、日期、待审数及审核入口', async () => {
     blocked.add('product:price:query');

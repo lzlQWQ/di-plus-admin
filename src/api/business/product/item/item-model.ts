@@ -1,4 +1,5 @@
 import { draftValue } from '/@/components/framework/record-panel/draft-value';
+import { displayDecimal } from '/@/lib/decimal';
 import type { BarcodeDetails } from '/@/api/business/product/sku-model';
 import type { Id } from '/@/types/id';
 import type { PageParamModel } from '/@/api/base-model/page-param-model';
@@ -221,6 +222,8 @@ export interface StyleMaterial {
   };
 }
 export interface Item extends ItemFields, Identity {
+  /** 管理端详情明确支持按组合和行版本执行后，才允许发送选中范围。 */
+  readonly skuScopeSupported?: boolean;
   readonly approvedFlag?: boolean;
   readonly designFlag?: boolean;
   readonly quoteSubmittedFlag?: boolean;
@@ -558,11 +561,33 @@ export function matchingChildSku(parent: Item, sku: Sku, child: Item): Id | unde
   return matches?.length === 1 ? matches[0].id : undefined;
 }
 
+// 校验和定位都以草稿顺序为准。未授权的色码不给校验器，不能把不可见的列表当作空列表。
+export function materialProblem(rows: StyleMaterial[], colors?: { code: string }[], sizes?: { code: string }[], originals?: StyleMaterial[]) {
+  const colorCodes = colors && new Set(colors.map((row) => row.code?.trim()));
+  const sizeCodes = sizes && new Set(sizes.map((row) => row.code?.trim()));
+  const saved = new Map(originals?.map((row) => [row.id, row]));
+  for (const [index, row] of rows.entries()) {
+    const original = row.id ? saved.get(row.id) : undefined;
+    const issue = (field: string, reason: string) => ({ index, field, message: '面辅料第 ' + (index + 1) + ' 行' + reason });
+    if (row.styleColor && colorCodes && !colorCodes.has(row.styleColor)) return issue('styleColor', '引用的款色已不存在，请重新选择或清除');
+    if (row.styleSize && sizeCodes && !sizeCodes.has(row.styleSize)) return issue('styleSize', '引用的款码已不存在，请重新选择或清除');
+    // 后端允许暂不填写用量和损耗，同步投影时不因其他分组的编辑阻断未变化的旧值。
+    const quantity = displayDecimal(row.quantity);
+    if (row.quantity != null && row.quantity !== '' && row.quantity !== original?.quantity &&
+        (!/^\d{1,12}(?:\.\d{1,8})?$/.test(quantity) || /^0+$/.test(quantity)))
+      return issue('quantity', '用量须大于零，最多 12 位整数和 8 位小数，也可留空');
+    if (row.lossRate != null && row.lossRate !== '' && row.lossRate !== original?.lossRate &&
+        !/^\d{1,4}(?:\.\d{1,8})?$/.test(displayDecimal(row.lossRate)))
+      return issue('lossRate', '损耗率不能为负，最多 4 位整数和 8 位小数，也可留空');
+  }
+}
+
 // 用整数保留两组八位小数，汇总后只做一次四舍五入。
 const precision = 100000000n;
 function fixed(value?: string) {
-  if (!value || !/^\d+(\.\d{0,8})?$/.test(value)) return 0n;
-  const [integer, decimal = ''] = value.split('.');
+  const normalized = displayDecimal(value);
+  if (!/^\d+(\.\d{0,8})?$/.test(normalized)) return 0n;
+  const [integer, decimal = ''] = normalized.split('.');
   return BigInt(integer) * precision + BigInt(decimal.padEnd(8, '0'));
 }
 function usage(row: StyleMaterial) {
