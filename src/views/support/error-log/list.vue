@@ -64,6 +64,7 @@
         v-model:page-size="queryForm.pageSize"
         show-size-changer
         show-quick-jumper
+        show-less-items
         :page-size-options="PAGE_SIZE_OPTIONS"
         :total="total"
         :show-total="showTableTotal"

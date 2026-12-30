@@ -264,6 +264,9 @@ ul.ant-pagination:not(.ant-pagination-simple) {
       min-width: 24px;
       padding-inline: 2px;
     }
+    > .ant-pagination-item > a {
+      padding-inline: 0;
+    }
     > .ant-pagination-total-text, > .ant-pagination-options {
       flex: 0 0 auto;
       max-width: 100%;
@@ -271,6 +274,19 @@ ul.ant-pagination:not(.ant-pagination-simple) {
       margin-inline: 0;
       text-align: center;
       justify-content: center;
+    }
+  }
+}
+
+// 长分页先排相邻页码和前后箭头，统计随条数控件换行，保留原键盘顺序。
+@container pager (max-width: 320px) {
+  ul.ant-pagination:not(.ant-pagination-simple):has(> .ant-pagination-next:nth-child(n+8)) {
+    > .ant-pagination-total-text {
+      order: 1;
+      padding-inline-end: 8px;
+    }
+    > .ant-pagination-options {
+      order: 2;
     }
   }
 }
