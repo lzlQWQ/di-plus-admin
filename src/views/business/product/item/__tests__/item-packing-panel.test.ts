@@ -17,17 +17,20 @@ const mocks = vi.hoisted(() => ({
   confirm: vi.fn(),
   send: vi.fn(),
   warning: vi.fn(),
+  current: vi.fn(),
+  edit: vi.fn(),
+  view: vi.fn(),
   templates: vi.fn(),
 }));
 vi.mock('/@/api/business/product/item/item-packing-api', () => ({
   itemPackingApi: { read: mocks.read, save: mocks.save, templates: mocks.templates, approve: mocks.approve, revoke: mocks.revoke },
 }));
 vi.mock('/@/store/modules/system/user', () => ({
-  useUserStore: () => ({ permissionsReady: true, hasPermission: () => true, canViewField: () => true, canEditField: () => true }),
+  useUserStore: () => ({ permissionsReady: true, hasPermission: () => true, canViewField: mocks.view, canEditField: mocks.edit }),
 }));
 vi.mock('/@/lib/session-response', () => ({
   captureSession: () => ({}),
-  isCurrentSession: () => true,
+  isCurrentSession: mocks.current,
   isStaleSessionError: () => false,
   readSaveFailure: (error: unknown) => error,
 }));
@@ -47,6 +50,7 @@ vi.mock('ant-design-vue', () => ({
 vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: 'row-settings' }));
 vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: 'row-cell' }));
 vi.mock('/@/components/business/order/item-picker.vue', () => ({ default: 'item-picker' }));
+vi.mock('/@/views/business/product/item/components/packing-size-browser.vue', () => ({ default: 'size-browser' }));
 vi.mock('/@/components/business/design/page-design', async (importOriginal) => {
   const base = await importOriginal<typeof import('/@/components/business/design/page-design')>();
   return { ...base, useDesign: () => ({ busy: { value: false }, designing: { value: false }, callable: () => true, runHook: mocks.send }) };
@@ -68,7 +72,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
         return () =>
           h(
             'grid',
-            { onCheck: props.rowSelection?.onChange },
+            { onCheck: props.rowSelection?.onChange, onFirstOnly: () => emit('rowsChange', props.dataSource.slice(0, 1)) },
             props.dataSource.map((row: BoxRow) =>
               h(
                 'row',
@@ -85,14 +89,14 @@ const item: Item = {
   id: '123',
   version: 1,
   sizes: [
-    { code: 'S', name: '小', sortOrder: 1 },
-    { code: 'M', name: '中', sortOrder: 2 },
+    { code: 'S', name: '小', sortOrder: 1, disabledFlag: false },
+    { code: 'M', name: '中', sortOrder: 2, disabledFlag: false },
     { code: 'XL', name: '已停用', sortOrder: 3, disabledFlag: true },
   ],
 };
 const first: BoxRow = { id: '1', schemeName: '国内', name: '小箱', boxLength: '50', boxHeight: '40', boxWidth: '20', pieces: 24 };
 const original: BoxSheet = { version: 3, approvedFlag: false, rows: [first] };
-async function mount() {
+async function mount(source: Item = item) {
   const component = ItemPacking as unknown as Record<string, unknown>;
   if (!component.render) {
     const filename = fileURLToPath(new URL('../components/item-packing.vue', import.meta.url));
@@ -110,7 +114,7 @@ async function mount() {
   const root = node('root'),
     panel = ref<InstanceType<typeof ItemPacking>>(),
     blocked = ref(false);
-  const app = renderer.createApp({ render: () => h(ItemPacking, { ref: panel, item, blocked: blocked.value }) });
+  const app = renderer.createApp({ render: () => h(ItemPacking, { ref: panel, item: source, blocked: blocked.value }) });
   app.provide(ssrContextKey, { modules: new Set() });
   for (const name of [
     'a-button',
@@ -135,11 +139,20 @@ async function mount() {
     el.props['onUpdate:value'](value);
     await settle();
   }
-  return { root, find, panel, input, blocked, app };
+  async function browse() {
+    find('grid')[0].props.onCheck(['1']);
+    await settle();
+    await click(root, '展开款码');
+    return find('size-browser')[0]?.props;
+  }
+  return { root, find, panel, input, blocked, app, browse };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.current.mockReturnValue(true);
+  mocks.edit.mockReturnValue(true);
+  mocks.view.mockReturnValue(true);
   mocks.read.mockResolvedValue({ data: original });
   mocks.save.mockResolvedValue({ data: { ...original, version: 4 } });
 });
@@ -170,11 +183,15 @@ describe('包装箱规实际页面交互', () => {
     );
     app.unmount();
   });
-  it('全码展开为本款两个尺码，保留原行主键，单次提交', async () => {
-    const { root, app, find } = await mount();
-    find('grid')[0].props.onCheck(['1']);
+  it('全码只在确认后按本款顺序展开，保留原行主键，单次提交', async () => {
+    const { root, app, find, panel, browse } = await mount();
+    const picker = await browse();
+    expect(find('row')).toHaveLength(1);
+    expect(panel.value?.hasUnsavedChanges()).toBe(false);
+    expect(picker.choices.map((row: { code: string }) => row.code)).toEqual(['S', 'M']);
+    picker.onConfirm(['M', 'S']);
+    picker.onConfirm(['M', 'S']);
     await settle();
-    await click(root, '展开款码');
     expect(find('row')).toHaveLength(2);
     await click(root, '保存箱规');
     expect(mocks.save).toHaveBeenCalledWith(
@@ -188,6 +205,162 @@ describe('包装箱规实际页面交互', () => {
       },
       {}
     );
+    app.unmount();
+  });
+  it('取消后未改动草稿，重新仅选中码时不自动补齐小码', async () => {
+    const { root, app, find, panel, browse } = await mount();
+    (await browse()).onCancel();
+    await settle();
+    expect(find('size-browser')).toHaveLength(0);
+    expect(panel.value?.hasUnsavedChanges()).toBe(false);
+    (await browse()).onConfirm(['M']);
+    await settle();
+    expect(find('row')).toHaveLength(1);
+    expect(mocks.save).not.toHaveBeenCalled();
+    await click(root, '保存箱规');
+    expect(mocks.save).toHaveBeenCalledWith('123', { version: 3, rows: [{ id: '1', styleSize: 'M' }] }, {});
+    app.unmount();
+  });
+  it('已有指定码不能重复展开，其他模板同码不冲突，未授权修改来源款码仍可按创建权新增', async () => {
+    mocks.edit.mockImplementation((resource, key) => resource !== 'productItemTechBox' || key !== 'styleSize');
+    mocks.read.mockResolvedValueOnce({
+      data: {
+        ...original,
+        rows: [
+          { ...first, styleSize: 'S' },
+          { ...first, id: '2', schemeName: '海外', styleSize: 'M' },
+        ],
+      },
+    });
+    const { root, app, browse } = await mount();
+    const picker = await browse();
+    expect(picker.choices).toMatchObject([
+      { code: 'S', state: '来源行' },
+      { code: 'M', state: '可选' },
+    ]);
+    picker.onConfirm(['M']);
+    await settle();
+    await click(root, '保存箱规');
+    expect(mocks.save.mock.calls[0][1].rows).toEqual([{ id: '1' }, { id: '2' }, { ...first, id: undefined, styleSize: 'M' }]);
+    app.unmount();
+  });
+  it('同模板同箱型已指定的款码不可选，伪造重复、停用或不可核对状态的款码均不部分展开', async () => {
+    mocks.read.mockResolvedValueOnce({ data: { ...original, rows: [first, { ...first, id: '2', styleSize: 'M' }] } });
+    const { app, panel, browse, find } = await mount({ ...item, sizes: [...item.sizes!, { code: 'L', name: '大', sortOrder: 4 }] });
+    find('grid')[0].props.onFirstOnly();
+    await settle();
+    for (const code of ['S', 'M', 'XL', 'L']) {
+      const picker = await browse();
+      expect(picker.choices).toMatchObject([
+        { code: 'S', state: '可选' },
+        { code: 'M', state: '已有箱规' },
+      ]);
+      picker.onConfirm(['S', code]);
+      await settle();
+      expect(panel.value?.hasUnsavedChanges()).toBe(false);
+    }
+    expect(mocks.warning).toHaveBeenCalledTimes(4);
+    app.unmount();
+  });
+  it('主表筛选未显示的全码行也阻止重复展开，来源中有重复编码时阻止误选', async () => {
+    mocks.read.mockResolvedValueOnce({
+      data: {
+        ...original,
+        rows: [
+          { ...first, styleSize: 'S' },
+          { ...first, id: '2' },
+        ],
+      },
+    });
+    const hidden = await mount();
+    hidden.find('grid')[0].props.onFirstOnly();
+    await settle();
+    expect(await hidden.browse()).toBeUndefined();
+    expect(mocks.warning).toHaveBeenCalledWith(expect.stringContaining('已有全码行'));
+    expect(hidden.panel.value?.hasUnsavedChanges()).toBe(false);
+    hidden.app.unmount();
+    const duplicates = await mount({ ...item, sizes: [...item.sizes!, { ...item.sizes![0], sortOrder: 4 }] });
+    expect(await duplicates.browse()).toBeUndefined();
+    expect(mocks.warning).toHaveBeenCalledWith(expect.stringContaining('重复的款码编码'));
+    expect(duplicates.panel.value?.hasUnsavedChanges()).toBe(false);
+    duplicates.app.unmount();
+  });
+  it('只有创建权限时不改写已有全码行，款码停用状态无权查看时也不可展开', async () => {
+    for (const [permission, resource, field] of [
+      [mocks.edit, 'productItemTechBox', 'styleSize'],
+      [mocks.view, 'productItemSize', 'disabledFlag'],
+    ] as const) {
+      permission.mockImplementation((name, key) => name !== resource || key !== field);
+      const { app, find, panel } = await mount();
+      find('grid')[0].props.onCheck(['1']);
+      await settle();
+      const button = find('a-button').find((el) => content(el).trim() === '展开款码')!;
+      expect(button.props.disabled).toBe(true);
+      button.props.onClick();
+      await settle();
+      expect(find('size-browser')).toHaveLength(0);
+      expect(panel.value?.hasUnsavedChanges()).toBe(false);
+      app.unmount();
+      permission.mockReturnValue(true);
+    }
+  });
+  it('浏览期间修改权撤回或所选码停用，原行保持全码且不追加', async () => {
+    const allowed = ref(true);
+    mocks.edit.mockImplementation((name, key) => name !== 'productItemTechBox' || key !== 'styleSize' || allowed.value);
+    const source = Vue.reactive({ ...item, sizes: item.sizes!.map((size) => ({ ...size })) });
+    const { app, find, panel, browse } = await mount(source);
+    const firstPicker = await browse();
+    allowed.value = false;
+    await settle();
+    expect(find('size-browser')).toHaveLength(0);
+    firstPicker.onConfirm(['S', 'M']);
+    allowed.value = true;
+    await settle();
+    const secondPicker = await browse();
+    source.sizes[1].disabledFlag = true;
+    await settle();
+    secondPicker.onConfirm(['S', 'M']);
+    await settle();
+    expect(find('row')).toHaveLength(1);
+    expect(mocks.warning).toHaveBeenCalledWith(expect.stringContaining('已变化'));
+    expect(panel.value?.hasUnsavedChanges()).toBe(false);
+    app.unmount();
+  });
+  it('会话失效、主表锁定或来源件数在浏览期间变化时不展开', async () => {
+    const { app, find, panel, blocked, browse, input } = await mount();
+    const expired = await browse();
+    mocks.current.mockReturnValue(false);
+    expired.onConfirm(['S', 'M']);
+    await settle();
+    mocks.current.mockReturnValue(true);
+    const locked = await browse();
+    blocked.value = true;
+    await settle();
+    locked.onConfirm(['S', 'M']);
+    blocked.value = false;
+    await settle();
+    expect(panel.value?.hasUnsavedChanges()).toBe(false);
+    const changed = await browse();
+    await input('每箱件数 *', '32');
+    changed.onConfirm(['S', 'M']);
+    await settle();
+    expect(find('row')).toHaveLength(1);
+    expect(mocks.warning).toHaveBeenCalledWith(expect.stringContaining('已变化'));
+    app.unmount();
+  });
+  it('已满 200 行时超限不会先改原行，仅选一码仍可复用全码行', async () => {
+    const rows = Array.from({ length: 200 }, (_, i) => ({ ...first, id: String(i + 1), name: '小箱' + i }));
+    mocks.read.mockResolvedValueOnce({ data: { ...original, rows } });
+    const { app, panel, browse } = await mount();
+    const full = await browse();
+    expect(full.remaining).toBe(0);
+    full.onConfirm(['S', 'M']);
+    await settle();
+    expect(mocks.warning).toHaveBeenCalledWith(expect.stringContaining('200'));
+    expect(panel.value?.hasUnsavedChanges()).toBe(false);
+    (await browse()).onConfirm(['M']);
+    await settle();
+    expect(panel.value?.hasUnsavedChanges()).toBe(true);
     app.unmount();
   });
   it('历史停用码只能保留，不能作为展开款码的来源', async () => {

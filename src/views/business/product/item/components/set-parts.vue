@@ -33,53 +33,83 @@
       <RowFields group="parts" :row="part" :editable="editable" />
     </a-row>
   </a-card>
-  <RecordPanel v-model:open="open" title="选择独立普通款" :dirty="false">
-    <a-input-search v-model:value.trim="query.keyword" placeholder="输入款号或款名" enter-button="查询" @search="choose" />
-    <div class="table-btn-block margin-top10">
+  <RecordPanel :open="open" title="选择独立普通款" :dirty="false" :dialog-width="860" @close="close">
+    <a-form v-if="!reviewing" class="query-form" :model="query" :disabled="busy" @finish="search">
+      <a-row class="query-form-row">
+        <a-form-item label="关键词" class="query-form-item">
+          <a-input v-model:value.trim="keyword" :placeholder="keywordHint" allow-clear />
+        </a-form-item>
+        <a-form-item class="query-form-item">
+          <a-space>
+            <a-button type="primary" html-type="submit">查询</a-button>
+            <a-button @click="reset">重置</a-button>
+          </a-space>
+        </a-form-item>
+      </a-row>
+    </a-form>
+    <div class="table-btn-block">
       <div class="table-operate-block">
-        <a-button type="primary" :disabled="!canPick" @click="pick">选用</a-button>
-        <a-button :disabled="!list.current" @click="list.open()">详情</a-button>
+        <a-button :disabled="busy || !list.current" @click="list.open()">详情</a-button>
+        <a-button :disabled="busy || !count" @click="review">{{ reviewing ? '返回候选' : '查看已选（' + count + '）' }}</a-button>
+        <a-button :disabled="busy || !count" @click="clear">清空选择</a-button>
       </div>
-      <div class="table-setting-block">
+      <div class="table-setting-block" :style="{ display: reviewing ? 'none' : undefined }">
         <TableOperator v-model="columns" :show-fullscreen="false" :table-id="TABLE_ID_CONST.BUSINESS.PRODUCT_SET_PICKER" :refresh="fetchItems" />
       </div>
     </div>
+    <a-alert v-if="failure" :message="failure" type="error" show-icon />
     <RecordTable
-      :data-source="candidates"
-      :query="query"
-      @query-change="choose"
-      :loading="loading"
-      :columns="columns"
-      v-bind="list.table"
+      :key="reviewing ? 'review' : 'candidates'"
+      :data-source="rows"
+      :query="reviewing ? undefined : query"
+      @query-change="pageChange(1, query.pageSize)"
+      :loading="busy"
+      :columns="reviewing ? reviewColumns : columns"
+      v-bind="tableBinding"
       row-key="id"
       size="small"
       bordered
-      :scroll="{ x: 'max-content' }"
+      :scroll="{ x: 'max-content', y: 'min(44dvh,440px)' }"
       :pagination="false"
     >
       <template #bodyCell="{ record, column }">
         <ProductPhoto v-if="column.dataIndex === 'images'" :file="record.images?.[0]?.file" />
+        <template v-else-if="column.dataIndex === (view('code') ? 'code' : 'name')">
+          {{ record[column.dataIndex] }} <a-tag v-if="included.has(record.id)">已引用</a-tag>
+        </template>
       </template>
     </RecordTable>
-    <RecordPreview :list="list" :columns="columns" title="独立款详情">
+    <RecordPreview :list="list" :columns="reviewing ? reviewColumns : columns" title="独立款详情">
       <template #value="{ column, record, value }">
         <ProductPhoto v-if="column.dataIndex === 'images'" :file="(record as Item).images?.[0]?.file" :width="140" />
         <span v-else>{{ value ?? '—' }}</span>
       </template>
     </RecordPreview>
     <div class="query-table-page">
-      <span class="record-count">已选 {{ list.selected.length }} 条</span>
+      <span class="record-count" aria-live="polite">已选 {{ count }} 款</span>
       <a-pagination
-        v-model:current="query.pageNum"
-        v-model:page-size="query.pageSize"
+        v-if="!reviewing"
+        :disabled="busy"
+        :current="query.pageNum"
+        :page-size="query.pageSize"
         :page-size-options="PAGE_SIZE_OPTIONS"
         :total="total"
         :show-total="showTableTotal"
         show-size-changer
         show-quick-jumper
-        @change="fetchItems"
-      /></div
-  ></RecordPanel>
+        show-less-items
+        @change="pageChange"
+      />
+    </div>
+    <template #footer="{ close: leave }">
+      <a-space wrap style="margin-right: auto">
+        <a-button @click="leave()">取消</a-button>
+        <a-button type="primary" :loading="appending" :disabled="busy || !canReference || !targets.length" @click="pick">
+          {{ needsReview ? '核对已选（' + count + '）' : count ? '选用（' + count + '）' : '选用当前行' }}
+        </a-button>
+      </a-space>
+    </template>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
   import RowSettings from '/@/components/business/design/row-settings.vue';
@@ -91,39 +121,54 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
-  import { useRecordList } from '/@/components/framework/record-list';
-  import { computed, ref } from 'vue';
+  import { useSourceSelection } from '/@/components/business/source-selection';
+  import { computed, reactive, ref, watch } from 'vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import type { Draft, Item, ItemQuery } from '/@/api/business/product/item/item-model';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
-  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import { useUserStore } from '/@/store/modules/system/user';
 
   const props = defineProps<{ readonly: boolean }>();
   const draft = defineModel<Draft>({ required: true });
   const user = useUserStore();
-  const editable = computed(() => !props.readonly && user.canEditField('productItem', 'parts'));
-  const canReference = computed(() => editable.value && user.hasPermission('product:item:query'));
+  const view = (key: string) => user.canViewField('productItem', key);
+  const editable = computed(() => !props.readonly && view('parts') && user.canEditField('productItem', 'parts'));
+  const canReference = computed(() => editable.value && user.hasPermission('product:item:query') && (view('code') || view('name')));
+  const keywordHint = computed(() => [view('code') && '款号', view('name') && '款名'].filter(Boolean).join(' / '));
   const canCreateChild = computed(() => editable.value && user.hasPermission('product:item:add') && user.canEditField('productItem', 'name'));
   const open = ref(false);
-  const loading = ref(false);
-  const query = ref<ItemQuery>({ pageNum: 1, pageSize: PAGE_SIZE, setFlag: false, disabledFlag: false });
-  const total = ref(0);
-  const candidates = ref<Item[]>([]);
-  let sequence = 0;
+  const keyword = ref<string>();
+  const query = reactive<ItemQuery>({ pageNum: 1, pageSize: PAGE_SIZE, setFlag: false, disabledFlag: false });
   function primary(index: number) {
+    if (!editable.value) return;
     draft.value.parts.forEach((p, i) => {
       p.primaryFlag = i === index;
     });
   }
   const checked = ref<boolean[]>([]);
   function remove() {
+    if (!editable.value) return;
     draft.value.parts = draft.value.parts.filter((_, i) => !checked.value[i]);
     checked.value = [];
     if (!draft.value.parts.some((p) => p.primaryFlag)) primary(0);
   }
-  const list = useRecordList(() => candidates.value, { disabled: () => loading.value });
+  const included = computed(() => new Set(draft.value.parts.map((part) => part.childItemId)));
+  const selection = useSourceSelection<Item, ItemQuery>({
+    title: '独立款',
+    preview: true,
+    allowed: () => open.value && canReference.value,
+    key: (row) => row.id,
+    version: (row) => [row.version, view('code') && row.code, view('name') && row.name],
+    eligible: (row) => !!row.id && !included.value.has(row.id) && !row.ownerSetId && row.id !== draft.value.id &&
+      !row.setFlag && !row.disabledFlag && !!((view('code') && row.code) || (view('name') && row.name)),
+    fetch: async (params) => {
+      const { data } = await itemApi.page({ ...params, setFlag: false, disabledFlag: false });
+      return { total: data.total, list: data.list.filter((row) => row.id !== draft.value.id && !row.ownerSetId && !row.setFlag && !row.disabledFlag) };
+    },
+    report: (error) => errorReporter.captureError(error),
+  });
+  const { busy, appending, failure, rows, tableBinding, targets, total, count, reviewing, needsReview, review, clear, list } = selection;
   const available = computed(() =>
     [
       { title: '款图', dataIndex: 'images', width: 86 },
@@ -136,47 +181,54 @@
     get: () => (saved.value ?? available.value).filter((column) => user.canViewField('productItem', column.dataIndex)),
     set: (value) => { saved.value = value; },
   });
-  const canPick = computed(
-    () => canReference.value && !loading.value && list.targets.length && list.targets.every((row) => !draft.value.parts.some((part) => part.childItemId === row.id))
-  );
+  const reviewColumns = computed(() => available.value.map((col) => ({ ...col, headerQuery: 'resize' })));
   function pick() {
-    if (canPick.value) list.targets.forEach((row) => add(row));
+    return selection.confirm((items) => {
+      items.forEach((row) => add(row));
+      close();
+    });
   }
   function add(item?: Item) {
     if (!editable.value || (!item && !canCreateChild.value)) return;
     draft.value.parts.push({
       childItemId: item?.id,
-      childCode: item?.code,
-      childName: item?.name,
+      childCode: view('code') ? item?.code : undefined,
+      childName: view('name') ? item?.name : undefined,
       primaryFlag: !draft.value.parts.length,
       quantity: 1,
       sortOrder: draft.value.parts.length + 1,
     });
-    open.value = false;
   }
   function choose() {
     if (!canReference.value) return;
+    selection.reset();
     open.value = true;
-    query.value.pageNum = 1;
-    void fetchItems();
+    void reset();
   }
-  async function fetchItems() {
-    if (!editable.value || !user.hasPermission('product:item:query')) return;
-    const session = captureSession();
-    const seq = ++sequence;
-    loading.value = true;
-    candidates.value = [];
-    try {
-      const { data } = await itemApi.page({ ...query.value });
-      if (seq !== sequence || !isCurrentSession(session)) return;
-      candidates.value = data.list.filter((item) => item.id !== draft.value.id);
-      total.value = data.total;
-    } catch (e) {
-      if (isCurrentSession(session) && !isStaleSessionError(e)) errorReporter.captureError(e);
-    } finally {
-      if (seq === sequence) loading.value = false;
-    }
+  const fetchItems = () => selection.load(query, (page) => { query.pageNum = page; });
+  function pageChange(page: number, size: number) {
+    if (reviewing.value || appending.value) return;
+    query.pageNum = query.pageSize === size ? page : 1;
+    query.pageSize = size;
+    return fetchItems();
   }
+  function search() {
+    query.keyword = keyword.value || undefined;
+    return pageChange(1, query.pageSize);
+  }
+  function reset() {
+    keyword.value = undefined;
+    Object.assign(query, { headerSort: undefined, headerFilters: [] });
+    return search();
+  }
+  function close() {
+    open.value = false;
+    selection.reset();
+  }
+  watch([canReference, draft, () => draft.value.id, () => user.permissionVersion, () => user.loginStamp], () => {
+    checked.value = [];
+    close();
+  });
 </script>
 <style scoped>
   .part {

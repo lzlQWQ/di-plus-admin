@@ -18,7 +18,15 @@
           <a-button v-if="rights.fromOther" data-design-button="箱规·从其他款号带入" :disabled="!editable || full" @click="openCopy(true)"
             >从其他款号带入</a-button
           >
-          <a-button v-if="rights.copy && sizes.length" data-design-button="箱规·展开款码" :disabled="!canExpand" @click="expand">展开款码</a-button>
+          <a-button
+            v-if="rights.copy && sizes.length"
+            data-design-button="箱规·展开款码"
+            :disabled="!canExpand"
+            :title="expandHint"
+            @click="openSizes"
+          >
+            展开款码
+          </a-button>
           <a-button v-if="rights.remove" data-design-button="箱规·上移" :disabled="!canMove(-1)" @click="move(-1)">上移</a-button>
           <a-button v-if="rights.remove" data-design-button="箱规·下移" :disabled="!canMove(1)" @click="move(1)">下移</a-button>
           <a-button danger data-design-button="箱规·移除" :disabled="!editable || !removable" @click="remove">移除所选</a-button>
@@ -165,6 +173,15 @@
       <span>共 {{ rows.length }} 条箱规</span>
       <span v-if="!matrixMode">已选 {{ list.selected.length }} 条</span>
     </div>
+    <PackingSizeBrowser
+      v-if="expansion && canExpand"
+      :choices="expansion.choices"
+      :caption="expansion.caption"
+      :source-code="expansion.sourceCode"
+      :remaining="expansion.remaining"
+      @cancel="expansion = undefined"
+      @confirm="expandSizes"
+    />
   </section>
 </template>
 <script lang="ts">
@@ -203,6 +220,7 @@
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import RowCell from '/@/components/business/design/row-cell.vue';
   import ItemPicker from '/@/components/business/order/item-picker.vue';
+  import PackingSizeBrowser from '/@/views/business/product/item/components/packing-size-browser.vue';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
 
@@ -374,25 +392,76 @@
     append(preview.value.copies);
     cancelCopy();
   }
-  const canExpand = computed(
-    () =>
-      editable.value && rights.value.copy && !!list.single && !!sizes.value.length && (!!list.single.styleSize || canWrite(list.single, 'styleSize'))
-  );
-  function expand() {
+  const expandHint = computed(() => {
+    if (!list.single) return '请选择一条箱规作为来源';
+    if (!list.single.styleSize?.trim() && !canWrite(list.single, 'styleSize')) return '展开全码行需要适用款码修改权';
+    if (!user.canViewField('productItemSize', 'disabledFlag')) return '需要款码停用状态查看权才能核对启用款码';
+    return '';
+  });
+  const canExpand = computed(() => !matrixMode.value && editable.value && rights.value.copy && !!sizes.value.length && !expandHint.value);
+  function expansionPlan(row: BoxRow) {
+    const scheme = row.schemeName?.trim(),
+      name = row.name?.trim(),
+      sourceCode = row.styleSize?.trim();
+    if (!scheme || !name) return { issue: '请先填写包装模板和箱型' } as const;
+    const active = (props.item.sizes ?? []).filter((s) => s.code && s.disabledFlag === false);
+    const allowed = new Set(active.map((s) => s.code));
+    if (allowed.size !== active.length) return { issue: '本款有重复的款码编码，请先核对款码' } as const;
+    const { copies, invalid } = copyTemplate([row], scheme, scheme, create, allowed);
+    if (invalid.length) return { issue: '款码 ' + invalid.join('、') + ' 已不可用，请改选启用的款码后再展开' } as const;
+    if (!active.length) return { issue: '没有可确认启用状态的款码，请先核对款码' } as const;
+    const used = new Set<string>();
+    for (const entry of rows.value) {
+      if (entry === row || entry.schemeName?.trim() !== scheme || entry.name?.trim() !== name) continue;
+      const code = entry.styleSize?.trim();
+      if (!code) return { issue: '同箱型已有全码行，请先移除重复行' } as const;
+      if (code === sourceCode || used.has(code)) return { issue: '同一模板和箱型已有重复款码，请先核对箱规' } as const;
+      used.add(code);
+    }
+    const choices = active.map((size) => ({
+      code: size.code,
+      name: size.name,
+      state: size.code === sourceCode ? '来源行' : used.has(size.code) ? '已有箱规' : '可选',
+    }));
+    return { caption: scheme + ' · ' + name, sourceCode, choices, copy: copies[0], remaining: 200 - rows.value.length };
+  }
+  type Plan = Exclude<ReturnType<typeof expansionPlan>, { readonly issue: string }>;
+  const expansion = shallowRef<Plan & { row: BoxRow; seq: number; session: ReturnType<typeof captureSession> }>();
+  function openSizes() {
     const row = list.single;
     if (!row || !canExpand.value) return;
-    if (!row.schemeName?.trim() || !row.name?.trim()) return message.info('请先填写包装模板和箱型');
-    const { copies, invalid } = copyTemplate([row], row.schemeName.trim(), row.schemeName, create, new Set(sizes.value.map((s) => s.value)));
-    if (invalid.length) return message.warning('款码 ' + invalid.join('、') + ' 已不可用，请改选启用的款码后再展开');
-    const existing = rows.value.filter((r) => r !== row && r.name?.trim() === row.name?.trim() && r.schemeName?.trim() === row.schemeName?.trim());
-    if (existing.some((r) => !r.styleSize)) return message.warning('同箱型已有全码行，请先移除重复行');
-    const missing = sizes.value.filter((s) => s.value !== row.styleSize && !existing.some((r) => r.styleSize === s.value));
-    if (!missing.length) return message.info('当前箱型已覆盖全部款码');
-    const first = row.styleSize ? undefined : missing.shift();
-    if (rows.value.length + missing.length > 200) return message.warning('展开后超过每款 200 条上限');
-    if (first) row.styleSize = first.value;
-    append(missing.map((s) => ({ ...copies[0], styleSize: s.value })));
+    const plan = expansionPlan(row);
+    if (plan.issue !== undefined) return message.warning(plan.issue);
+    expansion.value = { ...plan, row, seq: request, session: captureSession() };
   }
+  function expandSizes(codes: string[]) {
+    const before = expansion.value;
+    expansion.value = undefined;
+    if (!before || !codes.length || before.seq !== request || !isCurrentSession(before.session) || !canExpand.value) return;
+    const { row } = before;
+    if (row !== list.single || !rows.value.includes(row)) return;
+    // 浏览期间不改草稿。确认前重新检查整单，同一模板和箱型的其他行可能被主表筛选隐藏。
+    const plan = expansionPlan(row);
+    if (plan.issue !== undefined) return message.warning(plan.issue);
+    const selected = new Set(codes);
+    const chosen = plan.choices.filter((size) => size.state === '可选' && selected.has(size.code));
+    if (
+      chosen.length !== codes.length ||
+      plan.remaining !== before.remaining ||
+      JSON.stringify(plan.copy) !== JSON.stringify(before.copy) ||
+      JSON.stringify(plan.choices) !== JSON.stringify(before.choices)
+    )
+      return message.warning('箱规或款码已变化，请重新选择');
+    const reuse = !plan.sourceCode;
+    const additions = chosen.slice(reuse ? 1 : 0).map((size) => ({ ...plan.copy, styleSize: size.code }));
+    if (additions.length > plan.remaining) return message.warning('展开后超过每款 200 条上限');
+    if (reuse) row.styleSize = chosen[0].code;
+    if (additions.length) append(additions);
+    else void locate(row);
+  }
+  watch([canExpand, () => list.single], ([enabled, row]) => {
+    if (!enabled || expansion.value?.row !== row) expansion.value = undefined;
+  });
   const mayReorder = computed(() => rights.value.remove && dynamic.fields('techBox').every((field) => field.edit));
   const removable = computed(() => !!list.targets.length && list.targets.every((r) => !r.id || mayReorder.value));
   function remove() {
@@ -435,6 +504,7 @@
     void design.runHook(hook, [props.item.id], { section: 'techBox', ids: list.targets.map((r) => r.id!) });
   }
   function apply(sheet: BoxSheet) {
+    expansion.value = undefined;
     rows.value = sheet.rows.map(normalizeBox);
     original.value = { ...sheet, rows: JSON.parse(JSON.stringify(rows.value)) };
     stale.value = false;
@@ -444,6 +514,7 @@
     cancelCopy();
   }
   async function load() {
+    expansion.value = undefined;
     const seq = ++request,
       session = captureSession();
     rows.value = [];
