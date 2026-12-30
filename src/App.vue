@@ -82,7 +82,8 @@
 </template>
 <script setup lang="ts">
   import dayjs from 'dayjs';
-  import { computed, h, reactive, watchEffect } from 'vue';
+  import { computed, h, onMounted, onUnmounted, reactive, watchEffect } from 'vue';
+  import { bindModalEscape } from '/@/components/framework/record-panel/modal-escape';
   import { messages } from '/@/i18n';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
   import { useSpinStore } from '/@/store/modules/system/spin';
@@ -101,6 +102,12 @@
     removeCleanupFailedUserId,
     sessionCleanupState,
   } from '/@/lib/session-response';
+
+  let releaseModalEscape: (() => void) | undefined;
+  onMounted(() => {
+    releaseModalEscape = bindModalEscape(document);
+  });
+  onUnmounted(() => releaseModalEscape?.());
 
   const userStore = useUserStore();
   const sessionGeneration = computed(() => userStore.sessionGeneration);

@@ -48,7 +48,7 @@
         <strong>{{ intent === 'full' ? '放手全屏' : '松开关闭' }}</strong>
         <span>拉回分隔线或按 Esc 取消</span>
       </div>
-      <header class="record-panel-header">
+      <header class="record-panel-header" :class="{ 'stack-title': page || !!$slots.extra || !!$slots.title }">
         <span v-if="busy" class="record-panel-progress" role="progressbar" aria-label="正在处理" />
         <a-button v-if="page" type="text" :disabled="locked" @click="requestClose">
           <template #icon><ArrowLeftOutlined /></template>返回列表
@@ -326,19 +326,47 @@
     e.preventDefault();
   }
   // 下拉框在事件冒泡到 window 前就会收起。先记录该按键是否属于浮层，避免一次 Esc 关闭两层。
-  let popupEscape: KeyboardEvent | undefined;
+  const popupEscape = new WeakSet<KeyboardEvent>();
+  const completionEscape = new WeakSet<KeyboardEvent>();
+  function panelEscape(e: KeyboardEvent) {
+    return e.key === 'Escape' && !e.isComposing && e.keyCode !== 229 && !e.defaultPrevented && stack[stack.length - 1] === root.value;
+  }
   function captureEscape(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || stack[stack.length - 1] !== root.value) return;
+    if (!panelEscape(e)) return;
+    let fadingPopup: Element | null = null;
+    const input = e.target;
+    if (input instanceof HTMLInputElement && input.type === 'search' && root.value?.contains(input)) {
+      const completion = input.closest('.ant-select-auto-complete');
+      if (completion) {
+        // Ant 使用 search 承载业务值。OptionList 收起时会阻止冒泡，须在捕获阶段禁止原生清空和随后的重新搜索。
+        if (e.repeat || input.getAttribute('aria-expanded') === 'true' || completion.classList.contains('ant-select-open')) {
+          popupEscape.add(e);
+          e.preventDefault();
+          return;
+        }
+        // 已收起时交给内部控件优先处理，忽略本下拉仍在播放的退场动画。
+        completionEscape.add(e);
+        const id = input.getAttribute('aria-controls');
+        if (id) fadingPopup = document.getElementById(id)?.closest('.ant-select-dropdown') ?? null;
+      } else if (input.value && !input.readOnly && !input.disabled) {
+        // 独立搜索框第一次 Esc 由浏览器清空，下一次才离开面板。
+        popupEscape.add(e);
+        return;
+      }
+    }
+    if (e.repeat) return;
     const overlays = document.querySelectorAll<HTMLElement>(
       '.ant-image-preview-wrap, .ant-modal-wrap, .ant-select-open, .ant-select-dropdown, .ant-picker-dropdown, .ant-dropdown, .ant-popover'
     );
-    const visiblePopup = Array.from(overlays).some((el) => el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
-    popupEscape = visiblePopup ? e : undefined;
+    if (Array.from(overlays).some((el) => el !== fadingPopup && el.getClientRects().length && getComputedStyle(el).visibility === 'visible')) {
+      popupEscape.add(e);
+    }
   }
   function keydown(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented || stack[stack.length - 1] !== root.value) return;
+    if (!panelEscape(e) || e.repeat) return;
+    if (completionEscape.has(e)) e.preventDefault();
     if (drag) cancelDrag();
-    else if (popupEscape !== e) void requestClose();
+    else if (!popupEscape.has(e)) void requestClose();
   }
   function resize() {
     cancelDrag();
@@ -379,7 +407,6 @@
     if (index >= 0) stack.splice(index, 1);
     window.removeEventListener('resize', resize);
     window.removeEventListener('beforeunload', beforeUnload);
-    popupEscape = undefined;
     window.removeEventListener('keydown', captureEscape, true);
     window.removeEventListener('keydown', keydown);
     updateBackground();
@@ -541,7 +568,8 @@
   }
   // 分页表按面板剩余空间计算滚动高度，面板不能再按首次空表反推自身高度。
   // 已访问的隐藏页签会保留 DOM，只有正在显示的列表才参与布局。
-  .record-panel.centered:has(.record-table ~ .query-table-page:not([role='tabpanel'][aria-hidden='true'] *, [hidden] *, [style*='display: none'] *)) {
+  // 已知勾选行数且表格按内容收缩的短表可显式保留自然高度。
+  .record-panel.centered:not([data-fit-table]):has(.record-table ~ .query-table-page:not([role='tabpanel'][aria-hidden='true'] *, [hidden] *, [style*='display: none'] *)) {
     height: 86dvh;
   }
   // 供应商和加工厂档案来回切换基本信息、日志和列表时，保持页签和关闭按钮位置稳定。
@@ -629,15 +657,20 @@
     .record-panel-header {
       padding: 8px 12px;
       strong {
-        order: 1;
-        flex-basis: 100%;
         font-size: 14px;
       }
-      > :first-child:not(strong) {
-        margin-inline-end: auto;
-      }
-      > strong:first-child + * {
-        margin-inline-start: auto;
+      // 普通编辑窗标题可换行，保留与导航同排的空间。返回、附加操作或自定义标题单独排布。
+      &.stack-title {
+        strong {
+          order: 1;
+          flex-basis: 100%;
+        }
+        > :first-child:not(strong) {
+          margin-inline-end: auto;
+        }
+        > strong:first-child + * {
+          margin-inline-start: auto;
+        }
       }
     }
     .record-panel-footer {
