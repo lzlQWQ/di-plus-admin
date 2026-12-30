@@ -77,7 +77,7 @@
       <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
     </div>
 
-    <DictDataFormModal ref="dictDataFormModalRef" :navigation="list.navigation" @reloadList="afterChange" />
+    <DictDataFormModal ref="dictDataFormModalRef" :navigation="list.navigation" @reload-list="afterSave" />
   </div>
 </template>
 <script setup lang="ts">
@@ -88,6 +88,7 @@
   import { useDictStore } from '/@/store/modules/system/dict';
   import { useUserStore } from '/@/store/modules/system/user';
   import { watch, computed, onMounted, onBeforeUnmount, ref } from 'vue';
+  import type { DictValue } from './use-dict-editor';
   import DictDataFormModal from './dict-data-form-modal.vue';
   import { dictApi } from '/@/api/support/dict-api';
   import { Loading } from '/@/components/framework/loading';
@@ -98,7 +99,7 @@
   import { DICT_DATA_STYLE_ENUM } from '/@/constants/support/dict-const';
 
   const props = defineProps<{ dictId: string; dictCode?: string; locked: boolean }>();
-  type Row = { id: string; dataValue: string; dataLabel: string; remark?: string; dataStyle?: string; disabledFlag?: boolean };
+  type Row = DictValue & { color?: string };
   const { token } = theme.useToken();
   let requestSeq = 0;
   let active = true;
@@ -123,7 +124,8 @@
   const dictDataList = ref<Row[]>([]);
   const tableData = ref<Row[]>([]);
   const deleting = ref(false);
-  const busy = computed(() => props.locked || deleting.value || statusSaving.value || !!dictDataFormModalRef.value?.visible);
+  const childBusy = computed(() => deleting.value || statusSaving.value || !!dictDataFormModalRef.value?.visible);
+  const busy = computed(() => props.locked || childBusy.value);
   function search() {
     const term = keywords.value.trim().toLowerCase();
     tableData.value = dictDataList.value.filter(
@@ -143,6 +145,23 @@
   async function afterChange() {
     await Promise.all([queryData(), useDictStore().refreshData()]);
   }
+  function applyRows(rows: DictValue[]) {
+    dictDataList.value = rows.map((row) => ({
+      ...row,
+      color: Object.values(DICT_DATA_STYLE_ENUM).find((style) => style.value === row.dataStyle?.toLowerCase())?.color,
+    }));
+    search();
+  }
+  function afterSave(rows?: DictValue[]) {
+    const user = useUserStore();
+    if (!active || !user.hasPermission('support:dict:query') || !user.hasPermission('support:dictData:query')) return;
+    // 使用表单按所属字典重新读取的同一批数据，废弃保存前仍在途的列表请求。
+    ++requestSeq;
+    tableLoading.value = false;
+    loadFailed.value = !rows;
+    applyRows(rows ?? []);
+    void useDictStore().refreshData();
+  }
   async function queryData() {
     if (!active || !useUserStore().hasPermission('support:dictData:query')) return;
     const seq = ++requestSeq;
@@ -151,11 +170,7 @@
       loadFailed.value = false;
       const response = await dictApi.queryItemList(props.dictId);
       if (seq !== requestSeq || !useUserStore().hasPermission('support:dictData:query')) return;
-      dictDataList.value = (response.data ?? []).map((row: Row) => ({
-        ...row,
-        color: Object.values(DICT_DATA_STYLE_ENUM).find((style) => style.value === row.dataStyle?.toLowerCase())?.color,
-      }));
-      search();
+      applyRows(response.data ?? []);
     } catch (error) {
       if (seq !== requestSeq) return;
       loadFailed.value = true;
@@ -224,20 +239,15 @@
   function addOrUpdateData(rowData?: Record<string, unknown>) {
     return dictDataFormModalRef.value.showModal(rowData, props.dictId, props.dictCode);
   }
-  defineExpose({ busy });
+  defineExpose({ busy: childBusy });
   const displayedRows = ref<typeof tableData.value>([]);
   const list = useRecordList(() => displayedRows.value, {
-    disabled: () => tableLoading.value || props.locked || statusSaving.value || deleting.value,
+    disabled: () => tableLoading.value || props.locked || statusSaving.value || deleting.value || !!dictDataFormModalRef.value?.submitting,
     isOpen: () => !!dictDataFormModalRef.value?.visible,
     beforeLeave: () => dictDataFormModalRef.value?.requestClose() ?? true,
     open: (row) => {
       if (useUserStore().hasPermission('support:dictData:query')) return addOrUpdateData(row);
     },
   });
-  watch(
-    () => list.current,
-    (row, previous) => {
-      if (!row && previous && dictDataFormModalRef.value?.editing) void (dictDataFormModalRef.value?.requestClose() ?? true);
-    }
-  );
+  // 关键词或表头筛选可在保存后移除当前行。切换记录仍由 beforeLeave 保护。
 </script>

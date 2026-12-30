@@ -93,14 +93,14 @@
         :show-total="(total: number) => `共${total}条`"
       />
     </div>
-    <ChangeLogForm ref="formRef" :navigation="list.navigation" @reloadList="queryData" />
+    <ChangeLogForm ref="formRef" :navigation="list.navigation" @reload-list="reloadSaved" />
   </a-card>
 </template>
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { watch, reactive, ref, onMounted } from 'vue';
+  import { watch, reactive, ref, onMounted, nextTick } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { Loading } from '/@/components/framework/loading';
   import { changeLogApi } from '/@/api/support/change-log-api';
@@ -238,10 +238,26 @@
       if (useUserStore().hasPermission('support:changeLog:query')) return showForm(row);
     },
   });
+  // 保存可能使当前行离开筛选范围。仅调整定位，避免列表的空选中回调关掉已保存的详情。
+  let savedRefresh = 0;
+  async function reloadSaved(id?: string) {
+    savedRefresh++;
+    const ticket = requestSeq + 1;
+    try {
+      await list.refreshAfterSave(async () => {
+        await queryData();
+        const form = formRef.value;
+        return ticket === requestSeq && !!form?.visible && form.recordId === id;
+      }, id);
+    } finally {
+      await nextTick();
+      savedRefresh--;
+    }
+  }
   watch(
     () => list.current,
     (row, previous) => {
-      if (!row && previous && formRef.value?.editing) void (formRef.value?.requestClose() ?? true);
+      if (!savedRefresh && !row && previous && formRef.value?.editing) void (formRef.value?.requestClose() ?? true);
     }
   );
 </script>

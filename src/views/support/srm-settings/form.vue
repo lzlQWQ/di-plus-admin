@@ -11,8 +11,9 @@
     @close="close"
   >
     <template #sections><ArchiveTabBar v-if="!loading" v-model="tab" :tabs="tabs" /></template>
+    <a-alert v-if="notice" type="warning" show-icon :message="notice" />
     <a-spin :spinning="loading">
-      <a-form v-if="!loading && open" :model="draft" layout="vertical" :disabled="saving">
+      <a-form v-if="!loading && open" :model="draft" layout="vertical" :disabled="saving || !!notice">
         <RecordSection :title="tab" :hint="hints[tab]">
           <a-alert v-if="tab === '审批与交接' && approvalNotice" class="approval-notice" type="warning" show-icon :message="approvalNotice" />
           <div v-for="row in visibleRows" :key="row[0]" class="settings-grid">
@@ -22,7 +23,7 @@
                 v-model:value="draft[key]"
                 :width="148"
                 :allow-clear="false"
-                :disabled="!writable(key) || saving"
+                :disabled="!writable(key) || saving || !!notice"
                 :true-label="key === 'strict' ? '强制校验' : '启用'"
                 :false-label="key === 'strict' ? '仅提示' : '关闭'"
               />
@@ -30,25 +31,25 @@
                 v-else-if="key === 'devDepartmentId' || key === 'supplyDepartmentId'"
                 source="options"
                 v-model:value="draft[key]"
-                :disabled="!writable(key) || saving"
+                :disabled="!writable(key) || saving || !!notice"
               />
               <BooleanSelect
                 v-else-if="key === 'devIncludeChildren' || key === 'supplyIncludeChildren'"
                 v-model:value="draft[key]"
                 :allow-clear="false"
-                :disabled="!writable(key) || saving"
+                :disabled="!writable(key) || saving || !!notice"
               />
               <EnumSelect
                 v-else-if="key === 'reviewMode'"
                 enum-name="SRM_RULE_REVIEW_MODE_ENUM"
                 v-model:value="draft.reviewMode"
-                :disabled="!writable(key) || saving"
+                :disabled="!writable(key) || saving || !!notice"
               />
               <a-input-number
                 v-else-if="key === 'reviewDueDays'"
                 v-model:value="draft.reviewDueDays"
                 placeholder="1 至 180 天"
-                :disabled="!writable(key) || saving"
+                :disabled="!writable(key) || saving || !!notice"
               />
               <CommonSelect
                 v-else
@@ -56,7 +57,7 @@
                 v-model:value="draft[key]"
                 :placeholder="'请选择' + labels[key]"
                 :multiple="key.endsWith('Ids')"
-                :disabled="!writable(key) || saving"
+                :disabled="!writable(key) || saving || !!notice"
               />
               <template v-if="!writable(key)" #extra><span class="locked">无修改权限</span></template>
             </a-form-item>
@@ -69,7 +70,7 @@
             show-icon
             :message="name + '中心的部门范围已调整。请核对预览人员是否仍在范围内。清空名单只影响审批路径预览，不改变评分权限。'"
           >
-            <template v-if="writable(people)" #action>
+            <template v-if="!notice && writable(people)" #action>
               <a-button size="small" :disabled="saving" @click="clearPreview(people)">清空{{ name }}预览名单</a-button>
             </template>
           </a-alert>
@@ -78,7 +79,7 @@
           v-if="tab === '评分中心' && showRoutes"
           title="评分审批路径预览"
           child
-          hint="仅展示已保存的预览人员及对应审批人。预览名单不影响评分权限，保存后重新打开可查看新路径。"
+          hint="仅展示已保存的预览人员及对应审批人。预览名单不影响评分权限，保存后会自动更新审批路径。"
         >
           <RecordTable
             :table-id="TABLE_ID_CONST.SRM.RULES_ROUTES"
@@ -113,7 +114,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { rulesApi } from '/@/api/business/srm/rules/rules-api';
   import {
@@ -141,7 +142,7 @@
   import DepartmentTreeSelect from '/@/components/system/department-tree-select/index.vue';
 
   type Key = SettingKey | SwitchKey;
-  const emit = defineEmits<{ saved: [] }>();
+  const emit = defineEmits<{ saved: [settings?: Settings] }>();
   const labels = { ...settingLabels, ...switchLabels, reason: '本次变更原因' };
   const isSwitch = (key: Key): key is SwitchKey => Object.hasOwn(switchLabels, key);
   const centers = [
@@ -174,6 +175,7 @@
     loading = ref(false),
     saving = ref(false),
     switches = ref(false);
+  const notice = ref('');
   const busy = computed(() => loading.value || saving.value);
   const tab = ref('');
   const draft = ref<Settings>({ version: 0 });
@@ -213,7 +215,7 @@
     user.canEditField('srmRules', key) &&
     view('reason') &&
     user.canEditField('srmRules', 'reason');
-  const maySave = computed(() => Object.values(groups.value).flat().some(writable));
+  const maySave = computed(() => !notice.value && Object.values(groups.value).flat().some(writable));
   const patch = computed(() => settingsPatch(original.value, draft.value, switches.value, writable));
   const previewChecks = computed(() => {
     const changes = patch.value;
@@ -239,10 +241,14 @@
   function close() {
     sequence++;
     open.value = false;
+    notice.value = '';
     loading.value = false;
     draft.value = { version: 0 };
     original.value = { version: 0 };
   }
+  watch(() => user.getToken, () => {
+    if (open.value) close();
+  }, { flush: 'sync' });
   watch(
     () =>
       [
@@ -270,8 +276,7 @@
     try {
       const { data } = await rulesApi.settings();
       if (ticket !== sequence || !isCurrentSession(session) || !can('query')) return;
-      original.value = data;
-      draft.value = { ...data, reason: undefined, routes: undefined };
+      fill(data);
     } catch (error) {
       if (ticket !== sequence || !isCurrentSession(session)) return;
       close();
@@ -280,10 +285,22 @@
       if (ticket === sequence) loading.value = false;
     }
   }
+  function fill(data: Settings) {
+    original.value = data;
+    draft.value = {
+      ...data,
+      devScorerIds: data.devScorerIds?.slice(),
+      supplyScorerIds: data.supplyScorerIds?.slice(),
+      reason: undefined,
+      routes: undefined,
+    };
+  }
   async function save() {
     if (busy.value || !open.value || !maySave.value || !isCurrentSession(session)) return;
     saving.value = true;
     const ticket = sequence;
+    const restore = panel.value?.captureScroll?.();
+    let committed = false;
     try {
       const body = patch.value;
       if (!body) return message.warning('请先修改配置');
@@ -341,17 +358,44 @@
       }
       const submit = switches.value ? rulesApi.updateSwitches : rulesApi.updateSettings;
       await submit(body, { sessionSnapshot: session });
-      if (ticket !== sequence || !isCurrentSession(session)) return;
+      committed = true;
+      if (ticket !== sequence || !isCurrentSession(session) || !maySave.value) return false;
+      // 公司配置每次保存都会追加一行。只接受服务端返回的新版主键与版本。
+      const { data } = await rulesApi.settings();
+      if (ticket !== sequence || !isCurrentSession(session) || !maySave.value) return false;
+      if (!data?.id || data.id === body.id || !Number.isInteger(data.version) || data.version <= body.version) {
+        throw new Error('公司配置最新版本未确认');
+      }
+      fill(data);
+      emit('saved', data);
+      await nextTick();
+      if (ticket !== sequence || !isCurrentSession(session)) return false;
+      panel.value?.resetChanges();
       message.success('公司配置已保存');
-      close();
-      emit('saved');
     } catch (error) {
-      if (ticket !== sequence || !isCurrentSession(session)) return;
+      if (ticket !== sequence || !isCurrentSession(session)) return false;
       const { code } = readSaveFailure(error);
-      if (code == null || code === 30004 || code === 30038) close();
+      if (code === 30005) {
+        original.value = { version: 0 };
+        draft.value = { version: 0 };
+        notice.value = (committed ? '公司配置已保存。' : '') + '权限已变化，请关闭后重新核对。';
+        emit('saved');
+      } else if (committed) {
+        notice.value = '公司配置已保存，未能读取最新版本。请关闭后重新打开核对。';
+        emit('saved');
+      } else if (code === 30004) {
+        notice.value = '已拦截重复提交。请等上次保存完成后，重新打开核对。';
+      } else if (code == null || code === 30038) {
+        notice.value = '请关闭后重新打开，核对最新配置再操作。';
+      }
       errorReporter.captureError(error);
+      return false;
     } finally {
       saving.value = false;
+      if (committed && ticket === sequence && isCurrentSession(session)) {
+        await nextTick();
+        if (ticket === sequence && isCurrentSession(session)) await restore?.();
+      }
     }
   }
   defineExpose({ showModal, open });

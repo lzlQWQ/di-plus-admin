@@ -41,7 +41,7 @@
           </a-card>
         </div>
       </a-spin>
-      <CompanySettings ref="editor" @saved="reload" />
+      <CompanySettings ref="editor" @saved="saved" />
     </template>
   </div>
 </template>
@@ -133,6 +133,13 @@
     }))
   );
   let sequence = 0;
+  function saved(settings?: Settings) {
+    if (!signature.value) return;
+    if (!settings) return reload();
+    sequence++;
+    current.value = settings;
+    loading.value = failed.value = false;
+  }
   async function reload() {
     const ticket = ++sequence;
     current.value = undefined;

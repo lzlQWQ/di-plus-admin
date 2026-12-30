@@ -9,12 +9,14 @@
     ref="panel"
     :navigation="form.id ? navigation : undefined"
     :draft="form"
+    :dirty="saved ? false : undefined"
     :save-changes="writable ? submitOnce : undefined"
     :busy="submitting"
     :open="visible"
-    :title="form.id ? '配置项详情' : '新建配置项'"
+    :title="form.id || saved ? '配置项详情' : '新建配置项'"
     @cancel="onClose"
   >
+    <a-alert v-if="notice" :message="notice" type="warning" show-icon />
     <a-descriptions v-if="form.id" size="small" :column="2">
       <a-descriptions-item label="ID">{{ form.id }}</a-descriptions-item>
       <a-descriptions-item label="更新时间">{{ metadata?.updateTime }}</a-descriptions-item>
@@ -50,13 +52,15 @@
 <script setup lang="ts">
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
-  import { message, type FormInstance } from 'ant-design-vue';
+  import type { FormInstance } from 'ant-design-vue';
   import type { Rule } from 'ant-design-vue/es/form';
   import { computed, nextTick, reactive, ref } from 'vue';
-  import { configApi, type ConfigAddDTO, type ConfigUpdateDTO, type ConfigVO } from '/@/api/support/config-api';
-  import { Loading } from '/@/components/framework/loading';
-  import { errorReporter } from '/@/lib/error-reporter';
+  import { configApi, type ConfigAddDTO, type ConfigVO } from '/@/api/support/config-api';
+  import { useRetainedSave } from '../retained-save';
   import { useUserStore } from '/@/store/modules/system/user';
+
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { isConfigId, readSavedConfig } from './saved-config';
 
   const MAX_CONFIG_VALUE_LENGTH = 60000;
 
@@ -98,9 +102,12 @@
     ],
   };
 
-  async function showModal(rowData?: ConfigVO) {
-    if (visible.value && !(await requestClose())) return;
-    if (!user.hasPermission(rowData?.id ? 'support:config:query' : 'support:config:add')) return;
+  defineProps<{ navigation?: RecordNavigation }>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const user = useUserStore();
+  const mayView = () => user.hasPermission('support:config:query');
+
+  function fill(rowData?: ConfigVO) {
     metadata.value = rowData;
     Object.assign(form, formDefault);
     if (rowData) {
@@ -112,74 +119,55 @@
         remark: rowData.remark ?? '',
       });
     }
+  }
+
+  const { submitting, writable, notice, saved, submitOnce } = useRetainedSave<ConfigVO>({
+    visible,
+    panel: () => panel.value,
+    id: () => form.id,
+    setId: (id) => { form.id = id; },
+    permissions: () => ['query', 'add', 'update'].map((key) => user.hasPermission('support:config:' + key)).join(','),
+    canRead: mayView,
+    canWrite: () => form.id ? mayView() && user.hasPermission('support:config:update') : user.hasPermission('support:config:add'),
+    clear: () => fill(),
+    validate: async () => {
+      if (!formRef.value) throw new Error('配置项表单尚未就绪');
+      await formRef.value.validate();
+    },
+    write: async () => {
+      const payload: ConfigAddDTO = {
+        configKey: form.configKey,
+        configName: form.configName,
+        configValue: form.configValue,
+        remark: form.remark,
+      };
+      if (form.id) return configApi.update({ ...payload, id: form.id });
+      return (await configApi.create(payload))?.data;
+    },
+    read: (id) => readSavedConfig(id, form.configKey),
+    apply: (row) => {
+      fill(row);
+      formRef.value?.clearValidate();
+    },
+    refresh: (id) => emit('reloadList', id),
+  });
+
+  async function showModal(rowData?: ConfigVO) {
+    const session = captureSession();
+    if (submitting.value || (visible.value && !(await requestClose()))) return;
+    if (!isCurrentSession(session) || (rowData ? !isConfigId(rowData.id) || !mayView() : !user.hasPermission('support:config:add'))) return;
+    fill(rowData);
     visible.value = true;
     void nextTick(() => formRef.value?.clearValidate());
   }
 
   function onClose() {
-    Object.assign(form, formDefault);
     visible.value = false;
+    fill();
   }
 
-  function onSubmit() {
-    if (!useUserStore().hasPermission(form.id ? 'support:config:update' : 'support:config:add')) return;
-    return formRef.value
-      ?.validate()
-      .then(async () => {
-        if (!useUserStore().hasPermission(form.id ? 'support:config:update' : 'support:config:add')) return;
-        Loading.show();
-        try {
-          if (form.id) {
-            const payload: ConfigUpdateDTO = {
-              id: form.id,
-              configKey: form.configKey,
-              configName: form.configName,
-              configValue: form.configValue,
-              remark: form.remark,
-            };
-            await configApi.update(payload);
-          } else {
-            const payload: ConfigAddDTO = {
-              configKey: form.configKey,
-              configName: form.configName,
-              configValue: form.configValue,
-              remark: form.remark,
-            };
-            await configApi.create(payload);
-          }
-          message.success(`${form.id ? '修改' : '添加'}成功`);
-          emit('reloadList');
-          onClose();
-        } catch (error) {
-          errorReporter.captureError(error);
-        } finally {
-          Loading.hide();
-        }
-      })
-      .catch((error) => {
-        const validationMessage = error?.errorFields?.[0]?.errors?.[0] || '参数验证错误，请仔细填写表单数据!';
-        message.error(validationMessage);
-      });
-  }
-
-  defineProps<{ navigation?: RecordNavigation }>();
-  const panel = ref<InstanceType<typeof RecordPanel>>();
-  const user = useUserStore();
-  const writable = computed(() =>
-    form.id ? user.hasPermission('support:config:query') && user.hasPermission('support:config:update') : user.hasPermission('support:config:add')
-  );
   function requestClose() {
     return !visible.value || panel.value?.requestClose() || false;
   }
-  defineExpose({ showModal, visible, requestClose, editing: computed(() => !!form.id) });
-  const submitting = ref(false);
-  async function submitOnce() {
-    if (submitting.value || !visible.value || !writable.value || (form.id && panel.value?.dirty === false)) return;
-    submitting.value = true;
-    try {
-      await onSubmit();
-    } finally {
-      submitting.value = false;
-    }
-  }
+  defineExpose({ showModal, visible, requestClose, editing: computed(() => !!form.id), recordId: computed(() => form.id) });
 </script>

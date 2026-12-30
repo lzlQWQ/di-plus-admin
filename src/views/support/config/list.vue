@@ -74,14 +74,19 @@
       :navigation="list.current?.configKey === 'page_settings' ? list.navigation : undefined"
       @saved="reloadSettings"
     />
-    <ConfigFormModal ref="configFormModal" :navigation="list.navigation" @reload-list="ajaxQuery" />
+    <ConfigFormModal
+      ref="configFormModal"
+      :navigation="list.current?.id === configFormModal?.recordId ? list.navigation : undefined"
+      @reload-list="reloadSaved"
+    />
   </div>
 </template>
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { watch, onMounted, reactive, ref } from 'vue';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { watch, nextTick, onMounted, reactive, ref } from 'vue';
   import { configApi, type ConfigVO } from '/@/api/support/config-api';
   import PageSettingsPanel from './components/page-settings.vue';
   import ConfigFormModal from './form.vue';
@@ -116,25 +121,47 @@
   async function ajaxQuery() {
     if (!useUserStore().hasPermission('support:config:query')) return;
     const seq = ++requestSeq;
+    const session = captureSession();
     try {
       tableLoading.value = true;
       let responseModel = await configApi.queryList(queryForm);
-      if (seq !== requestSeq) return;
+      if (seq !== requestSeq || !isCurrentSession(session)) return;
       if (!useUserStore().hasPermission('support:config:query')) return;
       const list = responseModel.data.list;
       total.value = responseModel.data.total;
       tableData.value = list;
     } catch (e) {
-      if (seq === requestSeq) errorReporter.captureError(e);
+      if (seq === requestSeq && isCurrentSession(session)) errorReporter.captureError(e);
     } finally {
       if (seq === requestSeq) tableLoading.value = false;
     }
   } // ------------------------- 表单操作 弹窗 ------------------------------
   const configFormModal = ref();
   const pageSettings = ref<InstanceType<typeof PageSettingsPanel>>();
-  function reloadSettings() {
+  // 只对保存触发的列表刷新保留详情。参数改名后可能不再匹配原筛选条件。
+  let refreshingSaved: number | undefined;
+  async function reloadSaved(id?: string) {
+    if (!store.hasPermission('support:config:query')) return;
+    const session = captureSession();
+    const refresh = ajaxQuery();
+    const seq = requestSeq;
+    refreshingSaved = seq;
+    try {
+      await refresh;
+      if (seq !== requestSeq || !isCurrentSession(session) || !store.hasPermission('support:config:query')) return;
+      if (configFormModal.value?.visible || pageSettings.value?.visible) {
+        list.locate(id && tableData.value.some((row) => row.id === id) ? id : undefined);
+      }
+      await nextTick();
+    } finally {
+      if (seq === refreshingSaved) refreshingSaved = undefined;
+    }
+  }
+  function reloadSettings(id?: string) {
+    const first = (queryForm.pageNum - 1) * queryForm.pageSize;
     queryForm.pageSize = PAGE_SIZE;
-    onSearch();
+    queryForm.pageNum = Math.floor(first / PAGE_SIZE) + 1;
+    void reloadSaved(id);
   }
   function closeCurrent() {
     if (pageSettings.value?.visible || pageSettings.value?.busy) return pageSettings.value.requestClose();
@@ -151,6 +178,13 @@
     return configFormModal.value.showModal(rowData);
   }
   onMounted(ajaxQuery);
+  watch(() => store.hasPermission('support:config:query'), (granted) => {
+    if (granted) return;
+    ++requestSeq;
+    tableLoading.value = false;
+    tableData.value = [];
+    total.value = 0;
+  });
   const list = useRecordList(() => tableData.value, {
     disabled: () => tableLoading.value,
     isOpen: () => !!configFormModal.value?.visible || !!pageSettings.value?.visible,
@@ -162,6 +196,7 @@
   watch(
     () => list.current,
     (row, previous) => {
+      if (requestSeq === refreshingSaved) return;
       if (!row && previous && (configFormModal.value?.editing || pageSettings.value?.visible)) void closeCurrent();
     }
   );

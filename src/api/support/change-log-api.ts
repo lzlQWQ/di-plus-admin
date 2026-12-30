@@ -1,9 +1,10 @@
 /** * 系统更新日志 api 封装 * * @author lzl * @date 2026-08-19 */ import { postRequest, getRequest, putRequest, deleteRequest } from '/@/lib/axios';
-import { toId, toIdList, type IdInput, type IdListInput } from '/@/types/id';
+import { toId, toIdList, type Id, type IdInput, type IdListInput } from '/@/types/id';
 export const changeLogApi = {
   /**   * 分页查询  @author lzl   */ queryPage: (param: object) => {
     return getRequest('/admin/support/changeLog/page', param);
   },
+  queryDetail: (id: Id) => getRequest(`/admin/support/changeLog/${id}`),
   /**   * 增加  @author lzl   */ add: (param: object) => {
     return postRequest('/admin/support/changeLog', param);
   },

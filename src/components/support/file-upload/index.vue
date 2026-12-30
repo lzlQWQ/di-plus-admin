@@ -6,7 +6,7 @@
       :accept="props.accept"
       :before-upload="beforeUpload"
       :customRequest="customRequest"
-      :file-list="fileList"
+      :file-list="displayFiles"
       :disabled="props.disabled"
       :show-upload-list="{ showRemoveIcon: !props.disabled }"
       :headers="{ Authorization: 'Bearer ' + useUserStore().getToken }"
@@ -24,16 +24,23 @@
         </template>
       </div>
     </a-upload>
+    <div v-if="cardNotices.length" class="card-notices" role="status">
+      <div v-for="notice in cardNotices" :key="notice.uid">
+        <span>{{ notice.name }} · {{ notice.hint }}</span>
+        <a-button v-if="notice.retry" size="small" type="link" @click="notice.retry">重试图片</a-button>
+      </div>
+    </div>
     <FilePreviewModal v-if="contentReader" ref="controlledPreview" :content-reader="contentReader" />
-    <RecordPanel v-if="previewVisible" :open="previewVisible" title="文件预览" :dirty="false" @close="handleCancel">
-      <iframe v-if="previewFileType === 'pdf'" :src="previewUrl" style="width: 100%; height: 75vh; border: none" />
+    <RecordPanel v-if="previewVisible || cardUrl" :open="true" title="文件预览" :dirty="false" @close="handleCancel">
+      <img v-if="cardUrl" :src="cardUrl" alt="附件预览" style="display: block; max-width: 100%; height: auto; margin-inline: auto" @error="cardFailed" />
+      <iframe v-else-if="previewFileType === 'pdf'" :src="previewUrl" style="width: 100%; height: 75vh; border: none" />
       <img v-else :src="previewUrl" alt="附件预览" style="display: block; max-width: 100%; height: auto; margin-inline: auto" />
     </RecordPanel>
   </div>
 </template>
 <script setup lang="ts">
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
-  import { computed, ref, watch, onBeforeUnmount, type PropType } from 'vue';
+  import { computed, effectScope, ref, shallowReactive, shallowRef, watch, onBeforeUnmount, type PropType } from 'vue';
   import type { UploadListType } from 'ant-design-vue/es/upload/interface';
   import type { UploadRequestOption } from 'ant-design-vue/es/vc-upload/interface';
   import type { UploadPreviewFile } from './file-preview';
@@ -41,6 +48,7 @@
   import { Modal } from 'ant-design-vue';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { fileApi } from '/@/api/support/file-api';
+  import { useProductThumbnail } from '/@/components/business/product/product-thumbnail';
   import { useUserStore } from '/@/store/modules/system/user';
   import { Loading } from '/@/components/framework/loading';
   import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
@@ -86,6 +94,58 @@
   const controlledPreview = ref();
   const previewVisible = ref(false);
   const fileList = ref<UploadListEntry[]>([]);
+  // 业务列表保留原始上传信息，只有图片卡片收到当前会话的临时展示地址。
+  const user = useUserStore();
+  const canReadCard = () => user.hasPermission('support:file:query');
+  const cardVersion = () => user.loginStamp + '/' + user.permissionVersion;
+  const selectedCard = shallowRef<UploadListEntry>();
+  type Card = { scope: ReturnType<typeof effectScope>; image: ReturnType<typeof useProductThumbnail> };
+  const cardCache = shallowReactive(new Map<string, Card>());
+  function privateCard(file: UploadPreviewFile): file is UploadPreviewFile & { fileKey: string } {
+    return !props.contentReader && props.listType !== 'text' && !!file.fileKey?.startsWith('private/common/') &&
+      (isImagePreview(getPreviewFileType(file)) || /\.(?:jpe?g|png|webp|gif|bmp)$/i.test(file.fileKey));
+  }
+  const privateFiles = computed(() => fileList.value.filter(file => privateCard(file)));
+  watch(privateFiles, entries => {
+    const keys = new Set(entries.map(file => file.fileKey!));
+    for (const [key, cached] of cardCache) {
+      if (keys.has(key)) continue;
+      cached.scope.stop();
+      cardCache.delete(key);
+    }
+    for (const key of keys) {
+      if (cardCache.has(key)) continue;
+      const scope = effectScope(true);
+      const image = scope.run(() => useProductThumbnail(() => ({ fileKey: key }), canReadCard, cardVersion))!;
+      cardCache.set(key, { scope, image });
+    }
+    if (selectedCard.value && !entries.some(file => file === selectedCard.value)) selectedCard.value = undefined;
+  }, { immediate: true });
+  watch([cardVersion, canReadCard], () => { selectedCard.value = undefined; });
+  function currentCardUrl(file: UploadPreviewFile) {
+    if (!privateCard(file) || !canReadCard()) return;
+    const url = cardCache.get(file.fileKey)?.image.preview.value?.url;
+    return url?.startsWith('blob:') ? url : undefined;
+  }
+  const displayFiles = computed(() => fileList.value.map(file => {
+    if (!privateCard(file)) return file;
+    const url = currentCardUrl(file);
+    // 不展开原对象，防止组件从 fileUrl、preview、thumbUrl 或原始 File 生成备用地址。
+    return { privateImageCard: true, uid: file.uid, id: file.id, name: file.name, fileName: file.fileName, fileKey: file.fileKey,
+      type: file.type, fileType: file.fileType, url, thumbUrl: url };
+  }));
+  const cardNotices = computed(() => privateFiles.value.flatMap(file => {
+    const image = cardCache.get(file.fileKey!)?.image;
+    const hint = image?.hint.value;
+    if (!image || !hint || hint === '图片加载中') return [];
+    return [{ uid: file.uid, name: file.name, hint, retry: hint === '图片加载失败' && canReadCard() ? image.retry : undefined }];
+  }));
+  const cardUrl = computed(() => selectedCard.value && currentCardUrl(selectedCard.value));
+  function cardFailed() {
+    const key = selectedCard.value?.fileKey;
+    if (key) cardCache.get(key)?.image.failed();
+    selectedCard.value = undefined;
+  }
   const previewUrl = ref('');
   // 当前预览文件的扩展类型，用于选择弹窗内的预览方式（图片用 img，pdf 用 iframe）
   const previewFileType = ref('');
@@ -101,6 +161,8 @@
   let pending = 0;
   onBeforeUnmount(() => {
     active = false;
+    for (const entry of cardCache.values()) entry.scope.stop();
+    cardCache.clear();
     if (pending) emit('pending', false);
   });
   const customRequest = async (options: UploadRequestOption) => {
@@ -200,9 +262,22 @@
     }
   };
   function handleCancel() {
+    selectedCard.value = undefined;
     previewVisible.value = false;
   }
   const handlePreview = async (file: UploadPreviewFile) => {
+    if (privateCard(file) || ('privateImageCard' in file && file.privateImageCard === true)) {
+      // 卡片只使用本次鉴权产生的地址。拒绝迟到的旧项，不能退回签名地址。
+      if (!canReadCard()) return;
+      const current = fileList.value.find(item => item.uid === file.uid && item.id === file.id && item.fileKey === file.fileKey);
+      const url = current && currentCardUrl(current);
+      if (current && url && file.url === url) {
+        previewVisible.value = false;
+        selectedCard.value = current;
+      }
+      return;
+    }
+    selectedCard.value = undefined;
     if (props.contentReader) {
       await controlledPreview.value.showPreview(file);
       return;
@@ -243,6 +318,11 @@
   defineExpose({ clear });
 </script>
 <style lang="less" scoped>
+  .card-notices {
+    color: #705020;
+    overflow-wrap: anywhere;
+    margin-top: 6px;
+  }
   :deep(.ant-upload-picture-card-wrapper) {
     display: flex;
   }

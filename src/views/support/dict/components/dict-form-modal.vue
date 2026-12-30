@@ -4,12 +4,14 @@
     ref="panel"
     :navigation="form.id && !createdHere ? navigation : undefined"
     :draft="form"
+    :tracking-ready="!notice || uncertain"
     :save-changes="writable ? submitOnce : undefined"
     :busy="submitting || childBusy"
     :open="visible"
-    :title="form.id ? '字典详情' : '新建字典'"
+    :title="form.id || createdHere || (notice && !uncertain) ? '字典详情' : '新建字典'"
     @cancel="onClose"
   >
+    <a-alert v-if="notice" :message="notice" type="warning" show-icon />
     <RecordSection title="基本信息">
       <template #meta>
         <a-tag v-if="metadata?.disabledFlag != null" :color="metadata.disabledFlag ? 'error' : 'processing'">
@@ -32,8 +34,8 @@
         </a-form-item>
       </a-form>
     </RecordSection>
-    <RecordSection v-if="canListValues" class="dict-values" child title="字典值" :hint="form.id ? '字典值单独保存' : '保存字典后即可维护字典值'">
-      <DictDataList v-if="form.id && visible" :key="form.id" ref="values" :dict-id="form.id" :dict-code="metadata?.dictCode" :locked="submitting" />
+    <RecordSection v-if="canListValues && !notice" ref="valueSection" class="dict-values" child title="字典值" :hint="form.id ? '字典值单独保存' : '保存字典后即可维护字典值'">
+      <DictDataList v-if="form.id && metadata?.dictCode && visible" :key="form.id" ref="values" :dict-id="form.id" :dict-code="metadata?.dictCode" :locked="submitting" />
     </RecordSection>
     <template #footer="{ close: requestClose }">
       <a-space wrap>
@@ -46,7 +48,7 @@
           @click="submitOnce()"
           >保存</a-button
         >
-        <a-button v-if="canContinue" type="primary" :loading="submitting" @click="submitOnce(true)">保存并维护字典值</a-button>
+        <a-button v-if="canContinue" type="primary" :loading="submitting" @click="saveAndMaintain">保存并维护字典值</a-button>
       </a-space>
     </template>
   </RecordPanel>
@@ -60,82 +62,35 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { computed, ref, reactive } from 'vue';
-  import { message } from 'ant-design-vue';
-  import { Loading } from '/@/components/framework/loading';
-  import { dictApi } from '/@/api/support/dict-api';
-  import { errorReporter } from '/@/lib/error-reporter'; // emit
-  const emit = defineEmits(['reloadList']); //  组件
-  const formRef = ref();
+  import { useDictEditor } from './use-dict-editor';
+  const emit = defineEmits(['reloadList']);
+  defineProps<{ navigation?: RecordNavigation }>();
+  const user = useUserStore();
   const formDefault = { id: undefined as Id | undefined, dictCode: '', dictName: '', remark: '' };
   const form = reactive({ ...formDefault });
-  const rules = { dictCode: [{ required: true, message: '请输入编码' }], dictName: [{ required: true, message: '请输入名称' }] }; // 是否展示
-  const visible = ref(false);
+  const rules = { dictCode: [{ required: true, message: '请输入编码' }], dictName: [{ required: true, message: '请输入名称' }] };
   const values = ref<InstanceType<typeof DictDataList>>();
+  const valueSection = ref<InstanceType<typeof RecordSection>>();
   const childBusy = computed(() => !!values.value?.busy);
   const canListValues = computed(() => user.hasPermission('support:dict:query') && user.hasPermission('support:dictData:query'));
-  const canContinue = computed(() => !form.id && writable.value && canListValues.value && user.hasPermission('support:dictData:add'));
-  const createdHere = ref(false);
-  const metadata = ref<{ dictCode?: string; updateTime?: string; createTime?: string; disabledFlag?: boolean }>();
-  async function showModal(rowData?: Record<string, unknown>) {
-    if (visible.value && !(await requestClose())) return;
-    if (!user.hasPermission(rowData?.id ? 'support:dict:query' : 'support:dict:add')) return;
-    createdHere.value = false;
-    metadata.value = rowData;
-    Object.assign(form, formDefault);
-    if (rowData) {
-      Object.assign(form, Object.fromEntries(Object.keys(formDefault).map((key) => [key, rowData[key]])));
-    }
-    visible.value = true;
-  }
-  function onClose() {
-    Object.assign(form, formDefault);
-    visible.value = false;
-  }
-  defineProps<{ navigation?: RecordNavigation }>();
-  const panel = ref<InstanceType<typeof RecordPanel>>();
-  const user = useUserStore();
-  const writable = computed(() =>
-    form.id ? user.hasPermission('support:dict:query') && user.hasPermission('support:dict:update') : user.hasPermission('support:dict:add')
-  );
-  function requestClose() {
-    return !visible.value || panel.value?.requestClose() || false;
-  }
-  defineExpose({ childBusy, showModal, visible, requestClose, editing: computed(() => !!form.id) });
-  const submitting = ref(false);
-  async function submitOnce(keepOpen = false) {
-    if (submitting.value || childBusy.value || !visible.value || !writable.value || (form.id && panel.value?.dirty === false)) return;
-    submitting.value = true;
-    try {
-      if (
-        !(await formRef.value.validate().then(
-          () => true,
-          () => false
-        )) ||
-        !writable.value
-      )
-        return;
-      const creating = !form.id;
-      Loading.show();
-      try {
-        const result = creating ? await dictApi.create(form) : await dictApi.update(form);
-        message.success(creating ? '添加成功' : '修改成功');
+  const { panel, formRef, visible, submitting, createdHere, notice, uncertain, metadata, writable, showModal, requestClose, onClose, submitOnce } =
+    useDictEditor(form, formDefault, {
+      busy: () => childBusy.value,
+      refresh() {
         emit('reloadList');
-        void useDictStore().refreshData();
-        if (keepOpen && canContinue.value && result.data) {
-          createdHere.value = true;
-          metadata.value = { dictCode: form.dictCode };
-          form.id = String(result.data);
-          panel.value?.resetChanges();
-        } else onClose();
-      } finally {
-        Loading.hide();
-      }
-    } catch (error) {
-      errorReporter.captureError(error);
-    } finally {
-      submitting.value = false;
-    }
+        if (user.hasPermission('support:dict:query')) void useDictStore().refreshData();
+      },
+    });
+  const canContinue = computed(() => !form.id && writable.value && canListValues.value && user.hasPermission('support:dictData:add'));
+
+  async function saveAndMaintain() {
+    if (canContinue.value && (await submitOnce())) valueSection.value?.$el?.scrollIntoView?.({ block: 'nearest' });
   }
+  defineExpose({
+    childBusy, showModal, visible, requestClose, submitting,
+    editing: computed(() => !!form.id),
+    editingId: computed(() => form.id),
+  });
 </script>
 <style scoped lang="less">
   .dict-remark {

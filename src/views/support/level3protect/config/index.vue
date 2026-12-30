@@ -4,9 +4,11 @@
   <!---------- 三级等保配置表单 begin ----------->
   <a-card title="三级等保配置" v-if="user.hasPermission('support:protect:query')">
     <template #extra>
-      <a-button type="primary" :disabled="busy || visible || !ready" @click="show">详情</a-button>
+      <a-button v-if="loadFailed" :disabled="busy || visible" @click="getConfig">重新读取</a-button>
+      <a-button v-else type="primary" :disabled="busy || visible || !ready" @click="show">详情</a-button>
     </template>
-    <a-empty v-if="ready && !configured" description="当前未配置三级等保" />
+    <a-alert v-if="loadFailed" type="warning" message="无法确认当前安全配置，请重新读取。" show-icon />
+    <a-empty v-else-if="ready && !configured" description="当前未配置三级等保" />
     <a-descriptions v-else-if="ready" :column="{ xs: 1, sm: 1, md: 2 }">
       <a-descriptions-item v-for="(label, key) in labels" :key="key" :label="label">
         {{ typeof saved[key] === 'boolean' ? (saved[key] ? '开启' : '关闭') : saved[key] }}
@@ -17,10 +19,12 @@
       title="三级等保配置"
       v-model:open="visible"
       :draft="form"
+      :dirty="savedWithoutRead ? false : undefined"
       :change-labels="labels"
       :save-changes="writable ? onSubmit : undefined"
       :busy="busy"
     >
+      <a-alert v-if="notice" type="warning" :message="notice" show-icon />
       <a-form
         :model="form"
         :disabled="!writable || busy"
@@ -95,7 +99,7 @@
         <a-space wrap>
           <a-button :disabled="busy" @click="close()">{{ writable ? '取消' : '关闭' }}</a-button>
           <template v-if="writable">
-            <a-button type="primary" :loading="busy" @click="onSubmit">保存配置</a-button>
+            <a-button type="primary" :loading="busy" :disabled="configured && !changed" @click="onSubmit">保存配置</a-button>
             <a-button :disabled="busy" @click="reset">恢复三级等保默认配置</a-button>
             <a-button :disabled="busy" danger @click="clear">清除所有配置</a-button>
           </template>
@@ -108,8 +112,8 @@
 <script setup lang="ts">
   import { useUserStore } from '/@/store/modules/system/user';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { computed, onMounted, reactive, ref } from 'vue';
+  import { captureSession, getSessionGeneration, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
+  import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
   import { level3ProtectApi } from '/@/api/support/level3-protect-api';
   import { Loading } from '/@/components/framework/loading/index';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -156,9 +160,36 @@
   const ready = ref(false);
   const configured = ref(false);
   const busy = ref(false);
-  const writable = computed(() => ready.value && user.hasPermission('support:protect:query') && user.hasPermission('support:protect:update'));
+  const loadFailed = ref(false);
+  const notice = ref('');
+  const savedWithoutRead = ref(false);
+  const keys = Object.keys(labels) as (keyof typeof labels)[];
+  const changed = computed(() => keys.some((key) => form[key] !== saved[key]));
+  const mayView = () => user.hasPermission('support:protect:query');
+  const mayWrite = () => user.hasPermission('support:protect:update');
+  const writable = computed(() => !notice.value && ready.value && mayView() && mayWrite());
+  let sequence = 0;
+  let confirmClear: ReturnType<typeof Modal.confirm> | undefined;
+
+  function invalidate() {
+    ++sequence;
+    confirmClear?.destroy();
+    confirmClear = undefined;
+  }
+  watch(visible, invalidate, { flush: 'sync' });
+  onBeforeUnmount(invalidate);
+  watch([getSessionGeneration, mayView, mayWrite], () => {
+    invalidate();
+    visible.value = false;
+    Object.assign(form, protectDefaultValues);
+    Object.assign(saved, protectDefaultValues);
+    configured.value = ready.value = false;
+    loadFailed.value = true;
+  }, { flush: 'sync' });
   function show() {
     if (visible.value || busy.value || !ready.value || !user.hasPermission('support:protect:query')) return;
+    notice.value = '';
+    savedWithoutRead.value = false;
     Object.assign(form, saved);
     visible.value = true;
   }
@@ -170,61 +201,108 @@
     regularChangePasswordNotAllowRepeatTimes: [{ required: true, message: '请输入 定期修改密码时间间隔' }],
     maxUploadFileSizeMb: [{ required: true, message: '请输入 上传文件大小限制' }],
   }; //获取配置
+  function applyConfig(raw: string) {
+    const data = JSON.parse(raw);
+    // 只接收约定的配置项，不用默认值代替服务端缺失的安全策略。
+    const next = { ...protectDefaultValues };
+    for (const key of keys) {
+      const value = data?.[key];
+      if (typeof next[key] === 'boolean' ? typeof value !== 'boolean' : !Number.isSafeInteger(value)) {
+        throw new Error('不完整的三级等保配置');
+      }
+      Object.assign(next, { [key]: value });
+    }
+    Object.assign(saved, next);
+    Object.assign(form, next);
+    configured.value = true;
+    ready.value = true;
+    loadFailed.value = false;
+  }
+
   async function getConfig() {
-    if (!useUserStore().hasPermission('support:protect:query')) return;
+    if (busy.value || visible.value || !mayView()) return;
+    const session = captureSession();
+    const seq = ++sequence;
+    busy.value = true;
     Loading.show();
     try {
-      const session = captureSession();
       const res = await level3ProtectApi.queryConfig();
-      if (!isCurrentSession(session) || !user.hasPermission('support:protect:query')) return;
+      if (seq !== sequence || !isCurrentSession(session) || !mayView()) return;
       if (!res.data) {
+        loadFailed.value = false;
+        configured.value = false;
         ready.value = true;
         message.warn('当前未配置三级等保');
         return;
       }
-      let json = JSON.parse(res.data);
-      form.loginFailMaxTimes = json.loginFailMaxTimes;
-      form.loginFailLockMinutes = json.loginFailLockMinutes;
-      form.loginActiveTimeoutMinutes = json.loginActiveTimeoutMinutes;
-      form.passwordComplexityEnabled = json.passwordComplexityEnabled;
-      form.regularChangePasswordMonths = json.regularChangePasswordMonths;
-      form.regularChangePasswordNotAllowRepeatTimes = json.regularChangePasswordNotAllowRepeatTimes;
-      form.twoFactorLoginEnabled = json.twoFactorLoginEnabled;
-      form.maxUploadFileSizeMb = json.maxUploadFileSizeMb;
-      form.fileDetectFlag = json.fileDetectFlag;
-      Object.assign(saved, form);
-      configured.value = true;
-      ready.value = true;
+      applyConfig(res.data);
     } catch (e) {
+      if (seq !== sequence || !isCurrentSession(session)) return;
+      loadFailed.value = true;
       errorReporter.captureError(e);
     } finally {
+      busy.value = false;
       Loading.hide();
     }
   }
   onMounted(getConfig);
-  const formRef = ref(); // 提交修改
+  const formRef = ref();
+
   async function onSubmit() {
-    if (busy.value || !writable.value || !visible.value) return;
+    if (busy.value || !writable.value || !visible.value || (configured.value && !changed.value)) return false;
     const session = captureSession();
+    const seq = sequence;
+    const current = () => seq === sequence && visible.value && isCurrentSession(session) && mayView();
+    const restore = panel.value?.captureScroll?.();
+    let committed = false;
     busy.value = true;
     try {
       try {
         await formRef.value.validate();
       } catch {
-        message.error('参数验证错误，请仔细填写表单数据!');
-        return;
+        if (current()) message.error('参数验证错误，请仔细填写表单数据!');
+        return false;
       }
-      if (!isCurrentSession(session) || !writable.value) return;
-      const res = await level3ProtectApi.update({ ...form });
-      if (!isCurrentSession(session)) return;
-      Object.assign(saved, form);
-      configured.value = true;
-      visible.value = false;
-      message.success(res.msg);
+      if (!current() || !mayWrite()) return false;
+      await level3ProtectApi.update({ ...form });
+      committed = true;
+      if (!current()) return false;
+      const result = await level3ProtectApi.queryConfig();
+      if (!current()) return false;
+      applyConfig(result.data);
+      await nextTick();
+      if (!current()) return false;
+      formRef.value?.clearValidate?.();
+      panel.value?.resetChanges?.();
+      message.success('三级等保配置已保存');
+      return true;
     } catch (error) {
+      if (!current()) return false;
+      const { code } = readSaveFailure(error);
+      if (committed) {
+        notice.value = '安全配置已保存，未能确认最新值，请关闭后重新读取。';
+        savedWithoutRead.value = true;
+      } else if (code === 30004) {
+        notice.value = '已拦截重复提交，请等待上次保存完成后重新读取。';
+      } else if (code === undefined) {
+        notice.value = '保存结果尚未确认，请关闭后重新读取，避免重复提交。';
+      } else if ([30002, 30005, 30038].includes(code)) {
+        notice.value = '配置或权限已变化，请关闭后重新读取。';
+      }
+      if (notice.value) {
+        ready.value = false;
+        loadFailed.value = true;
+      }
+      if (code === 30005) {
+        Object.assign(saved, protectDefaultValues);
+        Object.assign(form, protectDefaultValues);
+      }
       errorReporter.captureError(error);
+      return false;
     } finally {
       busy.value = false;
+      await nextTick();
+      if (current()) await restore?.();
     }
   }
   function reset() {
@@ -232,17 +310,21 @@
     Object.assign(form, protectDefaultValues);
   }
   function clear() {
-    if (busy.value || !writable.value) return;
+    if (busy.value || !writable.value || confirmClear) return;
     const session = captureSession();
-    Modal.confirm({
+    const seq = sequence;
+    confirmClear = Modal.confirm({
       title: '清除三级等保配置？',
       content: '清除并保存后将关闭相关安全保护，请确认。',
       okText: '清除并保存',
       okType: 'danger',
       onOk() {
-        if (!isCurrentSession(session) || !writable.value || !visible.value || busy.value) return;
+        if (seq !== sequence || !isCurrentSession(session) || !writable.value || !visible.value || busy.value) return;
         Object.assign(form, noProtectDefaultValues);
         return onSubmit();
+      },
+      afterClose() {
+        if (seq === sequence) confirmClear = undefined;
       },
       cancelText: '取消',
     });

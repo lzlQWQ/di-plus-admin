@@ -23,18 +23,18 @@
   <a-card size="small" :bordered="false" :hoverable="true">
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-privilege="'support:dict:query'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)"
+        <a-button v-privilege="'support:dict:query'" :disabled="!list.single || tableLoading || editorBusy" @click="list.single && list.open(list.single)"
           >详情</a-button
         >
 
         <a-button
           v-privilege="'support:dict:updateDisabled'"
-          :disabled="typeof list.single?.disabledFlag !== 'boolean' || tableLoading"
+          :disabled="editorBusy || typeof list.single?.disabledFlag !== 'boolean' || tableLoading"
           :loading="statusSaving"
           @click="confirmStatus"
           >{{ list.single?.disabledFlag ? '启用' : '停用' }}</a-button
         >
-        <a-button @click="addOrUpdateDict()" v-privilege="'support:dict:add'" type="primary">
+        <a-button :disabled="editorBusy" @click="addOrUpdateDict()" v-privilege="'support:dict:add'" type="primary">
           <template #icon> <PlusOutlined /> </template> 新建
         </a-button>
         <a-button
@@ -42,7 +42,7 @@
           v-privilege="'support:dict:delete'"
           type="primary"
           danger
-          :disabled="tableLoading || !list.targets.length"
+          :disabled="editorBusy || tableLoading || !list.targets.length"
         >
           <template #icon> <DeleteOutlined /> </template> 批量删除
         </a-button>
@@ -97,10 +97,11 @@
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { getSessionGeneration } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import DictFormModal from './components/dict-form-modal.vue';
   import { useDictStore } from '/@/store/modules/system/dict';
-  import { watch, onMounted, reactive, ref } from 'vue';
+  import { computed, onMounted, reactive, ref, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { Loading } from '/@/components/framework/loading';
   import { dictApi } from '/@/api/support/dict-api';
@@ -125,7 +126,8 @@
 
   const tableData = ref<Record<string, any>[]>([]);
   const total = ref(0);
-  const dictFormModalRef = ref();
+  const dictFormModalRef = ref<InstanceType<typeof DictFormModal>>();
+  const editorBusy = computed(() => !!dictFormModalRef.value?.childBusy || !!dictFormModalRef.value?.submitting);
   function resetQuery() {
     Object.assign(queryForm, queryFormState, { pageSize: queryForm.pageSize, headerFilters: [], headerSort: undefined });
     ajaxQuery();
@@ -135,6 +137,12 @@
     ajaxQuery();
   }
   let requestSeq = 0;
+  watch([getSessionGeneration, () => user.hasPermission('support:dict:query')], () => {
+    ++requestSeq;
+    tableData.value = [];
+    total.value = 0;
+    tableLoading.value = false;
+  }, { flush: 'sync' });
   async function ajaxQuery() {
     if (!useUserStore().hasPermission('support:dict:query')) return;
     const seq = ++requestSeq;
@@ -162,7 +170,7 @@
       okText: label,
       cancelText: '取消',
       async onOk() {
-        if (statusSaving.value || !tableData.value.includes(row) || !useUserStore().hasPermission('support:dict:updateDisabled')) return;
+        if (editorBusy.value || statusSaving.value || !tableData.value.includes(row) || !useUserStore().hasPermission('support:dict:updateDisabled')) return;
         statusSaving.value = true;
         try {
           await dictApi.updateStatus(row.id);
@@ -192,7 +200,10 @@
     });
   }
   async function batchDelete(ids: string[]) {
-    if (!useUserStore().hasPermission('support:dict:delete')) return;
+    const editor = dictFormModalRef.value;
+    if (editorBusy.value || !user.hasPermission('support:dict:delete')) return;
+    if (editor?.editingId && ids.includes(editor.editingId) && !(await editor.requestClose())) return;
+    if (!user.hasPermission('support:dict:delete')) return;
     try {
       Loading.show();
       await dictApi.batchDelete(ids);
@@ -205,21 +216,16 @@
     }
   } // ---------------- 添加/更新 -----------------
   function addOrUpdateDict(rowData?: Record<string, unknown>) {
-    if (!dictFormModalRef.value?.childBusy) return dictFormModalRef.value.showModal(rowData);
+    if (!editorBusy.value) return dictFormModalRef.value?.showModal(rowData);
   }
   onMounted(ajaxQuery);
   const list = useRecordList(() => tableData.value, {
-    disabled: () => tableLoading.value || !!dictFormModalRef.value?.childBusy,
+    disabled: () => tableLoading.value || editorBusy.value,
     isOpen: () => !!dictFormModalRef.value?.visible,
     beforeLeave: () => dictFormModalRef.value?.requestClose() ?? true,
     open: (row) => {
       if (useUserStore().hasPermission('support:dict:query')) return addOrUpdateDict(row);
     },
   });
-  watch(
-    () => list.current,
-    (row, previous) => {
-      if (!row && previous && dictFormModalRef.value?.editing) void (dictFormModalRef.value?.requestClose() ?? true);
-    }
-  );
+  // 改名后可能不再命中当前筛选，列表刷新不应代替用户关闭详情。
 </script>
