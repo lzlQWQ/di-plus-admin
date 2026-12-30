@@ -107,8 +107,9 @@
     margin-inline: 0 !important;
     .ant-form-item-row { flex-flow: row nowrap; align-items: center; }
     .ant-form-item-label {
-      flex: 0 0 5.5em;
-      max-width: 5.5em;
+      // 宽度足够时给五字标签、冒号和间隔留位，极窄栏优先保留输入区。
+      flex: 0 0 clamp(5.5em, 32cqi, 6.5em);
+      max-width: 6.5em;
       white-space: normal;
       text-align: end;
       padding: 0 6px 0 0;
@@ -134,6 +135,20 @@
 
 @container query (max-width: 292px) {
   .query-form-item:has(.ant-picker-range) {
+    .ant-form-item-row { flex-direction: column; align-items: stretch; }
+    .ant-form-item-label {
+      flex: auto;
+      max-width: none;
+      text-align: start;
+      padding-bottom: 4px;
+    }
+    .ant-form-item-control { flex: auto; }
+  }
+}
+
+// 详情停靠后仍可在原列表查找下一条，极窄栏内不再让标签挤压输入框。
+@container query (width < 240px) {
+  .query-form-row .query-form-item {
     .ant-form-item-row { flex-direction: column; align-items: stretch; }
     .ant-form-item-label {
       flex: auto;
