@@ -680,6 +680,37 @@ describe('员工 API 与表单字段权限、差异提交与防重', () => {
     });
   });
 
+  it.each(['新增', '编辑'])('%s员工遇到防重拦截时覆盖统一提示、保留草稿且不会重发', async (mode) => {
+    await syncStore({ permissions: ['system:user:add', 'system:user:update'], viewFields: ALL_VIEW_FIELDS, editFields: ALL_EDIT_FIELDS });
+    const onRefresh = vi.fn();
+    const onShowAccount = vi.fn();
+    const { root, instance } = await mountUserForm({ onRefresh, onShowAccount });
+    const creating = mode === '新增';
+    await instance.showDrawer(creating ? undefined : sampleUser);
+    await settle();
+    const model = all(root).find(item => item.type === 'form')!.props.model;
+    if (creating) Object.assign(model, { realName: '演练', phone: '13600136000', departmentId: '10', username: 'teststaff', disabledFlag: false });
+    model.remark = '保留当前备注';
+    await settle();
+    const request = creating ? postRequest : putRequest;
+    vi.mocked(request).mockRejectedValueOnce({ data: { code: 30004 } });
+    await click(root, '保存');
+    const warning = '已拦截重复提交。请等上次保存完成后，重新打开核对。';
+    expect(message.warning).toHaveBeenCalledWith({ key: 'request-error', content: warning });
+    expect(message.warning).not.toHaveBeenCalledWith(expect.objectContaining({ key: 'network-error' }));
+    expect(all(root).find(item => item.type === 'a-alert')?.props.message).toBe(warning);
+    expect(all(root).find(item => item.type === 'form')?.props.model.remark).toBe('保留当前备注');
+    expect(all(root).some(item => item.type === 'a-button' && content(item).trim() === '保存')).toBe(false);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(onShowAccount).not.toHaveBeenCalled();
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    instance.onClose();
+    await settle();
+    await instance.showDrawer(sampleUser);
+    await settle();
+    expect(all(root).some(item => item.type === 'a-alert' && item.props.message === warning)).toBe(false);
+  });
+
   it('仅有字段权无操作权不能提交；校验异步期连点仅发一次请求；30039/30038/超时按规处理', async () => {
     // 仅有全部字段修改权，但无 system:user:update 操作权
     await syncStore({ permissions: [], viewFields: ALL_VIEW_FIELDS, editFields: ALL_EDIT_FIELDS });
@@ -851,6 +882,41 @@ describe('员工列表列设置、快捷操作、个人授权与密码弹窗', (
     expect(updatedTable.props.rowSelection.selectedRowKeys).toEqual([]);
   });
 
+  it('定位与勾选不同时，员工详情、授权和启停目标一致，旧确认不能跨选中项提交', async () => {
+    const other = { ...sampleUser, id: '1900000000000000102', realName: '第二人' };
+    vi.mocked(getRequest).mockImplementation(async (url: string) => ({
+      data: url === '/admin/user/page' ? { list: [sampleUser, other], total: 2 } : [],
+    }) as never);
+    const onOpenDirectPermissions = vi.fn();
+    const root = node('root');
+    const app = renderer.createApp(UserList, { onOpenDirectPermissions });
+    registerAntStubs(app);
+    app.mount(root);
+    cleanups.push(() => app.unmount());
+    await settle();
+    const table = all(root).find(item => item.type === 'a-table')!;
+    table.props.customRow(table.props.rows[0]).onClick({ detail: 1 });
+    await settle();
+    table.props.rowSelection.onChange([other.id]);
+    await settle();
+    await click(root, '个人授权');
+    expect(onOpenDirectPermissions).toHaveBeenCalledWith(other.id, other.realName, false);
+    await click(root, '禁用');
+    const pending = vi.mocked(Modal.confirm).mock.lastCall![0];
+    expect(pending.content).toContain(other.realName);
+    table.props.rowSelection.onChange([sampleUser.id, other.id]);
+    await settle();
+    await pending.onOk!();
+    expect(putRequest).not.toHaveBeenCalled();
+    for (const name of ['详情', '个人授权', '禁用', '重置密码']) {
+      expect(all(root).find(item => item.type === 'a-button' && content(item).trim() === name)!.props.disabled).toBe(true);
+    }
+    table.props.rowSelection.onChange([other.id]);
+    await settle();
+    await click(root, '详情');
+    expect(all(root).some(item => item.type === 'form' && item.props.model?.realName === other.realName)).toBe(true);
+  });
+
   it('列表启停检查状态修改权，缺少超管标记不代替服务端判断；重置密码收到 30039 不弹旧密码', async () => {
     await syncStore({
       viewFields: ['realName', 'disabledFlag'],
@@ -906,6 +972,8 @@ describe('员工列表列设置、快捷操作、个人授权与密码弹窗', (
       data: { code: 30039, data: { failedUserIds: ['1900000000000000105'] } },
     });
     await click(root, '重置密码');
+    expect(vi.mocked(Modal.confirm).mock.lastCall![0].content).toContain('普通员');
+    expect(vi.mocked(Modal.confirm).mock.lastCall![0].content).not.toContain('1900000000000000105');
     await vi.mocked(Modal.confirm).mock.lastCall![0].onOk!();
     await settle();
     expect(putRequest).toHaveBeenLastCalledWith('/admin/user/defaultPassword', { id: '1900000000000000105' });

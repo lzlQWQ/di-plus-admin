@@ -16,7 +16,7 @@
     :dirty="dirty"
     @close="onClose"
   >
-    <a-alert v-if="blocked" type="warning" show-icon message="保存未确认，请先核对列表，再关闭此窗口重新打开。" />
+    <a-alert v-if="blocked" type="warning" show-icon :message="saveNotice" />
     <a-typography-paragraph v-if="userStore.administratorFlag && form.id">员工 ID {{ form.id }}</a-typography-paragraph>
     <a-form ref="formRef" :disabled="!writable || submitting" :model="form" :rules="rules" layout="vertical">
       <a-form-item v-if="canView('realName')" label="姓名" name="realName">
@@ -210,6 +210,9 @@
 
   const userStore = useUserStore();
   const visible = ref(false);
+  const duplicateSave = ref(false);
+  const duplicateNotice = '已拦截重复提交。请等上次保存完成后，重新打开核对。';
+  const saveNotice = computed(() => duplicateSave.value ? duplicateNotice : '保存未确认，请先核对列表，再关闭此窗口重新打开。');
   const administrator = ref<boolean>();
   const usernameManaged = ref(false);
   const realNameManaged = ref(false);
@@ -377,6 +380,7 @@
   }
 
   function applyRowToForm(rowData?: UserVO) {
+    duplicateSave.value = false;
     usernameManaged.value = canView('username') && rowData?.usernameManaged === true;
     realNameManaged.value = canView('realName') && rowData?.realNameManaged === true;
     administrator.value = canView('administratorFlag') ? rowData?.administratorFlag : undefined;
@@ -638,6 +642,21 @@
     }
   }
 
+  function handleSaveFailure(error: unknown, code?: number) {
+    duplicateSave.value = code === 30004;
+    if (duplicateSave.value) {
+      // 复用统一响应层的消息键，避免防重提示和“结果未知”同时出现。
+      message.warning({ key: 'request-error', content: duplicateNotice });
+    } else if (code === undefined) {
+      message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+    }
+    errorReporter.captureError(error);
+    if (duplicateSave.value || code === undefined || code === 30038 || code === 30002 || code === 30005) {
+      blocked.value = true;
+      emit('refresh');
+    }
+  }
+
   async function addUser(payload: UserCreateDTO, snapshot: SessionSnapshot, keepAdding: boolean) {
     try {
       const { data } = await userApi.create(payload);
@@ -662,17 +681,8 @@
         });
         onClose();
         emit('refresh');
-      } else if (failure.code === 30038 || failure.code === 30002 || failure.code === 30005) {
-        errorReporter.captureError(error);
-        blocked.value = true;
-        emit('refresh');
-      } else if (failure.code === 30004 || failure.code === undefined) {
-        message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
-        errorReporter.captureError(error);
-        blocked.value = true;
-        emit('refresh');
       } else {
-        errorReporter.captureError(error);
+        handleSaveFailure(error, failure.code);
       }
     }
   }
@@ -699,17 +709,8 @@
         });
         onClose();
         emit('refresh');
-      } else if (failure.code === 30038 || failure.code === 30002 || failure.code === 30005) {
-        errorReporter.captureError(error);
-        blocked.value = true;
-        emit('refresh');
-      } else if (failure.code === 30004 || failure.code === undefined) {
-        message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
-        errorReporter.captureError(error);
-        blocked.value = true;
-        emit('refresh');
       } else {
-        errorReporter.captureError(error);
+        handleSaveFailure(error, failure.code);
       }
     }
   }
