@@ -209,6 +209,7 @@ describe('拆分排期表单', () => {
     await settle();
     expect(api.capacities).toHaveBeenCalledWith({ factoryId: '11', lineId: '22', startDate, endDate });
     const grid = all(root).find((el) => el.type === 'grid')!;
+    grid.props.onLocalRows(grid.props['data-source']);
     grid.props['row-selection'].onChange([startDate, endDate]);
     all(root)
       .find((el) => el.type === 'amount')!

@@ -53,6 +53,7 @@
               <a-button :disabled="busy || !selected.length || !amountValid(fill, true)" @click="apply">填入所选（{{ selected.length }}）</a-button>
               <a-button :disabled="busy || !dirty" @click="edits = {}">撤回更改</a-button>
             </template>
+            <a-button v-if="table?.hasQuery" :disabled="busy" @click="table?.reset()">清除筛选与排序</a-button>
           </div>
         </div>
         <a-space v-if="byLabor" wrap class="labor">
@@ -65,9 +66,11 @@
           <strong>预计日产 {{ limit ?? '—' }} 件</strong>
           <a-button :disabled="busy || !dirty" @click="clearLabor">撤回更改</a-button>
         </a-space>
-        <p v-if="byLabor" class="hint">勾选日期后统一保存。人均小时最多 24，保留两位小数；单件分钟必须大于 0，最多四位小数。按整件向下取整。</p>
+        <p v-if="byLabor" class="hint">已选 {{ selected.length }} 天，筛选会取消隐藏日期的勾选。人均小时最多 24，保留两位小数。单件分钟必须大于 0，最多四位小数。按整件向下取整。</p>
+        <p v-else-if="hiddenChanges" class="hint" role="status">当前筛选隐藏了 {{ hiddenChanges }} 天已修改的产能。保存将包含这些修改，可先清除筛选核对。</p>
         <p class="hint">已有排产的日期不可修改。休息日不参与试排。{{ editable ? '修改后请保存，再切换产线或期间。' : '' }}</p>
         <RecordTable
+          ref="table"
           :table-id="TABLE_ID_CONST.EMBEDDED.CAPACITY_CALENDAR"
           :columns="columns"
           :data-source="days"
@@ -78,6 +81,7 @@
           row-key="bizDate"
           :scroll="{ x: 'max-content', y: 'max(230px, 50dvh)' }"
           :local-value="displayValue"
+          @local-rows="syncDays"
         >
           <template #bodyCell="{ column, record }">
             <template v-if="column.dataIndex === 'bizDate'">{{ record.bizDate }} · {{ weekDay(record.bizDate) }}</template>
@@ -99,7 +103,7 @@
             </template>
             <template v-else-if="laborFields.includes(column.dataIndex)">{{ displayDecimal(record[column.dataIndex]) }}</template>
             <template v-else-if="column.dataIndex === 'history'">
-              <a-button v-if="record.id && canHistory" type="link" :disabled="busy" @click="showHistory(record)">查看</a-button>
+              <a-button v-if="record.id && canHistory" type="link" :aria-label="'查看 ' + record.bizDate + ' 调整记录'" :disabled="busy" @click="showHistory(record)">查看</a-button>
             </template>
             <template v-else-if="column.dataIndex === 'occupied'">{{ displayDecimal(record.occupied) }}</template>
             <template v-else-if="column.dataIndex === 'available'">
@@ -118,7 +122,7 @@
     <template #footer="{ close: leave }">
       <a-space wrap>
         <a-button :disabled="busy" @click="leave">{{ editable ? '取消' : '关闭' }}</a-button>
-        <a-button v-if="editable" type="primary" :loading="saving" :disabled="busy || !dirty" @click="save"
+        <a-button v-if="editable" type="primary" :loading="saving" :disabled="busy || !dirty || (byLabor && !selected.length)" @click="save"
           >保存{{ dirty ? '（' + (byLabor ? selected.length : Object.keys(edits).length) + ' 天）' : '' }}</a-button
         >
       </a-space>
@@ -126,7 +130,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { ref, computed, onBeforeUnmount, watch } from 'vue';
+  import { ref, computed, onBeforeUnmount, shallowRef, watch } from 'vue';
   import { SearchOutlined } from '@ant-design/icons-vue';
   import { message } from 'ant-design-vue';
   import dayjs from 'dayjs';
@@ -190,6 +194,9 @@
     fill = ref<string | null>(),
     days = ref<CapacityDay[]>([]);
   const edits = ref<Record<string, string | null>>({});
+  const table = ref<{ hasQuery: boolean; reset(): void }>();
+  const matched = shallowRef(new Set<string>());
+  const hiddenChanges = computed(() => Object.keys(edits.value).filter((day) => !matched.value.has(day)).length);
   const dirty = computed(() => (byLabor.value ? Object.values(labor.value).some((v) => v != null) : Object.keys(edits.value).length > 0));
   function clearLabor() {
     labor.value = {};
@@ -211,7 +218,11 @@
       ['available', '可排', 118],
       ...laborFields.filter(view).map((key) => [key, scheduleLabels[key], 120]),
       ...(canHistory.value ? [['history', '调整记录', 100]] : []),
-    ].map(([dataIndex, title, width]) => ({ dataIndex, title, width }))
+    ].map(([dataIndex, title, width]) => ({
+      dataIndex, title, width,
+      configurable: dataIndex !== 'history' && dataIndex !== 'bizDate',
+      headerQuery: dataIndex !== 'history',
+    }))
   );
   const weekDay = (date: string) => '周' + '日一二三四五六'[dayjs(date).day()];
   const canWrite = (row: CapacityDay) =>
@@ -219,14 +230,26 @@
     row.occupied != null &&
     displayDecimal(row.occupied) === '0' &&
     (!row.id || row.version != null);
+  // 手填的更改仍是整份日历草稿。批量填入、按工时维护只能作用于筛选后仍勾选的日期。
+  function syncDays(rows: CapacityDay[]) {
+    matched.value = new Set(rows.map((row) => row.bizDate));
+    selected.value = selected.value.filter((key) => matched.value.has(key));
+  }
+  function selectedDays() {
+    const keys = new Set(selected.value);
+    return days.value.filter((row) => keys.has(row.bizDate) && matched.value.has(row.bizDate) && canWrite(row));
+  }
   const selection = computed(() => ({
     selectedRowKeys: selected.value,
     getCheckboxProps: (row: CapacityDay) => ({ disabled: busy.value || !canWrite(row) }),
     onChange: (keys: string[]) => {
-      selected.value = keys.filter((key) => days.value.some((row) => row.bizDate === key && canWrite(row)));
+      if (busy.value || !editable.value) return;
+      const allowed = new Set(days.value.filter(canWrite).map((row) => row.bizDate));
+      selected.value = keys.filter((key) => matched.value.has(key) && allowed.has(key));
     },
   }));
   function displayValue(row: CapacityDay, key: string) {
+    if (key === 'bizDate') return row.bizDate + ' · ' + weekDay(row.bizDate);
     if (key === 'working') return row.working ? '工作' : '休息';
     if (key === 'capacity') return current(row);
     if (key === 'available' && row.bizDate in edits.value) return '待保存';
@@ -238,8 +261,8 @@
     else edits.value[row.bizDate] = value;
   }
   function apply() {
-    if (busy.value || !amountValid(fill.value, true)) return;
-    days.value.filter((row) => selected.value.includes(row.bizDate)).forEach((row) => setDay(row, fill.value!));
+    if (busy.value || byLabor.value || !amountValid(fill.value, true)) return;
+    selectedDays().forEach((row) => setDay(row, fill.value!));
   }
   let epoch = 0,
     session = captureSession();
@@ -252,6 +275,7 @@
     edits.value = {};
     selected.value = [];
     days.value = [];
+    matched.value = new Set();
     fill.value = undefined;
     failed.value = loading.value = false;
   }
@@ -298,8 +322,8 @@
     saving.value = true;
     try {
       if (byLabor.value) {
-        const targets = days.value.filter((row) => selected.value.includes(row.bizDate));
-        if (!limit.value || !targets.length || targets.length !== selected.value.length || !targets.every(canWrite)) {
+        const targets = selectedDays();
+        if (!limit.value || !targets.length || targets.length !== selected.value.length) {
           message.warning('请勾选允许维护的日期，并检查人数、人均小时与单件分钟数');
           return;
         }
