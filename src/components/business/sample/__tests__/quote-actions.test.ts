@@ -21,7 +21,7 @@ const user = {
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
 vi.mock('/@/lib/axios', () => api);
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true, readSaveFailure: () => ({}) }));
-vi.mock('ant-design-vue', () => ({ message: notices }));
+vi.mock('ant-design-vue', () => ({ message: notices, theme: { useToken: () => ({ token: runtime.ref({}) }) } }));
 vi.mock('/@/components/framework/record-panel/index.vue', async () => {
   const { defineComponent, h } = await import('vue');
   return {
@@ -33,7 +33,24 @@ vi.mock('/@/components/framework/record-panel/index.vue', async () => {
     }),
   };
 });
-vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: 'record-table' }));
+vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
+  const { defineComponent, h } = await import('vue');
+  return {
+    default: defineComponent({
+      inheritAttrs: false,
+      setup(_, { attrs, slots, expose }) {
+        expose({ reset: vi.fn() });
+        return () => {
+          const styles = attrs['table-id'] === 31906;
+          const rows = attrs['data-source'] as object[];
+          const columns = attrs.columns as object[];
+          const cells = styles ? rows.map((record, index) => h('tr', columns.map((column) => h('td', slots.bodyCell?.({ record, column, index }) ?? [])))) : [];
+          return h('record-table', attrs, cells);
+        };
+      },
+    }),
+  };
+});
 vi.mock('../../design/inline-fields.vue', () => ({ default: 'inline-fields' }));
 vi.mock('../../design/row-cell.vue', () => ({ default: 'row-cell' }));
 vi.mock('../../design/row-columns', () => ({
@@ -104,6 +121,7 @@ async function mount(batch: boolean | 'pricing') {
   for (const name of [
     'a-alert',
     'a-button',
+    'a-empty',
     'a-checkbox',
     'a-form',
     'a-row',
@@ -112,6 +130,7 @@ async function mount(batch: boolean | 'pricing') {
     'a-modal',
     'a-pagination',
     'a-space',
+    'a-spin',
     'a-tab-pane',
     'a-tabs',
     'a-tag',
@@ -121,9 +140,11 @@ async function mount(batch: boolean | 'pricing') {
   app.mount(root);
   cleanup.push(() => app.unmount());
   await settle();
-  const field = (key: string) => all(root).find((el) => el.props.field === key)!.props;
+  const field = (key: string, row = 0) => all(root).filter((el) => el.props.field === key)[row].props;
+  const table = (id: number) => all(root).find((el) => el.type === 'record-table' && el.props['table-id'] === id)!.props;
+  const switchTo = (index: number) => table(31906)['row-selection'].onSelect(table(31906)['data-source'][index]);
   const props = (name: string) => all(root).find((el) => el.type === name)!.props;
-  return { root, field, props };
+  return { root, field, props, table, switchTo };
 }
 
 describe('款号批量报价', () => {
@@ -173,26 +194,101 @@ describe('款号批量报价', () => {
     }
   });
   it('勾选用料后切款清除选择，移除只影响当前款所选行', async () => {
-    const { root, props } = await mount(true);
+    const { root, props, table: grid, switchTo } = await mount(true);
     await click(root, '批量报价');
     props('materials').onAppend([{ materialId: '83' }, { materialId: '84' }, { materialId: '85' }]);
     await settle();
     const select = () => {
-      const table = props('record-table');
+      const table = grid(31623);
       const rows = table['data-source'];
       table['row-selection'].onChange([table['row-key'](rows[0]), table['row-key'](rows[2])]);
     };
     select();
     await settle();
-    props('a-tabs').onChange(1);
+    switchTo(1);
     await settle();
-    expect(props('record-table')['row-selection'].selectedRowKeys).toEqual([]);
-    props('a-tabs').onChange(0);
+    expect(grid(31623)['row-selection'].selectedRowKeys).toEqual([]);
+    switchTo(0);
     await settle();
     select();
     await settle();
     await click(root, '移除所选（2）');
-    expect(props('record-table')['data-source']).toEqual([{ materialId: '84' }]);
+    expect(grid(31623)['data-source']).toEqual([{ materialId: '84' }]);
+  });
+  it('款号对照直接填写多款工费和利润率，切换时逐款保留草稿与实时八位小数合计', async () => {
+    const { root, props, field, table, switchTo } = await mount(true);
+    await click(root, '批量报价');
+    expect(content(root)).toContain('KH1');
+    expect(content(root)).toContain('KH2');
+    expect(content(root)).toContain('待带入用料');
+    expect(props('record-table')['table-id']).toBe(31906);
+    field('laborCost', 1).onChange('1.00000001');
+    await settle();
+    expect(props('materials').id).toBe(styles[1].id);
+    props('materials').onAppend([{ materialId: '80', quantity: '0.5', price: '0.00000001' }]);
+    await settle();
+    field('profitRate').onChange('15');
+    await settle();
+    props('materials').onAppend([{ materialId: '81', quantity: '2.5', price: '2' }]);
+    await settle();
+    expect(content(root)).toContain('1.00000002');
+    expect(content(root)).toContain('5.75');
+    expect(content(root)).toContain('已填写');
+    expect(table(31906)['data-source'].map((e: { quote: object }) => e.quote)).toMatchObject([
+      { profitRate: '15', lines: [{ materialId: '81' }] },
+      { laborCost: '1.00000001', lines: [{ materialId: '80' }] },
+    ]);
+    switchTo(1);
+    await settle();
+    expect(table(31623)['data-source'][0].materialId).toBe('80');
+    expect(content(root)).toContain('预计报价 1.00000002 元');
+  });
+  it('报价金额和选填项按权限裁剪，不创建相应的筛选列', async () => {
+    denied.add('sampleQuote.amount');
+    denied.add('sampleQuoteCreate.laborCost');
+    const { root, props, table } = await mount(true);
+    await click(root, '批量报价');
+    props('materials').onAppend([{ materialId: '80', quantity: '10', price: '1.21' }]);
+    await settle();
+    expect(table(31906).columns.some((c: { dataIndex: string }) => ['amount', 'laborCost'].includes(c.dataIndex))).toBe(false);
+    expect(content(root)).not.toContain('预计报价');
+    expect(content(root)).not.toContain('12.1');
+  });
+  it('明细查排剔除隐藏勾选，恢复后不能删到此前被筛掉的行', async () => {
+    const { root, props, table } = await mount(true);
+    await click(root, '批量报价');
+    props('materials').onAppend([{ materialId: '83' }, { materialId: '84' }, { materialId: '85' }]);
+    await settle();
+    const lines = table(31623);
+    const rows = lines['data-source'];
+    const ids = rows.map(lines['row-key']);
+    lines['row-selection'].onChange(ids);
+    lines.onLocalRows([rows[2]]);
+    await settle();
+    expect(table(31623)['row-selection'].selectedRowKeys).toEqual([ids[2]]);
+    table(31623)['row-selection'].onChange(ids);
+    await settle();
+    await click(root, '移除所选（1）');
+    expect(table(31623)['data-source']).toEqual([{ materialId: '83' }, { materialId: '84' }]);
+  });
+  it('筛掉当前款号后不能操作隐藏用料，提交仍检查完整原始批次', async () => {
+    const { root, props, field, table, switchTo } = await mount(true);
+    await click(root, '批量报价');
+    field('customerId').onChange('853', '客户');
+    props('materials').onAppend([{ materialId: '80', quantity: '1', price: '0' }]);
+    await settle();
+    const entries = table(31906)['data-source'];
+    table(31906).onLocalRows([entries[1]]);
+    await settle();
+    expect(content(root)).toContain('当前款号已被筛选隐藏');
+    switchTo(1);
+    await settle();
+    expect(props('materials').id).toBe(styles[1].id);
+    props('materials').onAppend([{ materialId: '81', quantity: '2', price: '1' }]);
+    await settle();
+    await click(root, '生成 2 张报价草稿');
+    expect(api.postRequest.mock.calls[0][1].entries.map((e: { quote: { styleId: string } }) => e.quote.styleId))
+      .toEqual(styles.map((s) => s.id));
   });
   it('两款分别选色、带入用料，避免提交只读字段和展示文本，缺少用料不部分制单', async () => {
     denied.add('sampleQuoteCreate.spec');
@@ -206,7 +302,7 @@ describe('款号批量报价', () => {
     await click(root, '生成 2 张报价草稿');
     expect(api.postRequest).not.toHaveBeenCalled();
     expect(props('materials').id).toBe(styles[1].id);
-    field('size').onChange('M');
+    field('size', 1).onChange('M');
     props('materials').onAppend([{ materialId: '821', quantity: '1', price: '0' }]);
     await settle();
     await click(root, '生成 2 张报价草稿');

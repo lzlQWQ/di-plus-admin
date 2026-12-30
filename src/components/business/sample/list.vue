@@ -185,6 +185,7 @@
           <span v-if="(kind === 'progress' || kind === 'capacity') && write('workCode')">同一份工作的进度和产能请填相同工作号。分批计薪请分别加批次后缀。</span>
           <span v-if="kind === 'wage' && write('workCode')">手工计件可选样品订单并填写工作号防重。带入行沿用生产记录的工作号。</span>
           <span v-if="kind === 'quote'">报价按物料、工费与其他费用合计后加计利润</span>
+          <SourcePicker v-if="kind === 'quote' && canBring && !view('lines')" quote :draft="draft" :disabled="busy" :write="write" :view="view" @apply="applySource" />
           <span v-if="original?.returnDate">归还日期 {{ original.returnDate }}</span>
           <span v-for="key in auditKeys.filter((key: string) => view(key) && original?.[key] != null)" :key="key">{{ names[key] }} {{ display(draft, key) }}</span>
           <strong v-if="view('amount') && original?.amount != null">已保存金额 ¥ {{ displayDecimal(original.amount) }}</strong>
@@ -245,7 +246,7 @@
                   @append="appendMaterials"
                   @refresh="refreshMaterials"
                 />
-                <SourcePicker v-if="canBring" :quote="kind === 'quote'" :draft="draft" :disabled="busy" :write="write" @apply="applySource" />
+                <SourcePicker v-if="canBring" :quote="kind === 'quote'" :draft="draft" :disabled="busy" :write="write" :view="view" @apply="applySource" />
                 <LoanPieces
                   v-if="kind === 'loan' && parent && can('scan') && ['lines', 'pieceCode', 'color', 'size', 'quantity'].every(write)"
                   :source-id="parent"
@@ -379,6 +380,15 @@
         </div>
       </template>
     </RecordPanel>
+    <ScheduleTasks
+      v-if="scheduleSource && (kind === 'progress' || kind === 'capacity')"
+      :source="scheduleSource"
+      :target="kind"
+      :enabled="scheduleReady"
+      :write="write"
+      @cancel="scheduleSource = undefined"
+      @apply="applyTasks"
+    />
     <a-modal v-if="canHistory && historyOpen" open title="变更记录 · 最近 100 次操作" :footer="null" @cancel="historyOpen = false">
       <a-list :data-source="events" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }" size="small">
         <template #renderItem="{ item }">
@@ -449,7 +459,8 @@
   import QuoteTransfer from './quote-transfer.vue';
   import QuotePricing from './quote-pricing.vue';
   import SourcePicker from './source-picker.vue';
-  import { sampleVariants, scheduleSeed, type ProductionSeed } from '/@/api/business/sample/sample-drafts';
+  import ScheduleTasks from './schedule-tasks.vue';
+  import { sampleVariants, type ProductionSeed } from '/@/api/business/sample/sample-drafts';
   import type { Item } from '/@/api/business/product/item/item-model';
   const props = defineProps<{ kind: Kind; item?: Item; embedded?: boolean }>();
   const emit = defineEmits<{ close: [] }>();
@@ -570,9 +581,10 @@
     creating = ref(false),
     tab = ref('lines'),
     open = ref(false);
+  const scheduleSource = ref<DocumentRow>();
   defineExpose({
     refresh: load,
-    locked: computed(() => open.value || busy.value),
+    locked: computed(() => open.value || busy.value || !!scheduleSource.value),
     openFromProduction,
     openFromReview,
     openFromSample,
@@ -877,6 +889,7 @@
     lineTable.value?.reset();
     uploads.value.clear();
     ++epoch;
+    scheduleSource.value = undefined;
     open.value = false;
     original.value = undefined;
     draft.value = {};
@@ -970,8 +983,27 @@
       if (epoch === token) busy.value = false;
     }
   }
+  const scheduleReady = computed(() =>
+    props.embedded && (kind === 'progress' || kind === 'capacity') && can('query') && canCreate.value &&
+    ['sourceId', 'lines', 'employeeId', 'quantity', ...(kind === 'progress' ? ['nodeId'] : [])].every(write)
+  );
+  async function applyTasks(seed: DocumentRow) {
+    if (!scheduleSource.value || !scheduleReady.value || open.value || busy.value) return;
+    scheduleSource.value = undefined;
+    const hide = message.loading('正在准备填报草稿…', 0);
+    try {
+      await start(undefined, seed);
+    } finally {
+      hide();
+    }
+    if (open.value) message.info('已预填计划件数，请核对实际件数并填写' + (kind === 'progress' ? '进度' : '工时'));
+  }
   async function openFromSample(source: 'order' | 'schedule', selected: DocumentRow) {
-    if (!props.embedded || !canCreate.value || !can('query') || !selected.id || selected.status !== 'APPROVED' || busy.value || open.value) return;
+    if (!props.embedded || !canCreate.value || !can('query') || !selected.id || selected.status !== 'APPROVED' || busy.value || open.value || scheduleSource.value) return;
+    if (source === 'schedule') {
+      if (scheduleReady.value && selected.version != null) scheduleSource.value = selected;
+      return;
+    }
     const token = ++epoch,
       s = captureSession();
     busy.value = true;
@@ -981,18 +1013,13 @@
       if (data.id !== selected.id || data.status !== 'APPROVED' || data.version == null || data.version !== selected.version)
         return message.warning('来源已变化，请刷新后重新选择');
       busy.value = false;
-      if (source === 'order' && kind === 'quote') {
+      if (kind === 'quote') {
         if (!data.styleId || !(await openFromProduction({ styleId: String(data.styleId), customerId: data.customerId as string | undefined })))
           return message.warning('款号不可用，请核对款号及客户授权');
         return;
       }
       if (!write('sourceId')) return;
-      if (source === 'schedule' && (kind === 'progress' || kind === 'capacity')) {
-        const seed = scheduleSeed(data, kind, write('workCode') && user.canViewField('sampleSchedule', 'taskCode'));
-        if (!seed) return message.warning('排期来源、人员或节点不可见，请核对权限');
-        await start(undefined, seed);
-        if (open.value) message.info('已参考排期填写计划件数，请按实际核对数量并补填' + (kind === 'progress' ? '进度' : '工时'));
-      } else if (source === 'order' && ['review', 'schedule', 'loan'].includes(kind) && data.number) {
+      if (['review', 'schedule', 'loan'].includes(kind) && data.number) {
         await start(undefined, { sourceId: data.id, sourceName: data.number });
       }
     } finally {

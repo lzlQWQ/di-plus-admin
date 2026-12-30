@@ -15,19 +15,42 @@
     :closable="!saving"
     :keyboard="!saving"
     :mask-closable="false"
-    :width="510"
+    :width="action === 'copy' ? 1240 : 510"
   >
     <p>目标报价 {{ target?.number || '当前草稿' }}</p>
-    <template v-if="action === 'copy'">
-      <p>仅复制同款样单的可见工序信息。请先清空目标工序，复制后补齐用量和工价，再按需重算工费。</p>
-      <a-input v-model:value="number" placeholder="输入完整样品订单编号" :maxlength="100" :disabled="saving" @press-enter="submit" />
+    <template v-if="action === 'copy' && open && target">
+      <p v-if="!details"><a-spin size="small" /> 正在核对报价工序…</p>
+      <p v-else-if="!Array.isArray(details.crafts)">报价工序不可见，请核对权限。</p>
+      <p v-else-if="crafts.length">草稿已有 {{ crafts.length }} 道工序。请先核对并清空原工序、保存后再复制。</p>
+      <p v-else>请选择同款已审样品订单。确认后按原顺序整组写入报价草稿，再到报价工序补齐单件用量和工价。</p>
+      <SampleSourceBrowser v-if="!details || targetEmpty" kind="order" :draft="target" :disabled="saving" @pick="pickOrder">
+        <template v-if="source">
+          <p>
+            来源样单 <strong>{{ source.number }}</strong> · 只复制下表中的授权字段，不带入样单件数与员工。
+          </p>
+          <a-empty v-if="sourceIssue" :description="sourceIssue" />
+          <SampleImportLines
+            v-else
+            :key="source.id"
+            title="待复制工序"
+            preview
+            :table-id="TABLE_ID_CONST.BUSINESS.SAMPLE_CRAFT_PREVIEW"
+            :columns="copyColumns"
+            :rows="preview"
+            :disabled="saving"
+            @complete="allVisible = $event"
+          />
+        </template>
+      </SampleSourceBrowser>
     </template>
     <template v-else-if="action === 'labor'">
       <p v-if="!details">正在核对工序…</p>
       <p v-else-if="!crafts.length">请先在「报价工序」中添加工序并保存。</p>
       <p v-else-if="labor == null">请检查每道工序的单件用量和工价是否完整，工费合计最多支持 18 位整数。</p>
       <template v-else>
-        <p>原工费 {{ displayDecimal(details.laborCost) }} 元，{{ crafts.length }} 道工序合计 <strong>{{ labor }} 元</strong>。</p>
+        <p>
+          原工费 {{ displayDecimal(details.laborCost) }} 元，{{ crafts.length }} 道工序合计 <strong>{{ labor }} 元</strong>。
+        </p>
         <p>确认后将用全部工序的合计覆盖单头工费，并重新计算报价、利润和币种方案。工时不参与计价。</p>
       </template>
     </template>
@@ -35,8 +58,13 @@
     <template #footer>
       <a-space style="display: flex">
         <a-button :disabled="saving" @click="open = false">取消</a-button>
-        <a-button type="primary" :loading="saving" :disabled="!ready || (action === 'copy' && !number.trim()) || (action === 'labor' && labor == null)" @click="submit">
-          {{ action === 'copy' ? '复制到草稿' : action === 'labor' ? '确认覆盖工费' : '确认覆盖单价' }}
+        <a-button
+          type="primary"
+          :loading="saving"
+          :disabled="!ready || (action === 'copy' && !copyReady) || (action === 'labor' && labor == null)"
+          @click="submit"
+        >
+          {{ action === 'copy' ? '确认复制全部工序（' + preview.length + '）' : action === 'labor' ? '确认覆盖工费' : '确认覆盖单价' }}
         </a-button>
       </a-space>
     </template>
@@ -46,14 +74,16 @@
 <script setup lang="ts">
   import { computed, ref, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
-  import { PAGE_SIZE } from '/@/constants/common-const';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { sampleApi, type DocumentRow } from '/@/api/business/sample/sample-api';
   import { quoteBatchApi } from '/@/api/business/sample/quote-batch-api';
-  import { sectionRows } from '/@/api/business/sample/sample-sections';
-  import { displayDecimal } from '/@/lib/decimal';
+  import { sectionLabels, sectionRows, sections } from '/@/api/business/sample/sample-sections';
+  import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import { previewCraftCost } from './quote-actions';
+  import SampleSourceBrowser from './sample-source-browser.vue';
+  import SampleImportLines from './sample-import-lines.vue';
 
   const props = defineProps<{ quote?: DocumentRow; disabled: boolean; view: (key: string) => boolean }>();
   const emit = defineEmits<{ saved: [] }>();
@@ -74,6 +104,7 @@
   const canCopy = computed(
     () =>
       access.value &&
+      user.hasPermission('sample:quote:query') &&
       user.hasPermission('sample:quote:copyCrafts') &&
       user.hasPermission('sample:order:query') &&
       ['styleId', 'number', 'status', 'crafts', 'operationName'].every((key) => user.canViewField('sampleOrder', key)) &&
@@ -96,22 +127,57 @@
   type Action = 'copy' | 'price' | 'labor';
   const action = ref<Action>('price');
   const allowed = (key: Action) => ({ copy: canCopy.value, price: canPrice.value, labor: canLabor.value })[key];
-  const number = ref('');
+  const source = ref<DocumentRow>();
+  const allVisible = ref(false);
+  const targetEmpty = computed(() => Array.isArray(details.value?.crafts) && !crafts.value.length);
+  // 与整组复制接口一致，只预览样单和报价工序共有、且获准写入的字段。
+  const craftKeys = (kind: 'order' | 'quote') => sections(kind).find((group) => group.key === 'crafts')!.keys;
+  const copyFields = computed(() =>
+    craftKeys('quote').filter((key) => craftKeys('order').includes(key) && user.canViewField('sampleOrder', key) && canEdit(key))
+  );
+  const copyColumns = computed(() => [
+    { title: '顺序', dataIndex: 'seq', width: 64, headerQuery: false },
+    ...copyFields.value.map((key) => ({
+      title: sectionLabels[key],
+      dataIndex: key,
+      configurable: false,
+      width: key === 'lineRemark' ? 200 : key === 'operationName' ? 170 : 128,
+      ...(['price', 'hours'].includes(key) ? { headerCompare: compareNumber, align: 'right' } : {}),
+    })),
+  ]);
+  const preview = computed(() =>
+    sectionRows(source.value, 'crafts').map((row, index) => ({
+      seq: index + 1,
+      id: row.id,
+      ...Object.fromEntries(copyFields.value.map((key) => [key, row[key]])),
+    }))
+  );
+  const sourceIssue = computed(() => {
+    if (!preview.value.length) return '该样单没有可复制的工序，请选择其他样单';
+    if (preview.value.length > 500) return '工序超过 500 道，无法整组复制';
+    if (sectionRows(source.value, 'crafts').some((row) => !row.operationName)) return '工序名称不完整，请核对样单';
+    return '';
+  });
+  const copyReady = computed(() => canCopy.value && targetEmpty.value && !!source.value?.id && allVisible.value && !sourceIssue.value);
+  function pickOrder(row?: DocumentRow) {
+    allVisible.value = false;
+    source.value = row;
+  }
   let session = captureSession();
   async function start(key: Action) {
-    if (!ready.value || saving.value || !allowed(key)) return;
+    if (open.value || !ready.value || saving.value || !allowed(key)) return;
     target.value = { ...props.quote };
     details.value = undefined;
     session = captureSession();
-    number.value = '';
+    pickOrder();
     action.value = key;
     open.value = true;
-    if (key !== 'labor') return;
+    if (key === 'price') return;
     const selected = target.value;
     try {
       const { data } = await sampleApi('quote').detail(selected.id!);
       if (!current() || selected !== target.value) return;
-      if (data.id !== selected.id || data.version !== selected.version || data.status !== 'DRAFT') {
+      if (data.id !== selected.id || data.version !== selected.version || data.status !== 'DRAFT' || data.styleId !== selected.styleId) {
         open.value = false;
         message.warning('报价已变化，请刷新后重新选择');
         return;
@@ -129,11 +195,12 @@
       ready.value &&
       target.value?.id === props.quote?.id &&
       target.value?.version === props.quote?.version &&
+      target.value?.styleId === props.quote?.styleId &&
       allowed(action.value)
     );
   }
   watch(
-    () => [props.quote?.id, props.quote?.version, ready.value, canCopy.value, canPrice.value, canLabor.value],
+    () => [props.quote?.id, props.quote?.version, props.quote?.styleId, ready.value, canCopy.value, canPrice.value, canLabor.value],
     () => {
       if (!current()) open.value = false;
     }
@@ -150,17 +217,8 @@
         if (labor.value == null) return;
         await quoteBatchApi.applyLabor(row);
       } else if (action.value === 'copy') {
-        const keyword = number.value.trim();
-        if (!keyword) return;
-        let source: DocumentRow | undefined;
-        for (let pageNum = 1; !source; pageNum++) {
-          const { data } = await sampleApi('order').page({ styleId: row.styleId, keyword, status: 'APPROVED', pageNum, pageSize: PAGE_SIZE });
-          if (!current()) return;
-          source = data.list.find((item) => item.id && item.version != null && item.number === keyword && item.styleId === row.styleId);
-          if (!data.list.length || pageNum * PAGE_SIZE >= data.total) break;
-        }
-        if (!source) return message.warning('未找到可用的同款已审样品订单，请核对完整编号和查看权限');
-        await quoteBatchApi.copyCrafts(row, source);
+        if (!copyReady.value || !source.value) return;
+        await quoteBatchApi.copyCrafts(row, source.value);
       } else {
         await quoteBatchApi.reprice(row);
       }

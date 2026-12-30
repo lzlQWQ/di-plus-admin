@@ -1,4 +1,5 @@
 import type { DocumentRow, Line, Option } from './sample-api';
+import { compareNumber } from '/@/lib/decimal';
 
 export type ProductionSeed = {
   styleId: string;
@@ -10,12 +11,23 @@ export type ProductionSeed = {
 };
 export type SourceKind = 'quote' | 'progress' | 'capacity';
 
-/** 手动参照已审排期填报。进度、工时须按实际另填，不继承派工单和问题行的主键。 */
-export function scheduleSeed(source: DocumentRow, target: 'progress' | 'capacity', canSetWorkCode = false): DocumentRow | undefined {
-  if (source.status !== 'APPROVED' || !source.sourceId || !source.sourceName || !source.lines?.length || source.lines.length > 500) return;
+export type ScheduleTarget = 'progress' | 'capacity';
+export function taskIssue(row: Line, target: ScheduleTarget) {
+  if (!row.employeeId || !row.employeeName) return '员工缺失或不可见';
+  if (target === 'progress' && (!row.nodeId || !row.nodeName)) return '节点缺失或不可见';
+  if (!/^[1-9]\d{0,17}$/.test(String(row.quantity ?? ''))) return '计划件数缺失或无效';
+}
+
+/** 转单预览不返回派工行主键。按原单行号勾选，进度和工时须另填。 */
+export function scheduleSeed(source: DocumentRow, target: ScheduleTarget, selected: number[], canSetWorkCode = false): DocumentRow | undefined {
+  if (source.status !== 'APPROVED' || !source.sourceId || !source.sourceName || !source.lines?.length || !selected.length || selected.length > 500)
+    return;
+  const chosen = new Set(selected);
   const lines: Line[] = [];
-  for (const { employeeId, employeeName, quantity, nodeId, nodeName, taskCode } of source.lines) {
-    if (!employeeId || !employeeName || !quantity || (target === 'progress' && (!nodeId || !nodeName))) return;
+  for (const [index, row] of source.lines.entries()) {
+    if (!chosen.has(index + 1)) continue;
+    if (taskIssue(row, target)) return;
+    const { employeeId, employeeName, quantity, nodeId, nodeName, taskCode } = row;
     lines.push({
       employeeId,
       employeeName,
@@ -24,6 +36,7 @@ export function scheduleSeed(source: DocumentRow, target: 'progress' | 'capacity
       ...(canSetWorkCode && taskCode ? { workCode: taskCode } : {}),
     });
   }
+  if (lines.length !== selected.length) return;
   return { sourceId: source.sourceId, sourceName: source.sourceName, lines };
 }
 
@@ -58,43 +71,92 @@ export function refreshUsage(lines: Line[], choices: Line[], selected: Line[], p
   return output;
 }
 
-/** 只补空值。已有用料按面辅料和规格精确匹配；不复制业务行主键、扩展列和计算金额。 */
-export function quoteFill(draft: DocumentRow, from: DocumentRow, write: (key: string) => boolean, canSeeSpec = write('spec')) {
-  const patch: DocumentRow = {};
-  if (!draft.styleId || from.styleId !== draft.styleId || from.status !== 'APPROVED') return patch;
-  for (const key of ['laborCost', 'otherCost', 'profitRate']) {
-    if (write(key) && empty(draft[key]) && !empty(from[key])) patch[key] = from[key];
-  }
-  if (!canSeeSpec || !write('lines') || !from.lines?.length) return patch;
-  const current = (draft.lines ?? []).filter(meaningful);
-  const source = from.lines.filter((row) => row.materialId && row.materialName && (empty(row.lossRate) || write('lossRate') || Number(row.lossRate) === 0));
-  if (!current.length) {
-    if (!['materialId', 'quantity', 'price'].every(write)) return patch;
-    const usable = source.filter((row) => !empty(row.quantity) && !empty(row.price) && (empty(row.spec) || write('spec')));
-    if (usable.length)
-      patch.lines = usable.map((row) => ({
-        materialId: row.materialId,
-        materialName: row.materialName,
-        quantity: row.quantity,
-        ...(write('lossRate') && !empty(row.lossRate) ? { lossRate: row.lossRate } : {}),
-        price: row.price,
-        ...(write('spec') ? { spec: row.spec } : {}),
-      }));
-    return patch;
-  }
-  let changed = false;
-  const filled = draft.lines?.map((row) => {
-    const matches = source.filter((src) => src.materialId === row.materialId && (src.spec ?? '') === (row.spec ?? ''));
-    if (matches.length !== 1) return row;
-    const copy = { ...row };
-    for (const key of ['quantity', 'lossRate', 'price']) {
-      if (!write(key) || !empty(row[key]) || empty(matches[0][key])) continue;
-      changed = true;
-      copy[key] = matches[0][key];
-    }
-    return copy;
+export type QuoteSelection = { headers: string[]; rows: number[] };
+type QuoteCandidate = { seq: number; row: Line; target?: number; values: Line; issue?: string };
+type FieldAccess = (key: string) => boolean;
+
+// 先对整张单据建索引。不能因筛选、勾选或其中一行缺损耗修改权，把多对一误当成唯一匹配。
+const materialKey = (row: Line) => JSON.stringify([row.materialId, row.spec ?? '']);
+function materialIndex(rows: Line[]) {
+  const index = new Map<string, number>();
+  rows.forEach((row, position) => {
+    const key = materialKey(row);
+    index.set(key, index.has(key) ? -1 : position);
   });
-  if (changed) patch.lines = filled;
+  return index;
+}
+
+export function quoteChoices(draft: DocumentRow, from: DocumentRow, write: FieldAccess, view: FieldAccess) {
+  const headers: { key: string; issue?: string }[] = [];
+  const rows: QuoteCandidate[] = [];
+  if (!draft.styleId || from.styleId !== draft.styleId || from.status !== 'APPROVED') return { headers, rows };
+  const writable = (key: string) => view(key) && write(key);
+  for (const key of ['laborCost', 'otherCost', 'profitRate']) {
+    if (view(key) && !empty(from[key])) {
+      headers.push({ key, issue: !empty(draft[key]) ? '已有值' : !write(key) ? '无修改权' : undefined });
+    }
+  }
+  if (!writable('lines') || !view('spec') || !view('materialId') || !from.lines?.length) return { headers, rows };
+  const current = draft.lines ?? [];
+  const matching = current.some(meaningful);
+  const sources = materialIndex(from.lines);
+  const targets = materialIndex(current);
+  for (const [index, row] of from.lines.entries()) {
+    const values: Line = {};
+    const candidate: QuoteCandidate = { seq: index + 1, row, values };
+    rows.push(candidate);
+    if (!row.materialId || !row.materialName) candidate.issue = '面辅料不可用';
+    else if (!empty(row.lossRate) && !writable('lossRate') && compareNumber(row.lossRate, 0) !== 0) candidate.issue = '损耗率不可带入';
+    else if (!matching) {
+      if (!['materialId', 'quantity', 'price'].every(writable) || (!empty(row.spec) && !writable('spec'))) candidate.issue = '缺少新增用料字段权限';
+      else if (empty(row.quantity) || empty(row.price)) candidate.issue = '用量或单价缺失';
+      else {
+        Object.assign(values, { materialId: row.materialId, materialName: row.materialName, quantity: row.quantity, price: row.price });
+        if (writable('lossRate') && !empty(row.lossRate)) values.lossRate = row.lossRate;
+        if (writable('spec') && !empty(row.spec)) values.spec = row.spec;
+      }
+    } else {
+      const key = materialKey(row);
+      const target = targets.get(key);
+      if (sources.get(key) === -1) candidate.issue = '历史报价中物料和规格重复';
+      else if (target == null) candidate.issue = '草稿无匹配用料';
+      else if (target === -1) candidate.issue = '草稿中物料和规格重复';
+      else {
+        candidate.target = target;
+        for (const key of ['quantity', 'lossRate', 'price']) {
+          if (writable(key) && empty(current[target][key]) && !empty(row[key])) values[key] = row[key];
+        }
+        if (!Object.keys(values).length) candidate.issue = '没有可补的空值';
+      }
+    }
+  }
+  return { headers, rows };
+}
+
+/** 仅应用明示勾选。已有行只补空值，新增行不复制业务主键、扩展列和计算金额。 */
+export function quoteFill(
+  draft: DocumentRow,
+  from: DocumentRow,
+  write: FieldAccess,
+  selection: QuoteSelection,
+  view: FieldAccess = write
+): DocumentRow {
+  const { headers, rows } = quoteChoices(draft, from, write, view);
+  const patch: DocumentRow = {};
+  const selected = rows.filter(({ seq, issue }) => !issue && selection.rows.includes(seq));
+  if (selected.length !== selection.rows.length || selected.length > 500) return patch;
+  for (const key of selection.headers) {
+    if (!headers.some((item) => item.key === key && !item.issue)) return {};
+    patch[key] = from[key];
+  }
+  if (selected.length) {
+    const lines = draft.lines?.some(meaningful) ? [...draft.lines] : [];
+    for (const { target, values } of selected) {
+      if (target == null) lines.push(values);
+      else lines[target] = { ...lines[target], ...values };
+    }
+    patch.lines = lines;
+  }
   return patch;
 }
 

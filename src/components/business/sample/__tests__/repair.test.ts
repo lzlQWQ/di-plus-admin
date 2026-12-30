@@ -45,18 +45,18 @@ describe('评审导出及按排期填报', () => {
   });
   it('人员、计划数量及节点可参照，保留实际工时与进度待填，不复制未授权关联值', () => {
     const row = { employeeId: '6', employeeName: '甲', quantity: '2' };
-    expect(scheduleSeed(plan, 'capacity')).toEqual({ sourceId: '1', sourceName: 'YP01', lines: [row] });
-    expect(scheduleSeed(plan, 'progress')?.lines).toEqual([{ ...row, nodeId: '7', nodeName: '裁剪' }]);
-    expect(scheduleSeed({ ...plan, lines: [row] }, 'progress')).toBeUndefined();
-    expect(scheduleSeed({ ...plan, status: 'DRAFT' }, 'capacity')).toBeUndefined();
-    expect(scheduleSeed({ ...plan, sourceId: undefined }, 'capacity')).toBeUndefined();
+    expect(scheduleSeed(plan, 'capacity', [1])).toEqual({ sourceId: '1', sourceName: 'YP01', lines: [row] });
+    expect(scheduleSeed(plan, 'progress', [1])?.lines).toEqual([{ ...row, nodeId: '7', nodeName: '裁剪' }]);
+    expect(scheduleSeed({ ...plan, lines: [row] }, 'progress', [1])).toBeUndefined();
+    expect(scheduleSeed({ ...plan, status: 'DRAFT' }, 'capacity', [1])).toBeUndefined();
+    expect(scheduleSeed({ ...plan, sourceId: undefined }, 'capacity', [1])).toBeUndefined();
   });
   it('进度与产能共用排期任务条码，未授权或无条码时不推测工作号', () => {
     const source = { ...plan, lines: [{ ...plan.lines[0], taskCode: 'YP-001-10001' }] };
     for (const kind of ['progress', 'capacity'] as const) {
-      expect(scheduleSeed(source, kind, true)?.lines?.[0].workCode).toBe('YP-001-10001');
-      expect(scheduleSeed(source, kind, false)?.lines?.[0].workCode).toBeUndefined();
-      expect(scheduleSeed(plan, kind, true)?.lines?.[0].workCode).toBeUndefined();
+      expect(scheduleSeed(source, kind, [1], true)?.lines?.[0].workCode).toBe('YP-001-10001');
+      expect(scheduleSeed(source, kind, [1], false)?.lines?.[0].workCode).toBeUndefined();
+      expect(scheduleSeed(plan, kind, [1], true)?.lines?.[0].workCode).toBeUndefined();
     }
   });
 });
