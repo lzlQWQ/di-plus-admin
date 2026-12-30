@@ -246,6 +246,33 @@
       padding-inline: 10px;
       min-height: 440px;
     }
+    .toolbar {
+      justify-content: space-between;
+    }
+    .toolbar strong {
+      order: -1;
+      flex-basis: 100%;
+    }
+    .sections :deep(.ant-tabs-nav-wrap) {
+      flex-basis: 100%;
+    }
+    .sections :deep(.ant-tabs-nav-list) {
+      width: 100%;
+      flex-wrap: wrap;
+      column-gap: 12px;
+      transform: none !important;
+    }
+    .sections :deep(.ant-tabs-tab) {
+      margin: 0 !important;
+      padding-block: 6px;
+    }
+    /* 换行后用当前标签的底边标识选择，避免指示条落在另一行。 */
+    .sections :deep(.ant-tabs-ink-bar) {
+      display: none;
+    }
+    .sections :deep(.ant-tabs-tab-active) {
+      box-shadow: inset 0 -2px var(--di-link);
+    }
     .prop {
       grid-template-columns: 1fr 1fr;
       gap: 4px;
