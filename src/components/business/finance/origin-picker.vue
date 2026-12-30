@@ -28,10 +28,12 @@
         <a-input v-model:value="keyword" allow-clear :maxlength="100" aria-label="来源单号" placeholder="输入来源单号" />
         <a-button html-type="submit" type="primary" :loading="loading">查询</a-button>
         <a-button @click="reset">重置</a-button>
+        <a-button v-if="sourceTable?.hasQuery" @click="sourceTable.reset()">清除表头筛选与排序</a-button>
       </form>
       <a-alert v-if="failed" type="error" show-icon message="来源单据加载失败，请重新查询" />
       <div v-if="limited" class="summary">仅返回前 100 条，请输入更完整的单号查询。</div>
       <RecordTable
+        ref="sourceTable"
         :table-id="TABLE_ID_CONST.EMBEDDED.FINANCE_SOURCE"
         v-if="!failed"
         :row-key="key"
@@ -49,7 +51,7 @@
           <span v-else-if="column.dataIndex === 'installmentDates'">{{ showDates ? record.installmentDates || '—' : '—' }}</span>
           <span v-else>{{ displayDecimal(record[column.dataIndex]) }}</span>
         </template>
-        <template #emptyText>{{ loading ? '正在查询来源单据' : '没有可带入的单据，请核对单号、权限及可用额度' }}</template>
+        <template #emptyText>{{ loading ? '正在查询来源单据' : rows.length ? '当前筛选没有匹配的来源' : '没有可带入的单据，请核对单号、权限及可用额度' }}</template>
       </RecordTable>
     </div>
     <template #footer>
@@ -58,7 +60,7 @@
         <a-button type="primary" :disabled="loading || !list.targets.length" @click="pick">
           {{ list.selected.length ? '带入 ' + list.selected.length + ' 条' : '带入当前行' }}
         </a-button>
-        <span class="summary">勾选可批量带入，切换来源或查询会清空选择。</span>
+        <span class="summary">双击带入单条，勾选后可批量带入。筛选隐藏的行会取消选择。</span>
       </a-space>
     </template>
   </RecordPanel>
@@ -66,6 +68,7 @@
 
 <script setup lang="ts">
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { message } from 'ant-design-vue';
   import { financeApi, type Kind, type Origin } from '/@/api/business/finance/finance-api';
   import { originNames, useFinanceAccess } from '/@/api/business/finance/finance-model';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -98,8 +101,23 @@
   const type = ref('');
   const keyword = ref('');
   const rows = ref<Origin[]>([]);
+  const sourceTable = ref<{ hasQuery: boolean; reset(): void }>();
   const key = (row: Origin) => row.sourceType + ':' + row.sourceId;
-  const list = useRecordList(() => rows.value, { key, disabled: () => loading.value, open: () => pick() });
+  const list = useRecordList(() => rows.value, {
+    key,
+    disabled: () => loading.value,
+    open(row) {
+      if (list.selected.some((item) => key(item) !== key(row))) {
+        message.info('已勾选其他单据，请点击带入按钮，或先取消勾选再双击。');
+        return;
+      }
+      pick();
+    },
+  });
+  // 最后一个勾选被筛掉时，不把另一个高亮行自动当成此次选择。
+  watch(() => list.selected.length, (count, previous) => {
+    if (!count && previous) list.locate(undefined);
+  }, { flush: 'sync' });
   const allowed = (value: string) => props.types.includes(value) && canPick(value, props.partnerType, props.creating);
   const options = computed(() => props.types.filter(allowed).map((value) => ({ value, label: originNames[value] })));
   const showDates = computed(() =>
@@ -152,6 +170,7 @@
   }
   function reset() {
     keyword.value = '';
+    sourceTable.value?.reset?.();
     void query();
   }
   function active() {

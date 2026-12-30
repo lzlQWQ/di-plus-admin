@@ -8,6 +8,7 @@ import { all, node, renderer, settle, click, content, container } from '/@/test-
 import Form from '/@/components/business/finance/form.vue';
 import FreightEstimate from '/@/components/business/finance/freight-estimate.vue';
 import OriginPicker from '/@/components/business/finance/origin-picker.vue';
+import SubjectPreview from '/@/components/business/finance/components/subject-preview.vue';
 import MatchPanel from '/@/components/business/finance/match-panel.vue';
 import type { Kind } from '/@/api/business/finance/finance-api';
 import { config } from '/@/api/business/finance/finance-model';
@@ -70,17 +71,24 @@ vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: () => nu
 vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: () => null }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
   default: defineComponent({
-    setup:
-      (_, { attrs, slots }) =>
-      () => {
+    setup(_, { attrs, slots, expose, emit }) {
+      const hasQuery = VueRuntime.ref(false);
+      expose({ hasQuery, reset() { hasQuery.value = false; } });
+      function filterRows(rows: object[]) {
+        hasQuery.value = true;
+        emit('queryChange');
+        emit('localRows', rows);
+      }
+      return () => {
         const columns = attrs.columns as object[];
         const rows = (attrs.dataSource ?? attrs['data-source']) as object[];
         return h(
           'table',
-          attrs,
-          rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column })))
+          { ...attrs, filterRows },
+          [slots.action?.(), ...rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column })))]
         );
-      },
+      };
+    },
   }),
 }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
@@ -127,6 +135,7 @@ function renderVue(sfc: unknown, path: string) {
 }
 renderVue(FreightEstimate, '../freight-estimate.vue');
 renderVue(OriginPicker, '../origin-picker.vue');
+renderVue(SubjectPreview, '../components/subject-preview.vue');
 renderVue(Form, '../form.vue');
 renderVue(MatchPanel, '../match-panel.vue');
 
@@ -256,18 +265,152 @@ describe('双向核销与往来科目', () => {
     await settle();
     return root;
   }
-  it('先补空白科目，确认后才替换已填行', async () => {
-    api.getRequest.mockResolvedValueOnce({ data: record }).mockResolvedValueOnce({ data: { subjectId: '202', subjectName: '默认科目' } });
+  const subject = { data: { subjectId: '202', subjectName: '默认科目' } };
+  async function subjectDraft() {
+    api.getRequest.mockResolvedValueOnce({
+      data: {
+        ...record,
+        lines: [
+          { ...record.lines[0], subjectName: '原科目甲' },
+          { ...record.lines[0], id: '9007199254740993125', subjectId: '202' },
+          { ...record.lines[0], id: '9007199254740993126', subjectId: '203', subjectName: '未选科目' },
+        ],
+      },
+    });
     const { editor, root, panel } = mount('advance');
     await editor.showModal(id);
     await settle();
     await click(root, '添加明细');
+    const table = all(root).find((el) => el.type === 'table' && typeof el.props['row-key'] === 'function')!.props;
+    const select = async (...indices: number[]) => {
+      table['row-selection'].onChange(indices.map((i) => table['row-key'](table['data-source'][i])));
+      await settle();
+    };
+    const ids = () => panel().draft.lines.map((item: { subjectId?: string }) => item.subjectId);
+    const preview = () => all(root).find((el) => el.type === 'panel' && el.props.title === '核对往来科目')!;
+    const button = () => all(root).find((el) => el.type === 'a-button' && content(el) === '带入往来科目')?.props;
+    return { editor, root, panel, table, select, ids, preview, button };
+  }
+  it('未勾选不读科目，勾选后核对全部影响，取消保留空白及原值', async () => {
+    const { root, ids, select, preview, button } = await subjectDraft();
+    expect(button()?.disabled).toBe(true);
+    await button()?.onClick();
+    expect(api.getRequest).toHaveBeenCalledTimes(1);
+    await select(0, 1, 3);
+    api.getRequest.mockResolvedValueOnce(subject);
     await click(root, '带入往来科目');
     expect(api.getRequest).toHaveBeenLastCalledWith('/admin/finance/advance/partners/15/subject', { partnerType: 'CUSTOMER' });
-    expect(panel().draft.lines.map((item: { subjectId: string }) => item.subjectId)).toEqual(['201', '202']);
-    api.confirm.mock.calls[0][0].onOk();
-    expect(panel().draft.lines[0].subjectId).toBe('202');
+    expect(content(preview())).toContain('已勾选 3 行补齐空白 1 行替换 0 行跳过 2 行');
+    expect(content(preview())).toMatch(/原科目甲.*保留原科目.*相同，跳过.*未填写.*补齐空白/);
+    expect(content(preview())).not.toContain('未选科目');
+    expect(ids()).toEqual(['201', '202', '203', undefined]);
+    await click(preview(), '取消');
+    expect(preview()).toBeUndefined();
+    expect(ids()).toEqual(['201', '202', '203', undefined]);
+    expect(api.confirm).not.toHaveBeenCalled();
+    expect(api.postRequest).not.toHaveBeenCalled();
     expect(api.putRequest).not.toHaveBeenCalled();
+  });
+  it.each([false, true])('核对后同时带入所选空白行和明确同意替换的行，替换开关 %s', async (replace) => {
+    const { root, select, ids, preview } = await subjectDraft();
+    await select(0, 1, 3);
+    api.getRequest.mockResolvedValueOnce(subject);
+    await click(root, '带入往来科目');
+    if (replace) {
+      all(preview()).find((el) => el.type === 'a-checkbox')!.props['onUpdate:checked'](true);
+      await settle();
+      expect(content(preview())).toContain('替换 1 行跳过 1 行');
+    }
+    expect(ids()).toEqual(['201', '202', '203', undefined]);
+    await click(preview(), replace ? '带入 2 行' : '带入 1 行');
+    expect(ids()).toEqual([replace ? '202' : '201', '202', '203', '202']);
+    expect(preview()).toBeUndefined();
+    expect(api.putRequest).not.toHaveBeenCalled();
+  });
+  it('读取中筛选清空勾选，核对时更换往来对象，均不沿用旧选择', async () => {
+    const { root, select, table, ids, preview, button } = await subjectDraft();
+    await select(3);
+    let finish!: (value: typeof subject) => void;
+    api.getRequest.mockReturnValueOnce(new Promise<typeof subject>((resolve) => { finish = resolve; }));
+    const request = button()!.onClick();
+    table.onQueryChange();
+    finish(subject);
+    await request;
+    await settle();
+    expect(preview()).toBeUndefined();
+    await select(3);
+    api.getRequest.mockResolvedValueOnce(subject);
+    await click(root, '带入往来科目');
+    const apply = all(preview()).find((el) => el.type === 'a-button' && content(el) === '带入 1 行')!.props.onClick;
+    all(root).find((el) => el.type === 'a-form' && el.props.model?.partnerId === '15')!.props.model.partnerId = '18';
+    apply();
+    await settle();
+    expect(preview()).toBeUndefined();
+    expect(ids()).toEqual(['201', '202', '203', undefined]);
+  });
+  it('核对表筛掉明细时禁止确认，恢复全部后才允许按所选范围带入', async () => {
+    const { root, select, ids, preview } = await subjectDraft();
+    await select(0, 3);
+    api.getRequest.mockResolvedValueOnce(subject);
+    await click(root, '带入往来科目');
+    const table = all(preview()).find((el) => el.type === 'table')!.props;
+    table.filterRows(table['data-source'].slice(0, 1));
+    await settle();
+    const apply = all(preview()).find((el) => el.type === 'a-button' && content(el) === '带入 1 行')!.props;
+    expect(apply.disabled).toBe(true);
+    apply.onClick();
+    expect(ids()).toEqual(['201', '202', '203', undefined]);
+    await click(preview(), '查看全部所选');
+    await click(preview(), '带入 1 行');
+    expect(ids()).toEqual(['201', '202', '203', '202']);
+  });
+  it('跨页勾选同一草稿，核对表可翻页且原行号稳定，未选行不带入', async () => {
+    const { root, select, table, ids, preview } = await subjectDraft();
+    const size = table['local-page'].pageSize;
+    for (let i = 0; i < size; i++) await click(root, '添加明细');
+    await select(...Array.from({ length: size + 1 }, (_, i) => i + 3));
+    api.getRequest.mockResolvedValueOnce(subject);
+    await click(root, '带入往来科目');
+    const pages = all(preview()).find((el) => el.type === 'a-pagination')!.props;
+    expect(pages.total).toBe(size + 1);
+    pages.onChange(2, size);
+    await settle();
+    const details = all(preview()).find((el) => el.type === 'table')!.props;
+    expect(details['local-page'].current).toBe(2);
+    expect(details['data-source'].at(-1).position).toBe(size + 4);
+    await click(preview(), '带入 ' + (size + 1) + ' 行');
+    expect(ids()).toEqual(['201', '202', '203', ...Array(size + 1).fill('202')]);
+  });
+  it('关单后旧请求返回，不改原稿也不弹出上一个往来对象的科目', async () => {
+    const { editor, select, panel, ids, preview, button } = await subjectDraft();
+    const old = panel().draft.lines;
+    await select(3);
+    let finish!: (value: typeof subject) => void;
+    api.getRequest.mockReturnValueOnce(new Promise<typeof subject>((resolve) => { finish = resolve; }));
+    const request = button()!.onClick();
+    panel().onClose();
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, id: '19', partnerId: '22' } });
+    await editor.showModal('19');
+    finish(subject);
+    await request;
+    await settle();
+    expect(preview()).toBeUndefined();
+    expect(old[3].subjectId).toBeUndefined();
+    expect(ids()).toEqual(['201']);
+  });
+  it('准备带入时收回客户科目查看权，确认不能落入草稿', async () => {
+    const { root, select, ids, preview } = await subjectDraft();
+    await select(3);
+    api.getRequest.mockResolvedValueOnce(subject);
+    await click(root, '带入往来科目');
+    api.denied.add('customer.voucherSubjectId');
+    await click(preview(), '带入 1 行');
+    expect(ids()).toEqual(['201', '202', '203', undefined]);
+  });
+  it('无权查看客户默认科目时不显示带入入口', async () => {
+    api.denied.add('customer.voucherSubjectId');
+    const { button } = await subjectDraft();
+    expect(button()).toBeUndefined();
   });
   it('仅对双方可导出的核销使用服务端下载接口', async () => {
     const root = await show();
@@ -283,6 +426,33 @@ describe('双向核销与往来科目', () => {
     await click(root, '新增抵扣');
     expect(content(root)).toContain('重新加载');
     expect(content(root)).not.toContain('保存草稿');
+  });
+  it('目标排序保留选择，被表头筛掉后立即失效，恢复筛选也不自动复选', async () => {
+    const root = await show();
+    api.getRequest.mockResolvedValueOnce({ data: [target, { ...target, targetId: '9007199254740993334', targetNumber: 'AR-002' }] });
+    await click(root, '新增抵扣');
+    const table = all(root).find((el) => el.type === 'table' && el.props['row-key'] === 'targetId')!.props;
+    const radio = () => all(root).find((el) => el.type === 'a-radio')!.props;
+    const save = () => all(root).find((el) => el.type === 'a-button' && content(el) === '保存草稿')!.props;
+    radio().onChange();
+    await settle();
+    await click(root, '填入上限');
+    const scope = Symbol();
+    table['record-view'](scope, [...table['data-source']].reverse());
+    await settle();
+    expect(radio().checked).toBe(true);
+    expect(save().disabled).toBe(false);
+    table['record-view'](scope, [table['data-source'][1]]);
+    await settle();
+    expect(content(root)).toContain('请在上方选择单据');
+    expect(save().disabled).toBe(true);
+    await save().onClick();
+    radio().onChange();
+    table['record-view'](scope);
+    await settle();
+    expect(radio().checked).toBe(false);
+    expect(save().disabled).toBe(true);
+    expect(api.postRequest).not.toHaveBeenCalled();
   });
   it('选目标单、超限拦截、取上限、提交双边版本及重读新单', async () => {
     const root = await show();
@@ -869,6 +1039,45 @@ describe('对账与收付核销明细', () => {
       );
     }
   );
+  it('来源仅带入仍可见的勾选，勾选全部被筛掉后不改用高亮行，双击不误带其他勾选', async () => {
+    const { editor, root, panel } = mount('receipt');
+    await editor.showModal();
+    await settle();
+    const field = (label: string) => all(root).find((el) => el.props['aria-label'] === label)!.props;
+    field('往来对象')['onUpdate:value'](id);
+    field('币种')['onUpdate:value']('31');
+    await settle();
+    const sourceType = config('receipt').originTypes[0];
+    api.getRequest.mockResolvedValueOnce({
+      data: [{ ...origin, sourceType }, { ...origin, sourceType, sourceId: '9007199254740993196', sourceLabel: 'SO-东湖' }],
+    });
+    await click(root, '选择来源');
+    const table = all(root).filter((el) => el.type === 'table').at(-1)!.props;
+    const [first, second] = table['data-source'];
+    const keys = [first, second].map(table['row-key']);
+    const scope = Symbol();
+    table.customRow(second).onClick({ detail: 1 });
+    table.rowSelection.onChange([keys[0]]);
+    await settle();
+    table.customRow(second).onDblclick({});
+    await settle();
+    expect(panel().draft.lines).toEqual([]);
+    table.recordView(scope, [second]);
+    await settle();
+    const fallback = all(root).find((el) => el.type === 'a-button' && content(el) === '带入当前行')!.props;
+    expect(fallback.disabled).toBe(true);
+    fallback.onClick();
+    expect(panel().draft.lines).toEqual([]);
+    table.recordView(scope);
+    await settle();
+    expect(table.rowSelection.selectedRowKeys).toEqual([]);
+    table.rowSelection.onChange(keys);
+    table.recordView(scope, [second]);
+    await settle();
+    await click(root, '带入 1 条');
+    expect(panel().draft.lines).toHaveLength(1);
+    expect(panel().draft.lines[0].sourceId).toBe(second.sourceId);
+  });
   it('预付款切换为加工厂后只选有权查看的加工来源，保留原币可用金额', async () => {
     api.denied.add('cooperationProcess.extraFee');
     const { editor, root, panel } = mount('prepayment');

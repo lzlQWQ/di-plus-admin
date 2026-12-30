@@ -5,7 +5,7 @@
     :open="visible"
     :title="title"
     :navigation="original ? navigation : undefined"
-    :busy="locked"
+    :busy="busy || !!uploading"
     :dirty="dirty"
     :draft="tracked"
     :change-labels="titles"
@@ -181,8 +181,8 @@
               />
               <a-button
                 v-if="canBring"
-                :disabled="busy || !draft.partnerId || !matched.length"
-                :title="selected.length ? '仅处理勾选明细' : '处理筛选结果内的明细，优先填入空白科目'"
+                :disabled="locked || !draft.partnerId || !selected.length"
+                :title="!draft.partnerId ? '请先选择往来对象' : selected.length ? '核对勾选行的科目后带入' : '请先勾选要带入科目的明细'"
                 data-design-button="带入往来科目"
                 data-design-trigger="saved"
                 @click="bringSubject"
@@ -221,8 +221,8 @@
             bordered
             data-change-field="lines"
           >
-            <template #bodyCell="{ record, column, index }">
-              <span v-if="column.dataIndex === 'idx'">{{ offset + index + 1 }}</span>
+            <template #bodyCell="{ record, column }">
+              <span v-if="column.dataIndex === 'idx'">{{ rowNumber(record) }}</span>
               <RowCell v-else-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="lines" :editable="write('lines') && !busy" />
               <template v-else-if="view(column.dataIndex)">
                 <span v-if="column.dataIndex === 'sourceType'">{{ originNames[record.sourceType] || '—' }}</span>
@@ -443,9 +443,18 @@
       </div>
     </template>
   </RecordPanel>
+  <SubjectPreview
+    v-if="subjectPlan && canBring"
+    :name="subjectPlan.name"
+    :rows="subjectPlan.rows"
+    :show-amount="shown('amount')"
+    :show-origin="meta.linked && shown('sourceId')"
+    @cancel="subjectPlan = undefined"
+    @confirm="applySubject"
+  />
 </template>
 <script setup lang="ts">
-  import { ref, computed, watch, onBeforeUnmount } from 'vue';
+  import { ref, shallowRef, computed, watch, onBeforeUnmount } from 'vue';
   import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import dayjs from 'dayjs';
@@ -462,6 +471,7 @@
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import { errorReporter } from '/@/lib/error-reporter';
   import OriginPicker from '/@/components/business/finance/origin-picker.vue';
+  import SubjectPreview, { type SubjectPreviewRow } from '/@/components/business/finance/components/subject-preview.vue';
   import MatchPanel from '/@/components/business/finance/match-panel.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import RowCell from '/@/components/business/design/row-cell.vue';
@@ -548,7 +558,13 @@
   const draft = ref<FinanceDocument>({}),
     original = ref<FinanceDocument>();
   const uploading = ref<ExpenseImage>();
-  const locked = computed(() => busy.value || !!uploading.value);
+  const subjectPlan = shallowRef<{
+    name: string;
+    rows: SubjectPreviewRow[];
+    valid: () => boolean;
+    apply: (replace: boolean) => void;
+  }>();
+  const locked = computed(() => busy.value || !!uploading.value || !!subjectPlan.value);
   const selectionEpoch = ref(0);
   const lines = computed(() => draft.value.lines ?? []);
   // 同一草稿中，已按报价试算的行与所选供应商、币种绑定。删除带入行后恢复选择。
@@ -570,7 +586,7 @@
     return trackKeys.get(row)!;
   }
   function select(keys: Id[]) {
-    if (!busy.value && (write('lines') || reviewLines.value)) checked.value = keys;
+    if (!locked.value && (write('lines') || reviewLines.value)) checked.value = keys;
   }
   const reviewLines = computed(() => kind === 'payablestatement' && !props.previewOnly && original.value?.status === 'DRAFT' &&
     !original.value.submitTime && view('confirmTime') && ['confirmLines', 'resetLines', 'price'].some(can));
@@ -578,7 +594,12 @@
     reset();
     emit('reloadList');
   }
-  const selected = computed(() => lines.value.filter((row) => checked.value.includes(rowKey(row))));
+  const selected = computed(() => {
+    const keys = new Set(checked.value);
+    if (!keys.size) return [];
+    const scope = new Set(matched.value);
+    return lines.value.filter((row) => keys.has(rowKey(row)) && scope.has(row));
+  });
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
   const dirty = computed(() => visible.value && (extra.dirty.value || initial.value !== draftValue(draft.value)));
   const title = computed(
@@ -673,19 +694,42 @@
   function rememberSubject(id?: Id, label?: string) {
     if (id && label && write('subjectId')) subjectLabels.value[id] = label;
   }
+  function subjectLabel(line: Line) {
+    if (!line.subjectId) return;
+    return subjectLabels.value[line.subjectId] ??
+      (!line.id || prior.value.get(line.id)?.subjectId === line.subjectId ? line.subjectName : undefined);
+  }
   const canBring = computed(() => write('subjectId') && shown('subjectId') && shown('partnerId') && canBringSubject(draft.value.partnerType));
+  watch(() => subjectPlan.value?.valid(), (valid) => {
+    if (valid === false) subjectPlan.value = undefined;
+  });
+  function applySubject(replace: boolean) {
+    const plan = subjectPlan.value;
+    subjectPlan.value = undefined;
+    if (!plan || !plan.valid() || locked.value) return;
+    plan.apply(replace);
+  }
   async function bringSubject() {
-    const { partnerId, partnerType } = draft.value;
-    if (!partnerId || !partnerType || busy.value || confirm || !canBring.value) return;
+    const document = draft.value;
+    const { partnerId, partnerType } = document;
+    if (!visible.value || !partnerId || !partnerType || locked.value || confirm || !canBring.value || !selected.value.length) return;
     const token = epoch;
-    const valid = () =>
-      token === epoch &&
-      isCurrentSession(session) &&
-      canBring.value &&
-      draft.value.partnerId === partnerId &&
-      draft.value.partnerType === partnerType;
-    const target = selected.value.length ? selected.value : matched.value;
-    if (!target.length) return;
+    // 读取期间或确认之前都不能把这次选择套到另一张单、另一批行或刚修改过的科目上。
+    const picks = new Set(selected.value);
+    const target = lines.value.flatMap((line, index) => picks.has(line) ? [{
+      line,
+      index,
+      priorId: line.subjectId,
+      amount: line.amount,
+      sourceId: line.sourceId,
+    }] : []);
+    const valid = () => {
+      if (token !== epoch || !visible.value || !isCurrentSession(session) || !canBring.value || !write('subjectId') ||
+        !canBringSubject(partnerType) || document !== draft.value || document.partnerId !== partnerId || document.partnerType !== partnerType) return false;
+      const current = selected.value;
+      return current.length === target.length && target.every(({ line, index, priorId, amount, sourceId }, i) =>
+        line === current[i] && line === lines.value[index] && line.subjectId === priorId && line.amount === amount && line.sourceId === sourceId);
+    };
     busy.value = true;
     let subject;
     try {
@@ -699,18 +743,27 @@
     if (!valid()) return;
     if (!subject?.subjectId || !subject.subjectName) return message.info('该往来对象暂无可用的凭证科目');
     const { subjectId, subjectName } = subject;
-    const blank = target.filter((line) => !line.subjectId);
-    const replace = target.filter((line) => line.subjectId && line.subjectId !== subjectId);
-    const apply = (items: Line[]) => {
-      if (!valid() || !items.every((line) => matched.value.includes(line))) return;
-      subjectLabels.value[subjectId] = subjectName;
-      for (const item of items) item.subjectId = subjectId;
-      extra.design.queue('详情·带入往来科目');
-      message.success('已带入「' + subjectName + '」至 ' + items.length + ' 行，保存草稿后生效');
+    if (target.every(({ priorId }) => priorId === subjectId)) return message.info('勾选的 ' + target.length + ' 行均已使用「' + subjectName + '」，无需带入');
+    subjectPlan.value = {
+      name: subjectName,
+      valid,
+      rows: target.map(({ line, index, priorId, amount }) => ({
+        key: rowKey(line),
+        position: index + 1,
+        origin: meta.linked && shown('sourceId') && canShowOrigin(line) ? line.sourceLabel : undefined,
+        amount: shown('amount') ? amount : undefined,
+        prior: subjectLabel(line),
+        change: !priorId ? 'blank' : priorId === subjectId ? 'same' : 'different',
+      })),
+      apply(replace) {
+        const items = target.filter(({ priorId }) => !priorId || (replace && priorId !== subjectId));
+        if (!items.length) return;
+        subjectLabels.value[subjectId] = subjectName;
+        for (const { line } of items) line.subjectId = subjectId;
+        extra.design.queue('详情·带入往来科目');
+        message.success('已带入「' + subjectName + '」至 ' + items.length + ' 行，保存草稿后生效');
+      },
     };
-    if (blank.length) apply(blank);
-    if (replace.length) ask('另有 ' + replace.length + ' 行已填其他科目，确认替换为「' + subjectName + '」？', () => apply(replace));
-    else if (!blank.length) message.info('明细已使用该往来科目');
   }
   const pickedPartner = ref<string>();
   const pickedCurrency = ref<string>();
@@ -893,7 +946,7 @@
           if (key === 'sourceType') return originNames[row.sourceType ?? ''];
           if (key === 'sourceId') return canShowOrigin(row) ? row.sourceLabel : undefined;
           if ((key === 'sourceAmount' || key === 'sourceRemaining') && !canShowOrigin(row)) return;
-          if (key === 'subjectId' && row.subjectId) return subjectLabels.value[row.subjectId] ?? row.subjectName;
+          if (key === 'subjectId') return subjectLabel(row);
           return Reflect.get(row, labelKey(key));
         }),
       })),
@@ -905,7 +958,7 @@
     () => original.value
   );
   // 仅渲染当前页的控件，勾选、校验、提交始终以整单为准。
-  const { detailTable, page, size, offset, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
+  const { detailTable, page, size, rowNumber, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
     useDetailPage(lines, checked, rowKey);
   function ask(title: string, action: () => void | Promise<void>, danger = false) {
     if (confirm || busy.value) return;
@@ -1014,6 +1067,7 @@
     original.value = undefined;
     linkedContract.value = false;
     subjectLabels.value = {};
+    subjectPlan.value = undefined;
     pickedPartner.value = undefined;
     pickedCurrency.value = undefined;
     estimatedLines.value.clear();
@@ -1189,8 +1243,7 @@
       const invalid = rows.missing(draft.value, old, () => write('lines'));
       if (invalid) {
         tab.value = 'lines';
-        const found = /第 (\d+) 行/.exec(invalid.message);
-        if (found) reveal(Number(found[1]) - 1);
+        reveal(invalid.index);
         message.warning(invalid.message);
         return;
       }

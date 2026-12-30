@@ -97,6 +97,7 @@
               @press-enter="search"
             />
             <a-button :disabled="writing || searching" :loading="searching" @click="search">查询</a-button>
+            <a-button v-if="candidateTable?.hasQuery" :disabled="writing || searching" @click="candidateTable.reset()">清除表头筛选与排序</a-button>
           </div>
           <div class="hint">
             请选择同一往来对象、同币种的已过账单据。对账单还须已结算。
@@ -104,6 +105,7 @@
           </div>
           <div v-if="candidates.length >= 100" class="hint">当前显示前 100 条，输入目标单号可缩小范围。</div>
           <RecordTable
+            ref="candidateTable"
             :table-id="TABLE_ID_CONST.EMBEDDED.FINANCE_CANDIDATES"
             row-key="targetId"
             size="small"
@@ -111,6 +113,7 @@
             :data-source="candidates"
             :columns="candidateColumns"
             :custom-row="picker.customRow"
+            :record-view="picker.table.recordView"
             :pagination="false"
             :loading="searching"
             :scroll="{ x: 'max-content', y: 'max(134px, min(30dvh, 300px))' }"
@@ -120,15 +123,15 @@
               <a-radio
                 v-if="column.dataIndex === 'picked'"
                 :checked="picker.current?.targetId === record.targetId"
-                :disabled="writing"
+                :disabled="writing || searching"
                 :aria-label="'选择' + record.targetNumber"
-                @change="picker.locate(record.targetId)"
+                @change="pickCandidate(record)"
               />
               <span v-else-if="column.dataIndex === 'remaining'">{{ displayDecimal(record.remaining) }}</span>
               <span v-else-if="column.dataIndex === 'targetKind'">{{ config(record.targetKind).title }}</span>
               <span v-else>{{ record.targetNumber }}</span>
             </template>
-            <template #emptyText>{{ searchFailed ? '查询失败，请重试' : '未找到可用目标，请核对单号、权限和剩余额度' }}</template>
+            <template #emptyText>{{ searchFailed ? '查询失败，请重试' : candidates.length ? '当前筛选没有匹配的单据' : '未找到可用目标，请核对单号、权限和剩余额度' }}</template>
           </RecordTable>
         </template>
         <a-form layout="vertical" :model="tracked">
@@ -323,6 +326,7 @@
   }
   const before = ref<FinanceMatch>();
   const candidates = ref<MatchTarget[]>([]);
+  const candidateTable = ref<{ hasQuery: boolean; reset(): void }>();
   const picker = useRecordList(() => candidates.value, {
     key: (row) => row.targetId,
     disabled: () => writing.value || searching.value,
@@ -334,6 +338,11 @@
     { title: '单据编号', dataIndex: 'targetNumber', width: 216 },
     { title: '目标剩余（原币）', dataIndex: 'remaining', width: 170, align: 'right', ...detailHeader(true, (row: MatchTarget) => row.remaining) },
   ];
+  function pickCandidate(row: MatchTarget) {
+    if (!alive() || !open.value || before.value || !mayCreate.value || searching.value || writing.value || !candidates.value.includes(row)) return;
+    // 与按回车选择同一路径。筛选前已触发的单选事件也只能定位到当前结果内的行。
+    void picker.open(row);
+  }
   const keyword = ref('');
   const amount = ref<string | null>(),
     remark = ref('');
@@ -416,7 +425,7 @@
       !props.document.id ||
       searching.value ||
       !changed.value ||
-      (row ? !editable(row) : !mayCreate.value)
+      (row ? !editable(row) : !mayCreate.value || pick.sourceVersion !== page.value.version)
     )
       return;
     const body: MatchSave = {
