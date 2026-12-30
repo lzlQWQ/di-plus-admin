@@ -64,6 +64,7 @@ describe('供应商评估待办', () => {
     expect(access([], ['srm:directory:query']).view('categoryPath')).toBe(false);
     expect(access(['srmReview.dueDate']).view('overdue')).toBe(false);
     expect(access(['srmReview.status']).view('finished')).toBe(false);
+    expect(access(['srmReview.status']).view('unclaimed')).toBe(false);
     expect(access(['srmReview.inApproval']).keep(true)).toBe(false);
     expect(access(['srmReview.inApproval']).score()).toBe(false);
   });

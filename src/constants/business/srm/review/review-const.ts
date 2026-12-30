@@ -79,7 +79,7 @@ export function reviewAccess(user: Access) {
     if (field === 'categoryPath')
       return user.hasPermission('srm:directory:query') && ['mainName', 'firstName', 'name'].every((key) => user.canViewField('srmDirectory', key));
     if (field === 'overdue') return user.canViewField(resource, 'status') && user.canViewField(resource, 'dueDate');
-    if (field === 'finished') return user.canViewField(resource, 'status');
+    if (field === 'finished' || field === 'unclaimed') return user.canViewField(resource, 'status');
     return true;
   }
   const hasState = () => ['center', 'status', 'inApproval'].every(view);
