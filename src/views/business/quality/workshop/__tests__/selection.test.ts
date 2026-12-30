@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({ summary: vi.fn(), denied: new Set<string>() }));
 vi.mock('/@/api/business/quality/workshop/workshop-api', () => ({
   workshopApi: { page: async () => ({ data: { list: [], total: 0 } }), summary: api.summary },
 }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({

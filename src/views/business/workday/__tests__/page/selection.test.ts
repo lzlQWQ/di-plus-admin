@@ -15,7 +15,7 @@ vi.mock('/@/store/modules/system/user', () => ({
   }),
 }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true, readSaveFailure: () => ({ code: 30038 }) }));
 vi.mock('ant-design-vue', () => ({ message: { success: vi.fn(), warning: vi.fn() }, theme: { useToken: () => ({ token: { value: {} } }) } }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: () => null }));
@@ -62,6 +62,7 @@ let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
   grants.clear();
+  vi.clearAllMocks();
 });
 async function mount() {
   api.month.mockResolvedValue({ data: saved });
@@ -112,9 +113,24 @@ describe('日历工作周维护', () => {
     const radio = all(panel).find((el) => el.type === 'radio-group')!;
     radio.props['onUpdate:value']('REST');
     await settle();
+    const next = [{ ...saved[1] }, { ...saved[0], kind: 'REST', version: 12 }];
+    api.month.mockResolvedValueOnce({ data: next });
     api.update.mockResolvedValueOnce({ data: 1 });
     await click(panel, '保存');
     expect(api.update).toHaveBeenCalledExactlyOnceWith([{ id: saved[0].id, version: 0, kind: 'REST' }], undefined);
+    expect(panel.props.open).toBe(true);
+    expect(panel.props.dirty).toBe(false);
+    expect(radio.props.value).toBe('REST');
+    radio.props['onUpdate:value']('HOLIDAY');
+    await settle();
+    api.month.mockResolvedValueOnce({ data: next.map((row) => ({ ...row, kind: 'HOLIDAY', version: 25 })) });
+    api.update.mockResolvedValueOnce({ data: 2 });
+    await click(panel, '保存');
+    expect(api.update).toHaveBeenLastCalledWith([
+      { id: saved[0].id, version: 12, kind: 'HOLIDAY' },
+      { id: saved[1].id, version: 7, kind: 'HOLIDAY' },
+    ], undefined);
+    expect(panel.props.dirty).toBe(false);
   });
   it('生成走独立权限，旧备注没有修改权时只允许查看', async () => {
     grants.add('workdayCreate.kind');
@@ -150,5 +166,28 @@ describe('日历工作周维护', () => {
     api.generate.mockResolvedValueOnce({ data: 29 });
     await click(panel, '设置工作周');
     expect(api.generate).toHaveBeenCalledExactlyOnceWith({ yearMonth: '2027-01', weekdays: [1, 2, 3, 4, 5, 6] });
+    expect(panel.props.open).toBe(true);
+    expect(panel.props.dirty).toBe(false);
+    expect(panel.props['save-changes']).toBeUndefined();
+    expect(box.props.disabled).toBe(true);
   });
+});
+
+it('日历已更新但月份回读丢失原日期时提示并锁定，不能重新提交', async () => {
+  const root = await mount();
+  all(root).find((el) => el.type === 'button' && el.props.title?.includes('一号'))!.props.onClick();
+  await settle();
+  const panel = all(root).find((el) => el.type === 'panel')!;
+  all(panel).find((el) => el.type === 'textarea')!.props['onUpdate:value']('调整');
+  await settle();
+  api.update.mockResolvedValueOnce({ data: 1 });
+  api.month.mockResolvedValueOnce({ data: [saved[1]] });
+  const save = panel.props['save-changes'];
+  expect(await save()).toBe(false);
+  await settle();
+  expect(panel.props.open).toBe(true);
+  expect(panel.props['save-changes']).toBeUndefined();
+  expect(all(panel).some((el) => el.props.message?.includes('已保存'))).toBe(true);
+  await save();
+  expect(api.update).toHaveBeenCalledOnce();
 });

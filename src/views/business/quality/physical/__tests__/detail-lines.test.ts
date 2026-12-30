@@ -76,6 +76,38 @@ it('已审报告不可增删或提交，隐藏的实测值不产生筛选入口'
   expect(header('measured')).toBeUndefined();
 });
 
+it('没有来源新增权时不打开新增面板，仍可查看既有报告', async () => {
+  controls.readonly.add('qualityPhysicalCreate.sourceId');
+  const { button, reopen } = await mountLines(Form);
+  expect(button('确认送检')).toBeUndefined();
+  expect(controls.warning).toHaveBeenCalledOnce();
+  expect(api.sources).not.toHaveBeenCalled();
+  api.detail.mockResolvedValueOnce({ data: { id: '8', version: 1, status: 'VOID', sourceType: 'Inbound', tests: [] } });
+  await reopen?.('8');
+  await settle();
+  expect(button('关闭')).toBeDefined();
+  expect(api.create).not.toHaveBeenCalled();
+});
+
+it('来源查询中撤销新增填写权，迟到的候选不可选，重查不发请求', async () => {
+  let finish!: (response: unknown) => void;
+  api.sources.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+  const { root, rows } = await mountLines(Form);
+  const input = all(root).find((n) => n.type === 'enum-select')!.props;
+  input['onUpdate:value']('Inbound');
+  input.onChange('Inbound');
+  await settle();
+  expect(api.sources).toHaveBeenCalledOnce();
+  controls.readonly.add('qualityPhysicalCreate.sourceId');
+  finish({ data: [{ sourceId: '31', sourceVersion: 4, sourceNumber: '应丢弃' }] });
+  await settle();
+  expect(rows()).toHaveLength(0);
+  input.onChange('Inbound');
+  await settle();
+  expect(api.sources).toHaveBeenCalledOnce();
+  expect(api.create).not.toHaveBeenCalled();
+});
+
 it('切换来源类型重置旧筛选，晚到的来源查询不能替换新类型或参与送检', async () => {
   let finish!: (data: unknown) => void;
   api.sources.mockReturnValueOnce(new Promise((resolve) => (finish = resolve))).mockResolvedValueOnce({

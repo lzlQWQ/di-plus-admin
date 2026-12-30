@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { TableOperator, useDefaultColumnVisibility } from '/@/test-utils/reference-layout';
 import { defineComponent, h, onMounted } from 'vue';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import List from '../list.vue';
@@ -6,29 +7,55 @@ import List from '../list.vue';
 const showModal = vi.hoisted(() => vi.fn());
 const bid = vi.hoisted(() => ({
   detail: vi.fn(), transition: vi.fn(), warning: vi.fn(), allowed: true, session: 1,
+  references: vi.fn(), resources: new Set<string>(),
+  pageRows: [] as { id: string; customerId?: string; customerIdLabel?: string }[],
+  denied: new Set<string>(), companyColumns: undefined as { dataIndex: string }[] | undefined,
 }));
+vi.mock('/@/lib/axios', () => ({ getRequest: bid.references }));
 vi.mock('ant-design-vue', () => ({
   theme: { useToken: () => ({ token: { value: {} } }) },
   message: { loading: vi.fn(), warning: bid.warning, success: vi.fn() },
 }));
 vi.mock('@ant-design/icons-vue', () => ({ PlusOutlined: container('plus') }));
 vi.mock('/@/store/modules/system/user', () => ({
-  useUserStore: () => ({ hasPermission: (permission: string) => permission !== 'project:bid:award' || bid.allowed, canEditField: () => true, canViewField: () => true }),
+  useUserStore: () => ({
+    permissionsReady: true,
+    dynamicResources: bid.resources,
+    hasPermission: (permission: string) => !bid.denied.has(permission) && (permission !== 'project:bid:award' || bid.allowed),
+    canEditField: () => true,
+    canViewField: (module: string, key: string) => !bid.denied.has(module + '.' + key),
+  }),
 }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => bid.session, isCurrentSession: (value: number) => bid.session === value }));
 vi.mock('/@/api/business/project/project-api', () => ({
   projectApi: (kind: string) => ({
-    page: async () => ({ list: kind === 'bid' ? [{ id: '1', version: 4, status: 'SUBMITTED' }, { id: '2', version: 2, status: 'SUBMITTED' }] : [{ id: '1' }, { id: '2' }], total: 2 }),
+    page: async () => ({
+      list: bid.pageRows.length ? bid.pageRows : kind === 'bid'
+        ? [{ id: '1', version: 4, status: 'SUBMITTED' }, { id: '2', version: 2, status: 'SUBMITTED' }]
+        : [{ id: '1' }, { id: '2' }],
+      total: bid.pageRows.length || 2,
+    }),
     detail: bid.detail, transition: bid.transition,
   }),
 }));
-vi.mock('/@/components/business/design/company-tools.vue', () => ({ default: container('tools') }));
+vi.mock('/@/components/business/design/company-tools.vue', () => ({
+  default: defineComponent({
+    setup(_, { attrs, expose }) {
+      expose({
+        referencesReady: true,
+        get arranged() { return bid.companyColumns ?? attrs.columns; },
+      });
+      return () => h('tools', attrs);
+    },
+  }),
+}));
 vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: container('filter') }));
-vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: TableOperator }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
   default: defineComponent({
     inheritAttrs: false,
     setup(_, { slots, attrs, expose }) {
+      useDefaultColumnVisibility(attrs);
       const reset = () => (attrs.onLocalRows as ((items: unknown) => void) | undefined)?.(attrs['data-source']);
       onMounted(reset);
       expose({ reset });
@@ -59,6 +86,90 @@ async function mount(kind: 'design' | 'bid' = 'design') {
   const open = (id: string) => table.customRow({ id }).onDblclick({ target: {} });
   return { root, create, table, open, close: () => app.unmount() };
 }
+
+const customerKey = '9007199254740993555';
+const withCustomer = { id: '1', customerId: customerKey, customerIdLabel: '客户甲' };
+const customerField = 'reference.customerId.customer.ext_delivery';
+
+it.each(['design', 'bid'] as const)('%s 列表按客户键读取动态值，换序后跟随客户列，隐藏时清除展示', async (kind) => {
+  bid.resources.add('customer');
+  bid.pageRows = [withCustomer, { ...withCustomer, id: '2' }, { id: '3', customerId: '42' }, { id: '4', customerIdLabel: '客户甲' }];
+  bid.references.mockReset().mockResolvedValue({
+    data: { columns: [{ code: 'ext_delivery', label: '交期' }], rows: [{ id: customerKey, values: { ext_delivery: '三天' } }] },
+  });
+  const vm = await mount(kind);
+  try {
+    await settle();
+    expect(bid.references).toHaveBeenCalledTimes(1);
+    expect(bid.references).toHaveBeenCalledWith('/admin/pageFields/customer/references', { view: 'list', ids: customerKey });
+    const operator = all(vm.root).find((node) => node.type === 'operator')!.props;
+    const columns = operator['model-value'] as { dataIndex: string }[];
+    expect(columns.some((column) => column.dataIndex === customerField)).toBe(false);
+    const name = columns.find((c) => c.dataIndex === 'name')!;
+    const customer = columns.find((c) => c.dataIndex === 'customerId')!;
+    operator['onUpdate:modelValue']([{ ...customer, width: 240 }, name]);
+    await settle();
+    const [base, field, last] = vm.table.columns;
+    expect(base).toMatchObject({ title: '客户', width: 240, headerQuery: 'resize' });
+    expect(field).toMatchObject({ title: '客户·交期', dataIndex: customerField, headerQuery: 'resize' });
+    expect(last.dataIndex).toBe('name');
+    expect(bid.pageRows.map(base.companyDisplay)).toEqual(['客户甲', '客户甲', '—', '—']);
+    expect(bid.pageRows.map(field.companyDisplay)).toEqual(['三天', '三天', '—', '—']);
+    bid.pageRows = [{ id: '5' }];
+    await operator.refresh();
+    await settle();
+    expect(vm.table.columns).toEqual([name]);
+    expect(bid.references).toHaveBeenCalledTimes(1);
+    expect(field.companyDisplay(withCustomer)).toBe('—');
+    bid.pageRows = [withCustomer];
+    await operator.refresh();
+    await settle();
+    expect(vm.table.columns[0]).toMatchObject({ dataIndex: 'customerId', width: 240 });
+    expect(vm.table.columns[1].companyDisplay(withCustomer)).toBe('三天');
+    const restored = vm.table.columns[1];
+    operator['onUpdate:modelValue']([name]);
+    await settle();
+    expect(vm.table.columns).toEqual([name]);
+    expect(restored.companyDisplay(withCustomer)).toBe('—');
+    expect(base.companyDisplay(withCustomer)).toBe('—');
+    expect(bid.references).toHaveBeenCalledTimes(2);
+  } finally {
+    vm.close();
+    bid.pageRows = [];
+    bid.resources.clear();
+  }
+});
+
+it('旧分页缺少客户键或标签、公司隐藏客户、项目或档案撤权时均不加空列或读取动态值', async () => {
+  bid.resources.add('customer');
+  bid.references.mockReset();
+  try {
+    for (const [kind, denied] of [
+      ['design', '旧接口'], ['bid', '公司隐藏'], ['design', 'designTask.customerId'],
+      ['bid', 'bidProject.customerId'], ['design', 'customer.name'], ['bid', 'customer:archive:query'],
+    ] as const) {
+      bid.pageRows = denied === '旧接口' ? [{ id: '1' }, { id: '2', customerId: customerKey }, { id: '3', customerIdLabel: '客户甲' }] : [withCustomer];
+      bid.companyColumns = denied === '公司隐藏' ? [{ dataIndex: 'name' }] : undefined;
+      bid.denied = new Set([denied]);
+      const vm = await mount(kind);
+      try {
+        await settle();
+        const keys = vm.table.columns.map((column: { dataIndex: string }) => column.dataIndex);
+        expect(keys, denied).toContain('name');
+        expect(keys, denied).not.toContain('customerId');
+        expect(keys, denied).not.toContain(customerField);
+        expect(bid.references, denied).not.toHaveBeenCalled();
+      } finally {
+        vm.close();
+      }
+    }
+  } finally {
+    bid.pageRows = [];
+    bid.companyColumns = undefined;
+    bid.denied.clear();
+    bid.resources.clear();
+  }
+});
 
 const project = {
   id: '1', version: 4, status: 'SUBMITTED',
@@ -199,6 +310,62 @@ it('项目版本变化、重复标段和缺少登记权均不得开启结果编�
   }
 });
 
+it('标段登记成功后仍在原弹窗显示回读结果，不重复提交', async () => {
+  const vm = await award();
+  try {
+    vm.input('textarea')['onUpdate:value']('初次登记');
+    await click(vm.root, '全选当前（3）');
+    await click(vm.root, '设为中标（3）');
+    const submit = vm.button('提交全部标段（3）')!.onClick;
+    bid.transition.mockResolvedValueOnce(project.id);
+    bid.detail.mockResolvedValueOnce({
+      ...project, version: 5, status: 'AWARDED', opinion: '已核对',
+      lines: project.lines.map((row) => ({ ...row, passed: true, opinion: '已中标' })),
+    });
+    await submit();
+    await settle();
+    expect(vm.input('modal').open).toBe(true);
+    expect(vm.input('textarea').value).toBe('已核对');
+    expect(vm.detailTable()!['data-source'][0].opinion).toBe('已中标');
+    expect(vm.button('提交全部标段（3）')).toBeUndefined();
+    await submit();
+    expect(bid.transition).toHaveBeenCalledTimes(1);
+    await click(vm.root, '关闭');
+    expect(vm.input('modal').open).toBe(false);
+  } finally {
+    vm.close();
+  }
+});
+
+it('登记结果按报价外键补列，保留原标段键且不回传报价外键或动态值', async () => {
+  const targetId = '9007199254740993555';
+  bid.resources.add('sampleQuote');
+  bid.references.mockResolvedValue({
+    data: { columns: [{ code: 'ext_note', label: '工艺' }], rows: [{ id: targetId, values: { ext_note: '针织' } }] },
+  });
+  const lines = project.lines.map((row, i) => i ? row : { ...row, targetId, targetIdLabel: '报价单' });
+  const vm = await award({ ...project, lines });
+  try {
+    await settle();
+    const table = vm.detailTable()!;
+    expect(bid.references).toHaveBeenCalledWith('/admin/pageFields/sampleQuote/references', { view: 'detail', ids: targetId });
+    const column = table.columns.find((item: { reference?: boolean }) => item.reference);
+    expect(column.companyDisplay(table['data-source'][0])).toBe('针织');
+    expect(column.companyDisplay(table['data-source'][1])).toBe('—');
+    vm.input('textarea')['onUpdate:value']('已核对');
+    await click(vm.root, '全选当前（3）');
+    await click(vm.root, '设为中标（3）');
+    bid.transition.mockResolvedValueOnce(project.id);
+    bid.detail.mockResolvedValueOnce({ ...project, version: 5, status: 'AWARDED', lines: lines.map((row) => ({ ...row, passed: true })) });
+    await click(vm.root, '提交全部标段（3）');
+    expect(bid.transition.mock.calls[0][1].awards).toEqual(project.lines.map((row) => ({ id: row.id, passed: true, opinion: undefined })));
+    expect(vm.detailTable()!['data-source'][0].targetId).toBe(targetId);
+  } finally {
+    vm.close();
+    bid.resources.clear();
+  }
+});
+
 it('设计项目等待详情期间不能切到另一条或重复新建，完成后解锁', async () => {
   let complete!: () => void;
   showModal.mockImplementationOnce(() => new Promise<void>((done) => (complete = done)));
@@ -238,6 +405,26 @@ it('同一轮重复新建只打开一次，请求失败后允许重试', async (
     expect(vm.create.loading).toBe(false);
     await vm.create.onClick();
     expect(showModal).toHaveBeenCalledTimes(2);
+  } finally {
+    vm.close();
+  }
+});
+
+it('保存刷新保留可见勾选并定位当前项目，普通查询继续清空选择', async () => {
+  const vm = await mount('bid');
+  try {
+    vm.table.rowSelection.onChange(['1', '2']);
+    await settle();
+    const panel = all(vm.root).find((element) => element.type === 'form-panel')!.props;
+    await panel.onReloadList('2');
+    await settle();
+    expect(vm.table.rowSelection.selectedRowKeys).toEqual(['1', '2']);
+    expect(vm.table.customRow({ id: '2' })['aria-current']).toBe(true);
+    expect(showModal).not.toHaveBeenCalled();
+    await all(vm.root).find((element) => element.type === 'form')!.props.onFinish();
+    await settle();
+    expect(vm.table.rowSelection.selectedRowKeys).toEqual([]);
+    expect(vm.table.customRow({ id: '2' })['aria-current']).toBeUndefined();
   } finally {
     vm.close();
   }

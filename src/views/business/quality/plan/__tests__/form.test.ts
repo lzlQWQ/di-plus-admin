@@ -21,6 +21,7 @@ vi.mock('/@/components/business/design/inline', () => ({
     load: vi.fn(),
     dirty: { value: false },
     ready: { value: true },
+    problem: { value: '' },
     validate: () => true,
     attach: (body: object) => ({ ...body, extensions: { memo: ['扩展字段'] } }),
     design: { markCopy: api.copy, actionConfig: vi.fn() },
@@ -108,12 +109,34 @@ describe('品质方案表单', () => {
     const { root, view, draft } = await mount();
     await view.showModal(source.id);
     Object.assign(draft(), { name: '更名', requirement: '越权内容', customerId: undefined });
+    api.detail.mockResolvedValueOnce({ data: { ...source, version: 8, name: '更名', customerId: null } });
     await click(root, '保存');
     expect(api.update).toHaveBeenCalledWith(
       { id: source.id, version: 0, name: '更名', customerId: null, extensions: { memo: ['扩展字段'] } },
       undefined
     );
-    expect(view.isOpen).toBe(false);
+    expect(view.isOpen).toBe(true);
+    expect(draft().name).toBe('更名');
+    expect(draft().requirement).toBe(source.requirement);
+    draft().name = '二次修改';
+    api.detail.mockResolvedValueOnce({ data: { ...source, version: 12, name: '二次修改', published: true } });
+    await click(root, '保存');
+    expect(api.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: source.id, version: 8, name: '二次修改' }), undefined
+    );
+    expect(view.isOpen).toBe(true);
+    expect(content(root)).not.toContain('保存');
+  });
+  it('保存完成但回读失败时保留面板并阻止使用旧版本重复提交', async () => {
+    const { root, view, draft } = await mount();
+    await view.showModal(source.id);
+    draft().name = '待核对';
+    api.detail.mockRejectedValueOnce(new Error('unavailable'));
+    await click(root, '保存');
+    expect(view.isOpen).toBe(true);
+    expect(all(root).some((el) => el.type === 'alert' && String(el.props.message).includes('已保存'))).toBe(true);
+    expect(all(root).some((el) => el.type === 'button' && content(el) === '保存')).toBe(false);
+    expect(api.update).toHaveBeenCalledOnce();
   });
   it('已发布只读，历史入口单独授权', async () => {
     const { root, view } = await mount(true);
@@ -132,11 +155,21 @@ describe('品质方案表单', () => {
     await click(root, '保存');
     expect(api.create).not.toHaveBeenCalled();
     draft().effectiveDate = '2027-01-01';
+    const newId = '90071992547409999';
+    api.create.mockResolvedValueOnce({ data: newId });
+    api.detail.mockResolvedValueOnce({ data: { ...source, id: newId, version: 5, effectiveDate: '2027-01-01' } });
     await click(root, '保存');
     expect(api.copy).toHaveBeenCalled();
     const body = api.create.mock.calls[0][0];
     expect(body).toMatchObject({ effectiveDate: '2027-01-01', customerId: source.customerId });
     for (const k of ['id', 'published', 'version', 'customerName']) expect(body).not.toHaveProperty(k);
+    expect(view.isOpen).toBe(true);
+    expect(api.detail).toHaveBeenLastCalledWith(newId);
+    draft().name = '新版调整';
+    api.detail.mockResolvedValueOnce({ data: { ...source, id: newId, version: 6, name: '新版调整', effectiveDate: '2027-01-01' } });
+    await click(root, '保存');
+    expect(api.create).toHaveBeenCalledOnce();
+    expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ id: newId, version: 5, name: '新版调整' }), undefined);
   });
   it('成品方案复制保留品牌和分类，历史名称不参与提交', async () => {
     const { root, view, draft } = await mount(true);

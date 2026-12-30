@@ -130,6 +130,7 @@ function mount() {
     'a-form',
     'a-radio-group',
     'a-button',
+    'a-spin',
     'a-space',
     'a-tag',
     'a-radio',

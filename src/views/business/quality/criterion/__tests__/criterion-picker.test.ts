@@ -15,6 +15,7 @@ const user = reactive({
 });
 vi.mock('/@/api/business/quality/criterion/criterion-api', () => ({ qualityCriterionApi: api }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: api.captureError } }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({ id: api.session }), getSessionGeneration: () => api.session, isCurrentSession: (session: { id: number }) => session.id === api.session }));
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
 vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: ref({}) }) }, message: { loading: vi.fn() } }));

@@ -16,6 +16,7 @@ vi.mock('/@/store/modules/system/user', () => ({
     permissionsReady: true,
     hasPermission: (key: string) => !denied.has(key),
     canViewField: (resource: string, key: string) => !denied.has(resource + '.' + key),
+    canEditField: (resource: string, key: string) => !denied.has(resource + '.' + key),
   }),
 }));
 vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: { value: {} } }) }, message: { warning: api.warning }, Modal: {} }));
@@ -65,6 +66,42 @@ async function mount(records: Physical[] = rows) {
   const button = () => all(root).find((element) => element.type === 'button' && content(element).includes('合并打印'));
   return { root, select, button };
 }
+
+it('新增送检要求来源可见且能新增填写、状态可见。撤权后旧按钮也不能打开表单', async () => {
+  const { root } = await mount();
+  const add = () => all(root).find((item) => item.type === 'button' && content(item).trim() === '新增送检');
+  for (const key of [
+    'quality:physical:add',
+    'qualityPhysical.status',
+    'qualityPhysical.sourceType',
+    'qualityPhysical.sourceId',
+    'qualityPhysicalCreate.sourceType',
+    'qualityPhysicalCreate.sourceId',
+  ]) {
+    const invoke = add()!.props.onClick;
+    denied.add(key);
+    await invoke();
+    await settle();
+    expect(add()).toBeUndefined();
+    expect(api.open).not.toHaveBeenCalled();
+    denied.delete(key);
+    await settle();
+  }
+  denied.add('qualityPhysicalCreate.remark');
+  await click(root, '新增送检');
+  expect(api.open).toHaveBeenCalledOnce();
+  expect(api.open).toHaveBeenCalledWith();
+  expect(api.get).toHaveBeenCalledTimes(1);
+});
+
+it('单号与同单色行来源可完整换行，长说明仍保留省略显示', async () => {
+  const { root } = await mount();
+  const { columns } = all(root).find((element) => element.type === 'table')!.props;
+  const column = (key: string) => columns.find((item: { dataIndex: string }) => item.dataIndex === key);
+  expect(column('number').ellipsis).toBe(false);
+  expect(column('sourceId').ellipsis).toBe(false);
+  expect(column('remark').ellipsis).toBe(true);
+});
 
 it('单选仍开原预览，多选携带每份完整主键和重复版本值，逐份打印状态、判定与零值', async () => {
   const { root, select } = await mount();

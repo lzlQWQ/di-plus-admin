@@ -28,6 +28,7 @@ vi.mock('/@/store/modules/system/user', () => ({
     canEditField: (resource: string, key: string) => !mock.denied.has(resource + '.' + key + '.edit'),
   }),
 }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({
   captureSession: () => ({ generation: mock.generation }),
   isCurrentSession: (session: { generation: number }) => session.generation === mock.generation,
@@ -394,4 +395,41 @@ it('依赖付款方式及仓库的开关须校验非空，允许明确清空库�
       { code: 'bin', value: '' },
     ],
   });
+});
+
+it('保存并生效留在当前分组，以服务端回填值和新版本继续修改', async () => {
+  const revised = items.map((entry) => entry.code === 'payType' ? { ...entry, value: '月结' } : entry);
+  mock.update.mockResolvedValueOnce({ data: { version: 13, items: revised } })
+    .mockResolvedValueOnce({ data: { version: 17, items: revised.map((entry) => entry.code === 'loss' ? { ...entry, value: '2.5' } : entry) } });
+  const { edit, change, control, group, save, find, rows } = await mount();
+  await edit();
+  await group('采购');
+  change('付款方式', '原付款');
+  await settle();
+  const submit = find('panel')['save-changes'];
+  await save();
+  expect(find('panel').dirty).toBe(false);
+  expect(control('付款方式').value).toBe('月结');
+  expect(rows().find((entry) => entry.code === 'payType')?.value).toBe('月结');
+  await submit();
+  expect(mock.update).toHaveBeenCalledOnce();
+  change('损耗', '2.5');
+  await settle();
+  await save();
+  expect(mock.update).toHaveBeenLastCalledWith({ version: 13, changes: [{ code: 'loss', value: '2.5' }] });
+});
+
+it('已生效但未取得最新配置时保留提示，不再提交原版本', async () => {
+  mock.update.mockResolvedValueOnce({ data: null });
+  const { edit, toggle, save, find, root } = await mount();
+  await edit();
+  toggle('生成制单', 1);
+  await settle();
+  const saveAgain = all(root).find((el) => el.type === 'button' && content(el) === '保存并生效')!.props.onClick;
+  await save();
+  expect(find('panel').open).toBe(true);
+  expect(content(root)).not.toContain('保存并生效');
+  expect(mock.warning).toHaveBeenCalledWith(expect.stringContaining('配置已保存'));
+  await saveAgain();
+  expect(mock.update).toHaveBeenCalledOnce();
 });

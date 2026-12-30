@@ -4,13 +4,7 @@
  * @author lzl
  * @since 2026-12-28
  */
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
-import ts from 'typescript';
-import * as VueRuntime from 'vue';
-import { defineComponent, h, ref, ssrContextKey } from 'vue';
+import { defineComponent, h, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
 import { advanceSession, unbindTabSession } from '/@/lib/session-response';
@@ -165,6 +159,7 @@ vi.mock('/@/components/business/design/inline', () => ({
   useInlineFields: () => ({
     design: { schema: inlineSchemaRef },
     ready: inlineReadyRef,
+    problem: ref(''),
     dirty: inlineDirtyRef,
     writable: inlineWritableRef,
     load: inlineMock.load,
@@ -281,6 +276,7 @@ const ANT_STUBS: Record<string, ReturnType<typeof defineComponent>> = {
   'a-col': container('a-col'),
   'a-card': container('a-card'),
   'a-space': container('a-space'),
+  'a-popover': container('a-popover'),
   'a-spin': container('a-spin'),
   'a-alert': defineComponent({ props: ['message', 'type'], setup: (p) => () => h('a-alert', p, p.message) }),
   'a-result': defineComponent({ props: ['status', 'title'], setup: (p) => () => h('a-result', p, p.title) }),
@@ -310,33 +306,6 @@ const ANT_STUBS: Record<string, ReturnType<typeof defineComponent>> = {
   'a-empty': container('a-empty'),
 };
 
-const testDir = dirname(fileURLToPath(import.meta.url));
-
-function ensureClientRender(component: Record<string, unknown>, relativeVuePath: string) {
-  if (!component.render && component.ssrRender) {
-    const filename = resolve(testDir, relativeVuePath);
-    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
-    const { bindings } = compileScript(descriptor, { id: relativeVuePath });
-    const compiled = compileTemplate({
-      source: descriptor.template!.content,
-      filename,
-      id: relativeVuePath,
-      ssr: false,
-      compilerOptions: { mode: 'function', bindingMetadata: bindings, expressionPlugins: ['typescript'] },
-    });
-    const jsCode = ts.transpileModule(compiled.code, {
-      compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.None },
-    }).outputText;
-    component.render = new Function('Vue', jsCode)(VueRuntime);
-  }
-  return component;
-}
-
-ensureClientRender(ApsNodeList as unknown as Record<string, unknown>, '../list.vue');
-ensureClientRender(ApsNodeForm as unknown as Record<string, unknown>, '../form.vue');
-ensureClientRender(PartnerReferenceSelect as unknown as Record<string, unknown>, '../../../../../components/business/partner/reference-select.vue');
-ensureClientRender(CategoryTreeSelect as unknown as Record<string, unknown>, '../../../../../components/business/product/category-tree-select/index.vue');
-
 const activeUnmounts: Array<() => void> = [];
 
 function mountNode<T = Record<string, unknown>>(
@@ -345,7 +314,6 @@ function mountNode<T = Record<string, unknown>>(
 ): { root: TestNode; vm: T } {
   const root = node('root');
   const app = renderer.createApp(comp, props);
-  app.provide(ssrContextKey, { modules: new Set() });
   for (const [name, stub] of Object.entries(ANT_STUBS)) {
     app.component(name, stub);
   }
@@ -628,8 +596,11 @@ describe('排产档案-生产节点前端与共享多选选择器单元测试', 
     vm.draft.reachRate = '85.50';
     vm.draft.shortName = '';
     nodeApiMock.update.mockResolvedValue({ data: undefined });
+    nodeApiMock.queryDetail.mockResolvedValueOnce({ data: { ...detail, version: 4, reachRate: '85.50', shortName: null } });
     const ok = await vm.handleSave();
     expect(ok).toBe(true);
+    expect(vm.open).toBe(true);
+    expect(vm.draft.reachRate).toBe('85.50');
     expect(nodeApiMock.update).toHaveBeenCalledWith({
       id: detail.id,
       version: detail.version,
@@ -640,11 +611,14 @@ describe('排产档案-生产节点前端与共享多选选择器单元测试', 
 
     // 6. 新建提交携带页面设计版本 designRevision
     nodeApiMock.create.mockResolvedValue({ data: '900719925474099399' });
+    nodeApiMock.queryDetail.mockResolvedValueOnce({ data: { ...detail, id: '900719925474099399', version: 1, name: '新建节点' } });
     await vm.showCreate();
     await settle();
     vm.draft.name = '新建节点';
     const createdOk = await vm.handleSave();
     expect(createdOk).toBe(true);
+    expect(vm.open).toBe(true);
+    expect(nodeApiMock.queryDetail).toHaveBeenLastCalledWith('900719925474099399');
     expect(nodeApiMock.create).toHaveBeenCalledWith(
       expect.objectContaining({
         name: '新建节点',

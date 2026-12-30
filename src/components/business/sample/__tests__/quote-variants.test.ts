@@ -79,6 +79,22 @@ describe('同款批量报价色码浏览框', () => {
     ).toEqual([{ name: '白', code: 'W' }]);
     expect(variantKey({ color: '蓝/深', size: 'S' })).not.toEqual(variantKey({ color: '蓝', size: '深/S' }));
   });
+  it('颜色和尺码用真实档案键预览，子行主键不作关联，报价提交仍只含原始名称', async () => {
+    const colorRows = [{ name: '红', code: 'R', id: '81', colorId: '91' }];
+    const sizeRows = [{ name: 'S', code: '01', id: '82', sizeId: '92' }];
+    const color = uniqueChoices(colorRows);
+    const size = uniqueChoices(sizeRows);
+    expect(color).toEqual([{ name: '红', code: 'R', colorId: '91' }]);
+    expect(size).toEqual([{ name: 'S', code: '01', sizeId: '92' }]);
+    const { root, table, select, onApply } = mount({ options: { color, size, excluded: false } });
+    const row = table().dataSource[0];
+    expect(row).toMatchObject({ colorId: '91', sizeId: '92' });
+    select().onChange([row.key]);
+    await settle();
+    await click(root, '确认所选（1）');
+    expect(onApply).toHaveBeenCalledExactlyOnceWith([{ color: '红', size: 'S' }], false);
+  });
+
   it('不默认选择，现有组合、越过剩余草稿数、伪造勾选都不生效', async () => {
     const key = variantKey({ color: '红', size: 'S' });
     const { root, table, select, onApply } = mount({ remaining: 1, existing: new Set([key]) });

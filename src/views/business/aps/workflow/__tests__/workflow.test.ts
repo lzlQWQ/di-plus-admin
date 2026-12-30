@@ -13,6 +13,7 @@ import * as VueRuntime from 'vue';
 import { defineComponent, h, ref, ssrContextKey } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
+import { useDefaultColumnVisibility } from '/@/test-utils/reference-layout';
 import { advanceSession, unbindTabSession } from '/@/lib/session-response';
 import type { ApsWorkflowRowVO, ApsWorkflowVO } from '/@/api/business/aps/workflow/workflow-model';
 import WorkflowGraph from '../../components/workflow-graph.vue';
@@ -149,6 +150,7 @@ vi.mock('/@/components/business/design/inline', () => ({
   useInlineFields: () => ({
     design: { schema: ref(designSchemaRef) },
     ready: ref(inlineMock.ready),
+    problem: ref(''),
     dirty: ref(inlineMock.dirty),
     writable: ref(inlineMock.writable),
     load: inlineMock.load,
@@ -319,7 +321,8 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
     name: 'RecordTable',
     props: ['columns', 'dataSource', 'loading', 'query', 'customRow', 'recordView'],
     emits: ['queryChange'],
-    setup(props, { slots, expose, emit }) {
+    setup(props, { attrs, slots, expose, emit }) {
+      useDefaultColumnVisibility(attrs, () => props.columns);
       const owner = Symbol('record-table');
       const hasQuery = ref(false);
       const onHeaderScope = (visible?: object[]) => {
@@ -332,7 +335,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
         h(
           'div',
           { 'data-record-table': true, 'data-row-count': String((props.dataSource ?? []).length), onHeaderScope },
-          (props.dataSource ?? []).map((record: Record<string, unknown>, idx: number) => {
+          [slots.action?.(), ...(props.dataSource ?? []).map((record: Record<string, unknown>, idx: number) => {
             const rowHandlers =
               typeof props.customRow === 'function'
                 ? (props.customRow(record, idx) as Record<string, unknown>)
@@ -346,7 +349,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
                   : h('span', String(record[String(column.dataIndex)] ?? ''))
               )
             );
-          })
+          })]
         );
     },
   }),
@@ -662,6 +665,7 @@ describe('生产流程主档表单 form.vue', () => {
     await settle();
 
     // 默认创建时带出全部 9 项口径与 designRevision
+    workflowApiMock.queryDetail.mockResolvedValueOnce({ data: { ...SAMPLE_WORKFLOW, id: '900719925474099509', version: 1 } });
     const saveBtn = findButton(root, '保存');
     expect(saveBtn).toBeDefined();
     await saveBtn?.props.onClick?.();
@@ -678,6 +682,8 @@ describe('生产流程主档表单 form.vue', () => {
       })
     );
     expect(onReload).toHaveBeenCalledWith('900719925474099509');
+    expect(workflowApiMock.queryDetail).toHaveBeenLastCalledWith('900719925474099509');
+    expect(findButton(root, '保存')).toBeDefined();
     app.unmount();
 
     // 缺少必填字段 name 修改权时显示警告并禁用保存

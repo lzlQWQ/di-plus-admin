@@ -5,13 +5,8 @@
  * @author lzl
  * @since 2026-12-28
  */
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
-import ts from 'typescript';
 import * as VueRuntime from 'vue';
-import { defineComponent, h, ref, ssrContextKey } from 'vue';
+import { defineComponent, h, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
 import { advanceSession, unbindTabSession } from '/@/lib/session-response';
@@ -158,6 +153,7 @@ vi.mock('/@/components/business/design/inline', () => ({
   useInlineFields: () => ({
     design: { schema: ref(designSchemaRef) },
     ready: ref(inlineMock.ready),
+    problem: ref(''),
     dirty: ref(inlineMock.dirty),
     writable: ref(inlineMock.writable),
     load: inlineMock.load,
@@ -496,41 +492,9 @@ const antStubs: Record<string, ReturnType<typeof defineComponent>> = {
   }),
 };
 
-const testDir = dirname(fileURLToPath(import.meta.url));
-
-function ensureClientRender(component: Record<string, unknown>, relativeVuePath: string) {
-  if (!component.render && component.ssrRender) {
-    const filename = resolve(testDir, relativeVuePath);
-    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
-    const { bindings } = compileScript(descriptor, { id: relativeVuePath });
-    const compiled = compileTemplate({
-      source: descriptor.template!.content,
-      filename,
-      id: relativeVuePath,
-      ssr: false,
-      compilerOptions: {
-        mode: 'function',
-        bindingMetadata: bindings,
-        expressionPlugins: ['typescript'],
-        hoistStatic: false,
-      },
-    });
-    const jsCode = ts.transpileModule(compiled.code, {
-      compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.None },
-    }).outputText;
-    component.render = new Function('Vue', jsCode)(VueRuntime);
-  }
-  return component;
-}
-
-ensureClientRender(WorkflowGraph as unknown as Record<string, unknown>, '../../components/workflow-graph.vue');
-ensureClientRender(ApsPeriodForm as unknown as Record<string, unknown>, '../form.vue');
-ensureClientRender(ApsPeriodList as unknown as Record<string, unknown>, '../list.vue');
-
 function mountComponent(component: unknown, props: Record<string, unknown> = {}) {
   const host = node('root');
   const app = renderer.createApp(component as never, props);
-  app.provide(ssrContextKey, { modules: new Set() });
   for (const [name, comp] of Object.entries(antStubs)) {
     app.component(name, comp);
   }
@@ -722,7 +686,8 @@ describe('生产周期主档表单（ApsPeriodForm）', () => {
   });
 
   it('编辑款号分类按增删差异提交（addedCategoryIds / removedCategoryIds），不提交未变更标量与禁用状态', async () => {
-    periodApiMock.queryDetail.mockResolvedValueOnce({ data: samplePeriod(0) });
+    periodApiMock.queryDetail.mockResolvedValueOnce({ data: samplePeriod(0) })
+      .mockResolvedValueOnce({ data: { ...samplePeriod(0), version: 9, categoryIds: ['cat-2', 'cat-3'] } });
     periodApiMock.update.mockResolvedValueOnce({ data: undefined });
 
     const mounted = mountComponent(ApsPeriodForm);
@@ -756,6 +721,7 @@ describe('生产周期主档表单（ApsPeriodForm）', () => {
     expect(sent.name).toBeUndefined();
     expect(sent.disabledFlag).toBeUndefined();
     expect(sent.advanceDays).toBeUndefined();
+    expect(findOne(mounted.host, (n) => n.type === 'category-tree-select')).toBeDefined();
     mounted.unmount();
   });
 
@@ -915,6 +881,10 @@ describe('生产周期主页面（ApsPeriodList）与共用流程图 mode="perio
     await settle();
 
     const saveBtn = findOne(modal as TestNode, (n) => n.type === 'button' && content(n).includes('保存'));
+    periodApiMock.queryRows.mockResolvedValueOnce({ data: {
+      ...period, version: 7,
+      rows: period.rows?.map((row) => row.workflowRowId === '602' ? { ...row, productionDays: 0 } : row),
+    } });
     (saveBtn?.props.onClick as () => void)();
     await settle();
 
@@ -926,6 +896,16 @@ describe('生产周期主页面（ApsPeriodList）与共用流程图 mode="perio
     expect(savedRow.summaryDays).toBeUndefined();
     expect(savedRow.diffDays).toBeUndefined();
     expect(savedRow.advanceDays).toBeUndefined();
+    const retained = findOne(mounted.host, (n) => n.type === 'modal');
+    expect(retained).toBeDefined();
+    const inputs = findAll(retained as TestNode, (n) => n.type === 'input-number');
+    (inputs[1].props.onInput as (val: number) => void)(2);
+    await settle();
+    const repeat = findOne(retained as TestNode, (n) => n.type === 'button' && content(n).includes('保存'));
+    await (repeat?.props.onClick as () => Promise<void>)();
+    expect(periodApiMock.saveRows).toHaveBeenLastCalledWith(expect.objectContaining({
+      version: 7, rows: [expect.objectContaining({ id: '102', workflowRowId: '602', productionDays: 2 })],
+    }));
 
     mounted.unmount();
   });

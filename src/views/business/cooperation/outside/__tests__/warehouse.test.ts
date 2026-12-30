@@ -5,7 +5,7 @@ import Outside from '../list.vue';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), download: vi.fn(), open: vi.fn(), denied: new Set<string>(), capture: vi.fn() }));
 vi.mock('/@/lib/axios', () => ({ getRequest: mocks.get, getDownload: mocks.download }));
-vi.mock('/@/components/business/report-note/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/report-note/index.vue', () => ({ default: container('report-note') }));
 vi.mock('/@/components/business/report-note/notes', () => ({
   useReportNote: () => ({
     columns: { value: [] },
@@ -116,6 +116,18 @@ beforeEach(() => {
 afterEach(() => cleanup?.());
 
 describe('外协在外库存台账', () => {
+  it('保存备注后按原领料行主键保留目标，重排取新版本，移出范围不改选其他行', async () => {
+    const { find, choose } = await mount();
+    await choose(1);
+    const refresh = find('report-note')['refresh-after-save'];
+    const latest = { ...zero, note: { version: 1 } };
+    mocks.get.mockResolvedValueOnce({ data: { list: [latest, first], total: 2 } });
+    await refresh();
+    expect(find('report-note').row).toMatchObject(latest);
+    mocks.get.mockResolvedValueOnce({ data: { list: [first], total: 1 } });
+    await refresh();
+    expect(find('report-note').row).toBeUndefined();
+  });
   it('单一领料类型下按原单排序，导出保持顺序，切换来源时清空', async () => {
     const { root, find, changeKind } = await mount();
     await changeKind('fabricpick');

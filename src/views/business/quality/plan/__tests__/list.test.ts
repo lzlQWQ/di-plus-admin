@@ -19,6 +19,7 @@ vi.mock('ant-design-vue', () => ({
   Modal: { confirm: api.confirm },
 }));
 vi.mock('@ant-design/icons-vue', () => ({ SearchOutlined: () => null, ReloadOutlined: () => null, PlusOutlined: () => null }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: container('filters') }));
@@ -45,7 +46,7 @@ async function mount(published = false) {
   const root = node('root');
   const app = renderer.createApp(List);
   app.directive('privilege', {});
-  for (const name of ['form', 'date-picker', 'form-item', 'row', 'button', 'input', 'space', 'card', 'pagination', 'alert', 'tag'])
+  for (const name of ['form', 'date-picker', 'form-item', 'row', 'button', 'input', 'space', 'card', 'pagination', 'alert', 'tag', 'spin'])
     app.component('a-' + name, container(name));
   app.mount(root);
   dispose = () => app.unmount();
@@ -100,6 +101,10 @@ describe('品质方案列表', () => {
     await settle();
     await click(root, '创建草稿');
     expect(api.copies).toHaveBeenCalledWith({ rows: [{ id: row.id, version: 0 }], customerId: '71', effectiveDate: '2027-01-01' });
+    await settle();
+    expect(content(root)).toContain('打开第 1 份草稿');
+    expect(content(root)).not.toContain('创建草稿');
+    expect(api.copies).toHaveBeenCalledOnce();
   });
   it('发布先确认，权限变化后旧确认失效', async () => {
     const { root, props } = await mount();

@@ -200,5 +200,12 @@ describe('外协列表交互', () => {
     await settle();
     await click(root, '外协入库单');
     expect(mocks.open).toHaveBeenCalledWith('processin', { sourceId: approved.id, sourceName: approved.number });
+    const receipt = () => all(root).find((el) => el.type === 'editor' && el.props.kind === 'processin')!;
+    const initial = receipt();
+    await initial.props.onSaved();
+    await settle();
+    expect(receipt()).toBe(initial);
+    expect(find('table').rowSelection.selectedRowKeys).toEqual([approved.id]);
+    expect(mocks.open).toHaveBeenCalledOnce();
   });
 });

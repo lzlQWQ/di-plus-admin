@@ -16,6 +16,7 @@ vi.mock('ant-design-vue', () => ({
   message: { warning: vi.fn(), success: vi.fn() },
   Modal: { confirm: api.confirm },
 }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: () => null }));
@@ -29,7 +30,7 @@ function mount(frozenVisible = false, salaryVisible = false) {
   vi.clearAllMocks();
   const root = node('root');
   const app = renderer.createApp(List);
-  for (const tag of ['form', 'row', 'form-item', 'date-picker', 'input-number', 'space', 'button', 'card', 'result']) app.component('a-' + tag, container(tag));
+  for (const tag of ['form', 'row', 'form-item', 'date-picker', 'input-number', 'space', 'button', 'card', 'result', 'spin']) app.component('a-' + tag, container(tag));
   app.component(
     'a-table',
     defineComponent({

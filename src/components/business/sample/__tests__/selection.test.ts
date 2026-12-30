@@ -40,7 +40,7 @@ afterEach(() => {
 function mount(component: typeof ReviewEvidence | typeof SchedulePlan | typeof SampleField, props: Record<string, unknown>) {
   const root = node('root');
   const app = renderer.createApp(component, props);
-  for (const name of ['button', 'modal', 'empty', 'input', 'textarea', 'input-number', 'date-picker', 'select', 'radio-group', 'radio-button'])
+  for (const name of ['button', 'modal', 'empty', 'input', 'textarea', 'input-number', 'date-picker', 'select', 'popover', 'radio-group', 'radio-button'])
     app.component('a-' + name, container(name));
   app.mount(root);
   cleanups.push(() => app.unmount());

@@ -3,9 +3,17 @@ import { defineComponent, h, ref } from 'vue';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import SourcePicker from '../source-picker.vue';
 
-const api = vi.hoisted(() => ({ options: vi.fn(), append: vi.fn(), current: true }));
-vi.mock('/@/api/business/cooperation/cooperation-api', () => ({
-  cooperationApi: () => ({ options: api.options }), captions: { po: 'PO', available: '可用量' },
+const api = vi.hoisted(() => ({ options: vi.fn(), append: vi.fn(), current: true, getRequest: vi.fn() }));
+vi.mock('/@/lib/axios', () => ({ getRequest: api.getRequest, postRequest: vi.fn(), putRequest: vi.fn() }));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: true, hasPermission: () => true, canViewField: () => true,
+    dynamicResources: new Set(['materialItem', 'cooperationFabricpick']),
+  }),
+}));
+vi.mock('/@/api/business/cooperation/cooperation-api', async importOriginal => ({
+  ...await importOriginal<typeof import('/@/api/business/cooperation/cooperation-api')>(),
+  cooperationApi: () => ({ options: api.options }),
 }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => api.current }));
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: container('quantity') }));
@@ -31,15 +39,19 @@ afterEach(() => {
 });
 
 const ids = ['9007199254740992', '9007199254740993'];
-async function mount() {
+async function mount(withReferences = false) {
   const root = node('root');
   api.current = true;
   api.options.mockResolvedValue({
-    data: ids.map((value, n) => ({ value, label: '领料单', po: 'PO-' + n, available: n ? '8.01234567' : '9' })),
+    data: ids.map((value, n) => ({
+      value, label: '领料单', po: 'PO-' + n, available: n ? '8.01234567' : '9',
+      ...(withReferences ? { materialId: String(31 + n), materialName: '原面料' + n } : {}),
+    })),
   });
   const app = renderer.createApp(SourcePicker, {
     kind: 'consume', title: '领料单', field: 'sourceLineId', source: '20',
-    lines: [], previous: [], fields: ['po', 'available'], withLoss: true, onAppend: api.append,
+    sourceLabel: withReferences ? '原领料单' : undefined,
+    lines: [], previous: [], fields: withReferences ? ['po', 'materialId', 'available'] : ['po', 'available'], withLoss: true, onAppend: api.append,
   });
   app.component('a-table', TestTable);
   for (const tag of ['modal', 'space', 'input-search', 'alert', 'button']) app.component('a-' + tag, container(tag));
@@ -53,6 +65,23 @@ async function mount() {
 }
 
 describe('外协来源核对', () => {
+  it('带入前按领料单和具体物料分别显示资料，原标签与选中事件保持原样', async () => {
+    api.getRequest.mockImplementation(async (_path: string, { ids: keys }: { ids: string }) => ({
+      data: { columns: [{ code: 'ext_9', label: '来源' }], rows: keys.split(',').map(id => ({ id, values: { ext_9: '来源资料' + id } })) },
+    }));
+    const { root, select } = await mount(true);
+    await settle();
+    expect(api.getRequest).toHaveBeenCalledWith('/admin/pageFields/cooperationFabricpick/references', { view: 'detail', ids: '20' });
+    expect(api.getRequest).toHaveBeenCalledWith('/admin/pageFields/materialItem/references', { view: 'detail', ids: '31,32' });
+    expect(content(root)).toContain('来源资料20');
+    expect(content(root)).toContain('来源资料31');
+    expect(content(root)).toContain('来源资料32');
+    select().onChange([ids[1]]);
+    await settle();
+    await click(root, '带入所选（1）');
+    expect(api.append).toHaveBeenCalledWith([expect.objectContaining({ value: ids[1], materialId: '32', materialName: '原面料1' })]);
+    expect(JSON.stringify(api.append.mock.calls)).not.toMatch(/来源资料|ext_9/);
+  });
   it('录入实耗和损耗不能代替勾选，明确勾选后才参与合计和带入', async () => {
     const { root, find, select } = await mount();
     find('quantity', 0)['onUpdate:value']('0');

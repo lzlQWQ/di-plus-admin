@@ -2,7 +2,7 @@ import { createRenderer, ssrContextKey } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WageForm from '/@/views/business/sample/wage/form.vue';
 
-const mock = vi.hoisted(() => ({ hidden: '', page: vi.fn(), detail: vi.fn() }));
+const mock = vi.hoisted(() => ({ hidden: '', page: vi.fn(), detail: vi.fn(), batch: vi.fn() }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     hasPermission: () => true,
@@ -11,11 +11,11 @@ vi.mock('/@/store/modules/system/user', () => ({
 }));
 vi.mock('/@/api/business/sample/sample-api', () => ({ sampleApi: () => mock }));
 vi.mock('/@/api/business/product/pattern/pattern-api', () => ({ patternApi: () => mock }));
-vi.mock('/@/lib/axios', () => ({ postRequest: vi.fn() }));
+vi.mock('/@/lib/axios', () => ({ postRequest: mock.batch }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => 1, isCurrentSession: () => true }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/constants/common-const', () => ({ PAGE_SIZE: 20 }));
-vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn() } }));
 
 // 运行真实的表单 setup，跳过不参与取价和检索的弹窗布局。
 const renderer = createRenderer({
@@ -32,6 +32,10 @@ const renderer = createRenderer({
 });
 type State = {
   open: boolean;
+  date: string;
+  completed: string;
+  rows: { kind: string; id: string; version: number; price: string; label: string }[];
+  save: () => Promise<void>;
   canPrice: boolean;
   options: { value: string }[];
   showModal: () => void;
@@ -75,4 +79,22 @@ describe('批量计件取价入口', () => {
     await form.search();
     expect(form.options.map((item) => item.value)).toEqual(['2']);
   });
+});
+
+it('批量工资草稿生成后保留来源，不能重复生成，明确重新打开后才清空', async () => {
+  const form = mount();
+  form.showModal();
+  form.date = '2027-01-03';
+  form.rows = [{ kind: 'progress', id: '47', label: '生产记录', version: 7, price: '2.00' }];
+  mock.batch.mockResolvedValueOnce({ data: ['90071992547409933'] });
+  await form.save();
+  expect(form.completed).toContain('已生成 1 张');
+  expect(form.open).toBe(true);
+  expect(form.rows).toHaveLength(1);
+  await form.save();
+  expect(mock.batch).toHaveBeenCalledOnce();
+  form.open = false;
+  form.showModal();
+  expect(form.completed).toBe('');
+  expect(form.rows).toHaveLength(0);
 });

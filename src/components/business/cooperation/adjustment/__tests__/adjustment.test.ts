@@ -336,7 +336,7 @@ async function mount(book: Adjustments = data, document: DocumentRow = original,
         },
     })
   );
-  for (const tag of ['button', 'tag', 'form', 'form-item', 'input', 'space', 'tabs', 'tab-pane', 'textarea', 'select', 'date-picker', 'pagination'])
+  for (const tag of ['button', 'tag', 'form', 'form-item', 'input', 'space', 'tabs', 'tab-pane', 'textarea', 'select', 'date-picker', 'pagination', 'alert'])
     app.component('a-' + tag, container(tag));
   const root = node('root');
   const form = app.mount(root) as InstanceType<typeof Form>;
@@ -572,7 +572,7 @@ describe('调整与合同面板', () => {
       installments: [{ date: '2027-01-05', amount: '45.23' }],
     });
   });
-  it('结果未知时关闭并刷新，禁止自动重发', async () => {
+  it('提交结果未知时保留核对提示并刷新列表，禁止自动重发', async () => {
     const { root, form, find } = await mount();
     api.postRequest.mockRejectedValueOnce(new Error('timeout'));
     find('调整原因')['onUpdate:value']('变更数量');
@@ -580,10 +580,12 @@ describe('调整与合同面板', () => {
     await settle();
     await click(root, '提交调整');
     expect(api.postRequest).toHaveBeenCalledTimes(1);
-    expect(form.visible).toBe(false);
+    expect(form.visible).toBe(true);
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('提交结果'));
+    expect(content(root)).not.toContain('提交调整');
     expect(api.reload).toHaveBeenCalledTimes(1);
   });
-  it('双击只提交一次，初始合同需主动带入，提交成功后刷新列表', async () => {
+  it('双击只提交一次，保留合同页签并显示返回主键对应的调整记录', async () => {
     const { root, find, form } = await mount();
     expect(api.getRequest).toHaveBeenCalledWith('/admin/cooperation/material/' + original.id + '/adjustments');
     find('调整原因')['onUpdate:value']('确认合同');
@@ -591,6 +593,11 @@ describe('调整与合同面板', () => {
     await settle();
     expect(find('合同正文').value).toBe('');
     await click(root, '带入合同条款');
+    const adjustment = { id: '9007199254740993999', status: 'PENDING', reason: '确认合同', contractText: '确认的合同条款', lines: [] };
+    api.postRequest.mockResolvedValueOnce({ data: adjustment.id });
+    api.getRequest.mockResolvedValueOnce({ data: { ...original, version: 1 } }).mockResolvedValueOnce({ data: {
+      ...data, version: 1, history: [{ ...adjustment, id: '99', status: 'REJECTED', contractText: '其他记录' }, adjustment],
+    } });
     const submit = all(root).find((el) => el.props.onClick && content(el).trim() === '提交调整')!.props.onClick;
     await Promise.all([submit(), submit()]);
     expect(api.postRequest).toHaveBeenCalledTimes(1);
@@ -601,8 +608,29 @@ describe('调整与合同面板', () => {
       contractText: '合同模板',
       lines: [],
     });
-    expect(form.visible).toBe(false);
+    expect(form.visible).toBe(true);
+    expect(find('调整记录').value).toBe(adjustment.id);
+    expect(find('tabs')['active-key']).toBe('contract');
+    expect(content(root)).toContain('确认的合同条款');
+    expect(content(root)).not.toContain('其他记录');
+    expect(content(root)).not.toContain('提交调整');
     expect(api.reload).toHaveBeenCalledTimes(1);
+  });
+  it('调整已提交但未查到本次申请时保持提示，不把别的申请切为审核目标', async () => {
+    const { root, find, form } = await mount();
+    find('调整原因')['onUpdate:value']('变更数量');
+    find('目标数量')['onUpdate:value']('7');
+    api.postRequest.mockResolvedValueOnce({ data: '99' });
+    api.getRequest.mockResolvedValueOnce({ data: { ...original, version: 1 } }).mockResolvedValueOnce({ data: {
+      ...data, version: 1, history: [{ id: '98', status: 'PENDING', canApprove: true, lines: [] }],
+    } });
+    await settle();
+    await click(root, '提交调整');
+    expect(form.visible).toBe(true);
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('调整申请已提交'));
+    expect(content(root)).not.toContain('提交调整');
+    expect(content(root)).not.toContain('审核通过');
+    expect(api.reload).toHaveBeenCalledOnce();
   });
   it('历史差量只读，审批同时校验申请主键、原单主键和版本', async () => {
     const { root } = await mount({

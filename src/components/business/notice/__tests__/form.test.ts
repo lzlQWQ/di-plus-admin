@@ -129,6 +129,7 @@ function mount() {
   app.provide(ssrContextKey, { modules: new Set() });
   for (const tag of [
     'a-button',
+    'a-spin',
     'router-link',
     'a-space',
     'a-tag',
@@ -277,12 +278,26 @@ describe('领料通知操作', () => {
     await settle();
     const date = panel().draft.date;
     expect(panel().dirty).toBe(true);
+    api.postRequest.mockResolvedValueOnce({ data: id });
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, date, version: 2, lines: [{ ...line, quantity: '0.00000011' }] } });
     await click(root, '保存草稿');
     expect(api.postRequest).toHaveBeenCalledWith(
       base,
       { date, sourceType: 'plan', sourceId: '12', warehouseId: '45', lines: [{ demand: line.demand, quantity: '0.00000011' }] },
       undefined
     );
+    expect(panel().open).toBe(true);
+    expect(panel().draft).toMatchObject({ id, version: 2, number: record.number, lines: [{ id: line.id }] });
+    expect(panel().dirty).toBe(false);
+    panel().draft.lines[0].quantity = '1';
+    api.putRequest.mockResolvedValueOnce({ data: id });
+    api.getRequest.mockRejectedValueOnce(new Error('read failed'));
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    expect(api.putRequest).toHaveBeenCalledWith(base, { id, version: 2, lines: [{ id: line.id, quantity: '1' }] }, undefined);
+    expect(panel().open).toBe(true);
+    expect(content(root)).not.toContain('保存草稿');
   });
   it('复制清除只读字段和历史配库，不夹带无权备注和私有动态列', async () => {
     api.denied.add('write:noticeFabricCreate.lineRemark');

@@ -1,4 +1,5 @@
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
+import { TableOperator } from '/@/test-utils/reference-layout';
 import { defineComponent, h, ssrContextKey, reactive } from 'vue';
 import * as runtime from 'vue';
 import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc';
@@ -21,16 +22,25 @@ const api = vi.hoisted(() => ({
   reply: vi.fn(),
   exportExcel: vi.fn(),
   push: vi.fn(),
+  resetChanges: vi.fn(),
+  restore: vi.fn(),
+  saveNote: vi.fn(),
+  references: vi.fn(),
+  resources: new Set<string>(),
   denied: new Set<string>(),
 }));
 vi.mock('/@/api/business/progress/progress-api', () => ({ progressApi: api }));
-vi.mock('/@/components/business/report-note/index.vue', () => ({ default: () => null }));
-vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn() }));
+vi.mock('/@/components/business/report-note/index.vue', () => ({ default: defineComponent({
+  setup: (_, { attrs }) => () => h('report-note', attrs),
+}) }));
+vi.mock('/@/lib/axios', () => ({ getRequest: api.references }));
 vi.mock('/@/api/business/order/order-api', () => ({ statusNames: { APPROVED: '已审核' } }));
-vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('/@/lib/session-response', () => ({
+  captureSession: () => ({}), isCurrentSession: () => true, readSaveFailure: (error: { code?: number }) => error,
+}));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('ant-design-vue', () => ({
-  message: { success: vi.fn() },
+  message: { success: vi.fn(), warning: vi.fn() },
   Modal: { confirm: ({ onOk }: { onOk: () => void }) => onOk() },
   theme: { useToken: () => ({ token: { value: {} } }) },
 }));
@@ -41,10 +51,11 @@ vi.mock('@ant-design/icons-vue', () => ({
   DownloadOutlined: () => null,
 }));
 vi.mock('/@/components/business/design/source-filter.vue', () => ({ default: () => null }));
-vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: TableOperator }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
+    dynamicResources: api.resources,
     hasPermission: (code: string) => !api.denied.has(code),
     canViewField: (resource: string, key: string) => !api.denied.has(resource + '.' + key),
     canEditField: (resource: string, key: string) => !api.denied.has('write:' + resource + '.' + key),
@@ -56,6 +67,8 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
     setup(_, { attrs, slots, expose }) {
       expose({
+        resetChanges: api.resetChanges,
+        captureScroll: () => api.restore,
         requestClose: () => {
           if (attrs.open) (attrs.onClose as () => void)();
           return true;
@@ -71,11 +84,13 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
       (_, { attrs, slots }) =>
       () => {
         const rows = (attrs.dataSource || attrs['data-source']) as Record<string, unknown>[];
-        const columns = attrs.columns as { dataIndex: string }[];
+        const columns = attrs.columns as { dataIndex: string; companyDisplay?: (row: object) => string }[];
         return h(
           'table',
           attrs,
-          [slots.action?.(), ...rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column, text: record[column.dataIndex] })))]
+          [slots.action?.(), ...rows.flatMap((record) => columns.map((column) =>
+            column.companyDisplay?.(record) ?? slots.bodyCell?.({ record, column, text: record[column.dataIndex] })
+          ))]
         );
       },
   }),
@@ -116,6 +131,13 @@ const cleanups: (() => void)[] = [];
 beforeEach(() => {
   vi.resetAllMocks();
   api.denied.clear();
+  api.resources.clear();
+  api.references.mockImplementation(async (path: string, params: { ids?: string; view: string }) => ({
+    data: {
+      columns: [{ code: 'ext_1', label: '批注' }],
+      rows: (params.ids?.split(',') ?? []).map((id) => ({ id, values: { ext_1: [path.split('/')[3], params.view, id].join('/') } })),
+    },
+  }));
   route.query = {};
   api.page.mockResolvedValue({ data: { total: 2, list: [first, second] } });
   api.detail.mockResolvedValue({ data: { ...first, traces: [{ id: '20', kind: 'Receipt', number: 'RC-01', quantity: '50.000000' }] } });
@@ -167,6 +189,166 @@ async function mount() {
   return { root, find, select };
 }
 
+it('混合采购列表及批量备注分别按真实采购单主键只读展示，不按采购行号或同名编码合并', async () => {
+  api.resources.add('fabricPurchase').add('accessoryPurchase');
+  const rows = [
+    { ...first, orderId: '9007199254741981', accessoryFlag: false, orderNo: '旧单' },
+    { ...second, orderId: '9007199254741982', accessoryFlag: true, orderNo: '旧单' },
+    { ...second, id: '9007199254741903', accessoryFlag: false, orderNo: '旧单' },
+  ];
+  api.page.mockResolvedValue({ data: { total: rows.length, list: rows } });
+  const { root, find, select } = await mount();
+  await settle();
+  expect(api.references).toHaveBeenCalledWith('/admin/pageFields/fabricPurchase/references', { view: 'list', ids: rows[0].orderId });
+  expect(api.references).toHaveBeenCalledWith('/admin/pageFields/accessoryPurchase/references', { view: 'list', ids: rows[1].orderId });
+  expect(content(root)).toContain('fabricPurchase/list/9007199254741981');
+  expect(content(root)).toContain('accessoryPurchase/list/9007199254741982');
+  const columns = find('table').props.columns.filter((column: { reference?: boolean }) => column.reference);
+  expect(columns).toHaveLength(2);
+  expect(columns[0].companyDisplay(rows[1])).toBe('—');
+  expect(columns[1].companyDisplay(rows[0])).toBe('—');
+  expect(columns[0].companyDisplay(rows[2])).toBe('—');
+  await select(rows.slice(0, 2));
+  await click(root, '跟进备注');
+  await settle();
+  expect(content(find('panel'))).toContain('fabricPurchase/detail/9007199254741981');
+  expect(content(find('panel'))).toContain('accessoryPurchase/detail/9007199254741982');
+  expect(find('panel').props.dirty).toBe(false);
+  expect(JSON.stringify(find('panel').props.draft)).not.toContain('ext_1');
+});
+it('单类别采购沿用原来可筛选的来源扩展，不重复读取采购动态字段', async () => {
+  api.resources.add('fabricPurchase');
+  const { find } = await mount();
+  const row = { ...first, orderId: '902', accessoryFlag: false, extensions: { ext_1: ['原有字段'] } };
+  api.page.mockResolvedValueOnce({ data: { total: 1, list: [row] } });
+  api.detail.mockResolvedValueOnce({ data: row });
+  const group = find('a-radio-group');
+  group.props['onUpdate:value'](false);
+  group.props.onChange();
+  await settle();
+  await find('a').props.onClick({ stopPropagation: vi.fn() });
+  await settle();
+  await settle();
+  expect(api.detail).toHaveBeenCalledWith(row.id);
+  expect(api.references).not.toHaveBeenCalled();
+});
+it('面辅料共用编码、供应商或主键时，列表和批量备注只展示本行可见的档案、生产和申购来源', async () => {
+  const ids = {
+    partnerSupplier: '9007199254743819', materialItem: '781', materialAccessory: '781',
+    productionOrder: '902', fabricRequisition: '581', accessoryRequisition: '581',
+  };
+  for (const source of Object.keys(ids)) api.resources.add(source);
+  const fabric = {
+    ...first, accessoryFlag: false, supplierId: ids.partnerSupplier, supplierName: '同名供应商',
+    materialId: ids.materialItem, itemCode: '同号', productionId: ids.productionOrder, productionNo: 'SC-01',
+    requisitionId: ids.fabricRequisition, requisitionNo: 'SG-01',
+  };
+  const accessory = { ...fabric, id: second.id, accessoryFlag: true, productionId: undefined, shares: 'SC-01、SC-02' };
+  api.page.mockResolvedValueOnce({ data: { total: 2, list: [fabric, accessory] } });
+  const { root, find, select } = await mount();
+  await settle();
+  await settle();
+  expect(api.references).toHaveBeenCalledTimes(6);
+  for (const [source, id] of Object.entries(ids)) {
+    expect(api.references).toHaveBeenCalledWith('/admin/pageFields/' + source + '/references', { view: 'list', ids: id });
+    expect(content(find('table'))).toContain(source + '/list/' + id);
+  }
+  const field = (source: string) => find('table').props.columns.find((c: { dataIndex: string }) => c.dataIndex.includes('.' + source + '.'));
+  expect(field('materialItem').companyDisplay(accessory)).toBe('—');
+  expect(field('accessoryRequisition').companyDisplay(fabric)).toBe('—');
+  expect(field('productionOrder').companyDisplay(accessory)).toBe('—');
+  expect(content(find('table'))).toContain('SC-01、SC-02');
+  await select([fabric, accessory]);
+  await click(root, '跟进备注');
+  await settle();
+  await settle();
+  for (const [source, id] of Object.entries(ids)) expect(content(find('panel'))).toContain(source + '/detail/' + id);
+  expect(find('panel').props.dirty).toBe(false);
+  expect(JSON.stringify(find('panel').props.draft)).not.toContain('ext_1');
+});
+it('单类采购详情保留原物料名称，按可见名称关联物料，不能仅凭同号或分摊文本读取生产和申购单', async () => {
+  api.resources.add('fabricPurchase').add('materialItem').add('productionOrder').add('fabricRequisition');
+  api.denied.add('purchaseProgress.itemCode');
+  const row = {
+    ...first, orderId: '101', accessoryFlag: false, materialId: '301', itemName: '历史面料名',
+    productionNo: 'SC-01', shares: 'SC-01、SC-02', requisitionNo: 'SG-01',
+  };
+  const { find } = await mount();
+  api.page.mockResolvedValueOnce({ data: { total: 1, list: [row] } });
+  api.detail.mockResolvedValueOnce({ data: row });
+  const group = find('a-radio-group');
+  group.props['onUpdate:value'](false);
+  group.props.onChange();
+  await settle();
+  await settle();
+  await find('a').props.onClick({ stopPropagation: vi.fn() });
+  await settle();
+  await settle();
+  expect(api.references).toHaveBeenCalledTimes(2);
+  expect(content(find('panel'))).toContain('历史面料名');
+  expect(content(find('panel'))).toContain('materialItem/detail/301');
+});
+it.each([
+  'purchaseProgress.accessoryFlag', 'purchaseProgress.supplierName', 'fabricPurchase.partyId', 'partnerSupplier.name',
+  'partner:supplier:query',
+])('缺少 %s 时不能借另一类采购权限读取面料供应商资料', async (denied) => {
+  api.denied.add(denied);
+  api.resources.add('partnerSupplier');
+  const row = { ...first, accessoryFlag: false, supplierId: '901', supplierName: '供应商' };
+  api.page.mockResolvedValueOnce({ data: { total: 1, list: [row] } });
+  api.detail.mockResolvedValueOnce({ data: row });
+  const { find } = await mount();
+  await find('a').props.onClick({ stopPropagation: vi.fn() });
+  await settle();
+  await settle();
+  expect(api.references).not.toHaveBeenCalled();
+});
+it('采购行隐藏物料标识、生产单号和申购来源后，即使响应仍有键也不读取对应扩展', async () => {
+  api.resources.add('materialItem').add('productionOrder').add('fabricRequisition');
+  api.denied.add('fabricPurchaseLine.itemCode').add('fabricPurchaseLine.itemName')
+    .add('fabricPurchaseLine.productionNo').add('fabricPurchaseLine.requisitionLineId');
+  const row = {
+    ...first, accessoryFlag: false, itemCode: 'ML', materialId: '701',
+    productionNo: 'SC', productionId: '702', requisitionNo: 'SG', requisitionId: '703',
+  };
+  api.page.mockResolvedValueOnce({ data: { total: 1, list: [row] } });
+  await mount();
+  await settle();
+  expect(api.references).not.toHaveBeenCalled();
+});
+it('追溯页按原始单据类型和真实主键取值，未切入及换到历史后不展示', async () => {
+  api.resources.add('supplyReceipt').add('supplyInbound').add('fabricPurchase');
+  api.detail.mockResolvedValue({ data: {
+    ...first, orderId: '902', accessoryFlag: false,
+    traces: [{ id: '20', kind: 'Receipt', number: '同号' }, { id: '21', kind: 'Inbound', number: '同号' }],
+  } });
+  const { find } = await mount();
+  await find('a').props.onClick({ stopPropagation: vi.fn() });
+  await settle();
+  await settle();
+  expect(api.references).toHaveBeenCalledExactlyOnceWith('/admin/pageFields/fabricPurchase/references', { view: 'detail', ids: '902' });
+  expect(content(find('panel'))).toContain('fabricPurchase/detail/902');
+  find('a-tabs').props['onUpdate:activeKey']('traces');
+  await settle();
+  await settle();
+  expect(api.references).toHaveBeenCalledWith('/admin/pageFields/supplyReceipt/references', { view: 'detail', ids: '20' });
+  expect(api.references).toHaveBeenCalledWith('/admin/pageFields/supplyInbound/references', { view: 'detail', ids: '21' });
+  expect(content(find('panel'))).toContain('supplyReceipt/detail/20');
+  expect(content(find('panel'))).toContain('supplyInbound/detail/21');
+  find('a-tabs').props['onUpdate:activeKey']('history');
+  await settle();
+  expect(content(find('panel'))).not.toContain('/detail/');
+});
+it.each(['purchaseTrace.kind', 'purchaseTrace.number', 'supply:receipt:query', 'supplyReceipt.number'])('缺少 %s 时不读取收货单动态字段', async (denied) => {
+  api.denied.add(denied);
+  api.resources.add('supplyReceipt');
+  const { find } = await mount();
+  await find('a').props.onClick({ stopPropagation: vi.fn() });
+  await settle();
+  find('a-tabs').props['onUpdate:activeKey']('traces');
+  await settle();
+  expect(api.references).not.toHaveBeenCalled();
+});
 it('两条采购行可共用结案说明，提交前保留双版本和字符串主键', async () => {
   const { root, find, select } = await mount();
   await select([first, second]);
@@ -178,11 +360,20 @@ it('两条采购行可共用结案说明，提交前保留双版本和字符串�
 });
 it('登记回复超时默认两天，未填扣分不传空字符串', async () => {
   const { root, find, select } = await mount();
+  api.detail.mockResolvedValue({ data: { ...first, revision: 1, replyOverDays: 2, replyRegisteredAt: '2026-12-30' } });
   await select([first]);
   await click(root, '登记回复超时');
   await settle();
   await find('a-modal').props.onOk();
+  await settle();
   expect(api.reply).toHaveBeenCalledWith([{ id: first.id, version: 3, revision: 0, replyOverDays: 2 }]);
+  expect(find('a-modal').props.open).toBeDefined();
+  expect(find('a-modal').props['ok-text']).toBe('关闭');
+  expect(all(find('a-modal')).find((el) => el.type === 'a-form')!.props.disabled).toBe(true);
+  await find('a-modal').props.onOk();
+  await settle();
+  expect(api.reply).toHaveBeenCalledTimes(1);
+  expect(find('a-modal')).toBeUndefined();
 });
 
 it('点击单号进入详情，保留小数和追溯，切换页签才加载历史', async () => {
@@ -225,12 +416,29 @@ it('批量跟进整表同时显示，交错填写保留原始行，只发送有�
   grid.props.onLocalRows([second]);
   await settle();
   expect(content(find('panel'))).toContain('含筛选隐藏的 1 条');
+  const savedFirst = { ...first, version: 4, revision: 7, remark1: '延期', remark2: '追货\n跟单' };
+  const savedSecond = { ...second, revision: 2, remark1: '' };
+  api.page.mockResolvedValueOnce({ data: { total: 2, list: [savedSecond, savedFirst] } });
   await click(root, '保存备注');
   expect(api.remark).toHaveBeenCalledWith([
     { id: first.id, version: 3, revision: 0, remark1: '延期', remark2: '追货\n跟单' },
     { id: second.id, version: 3, revision: 0, remark1: '' },
   ]);
   expect(api.page).toHaveBeenCalledTimes(2);
+  expect(find('panel').props.open).toBe(true);
+  expect(find('panel').props.dirty).toBe(false);
+  expect(find('table').props.rowSelection.selectedRowKeys).toEqual([first.id, second.id]);
+  expect(editors()[0].value).toBe('延期');
+  expect(editors()[5].value).toBe('');
+  expect(api.resetChanges).toHaveBeenCalledTimes(1);
+  expect(api.restore).toHaveBeenCalledTimes(1);
+  editors()[0]['onUpdate:value']('已催办');
+  await settle();
+  api.page.mockResolvedValueOnce({ data: { total: 2, list: [{ ...savedFirst, revision: 9, remark1: '已催办' }, savedSecond] } });
+  await click(root, '保存备注');
+  expect(api.remark).toHaveBeenLastCalledWith([{ id: first.id, version: 4, revision: 7, remark1: '已催办' }]);
+  expect(api.detail).not.toHaveBeenCalled();
+  expect(find('panel').props.dirty).toBe(false);
 });
 it('批量跟进的空备注与恢复原值不算修改，保存时跳过未改的采购行', async () => {
   const { root, find, select } = await mount();
@@ -250,8 +458,63 @@ it('批量跟进的空备注与恢复原值不算修改，保存时跳过未改�
   expect(api.remark).not.toHaveBeenCalled();
   editors[9].props['onUpdate:value']('末行补充');
   await settle();
+  api.page.mockResolvedValueOnce({ data: { total: 1, list: [first] } });
+  api.detail.mockResolvedValueOnce({ data: { ...second, revision: 1, remark5: '末行补充' } });
   await click(root, '保存备注');
   expect(api.remark).toHaveBeenCalledWith([{ id: second.id, version: 3, revision: 0, remark5: '末行补充' }]);
+  expect(api.detail).toHaveBeenCalledExactlyOnceWith(second.id);
+  expect(find('panel').props.open).toBe(true);
+  expect(find('panel').props.dirty).toBe(false);
+  expect(content(find('panel'))).toContain('FP-002');
+  expect(find('table').props.rowSelection.selectedRowKeys).toEqual([first.id]);
+});
+it('在进度记录页保存单行备注后不跳页，回读新修订号及只读状态', async () => {
+  const { root, find, select } = await mount();
+  await select([first]);
+  await click(root, '跟进备注');
+  find('a-textarea').props['onUpdate:value']('新备注');
+  find('a-tabs').props['onUpdate:activeKey']('history');
+  await settle();
+  api.detail.mockResolvedValueOnce({ data: { ...first, revision: 4, remark1: '新备注', canOperate: false } });
+  await click(root, '保存备注');
+  expect(find('panel').props.open).toBe(true);
+  expect(find('a-tabs').props['active-key']).toBe('history');
+  expect(api.history).toHaveBeenCalledTimes(2);
+  expect(content(find('panel'))).toContain('只读');
+  expect(content(find('panel'))).not.toContain('保存备注');
+  expect(find('panel').props.dirty).toBe(false);
+});
+it('写入业务失败保留草稿，成功后若回读目标不符则停用旧表单', async () => {
+  const { root, find, select } = await mount();
+  await select([first]);
+  await click(root, '跟进备注');
+  find('a-textarea').props['onUpdate:value']('保留');
+  await settle();
+  api.remark.mockRejectedValueOnce({ code: 30001 });
+  await click(root, '保存备注');
+  expect(find('panel').props.dirty).toBe(true);
+  expect(find('a-textarea').props.value).toBe('保留');
+  api.detail.mockResolvedValueOnce({ data: { ...second, revision: 1 } });
+  expect(await find('panel').props['save-changes']()).toBe(false);
+  await settle();
+  expect(find('panel').props.open).toBe(true);
+  expect(find('a-alert').props.message).toContain('跟进备注已保存');
+  expect(find('panel').props['save-changes']).toBeUndefined();
+  expect(api.resetChanges).not.toHaveBeenCalled();
+  expect(api.remark).toHaveBeenCalledTimes(2);
+});
+it('独立备注刷新后按采购行主键定位，保留新版本', async () => {
+  const row = { ...second, orderId: '300', note: { version: 0, extensions: {} } };
+  api.page.mockResolvedValueOnce({ data: { total: 2, list: [first, row] } });
+  const { find, select } = await mount();
+  await select([row]);
+  const note = { version: 0, extensions: { ext_1: ['催货'] } };
+  await find('report-note').props.save(note);
+  expect(api.saveNote).toHaveBeenCalledWith({ id: second.id, orderId: '300', ...note });
+  api.page.mockResolvedValueOnce({ data: { total: 2, list: [{ ...row, note: { ...note, version: 5 } }, first] } });
+  await find('report-note').props['refresh-after-save']();
+  await settle();
+  expect(find('report-note').props.row).toMatchObject({ id: second.id, note: { version: 5 } });
 });
 it('批量混选按各自来源隐藏受限信息，只读备注保留原文，无查看权的列不渲染', async () => {
   const lines = [{ ...first, accessoryFlag: false, spec: '准看规格' }, { ...second, accessoryFlag: true, spec: '隐藏规格' }];

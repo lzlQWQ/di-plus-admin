@@ -30,17 +30,19 @@ vi.mock('/@/components/business/design/extension-header.vue', () => ({ default: 
 vi.mock('@ant-design/icons-vue', () => ({ PlusOutlined: () => null }));
 
 let cleanup: (() => void) | undefined;
-async function mount(version = 0, readonly = false, batch?: NoteTarget[]) {
+async function mount(version = 0, readonly = false, batch?: NoteTarget[], refreshAfterSave?: () => Promise<unknown>) {
   const notes = useReportNote('stockMonthNote');
   const value = ref<NoteValue>({ version, extensions: version ? { ext_1: ['原批次'] } : {} });
+  const rows = ref(batch);
+  const id = ref('9007199254740993');
   const app = renderer.createApp(defineComponent({
     setup() {
       provideHeaderFilters();
-      return () => h(ReportNote, { notes, row: { note: value.value }, save: api.save, onSaved: api.saved, readonly,
-        batch, saveBatch: api.save });
+      return () => h(ReportNote, { notes, row: { id: id.value, note: value.value }, save: api.save, onSaved: api.saved, readonly,
+        batch: rows.value, saveBatch: api.save, refreshAfterSave });
     },
   }));
-  for (const name of ['button', 'form', 'form-item', 'row', 'col', 'space', 'textarea']) app.component('a-' + name, container(name));
+  for (const name of ['button', 'alert', 'form', 'form-item', 'row', 'col', 'space', 'textarea']) app.component('a-' + name, container(name));
   app.component('a-modal', defineComponent({ setup: (_, ctx) => () => h('modal', [ctx.slots.default?.(), ctx.slots.footer?.()]) }));
   const root = node('root');
   app.mount(root);
@@ -48,7 +50,7 @@ async function mount(version = 0, readonly = false, batch?: NoteTarget[]) {
   await settle();
   const fields = () => all(root).filter((entry) => entry.type === 'field').map((entry) => entry.props);
   const textareas = () => all(root).filter((entry) => entry.type === 'textarea').map((entry) => entry.props);
-  return { root, notes, fields, value, textareas };
+  return { root, notes, fields, value, textareas, rows, id };
 }
 
 beforeEach(() => {
@@ -65,6 +67,72 @@ beforeEach(() => {
 afterEach(() => cleanup?.());
 
 describe('报表独立备注', () => {
+  it('保存后备注窗口继续显示服务器版本和修改权，二次保存使用真实新版本', async () => {
+    api.granted.add('stock:month:noteAdd');
+    api.granted.add('stock:month:noteUpdate');
+    const refresh = vi.fn();
+    const { root, fields, value } = await mount(0, false, undefined, refresh);
+    refresh.mockImplementationOnce(async () => { value.value = { version: 5, extensions: { ext_1: ['首录'] } }; });
+    await click(root, '填写备注');
+    fields()[0]['onUpdate:value'](['首录']);
+    await settle();
+    await click(root, '保存备注');
+    expect(fields().map(f => f.disabled)).toEqual([true, false]);
+    expect(all(root).find(el => el.type === 'button' && content(el).trim() === '保存备注')!.props.disabled).toBe(true);
+    expect(api.saved).not.toHaveBeenCalled();
+    refresh.mockImplementationOnce(async () => { value.value = { version: 7, extensions: { ext_1: ['首录'], ext_2: ['复核'] } }; });
+    fields()[1]['onUpdate:value'](['复核']);
+    await settle();
+    await click(root, '保存备注');
+    expect(api.save).toHaveBeenLastCalledWith({ version: 5, extensions: { ext_2: ['复核'] } });
+    expect(fields()).toHaveLength(2);
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+  it('批量保存重新排序后仍按原行显示，并按行回读版本及修改权限', async () => {
+    api.granted.add('stock:month:noteAdd');
+    api.granted.add('stock:month:noteUpdate');
+    const first = { id: '91', label: '甲', note: { version: 0, extensions: {} } };
+    const second = { id: '92', label: '乙', note: { version: 2, extensions: { ext_2: ['乙已核'] } } };
+    const refresh = vi.fn();
+    const { root, rows, textareas } = await mount(0, false, [first, second], refresh);
+    refresh.mockImplementationOnce(async () => {
+      rows.value = undefined;
+      await settle();
+      rows.value = [second, { ...first, note: { version: 4, extensions: { ext_1: ['甲已核'] } } }];
+    });
+    await click(root, '批量填写备注');
+    textareas()[0]['onUpdate:value']('甲已核');
+    await settle();
+    await click(root, '保存备注');
+    expect(textareas()[0].value).toBe('甲已核');
+    expect(textareas()[3].value).toBe('乙已核');
+    expect(textareas().map(t => t.disabled)).toEqual([true, false, true, false]);
+    textareas()[1]['onUpdate:value']('甲复核');
+    await settle();
+    await click(root, '保存备注');
+    expect(api.save).toHaveBeenLastCalledWith([{ id: '91', version: 4, extensions: { ext_2: ['甲复核'] } }]);
+    expect(all(root).find(el => el.type === 'alert')?.props.message).toContain('备注已保存');
+    expect(textareas()).toHaveLength(0);
+  });
+  it('回读结果属于另一行时保留提示，不能将旧草稿提交到其他库存记录', async () => {
+    api.granted.add('stock:month:noteUpdate');
+    const refresh = vi.fn();
+    const { root, fields, value, id } = await mount(3, false, undefined, refresh);
+    refresh.mockImplementationOnce(async () => {
+      id.value = '9007199254740994';
+      value.value = { version: 9, extensions: { ext_2: ['其他批次'] } };
+    });
+    await click(root, '填写备注');
+    fields()[1]['onUpdate:value'](['复核']);
+    await settle();
+    const save = all(root).find(el => el.type === 'button' && content(el).trim() === '保存备注')!;
+    await save.props.onClick();
+    await settle();
+    expect(all(root).find(el => el.type === 'alert')?.props.message).toContain('备注已保存');
+    expect(fields()).toHaveLength(0);
+    await save.props.onClick();
+    expect(api.save).toHaveBeenCalledOnce();
+  });
   it('同一行连续输入复用变更标记，改成另一行时即使数量相等也要更新', () => {
     const rows = ref([{ id: '1001', value: '一' }]);
     const changed = useChangedNoteIds(() => rows.value);
@@ -214,7 +282,7 @@ describe('报表独立备注', () => {
     expect(textareas()).toHaveLength(0);
     expect(api.save).not.toHaveBeenCalled();
   });
-  it('批量保存结果未知时退出并要求刷新，旧窗口不能重复提交', async () => {
+  it('批量保存结果未知时保留提示并要求刷新，旧窗口不能重复提交', async () => {
     api.granted.add('stock:month:noteUpdate');
     const { root, textareas } = await mount(0, false, [
       { id: '1', label: 'A1', summary: '款号甲 · S', detail: '批号一 · 仓库甲', note: { version: 3, extensions: {} } },
@@ -233,6 +301,7 @@ describe('报表独立备注', () => {
     expect(api.save).toHaveBeenCalledOnce();
     expect(api.save).toHaveBeenCalledWith([{ id: '2', version: 5, extensions: { ext_2: ['核对'] } }]);
     expect(api.warning).toHaveBeenCalledWith('保存结果尚未确认，请刷新核对备注');
+    expect(all(root).find(el => el.type === 'alert')?.props.message).toContain('保存结果尚未确认');
     expect(api.saved).toHaveBeenCalledOnce();
     expect(textareas()).toHaveLength(0);
   });

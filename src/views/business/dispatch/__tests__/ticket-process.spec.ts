@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({ read: vi.fn(), hidden: new Set<string>(), curren
 vi.mock('/@/api/business/dispatch/dispatch-api', () => ({ dispatchApi: { ticketProcesses: api.read } }));
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('selector') }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => api.current }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({

@@ -1,3 +1,4 @@
+import { useDefaultColumnVisibility } from '/@/test-utils/reference-layout';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
@@ -15,6 +16,7 @@ const notices = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn() }));
 const denied = new Set<string>();
 const user = {
   permissionsReady: true,
+  dynamicResources: new Set<string>(),
   hasPermission: (op: string) => !denied.has(op),
   canViewField: (resource: string, key: string) => !denied.has(resource + '.' + key),
   canEditField: (resource: string, key: string) => !denied.has(resource + '.' + key),
@@ -40,6 +42,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
     default: defineComponent({
       inheritAttrs: false,
       setup(_, { attrs, slots, expose }) {
+        useDefaultColumnVisibility(attrs);
         expose({ reset: vi.fn() });
         return () => {
           const styles = attrs['table-id'] === 31906;
@@ -101,6 +104,7 @@ function sourceOptions(url: string) {
 const cleanup: (() => void)[] = [];
 beforeEach(() => {
   denied.clear();
+  user.dynamicResources.clear();
   api.getRequest.mockImplementation(async (url: string) => ({
     data: sourceOptions(url) ?? (url.startsWith('/admin/sample/quote/') ? quote : { list: [url.endsWith('/page') ? { ...sku, outPrice: '0.0000' } : sku], total: 1 }),
   }));
@@ -410,7 +414,15 @@ describe('款号批量报价', () => {
     }
     await settle();
     api.getRequest.mockClear();
+    const submit = props('panel')['save-changes'];
+    api.postRequest.mockResolvedValueOnce({ data: ['9007199254740996', '9007199254740998', '9007199254741000'] });
     await click(root, '生成 3 张报价草稿');
+    expect(props('panel').open).toBe(true);
+    expect(props('panel').dirty).toBe(false);
+    expect(props('panel')['save-changes']).toBeUndefined();
+    expect(table(31906)['data-source']).toHaveLength(3);
+    await submit();
+    expect(api.postRequest).toHaveBeenCalledOnce();
     expect(api.getRequest.mock.calls.filter(([url]) => url.startsWith('/admin/product/item/'))).toHaveLength(1);
     const entries = api.postRequest.mock.calls[0][1].entries;
     expect(entries).toHaveLength(3);
@@ -597,6 +609,41 @@ describe('报价回写规格出货价', () => {
     );
     await click(root, '重置');
     expect(props('record-table').query).toEqual({});
+  });
+
+  it('回写规格价从真实标准色码键读取，排除跨款和无权品牌，核对页保留提示且不写入转价请求', async () => {
+    user.dynamicResources = new Set(['productColor', 'productSize', 'productBrand']);
+    denied.add('productPrice.itemBrandId');
+    const row = { ...sku, itemColorId: '11', itemSizeId: '12', colorId: '21', sizeId: '22', brandId: '23' };
+    api.getRequest.mockImplementation(async (path: string, query: { ids?: string }) => {
+      if (path.startsWith('/admin/sample/quote/')) return { data: quote };
+      if (path.endsWith('/references')) return { data: {
+        columns: [{ code: 'ext_group', label: '系列' }],
+        rows: (query.ids?.split(',') ?? []).map((id) => ({ id, values: { ext_group: '系列' + id } })),
+      } };
+      return { data: { list: [row, { ...row, itemId: '99', colorId: '98', sizeId: '97' }], total: 2 } };
+    });
+    const { root, props } = await mount(false);
+    await click(root, '回写规格价');
+    await settle();
+    const cells = () => {
+      const table = props('record-table');
+      return (table.columns as { companyDisplay?: (value: object) => string }[])
+        .flatMap((column) => column.companyDisplay ? [column.companyDisplay(table['data-source'][0])] : []);
+    };
+    expect(cells()).toEqual(['系列21', '系列22']);
+    expect(api.getRequest).toHaveBeenCalledWith('/admin/pageFields/productColor/references', { view: 'list', ids: '21' });
+    expect(api.getRequest).toHaveBeenCalledWith('/admin/pageFields/productSize/references', { view: 'list', ids: '22' });
+    expect(api.getRequest.mock.calls.some(([path]) => path === '/admin/pageFields/productBrand/references')).toBe(false);
+    await click(root, '勾选本页可用规格');
+    await click(root, '核对 1 个规格');
+    await settle();
+    expect(cells()).toEqual(['系列21', '系列22']);
+    const submit = all(root).find((el) => el.type === 'a-button' && content(el).includes('确认回写'))!.props.onClick;
+    await submit();
+    expect(api.postRequest).toHaveBeenCalledExactlyOnceWith('/admin/sample/quote/price-transfers', {
+      entries: [{ quoteId: quote.id, quoteVersion: 0, skuId: sku.id, skuVersion: 3, replace: false }],
+    });
   });
 
   it('新增权限只能进入候选，保留字符串主键，提交中连点仅写一次', async () => {

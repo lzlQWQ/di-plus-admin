@@ -26,12 +26,17 @@ const api = vi.hoisted(() => ({
   warning: vi.fn(),
   suggest: vi.fn(),
   confirm: vi.fn(),
+  loadFields: vi.fn(),
+  saved: vi.fn(),
+  resetChanges: vi.fn(),
+  restore: vi.fn(),
+  current: true,
   denied: new Set<string>(),
   requiredLine: false,
 }));
 vi.mock('/@/lib/axios', () => api);
 vi.mock('/@/api/business/basic/warehouse-rule/warehouse-rule-api', () => ({ recommendWarehouse: api.suggest }));
-vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => api.current }));
 vi.mock('ant-design-vue', () => ({ message: { warning: api.warning, success: vi.fn() }, Modal: { confirm: api.confirm } }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
@@ -59,7 +64,7 @@ vi.mock('/@/components/business/design/inline', () => ({
     ready: { value: true },
     problem: { value: '' },
     dirty: { value: false },
-    load: vi.fn(),
+    load: api.loadFields,
     validate: () => true,
     attach: (value: object) => value,
   }),
@@ -84,10 +89,10 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
 }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
-    setup:
-      (_, { attrs, slots }) =>
-      () =>
-        h('panel', attrs, attrs.open ? [slots.default?.(), slots.footer?.({ close: vi.fn() })] : []),
+    setup(_, { attrs, slots, expose }) {
+      expose({ captureScroll: () => api.restore, resetChanges: api.resetChanges });
+      return () => h('panel', attrs, attrs.open ? [slots.default?.(), slots.footer?.({ close: vi.fn() })] : []);
+    },
   }),
 }));
 vi.mock('/@/components/business/cooperation/components/entry-field.vue', () => ({
@@ -148,12 +153,16 @@ renderVue(Form, '../form.vue');
 renderVue(SizeMatrix, '../components/size-matrix.vue');
 const cleanups: (() => void)[] = [];
 function mount(kind: Kind) {
-  const app = renderer.createApp(Form, { kind });
+  const app = renderer.createApp(Form, { kind, onSaved: api.saved });
   app.provide(ssrContextKey, { modules: new Set() });
   for (const tag of [
     'a-button',
+    'a-upload',
+    'PlusOutlined',
+    'upload-outlined',
     'a-space',
     'a-tag',
+    'a-alert',
     'a-tabs',
     'a-tab-pane',
     'a-dropdown',
@@ -186,6 +195,7 @@ function mount(kind: Kind) {
   return { editor, root, panel };
 }
 beforeEach(() => {
+  api.current = true;
   api.denied.clear();
   api.requiredLine = false;
   vi.clearAllMocks();
@@ -249,11 +259,18 @@ describe('外协单据明细', () => {
     await settle();
     expect(panel().draft.lines).toHaveLength(2);
     api.postRequest.mockResolvedValueOnce({ data: '987' });
+    api.getRequest.mockResolvedValueOnce({ data: {
+      id: '987', number: 'WL-01', version: 0, status: 'DRAFT',
+      lines: [{ id: '89', lineType: 'OUTPUT', materialId: '20', quantity: '4', price: '3.5' }, { ...incoming, id: '90' }],
+    } });
     await click(root, '保存草稿');
     expect(api.postRequest.mock.calls[0]?.[1].lines).toEqual([
       { lineType: 'OUTPUT', materialId: '20', quantity: '4', price: '3.5' },
       incoming,
     ]);
+    expect(editor.visible).toBe(true);
+    expect(panel().draft.lines[1].id).toBe('90');
+    expect(all(root).find((el) => el.type === 'a-tabs')!.props.activeKey).toBe('BOM');
   });
   const line = {
     id: '1',
@@ -302,8 +319,12 @@ describe('外协单据明细', () => {
     await settle();
     expect(panel().draft.lines[0].quantity).toBe('1.00000001');
     expect(panel().draft.lines[2].quantity).toBe('5.00000001');
+    api.putRequest.mockResolvedValueOnce({ data: order.id });
+    api.getRequest.mockResolvedValueOnce({ data: { ...order, version: 1, lines: [sized[0], sized[1], { ...sized[2], quantity: '5.00000001' }] } });
     await click(root, '保存草稿');
     expect(api.putRequest.mock.calls[0][1].lines).toEqual([{ id: '1' }, { id: '2' }, { id: '3', quantity: '5.00000001' }]);
+    expect(panel().dirty).toBe(false);
+    expect(all(root).find((el) => el.type === 'a-tabs')!.props.activeKey).toBe('matrix');
   });
   it('未授价格或无尺码时不显示横向配码', async () => {
     const { editor, root } = mount('buy');
@@ -355,7 +376,7 @@ describe('外协单据明细', () => {
     const { editor, panel, root } = mount(kind);
     const sourceId = '9007199254740993123';
     api.getRequest
-      .mockResolvedValueOnce({ data: [{ value: sourceId, label: '原领料', warehouseId: '21', warehouseName: '面料仓' }] })
+      .mockResolvedValueOnce({ data: [{ value: sourceId, label: '原领料', sourceKind: 'fabricpick', warehouseId: '21', warehouseName: '面料仓' }] })
       .mockResolvedValueOnce({
         data: [
           { value: '8', label: '其他行', available: '4' },
@@ -394,10 +415,44 @@ describe('外协单据明细', () => {
     expect(panel().open).toBe(true);
     expect(all(root).some((el) => el.props['data-design-key'] === 'reverse')).toBe(false);
   });
+  it.each(['buyin', 'processin', 'settle', 'fabricpick', 'accessorypick', 'fabricissue', 'accessoryissue', 'fabricin', 'accessoryin'] as const)(
+    '%s 转单时原单已失效或只剩同名其他单据，不展示草稿或空选单',
+    async (kind) => {
+      const { editor, root } = mount(kind);
+      api.getRequest.mockResolvedValueOnce({ data: [{ value: '301', label: '上游' }] });
+      await editor.open({ sourceId: '300', sourceName: '上游' });
+      await settle();
+      expect(api.getRequest).toHaveBeenCalledWith('/admin/cooperation/' + kind + '/options/sourceId', expect.objectContaining({ keyword: '上游' }));
+      expect(editor.visible).toBe(false);
+      expect(all(root).some((el) => el.type === 'picker')).toBe(false);
+      expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('来源单据不可用'));
+      expect(api.postRequest).not.toHaveBeenCalled();
+    }
+  );
+  it('来源候选返回时当前会话已失效，不能带回旧来源', async () => {
+    const { editor } = mount('processin');
+    api.getRequest.mockImplementationOnce(async () => {
+      api.current = false;
+      return { data: [{ value: '300', label: '上游' }] };
+    });
+    await editor.open({ sourceId: '300', sourceName: '上游' });
+    expect(editor.visible).toBe(false);
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+  it('在外领料真实类别失权，不能沿用其他类别的领料权限', async () => {
+    api.denied.add('cooperation:fabricpick:query');
+    const { editor } = mount('consume');
+    api.getRequest.mockResolvedValueOnce({ data: [{ value: '300', label: '原领料', sourceKind: 'fabricpick', warehouseId: '20' }] });
+    await editor.open({ sourceId: '300', sourceName: '原领料' });
+    expect(editor.visible).toBe(false);
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('来源单据不可用'));
+  });
   it('默认仓库生效后可改，换仓须确认并清空库位，重新选库位才随明细提交', async () => {
     const { editor, panel, root } = mount('buyin');
     api.suggest.mockResolvedValueOnce({ id: '9', label: '推荐仓' });
+    api.getRequest.mockResolvedValueOnce({ data: [{ value: '300', label: '本次可选单号' }] });
     await editor.open({ sourceId: '300', sourceName: '上游' });
+    expect(panel().draft.sourceName).toBe('本次可选单号');
     await settle();
     expect(panel().draft.warehouseId).toBe('9');
     expect(panel().dirty).toBe(false);
@@ -439,6 +494,7 @@ describe('外协单据明细', () => {
   it('单一物料重查分类推荐，选定批次后不再覆盖仓库', async () => {
     const { editor, root, panel } = mount('fabricpick');
     api.suggest.mockResolvedValueOnce({ id: '9', label: '默认仓' }).mockResolvedValueOnce({ id: '99', label: '物料仓' });
+    api.getRequest.mockResolvedValueOnce({ data: [{ value: '600', label: '加工单' }] });
     await editor.open({ sourceId: '600', sourceName: '加工单' });
     await settle();
     all(root)
@@ -460,7 +516,7 @@ describe('外协单据明细', () => {
     expect(api.suggest).not.toHaveBeenCalled();
     const { editor } = mount('consume');
     api.getRequest
-      .mockResolvedValueOnce({ data: [{ value: '123', label: '上游', warehouseId: '20' }] })
+      .mockResolvedValueOnce({ data: [{ value: '123', label: '上游', sourceKind: 'fabricpick', warehouseId: '20' }] })
       .mockResolvedValueOnce({ data: [{ value: '1', label: '行1', available: '0' }] });
     await editor.open({ sourceId: '123', sourceName: '上游', sourceLineId: '1' });
     expect(editor.visible).toBe(false);
@@ -584,6 +640,10 @@ describe('外协单据明细', () => {
     Object.assign(panel().draft.lines[0], { quantity: '3', price: '2.1' });
     await settle();
     api.postRequest.mockResolvedValueOnce({ data: ['1', '2'] });
+    api.getRequest.mockResolvedValueOnce({ data: {
+      id: '2', version: 0, status: 'DRAFT', factoryId: '17', productionId: '80', processId: '91',
+      lines: [{ id: '20', lineType: 'OUTPUT', styleId: '5', productionLineId: '90', quantity: '3', price: '2.1' }],
+    } });
     await click(root, '批量保存草稿（2 张）');
     expect(api.postRequest).toHaveBeenCalledOnce();
     expect(api.postRequest.mock.calls[0][0]).toBe('/admin/cooperation/process/allocations');
@@ -591,6 +651,11 @@ describe('外协单据明细', () => {
       { factoryId: '16', lines: [{ quantity: '2', price: '1.8' }] },
       { factoryId: '17', lines: [{ quantity: '3', price: '2.1' }] },
     ]);
+    expect(api.getRequest).toHaveBeenCalledWith('/admin/cooperation/process/2');
+    expect(panel().draft).toMatchObject({ id: '2', version: 0, factoryId: '17', allocations: [] });
+    expect(panel().navigation.position).toBe('2 / 2');
+    expect(panel().dirty).toBe(false);
+    expect(content(root)).not.toContain('加入批次并继续分配');
   });
   it('加工单按生产单限定制单，切换生产单时同步清除制单，带入时以制单限制分码', async () => {
     const { editor, root, panel } = mount('process');
@@ -715,6 +780,7 @@ describe('外协单据明细', () => {
   it('按来源转入多行，隐藏单价不回填，保存不带来源标签及单据号', async () => {
     api.denied.add('cooperationBuyin.price');
     const { editor, root, panel } = mount('buyin');
+    api.getRequest.mockResolvedValueOnce({ data: [{ value: '300', label: '演示单' }] });
     await editor.open({ sourceId: '300', sourceName: '演示单' });
     await settle();
     all(root)
@@ -734,6 +800,18 @@ describe('外协单据明细', () => {
     const skuFields = all(root).filter((el) => el.type === 'field' && el.props.field === 'skuId');
     skuFields[0].props.onChange('901', { label: '品牌甲' });
     skuFields[1].props.onChange('902', { label: '品牌乙' });
+    await settle();
+    const table = () => all(root).find((el) => el.type === 'table')!.props;
+    table()['row-selection'].onChange([table()['row-key'](panel().draft.lines[1])]);
+    const receipt = {
+      id: '880000000000000101', version: 0, number: 'WR-01', status: 'DRAFT', sourceId: '300', warehouseId: '20',
+      date: '2026-12-30', lines: [
+        { id: '101', lineType: 'OUTPUT', styleId: item.styleId, po: '0010', skuId: '901', sourceLineId: item.value, quantity: '0.00000021' },
+        { id: '102', lineType: 'OUTPUT', styleId: item.styleId, po: '0010', skuId: '902', sourceLineId: '8000', quantity: '2' },
+      ],
+    };
+    api.postRequest.mockResolvedValueOnce({ data: receipt.id });
+    api.getRequest.mockResolvedValueOnce({ data: receipt });
     await click(root, '保存草稿');
     const posted = api.postRequest.mock.calls[0][1];
     expect(posted.lines).toEqual(
@@ -749,6 +827,27 @@ describe('外协单据明细', () => {
     expect(posted).not.toHaveProperty('sourceName');
     expect(posted).not.toHaveProperty('number');
     expect(posted.sourceId).toBe('300');
+    expect(editor.visible).toBe(true);
+    expect(panel().draft).toMatchObject(receipt);
+    expect(panel().title).toContain('WR-01');
+    expect(panel().dirty).toBe(false);
+    expect(table()['row-selection'].selectedRowKeys).toEqual(['102']);
+    expect(all(root).some((el) => el.type === 'picker')).toBe(false);
+    expect(api.loadFields).toHaveBeenLastCalledWith(receipt.id, 0);
+    panel().draft.lines[1].quantity = '1';
+    await settle();
+    api.putRequest.mockResolvedValueOnce({ data: receipt.id });
+    api.getRequest.mockResolvedValueOnce({ data: { ...receipt, version: 1, lines: [receipt.lines[0], { ...receipt.lines[1], quantity: '1' }] } });
+    await click(root, '保存草稿');
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/cooperation/buyin', {
+      id: receipt.id, version: 0, lines: [{ id: '101' }, { id: '102', quantity: '1' }],
+    }, undefined);
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    expect(panel().draft.version).toBe(1);
+    expect(table()['row-selection'].selectedRowKeys).toEqual(['102']);
+    expect(api.saved).toHaveBeenCalledTimes(2);
+    expect(api.restore).toHaveBeenCalledTimes(2);
+    expect(api.resetChanges).toHaveBeenCalledTimes(2);
   });
   it('没有转单操作权时禁止打开子单新建入口', async () => {
     api.denied.add('cooperation:buyin:transfer');
@@ -797,7 +896,7 @@ describe('外协单据明细', () => {
       { lineType: 'BOM', materialId: '300', quantity: '3' },
     ]);
   });
-  it('草稿仅提交变更及稳定明细主键，保存后关闭', async () => {
+  it('草稿仅提交变更及稳定明细主键，保留导航并回读最新版本', async () => {
     const { editor, root, panel } = mount('buy');
     api.getRequest.mockResolvedValueOnce({
       data: {
@@ -810,12 +909,120 @@ describe('外协单据明细', () => {
         lines: [{ id: '3', styleId: item.styleId, lineType: 'OUTPUT', quantity: '5', price: '9' }],
       },
     });
-    await editor.open({ id: '123' });
+    await editor.open({ id: '123', ids: ['122', '123', '124'] });
     await settle();
     panel().draft.lines[0].quantity = '9';
+    api.putRequest.mockResolvedValueOnce({ data: '123' });
+    api.getRequest.mockResolvedValueOnce({ data: { ...order, version: 4, lines: [{ ...line, id: '3', quantity: '9' }] } });
     await settle();
     await click(root, '保存草稿');
     expect(api.putRequest).toHaveBeenCalledWith('/admin/cooperation/buy', { id: '123', version: 1, lines: [{ id: '3', quantity: '9' }] }, undefined);
-    expect(editor.visible).toBe(false);
+    expect(editor.visible).toBe(true);
+    expect(panel().draft.version).toBe(4);
+    expect(panel().dirty).toBe(false);
+    expect(panel().navigation.position).toBe('2 / 3');
+    expect(api.loadFields).toHaveBeenLastCalledWith('123', 4);
+    expect(api.resetChanges).toHaveBeenCalledOnce();
+  });
+  it('复制后只新增一张，按新主键和最新授权显示只读草稿', async () => {
+    const { editor, root, panel } = mount('buy');
+    api.denied.add('cooperation:buy:update');
+    api.getRequest.mockResolvedValueOnce({ data: { ...order, dueDate: '2099-12-31' } });
+    await editor.open({ id: order.id, copy: true });
+    await settle();
+    const copy = { ...order, id: '456', number: 'WB-456', lines: [{ ...line, id: '789' }] };
+    api.postRequest.mockResolvedValueOnce({ data: copy.id });
+    api.getRequest.mockResolvedValueOnce({ data: copy });
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    expect(api.postRequest.mock.calls[0][1]).not.toHaveProperty('id');
+    expect(api.getRequest).toHaveBeenLastCalledWith('/admin/cooperation/buy/456');
+    expect(panel().draft.id).toBe(copy.id);
+    expect(panel().dirty).toBe(false);
+    expect(content(root)).not.toContain('保存草稿');
+    expect(panel()['save-changes']).toBeUndefined();
+  });
+  it.each(['stale', 'different', 'unavailable', 'extensions'] as const)('保存成功但回读异常 %s 时阻断再次提交', async (caseName) => {
+    const { editor, panel } = mount('buy');
+    api.getRequest.mockResolvedValueOnce({ data: order });
+    await editor.open({ id: order.id });
+    await settle();
+    panel().draft.lines[0].quantity = '2';
+    api.putRequest.mockResolvedValueOnce({ data: order.id });
+    if (caseName === 'unavailable') api.getRequest.mockRejectedValueOnce(new Error('权限已变化'));
+    else api.getRequest.mockResolvedValueOnce({ data: {
+      ...order, id: caseName === 'different' ? '456' : order.id, version: caseName === 'stale' ? order.version : 1,
+    } });
+    if (caseName === 'extensions') api.loadFields.mockRejectedValueOnce(new Error('动态字段过期'));
+    await settle();
+    const save = panel()['save-changes'];
+    expect(await save()).toBe(false);
+    await settle();
+    expect(editor.visible).toBe(true);
+    expect(panel()['save-changes']).toBeUndefined();
+    expect(panel().dirty).toBe(false);
+    expect(panel().draft.lines).toBeUndefined();
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('已保存草稿'));
+    expect(api.resetChanges).not.toHaveBeenCalled();
+    await save();
+    expect(api.putRequest).toHaveBeenCalledOnce();
+    expect(api.saved).toHaveBeenCalledOnce();
+  });
+  it('新建成功缺少返回主键时不尝试猜单，保留提示并阻止二次新增', async () => {
+    const { root, editor, panel } = mount('buy');
+    await editor.open();
+    await settle();
+    const field = (key: string) => all(root).find((el) => el.type === 'field' && el.props.field === key)!.props;
+    field('supplierId').onChange('12', { value: '12', label: '演示供应商' });
+    field('dueDate').onChange('2099-12-31');
+    await click(root, '添加明细');
+    Object.assign(panel().draft.lines[0], { styleId: item.styleId, quantity: '2' });
+    api.postRequest.mockResolvedValueOnce({ data: null });
+    const save = panel()['save-changes'];
+    await Promise.all([save(), save()]);
+    await settle();
+    expect(editor.visible).toBe(true);
+    expect(api.getRequest).not.toHaveBeenCalled();
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('已保存草稿'));
+    expect(panel()['save-changes']).toBeUndefined();
+    await save();
+    expect(api.postRequest).toHaveBeenCalledOnce();
+  });
+  it('业务校验失败保留输入，修正后工作流已推进时不保留编辑入口', async () => {
+    const { editor, root, panel } = mount('buy');
+    api.getRequest.mockResolvedValueOnce({ data: order });
+    await editor.open({ id: order.id });
+    await settle();
+    panel().draft.lines[0].quantity = '2';
+    api.putRequest.mockRejectedValueOnce({ data: { code: 40001 } });
+    await settle();
+    await click(root, '保存草稿');
+    expect(panel().dirty).toBe(true);
+    expect(panel().draft.lines[0].quantity).toBe('2');
+    expect(api.saved).not.toHaveBeenCalled();
+    api.putRequest.mockResolvedValueOnce({ data: order.id });
+    api.getRequest.mockResolvedValueOnce({ data: { ...order, version: 2, status: 'APPROVED' } });
+    await click(root, '保存草稿');
+    expect(editor.visible).toBe(true);
+    expect(panel().draft.status).toBe('APPROVED');
+    expect(panel()['save-changes']).toBeUndefined();
+    expect(api.putRequest).toHaveBeenCalledTimes(2);
+  });
+  it('回读期间会话失效时丢弃迟到的详情，不复位其他会话的基线', async () => {
+    const { editor, panel } = mount('buy');
+    api.getRequest.mockResolvedValueOnce({ data: order });
+    await editor.open({ id: order.id });
+    await settle();
+    panel().draft.lines[0].quantity = '2';
+    api.putRequest.mockResolvedValueOnce({ data: order.id });
+    api.getRequest.mockImplementationOnce(async () => {
+      api.current = false;
+      return { data: { ...order, version: 2, number: '迟到的单号' } };
+    });
+    expect(await panel()['save-changes']()).toBe(false);
+    await settle();
+    expect(panel().draft.number).toBeUndefined();
+    expect(api.resetChanges).not.toHaveBeenCalled();
+    expect(api.restore).not.toHaveBeenCalled();
   });
 });
