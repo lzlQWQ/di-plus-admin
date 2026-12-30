@@ -14,7 +14,13 @@
           />
         </a-form-item>
         <a-form-item label="关键词" class="query-form-item">
-          <a-input v-model:value.trim="keyword" placeholder="单号、编码或名称" :maxlength="100" allow-clear style="width: min(220px, 65vw)" />
+          <a-input
+            v-model:value.trim="keyword"
+            :placeholder="source === 'financeTradeFee' ? '财务单号' : '单号、编码或名称'"
+            :maxlength="source === 'financeTradeFee' ? 60 : 100"
+            allow-clear
+            style="width: min(220px, 65vw)"
+          />
         </a-form-item>
         <a-form-item class="query-form-item">
           <a-space wrap>
@@ -35,13 +41,13 @@
           <span class="hint">勾选后可批量预览，单次最多 20 条。内容以重新读取的原单为准。</span>
         </div>
         <div class="table-setting-block">
-          <TableOperator v-model="columns" :table-id="TABLE_ID_CONST.BUSINESS.PRINT_WORKBENCH" :refresh="refresh" />
+          <TableOperator v-model="columns" :table-id="TABLE_ID_CONST.BUSINESS.PRINT_WORKBENCH" :refresh="refresh" @columns-state="referenceSettingsChanged" />
         </div>
       </div>
       <a-alert v-if="failed" type="error" show-icon message="无法读取当前来源，请检查权限后刷新" />
       <RecordTable
         v-else
-        :columns="columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :loading="loading"
         v-bind="list.table"
@@ -76,7 +82,10 @@
   </div>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useSourceColumns } from '/@/components/business/workforce/references';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { message } from 'ant-design-vue';
   import { RouterLink } from 'vue-router';
   import { ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -142,6 +151,10 @@
     clear();
     const module = source.value;
     if (!module || !authorized.value || !canPreview(module, user)) return;
+    if (module === 'financeTradeFee' && keyword.value.length > 60) {
+      message.warning('财务单号筛选最多 60 个字符');
+      return;
+    }
     const session = captureSession();
     const token = sequence;
     loading.value = true;
@@ -182,6 +195,14 @@
     if (!PAGE_SIZE_OPTIONS.includes(String(size.value))) pageChange(1, PAGE_SIZE);
   });
   onBeforeUnmount(clear);
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => undefined, () => [...columns.value, ...sourceFields.value], () => false,
+  );
+  const sourceFields = useSourceColumns<PrintSelection>(() => rows.value, () =>
+    !!source.value && authorized.value && canPreview(source.value, user) && referenceVisible('record'), [
+    { source: () => source.value, slot: 'printSource', label: '来源', id: (row) => row.id },
+  ]);
 </script>
 <style scoped>
   .print-workbench { min-width: 0; }

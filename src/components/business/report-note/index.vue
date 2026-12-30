@@ -12,10 +12,11 @@
     <DesignTools v-if="rights.edit" ref="editor" embedded :disabled="!!disabled || saving || visible"
       :anchors="[{ value: 'record', label: '明细备注' }]" />
     <a-modal v-if="visible" :open="true" :title="modules[resource].title" :closable="!saving" :keyboard="!saving"
-      :body-style="batch?.length ? { paddingInline: 'clamp(0px, 10vw - 40px, 12px)' } : undefined"
-      :mask-closable="false" :centered="!!batch?.length" :width="batch?.length ? batchWidth : 660" @cancel="close">
+      :body-style="group?.length ? { paddingInline: 'clamp(0px, 10vw - 40px, 12px)' } : undefined"
+      :mask-closable="false" :centered="!!group?.length" :width="group?.length ? batchWidth : 660" @cancel="close">
+      <a-alert v-if="saveIssue" type="warning" show-icon :message="saveIssue" />
       <BatchGrid
-        v-if="batch?.length"
+        v-else-if="group?.length"
         ref="grid"
         dialog
         :table-id="TABLE_ID_CONST.BUSINESS.STOCK_BATCH_NOTE"
@@ -51,8 +52,8 @@
         </a-row>
       </a-form>
       <template #footer>
-        <a-space :class="{ 'batch-footer': batch?.length }">
-          <a-button :disabled="saving" @click="close">{{ canEdit ? '取消' : '关闭' }}</a-button>
+        <a-space :class="{ 'batch-footer': group?.length }">
+          <a-button :disabled="saving" @click="close">{{ canEdit && dirty ? '取消' : '关闭' }}</a-button>
           <a-button v-if="canEdit" type="primary" :disabled="!dirty" :loading="saving" @click="submit">保存备注</a-button>
         </a-space>
       </template>
@@ -61,7 +62,7 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -78,12 +79,13 @@
 
   const props = defineProps<{
     notes: ReportNoteState;
-    row?: NoteRow | null;
+    row?: (NoteRow & { id?: string }) | null;
     disabled?: boolean;
     readonly?: boolean;
     save: (body: NoteValue) => Promise<unknown>;
     batch?: NoteTarget[];
     saveBatch?: (changes: NoteChange[]) => Promise<unknown>;
+    refreshAfterSave?: () => Promise<unknown>;
   }>();
   const emit = defineEmits<{ saved: [] }>();
   const user = useUserStore();
@@ -95,6 +97,10 @@
   const editor = ref<InstanceType<typeof DesignTools>>();
   const visible = ref(false);
   const saving = ref(false);
+  const saveIssue = ref('');
+  // 报表刷新时会短暂清空勾选，保留原批次及表格状态，回读核对后整组替换。
+  const editing = shallowRef<NoteTarget[]>();
+  const group = computed(() => visible.value ? editing.value : props.batch);
   const grid = ref<InstanceType<typeof BatchGrid>>();
   const drafts = ref<Record<string, Values>>({});
   const batchFields = computed(() => notes.fields.value.filter(({ field }) => field.active && field.anchor === 'record' && shown(field.code)));
@@ -105,26 +111,26 @@
     configurable: !field.required && !field.rule,
   })));
   const batchWidth = computed(() => 'min(' + Math.min(1280, Math.max(860, 340 + batchColumns.value.length * 286)) + 'px, 96vw)');
-  const batchRows = computed(() => (props.batch ?? []).map(({ id, label, note, summary, detail }, index) => ({
+  const batchRows = computed(() => (group.value ?? []).map(({ id, label, note, summary, detail }, index) => ({
     id, index, label: summary || label || '库存批次', detail: summary ? detail : undefined,
     original: Object.fromEntries(batchFields.value.map((item) => [item.field.code, extensionLabel(item, note.extensions)])),
   })));
-  const changes = computed(() => (props.batch ?? []).flatMap(({ id, note }, index) => {
+  const changes = computed(() => (group.value ?? []).flatMap(({ id, note }, index) => {
     if (!drafts.value[id]) return [];
     const extensions = changedValues(batchFields.value, drafts.value[id], note.extensions, note.version === 0);
     return Object.keys(extensions).length ? [{ id, version: note.version, extensions, index }] : [];
   }));
   const changed = useChangedNoteIds(() => changes.value);
-  const dirty = computed(() => props.batch?.length ? !!changes.value.length : !!Object.keys(patch.value).length);
+  const dirty = computed(() => !saveIssue.value && (group.value?.length ? !!changes.value.length : !!Object.keys(patch.value).length));
   const editable = (note: NoteValue) => user.hasPermission(modules[resource].permission +
     (note.version === 0 ? ':noteAdd' : ':noteUpdate')) &&
-    (props.batch?.length ? batchFields.value : notes.fields.value).some((field) => note.version === 0 ? field.create : field.edit);
-  const canEdit = computed(() => !props.readonly && !props.disabled && notes.active.value &&
-    (props.batch?.length ? !!props.saveBatch && props.batch.every(({ note }) => editable(note))
+    (group.value?.length ? batchFields.value : notes.fields.value).some((field) => note.version === 0 ? field.create : field.edit);
+  const canEdit = computed(() => !saveIssue.value && !props.readonly && !props.disabled && notes.active.value &&
+    (group.value?.length ? !!props.saveBatch && group.value.every(({ note }) => editable(note))
       : !!props.row?.note && editable(props.row.note)));
   function cellEditable(index: number, code: string) {
-    if (!canEdit.value || saving.value || !props.batch) return false;
-    return props.batch[index].note.version === 0 ? byCode.value[code].create : byCode.value[code].edit;
+    if (!canEdit.value || saving.value || !group.value) return false;
+    return group.value[index].note.version === 0 ? byCode.value[code].create : byCode.value[code].edit;
   }
   useExtensionFilter(resource, notes.searchable, () => notes.filters.value, (next, search) => {
     notes.filters.value = next;
@@ -132,13 +138,19 @@
   });
 
   let revision = 0;
+  let refreshing = false;
   function invalidate() {
     revision++;
     visible.value = false;
+    saveIssue.value = '';
+    editing.value = undefined;
     drafts.value = {};
     reset(undefined, false);
   }
-  watch([() => props.row?.note, () => props.batch, () => notes.active.value, () => user.loginStamp, () => user.permissionVersion], invalidate);
+  watch([() => props.row?.id, () => props.row?.note, () => props.batch], () => {
+    if (!refreshing && !saveIssue.value) invalidate();
+  });
+  watch([() => notes.active.value, () => user.loginStamp, () => user.permissionsReady, () => user.permissionVersion, () => user.fieldPermissionMap], invalidate);
   watch(() => schema.value?.revision, (next, previous) => {
     if (previous != null && next != null && previous !== next) emit('saved');
   });
@@ -151,15 +163,19 @@
     notes.fields.value = [];
   });
 
+  function loadBatch(rows: NoteTarget[]) {
+    editing.value = rows;
+    drafts.value = Object.fromEntries(rows.map(({ id, note }) => [
+      id, Object.fromEntries(batchFields.value.map(({ field }) => [field.code, [...(note.extensions[field.code] ?? [])]])),
+    ]));
+  }
   function open() {
     if (props.disabled || saving.value || visible.value || !notes.active.value) return;
     if (props.batch?.length) {
       if (!canEdit.value) return;
       if (props.batch.length > 100) return message.warning('每次最多选择 100 条批次备注');
       // 稳定主键隔离草稿，排序、筛选和交错填写均不改动原始批次。
-      drafts.value = Object.fromEntries(props.batch.map(({ id, note }) => [
-        id, Object.fromEntries(batchFields.value.map(({ field }) => [field.code, [...(note.extensions[field.code] ?? [])]])),
-      ]));
+      loadBatch(props.batch);
     } else if (props.row?.note) reset(props.row.note, props.row.note.version === 0);
     else return;
     visible.value = true;
@@ -176,14 +192,19 @@
     });
   }
   async function submit() {
-    if (saving.value || !visible.value || !canEdit.value || !dirty.value || (!props.batch?.length && !writable.value)) return;
+    if (saving.value || !visible.value || !canEdit.value || !dirty.value || (!group.value?.length && !writable.value)) return;
     saving.value = true;
     const session = captureSession();
     const current = revision;
+    const before = group.value;
+    const originalId = props.row?.id;
+    const originalVersion = props.row?.note?.version;
+    const changedIds = new Set(changes.value.map(row => row.id));
+    let saved = false;
     try {
-      if (props.batch?.length && props.saveBatch) {
+      if (before?.length && props.saveBatch) {
         for (const { id, index, version } of changes.value) {
-          const issue = fieldIssue(batchFields.value, drafts.value[id], props.batch[index].note.extensions, version === 0);
+          const issue = fieldIssue(batchFields.value, drafts.value[id], before[index].note.extensions, version === 0);
           if (issue) {
             void grid.value?.focus(index, issue.field.code);
             return message.warning('第 ' + (index + 1) + ' 行，' + issue.message);
@@ -196,18 +217,40 @@
         await props.save({ version: props.row.note.version, extensions: patch.value });
       } else return;
       if (!isCurrentSession(session) || current !== revision) return;
-      invalidate();
+      saved = true;
+      refreshing = true;
       message.success('备注已保存');
-      emit('saved');
+      if (props.refreshAfterSave) await props.refreshAfterSave();
+      else emit('saved');
+      await nextTick();
+      if (!isCurrentSession(session) || current !== revision || !visible.value) return;
+      if (before?.length) {
+        const fresh = new Map(props.batch?.map(item => [item.id, item]));
+        if (fresh.size === before.length && before.every(({ id, note }) => {
+          const version = fresh.get(id)?.note.version;
+          return version != null && (changedIds.has(id) ? version > note.version : version >= note.version);
+        })) {
+          loadBatch(before.map(({ id }) => fresh.get(id)!));
+          return;
+        }
+      } else if (originalId && props.row?.id === originalId && props.row.note && originalVersion != null && props.row.note.version > originalVersion) {
+        reset(props.row.note, false, true);
+        return;
+      }
+      saveIssue.value = '备注已保存，但最新记录不在当前结果内或已不可访问。请关闭后重新查询。';
     } catch (error) {
       if (!isCurrentSession(session) || current !== revision) return;
       errorReporter.captureError(error);
-      if ((error as { isAxiosError?: boolean; response?: unknown })?.isAxiosError && !(error as { response?: unknown }).response) {
-        invalidate();
-        message.warning('保存结果尚未确认，请刷新核对备注');
+      const e = error as { isAxiosError?: boolean; response?: unknown; data?: { code?: number } };
+      if (saved) {
+        saveIssue.value = '备注已保存，但读取最新记录失败。请关闭后重新查询。';
+      } else if ((e?.isAxiosError && !e.response) || [30004, 30038].includes(e?.data?.code ?? 0)) {
+        saveIssue.value = '保存结果尚未确认，请刷新核对备注';
+        message.warning(saveIssue.value);
         emit('saved');
       }
     } finally {
+      refreshing = false;
       saving.value = false;
     }
   }

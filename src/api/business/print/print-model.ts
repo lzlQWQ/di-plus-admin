@@ -108,6 +108,7 @@ export const printableModules: readonly Module[] = [
   'financeReceivableadjust',
   'materialControl',
   'financeReceivableexpense',
+  'financeTradeFee',
   'stockFrame',
   'stockConsumecount',
   'stockConsumein',
@@ -121,6 +122,7 @@ export const printableModules: readonly Module[] = [
 
 export function canPreview(module: Module, user: Parameters<typeof workspaceRights>[1]) {
   if (!printableModules.includes(module) || !workspaceRights(module, user).query || !user.hasPermission(modules[module].permission + ':print')) return false;
+  if (module === 'financeTradeFee') return ['number', 'kind', 'status'].every(key => user.canViewField(module, key));
   if (!module.startsWith('stock')) return true;
   return user.hasPermission('basic:warehouse:query') && user.canViewField('basicWarehouse', 'code') && user.canViewField('basicWarehouse', 'name');
 }
