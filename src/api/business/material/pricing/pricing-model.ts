@@ -56,6 +56,8 @@ export interface MaterialPricingVO extends PricingInput, PricingKey {
   currencyName?: string;
   status?: PricingStatus;
   reviewActions?: ReviewAction[];
+  /** 服务端按本行来源和办理权限给出的停用提示。未返回时不可停用。 */
+  disableAllowed?: boolean;
   extensions?: Record<string, string[]>;
   createByName?: string;
   updateByName?: string;

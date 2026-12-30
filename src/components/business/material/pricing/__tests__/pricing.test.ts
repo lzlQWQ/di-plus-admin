@@ -57,14 +57,29 @@ describe('阶梯损耗与采购价权限', () => {
 });
 describe('询报价授权', () => {
   it('采购审核生成的报价锁定供方与物料，仅有停用授权才能主动解除草稿', () => {
-    const row = { id, version: 1, status: 'DRAFT' as const, purchaseDraft: true };
+    const row = { id, version: 1, status: 'DRAFT' as const, purchaseDraft: true, disableAllowed: true };
     expect(permission().write('supplierId', row)).toBe(false);
     expect(permission().write('materialId', row)).toBe(false);
     expect(permission().write('price', row)).toBe(true);
     expect(permission().canReview(row, 'disable')).toBe(true);
     expect(permission().canReview({ ...row, purchaseDraft: false }, 'disable')).toBe(false);
+    expect(permission().canReview({ ...row, purchaseDraft: undefined }, 'disable')).toBe(false);
+    expect(permission().canReview({ ...row, disableAllowed: false }, 'disable')).toBe(false);
     expect(permission().canReview({ ...row, status: 'SUBMITTED' }, 'disable')).toBe(false);
     expect(permission(['material:pricing:disable']).canReview(row, 'disable')).toBe(false);
+  });
+  it('停用按每条记录的独立授权办理，隐藏字段、审核权和状态均不能替代停用提示', () => {
+    const active = { id, version: 1, status: 'APPROVED' as const, reviewActions: ['unapprove' as const] };
+    expect(permission().canReview(active, 'disable')).toBe(false);
+    expect(permission().canReview({ ...active, disableAllowed: false }, 'disable')).toBe(false);
+    const eligible = { id, version: 1, status: 'FINANCED' as const, disableAllowed: true };
+    expect(permission(['material:pricing:approve', 'material:pricing:finance']).canReview(eligible, 'disable')).toBe(true);
+    expect(permission().canReview({ ...eligible, status: 'APPROVED' }, 'disable')).toBe(true);
+    expect(permission(['materialPricing.status']).canReview(eligible, 'disable')).toBe(false);
+    expect(permission(['material:pricing:query']).canReview(eligible, 'disable')).toBe(false);
+    for (const status of ['DRAFT', 'REVIEWED', 'FIN_WAIT', 'WAIT_SYNC', 'SUBMITTED', 'DISABLED', undefined] as const) {
+      expect(permission().canReview({ ...eligible, status }, 'disable')).toBe(false);
+    }
   });
   it('只展示同规格同色号、同供应商的已授权供方资料', () => {
     const row = { id, version: 1, supplierId: id, spec: '150cm', colorCode: '02', supplierColorCode: 'B01', supplierColor: '靛蓝' };

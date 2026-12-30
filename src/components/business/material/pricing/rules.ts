@@ -108,8 +108,11 @@ export function pricingAccess(user: Access) {
         write('supplierColor', row) &&
         write('supplierColorCode', row)
       );
-    if (action === 'disable')
-      return can('disable') && (row.status === 'APPROVED' || row.status === 'FINANCED' || (row.status === 'DRAFT' && !!row.purchaseDraft));
+    if (action === 'disable') {
+      // 只有服务端能核对被裁剪的数量上限、固定损耗等条件。缺失或过期的提示不能放行。
+      if (!can('disable') || row.disableAllowed !== true) return false;
+      return row.status === 'APPROVED' || row.status === 'FINANCED' || (row.status === 'DRAFT' && row.purchaseDraft === true);
+    }
     return can(action) && !!row.reviewActions?.includes(action);
   }
   return { can, view, write, material, category, match, history, canImport, canReview };
