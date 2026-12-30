@@ -52,6 +52,7 @@
               :refresh="loadItemPage"
               :show-fullscreen="false"
               @update:model-value="handleItemColumnsChange"
+              @columns-state="referenceSettingsChanged"
             />
           </div>
         </div>
@@ -60,7 +61,7 @@
 
         <RecordTable
           v-else
-          :columns="companyTools?.arranged ?? itemColumns"
+          :columns="personalListColumns"
           :data-source="itemRows"
           :pagination="false"
           :loading="itemLoading"
@@ -103,7 +104,7 @@
           v-if="selectedItemId"
           ref="routePanel"
           :item-id="selectedItemId"
-          @saved="loadItemPage"
+          @saved="loadItemPage(true)"
           @audited="loadItemPage"
         />
         <a-empty v-else description="请在左侧选择一个款号以维护工艺路线" />
@@ -114,6 +115,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { provideHeaderFilters } from '/@/components/framework/record-list/header-filters';
   provideHeaderFilters();
@@ -219,12 +222,13 @@
   }
 
   async function ensureRightClean(): Promise<boolean> {
+    if (routePanel.value?.saving) return false;
     if (!routePanel.value?.hasUnsavedChanges()) return true;
     return await routePanel.value.requestClose();
   }
 
-  async function loadItemPage() {
-    hookKeys.value = [];
+  async function loadItemPage(retain = false) {
+    if (!retain) hookKeys.value = [];
     if (!canQuery.value) return;
     const seq = ++itemSeq;
     const session = captureSession();
@@ -239,6 +243,12 @@
       if (seq !== itemSeq || !isCurrentSession(session)) return;
       itemRows.value = res.data?.list || [];
       itemTotal.value = Number(res.data?.total || 0);
+      if (retain) {
+        // 例如补完工价后本款不再满足“无工价”，但仍需保留当前已保存的右侧工艺路线。
+        const ids = new Set(itemRows.value.map((row) => row.id));
+        hookKeys.value = hookKeys.value.filter((id) => ids.has(id));
+        return;
+      }
       if (selectedItemId.value && !itemRows.value.some((r) => r.id === selectedItemId.value)) {
         if (!routePanel.value?.hasUnsavedChanges()) {
           selectedItemId.value = itemRows.value[0]?.id;
@@ -300,6 +310,19 @@
 
   onMounted(() => {
     void loadItemPage();
+  });
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => itemColumns.value, () => companyTools.value, () => [...(companyTools.value?.arranged ?? itemColumns.value), ...itemFields.value, ...categoryFields.value],
+  );
+  const { columns: itemFields } = useReferenceFields<ProductItemRouteItemSummaryVO>({
+    source: 'productItem', label: '款号', slot: 'item', rows: () => itemRows.value, id: (row) => row.id,
+    enabled: () => canQuery.value && !itemLoading.value && !itemFailed.value &&
+      ((canViewItemCode.value && referenceVisible('code')) || (canViewItemName.value && referenceVisible('name'))),
+  });
+  const { columns: categoryFields } = useReferenceFields<ProductItemRouteItemSummaryVO>({
+    source: 'productCategory', label: '款号分类', slot: 'category', rows: () => itemRows.value, id: (row) => row.categoryId,
+    enabled: () => canQuery.value && !itemLoading.value && !itemFailed.value && canViewItemCategory.value && referenceVisible('categoryName'),
   });
 </script>
 

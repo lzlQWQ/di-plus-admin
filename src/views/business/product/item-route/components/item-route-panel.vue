@@ -11,7 +11,7 @@
         v-if="loadFailed"
         type="error"
         show-icon
-        message="款工艺路线加载失败，请点击刷新重试"
+        :message="loadFailure || '款工艺路线加载失败，请点击刷新重试'"
         style="margin-bottom: 12px"
       />
 
@@ -45,6 +45,8 @@
         style="margin-bottom: 12px"
       />
 
+      <ReferenceValues v-if="!embedded && detail && (canViewItemCode || canViewItemName)" source="productItem"
+        label="款号" :id="detail.itemId" :enabled="readRoute" />
       <InlineFields :unsaved="hasUnsavedChanges()" v-if="detail && !loading && !loadFailed" :disabled="busy || !canSave || isAudited" />
       <!-- 工具栏 -->
       <div class="table-btn-block">
@@ -60,7 +62,7 @@
           </a-button>
           <a-button
             v-if="canCopy"
-            :disabled="busy || isAudited || !detail"
+            :disabled="busy || loadFailed || isAudited || !detail"
             @click="handleOpenCopy"
           >
             <template #icon><CopyOutlined /></template>
@@ -79,7 +81,7 @@
           <a-button
             v-if="canDelete"
             danger
-            :disabled="busy || isAudited || !selectedRowKeys.length"
+            :disabled="busy || loadFailed || isAudited || !selectedRowKeys.length"
             @click="handleDeleteSelected"
           >
             <template #icon><DeleteOutlined /></template>
@@ -90,7 +92,7 @@
           <a-button
             v-if="canAudit && !isAudited"
             :loading="auditing"
-            :disabled="busy || !detail || !originalRows.length"
+            :disabled="busy || loadFailed || !detail || !originalRows.length"
             data-design-button="审核" data-design-key="审核" @click="handleAudit"
           >
             <template #icon><CheckCircleOutlined /></template>
@@ -99,7 +101,7 @@
           <a-button
             v-if="canUnaudit && isAudited"
             :loading="auditing"
-            :disabled="busy || !detail"
+            :disabled="busy || loadFailed || !detail"
             @click="handleUnaudit"
           >
             <template #icon><RollbackOutlined /></template>
@@ -125,6 +127,7 @@
             :refresh="handleManualRefresh"
             :show-fullscreen="!embedded"
             @update:model-value="handleColumnsChange"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -133,7 +136,7 @@
       <RecordTable
         ref="routeTable"
         :key="itemId"
-        :columns="[...columns,...rowColumns.columns('routes')]"
+        :columns="personalListColumns"
         :data-source="draftRows"
         :pagination="false"
         :loading="loading"
@@ -148,7 +151,7 @@
         <template #bodyCell="{ column, record }">
           <!-- 序号 -->
           <RowCell v-if="column.dynamic" :item="column.dynamic" group="routes" :rows="[record]"
-            :editable="canSave && !isAudited && !busy" />
+            :editable="canSave && !isAudited && !busy && !loadFailed" />
           <template v-else-if="column.dataIndex === 'sortOrder'">
             <a-input-number
               v-if="isCellEditable('sortOrder')"
@@ -185,10 +188,13 @@
               size="small"
               show-search
               option-filter-prop="label"
+              @dropdown-visible-change="setActiveSource('outsource', $event)"
               :options="outsourceSelectOptions(record)"
               placeholder="选择外发工序"
               style="width: 160px"
-            />
+            >
+              <template #option="{ value, label }">{{ label }}<ReferenceLabel :detail="outsourceDetails(value)" /></template>
+            </a-select>
             <span v-else>{{ formatCodeName(record.outsourceCode, record.outsourceName) }}</span>
           </template>
 
@@ -214,10 +220,13 @@
               allow-clear
               show-search
               option-filter-prop="label"
+              @dropdown-visible-change="setActiveSource('part', $event)"
               :options="partSelectOptions(record)"
               placeholder="选择部位"
               style="width: 140px"
-            />
+            >
+              <template #option="{ value, label }">{{ label }}<ReferenceLabel :detail="partDetails(value)" /></template>
+            </a-select>
             <span v-else>{{ formatCodeName(record.partCode, record.partName) }}</span>
           </template>
 
@@ -256,11 +265,14 @@
               allow-clear
               show-search
               option-filter-prop="label"
+              @dropdown-visible-change="setActiveSource('currency', $event)"
               :options="currencySelectOptions(record)"
               placeholder="选择币种"
               style="width: 130px"
               @change="(val: Id | undefined) => handleCurrencyChange(record, val ?? null)"
-            />
+            >
+              <template #option="{ value, label }">{{ label }}<ReferenceLabel :detail="currencyDetails(value)" /></template>
+            </a-select>
             <span v-else>{{ formatCodeName(record.currencyCode, record.currencyName) }}</span>
           </template>
 
@@ -419,7 +431,7 @@
       />
       <RecordTable
         v-if="outsourcePickerOpen"
-        :columns="outsourcePickerColumns"
+        :columns="[...outsourcePickerColumns, ...outsourcePickerFields]"
         :data-source="filteredOutsourceList"
         :pagination="false"
         :loading="loadingOutsources"
@@ -494,7 +506,7 @@
     <FilePreviewModal ref="previewModal" :content-reader="readControlledFile" />
 
     <!-- 复制工艺弹窗 -->
-    <CopyRouteModal ref="copyModal" @copied="reload" />
+    <CopyRouteModal ref="copyModal" @copied="afterCopy" />
 
     <!-- 变更记录面板 -->
     <RecordPanel :open="logPanelOpen" title="款工艺路线变更记录" :dirty="false" @close="logPanelOpen = false">
@@ -509,12 +521,18 @@
 </template>
 
 <script setup lang="ts">
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import RowCell from '/@/components/business/design/row-cell.vue';
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import { provideRowSheet, useRowColumns } from '/@/components/business/design/row-columns';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
-  import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import {
     CheckCircleOutlined,
@@ -564,7 +582,7 @@
   import DataChangeLog from '/@/components/support/data-change-log/index.vue';
   import CopyRouteModal from './copy-route-modal.vue';
   import { decimalControlValue, decimalInput, displayDecimal } from '/@/lib/decimal';
-  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
 
   const props = withDefaults(
@@ -589,7 +607,7 @@
   };
 
   // -------------------- 权限计算 --------------------
-  const canQuery = computed(() => userStore.hasPermission('product:route:query'));
+  const canQuery = computed(() => userStore.hasPermission('product:route:query') && userStore.hasPermission('product:item:query'));
   const canSave = computed(() => userStore.hasPermission('product:route:save'));
   const extra = useInlineFields('productItemRoute');
   const canDelete = computed(() => userStore.hasPermission('product:route:delete'));
@@ -619,6 +637,7 @@
   // -------------------- 状态 --------------------
   const loading = ref(false);
   const loadFailed = ref(false);
+  const loadFailure = ref('');
   const saving = ref(false);
   const auditing = ref(false);
   const pasting = ref(false);
@@ -630,7 +649,7 @@
   const draftRows = ref<ProductItemRouteDraftRow[]>([]);
   const deletedItems = ref<ProductItemRouteDeleteItemDTO[]>([]);
   const selectedRowKeys = ref<string[]>([]);
-  const routeTable = ref<{ hasQuery: boolean; reset(): void }>();
+  const routeTable = ref<{ hasQuery: boolean; reset(): void; captureScroll?: () => () => Promise<void> }>();
   let matchedRoutes = new Set<string>();
   let matchedOutsources = new Set<SelectOption['value']>();
 
@@ -640,6 +659,7 @@
   );
 
   // 外部候选缓存
+  const activeSource = ref<string>();
   const outsourceOptions = ref<SelectOption[]>([]);
   const loadingOutsources = ref(false);
   const partOptions = ref<SelectOption[]>([]);
@@ -664,6 +684,7 @@
   provideRowSheet(() => rowSheet.value, () => canSave.value && !isAudited.value && !busy.value);
   const activeFileField = ref<string>('imageFileIds');
 
+  let mounted = true;
   let loadSeq = 0;
   let tempRowCounter = 0;
 
@@ -719,7 +740,7 @@
 
   function handleColumnsChange(nextColumns: RouteTableColumn[]) {
     const allowedKeys = new Set(buildVisibleBaseColumns().map((c) => c.dataIndex));
-    columns.value = nextColumns.filter((c) => allowedKeys.has(c.dataIndex));
+    columns.value = permittedColumns(nextColumns, (c) => allowedKeys.has(c.dataIndex));
   }
 
   function syncRoutes(rows: ProductItemRouteDraftRow[]) {
@@ -736,7 +757,7 @@
   }));
 
   function isCellEditable(field: string) {
-    return canSave.value && !isAudited.value && !busy.value && canEdit(field);
+    return canSave.value && !isAudited.value && !busy.value && !loadFailed.value && canEdit(field);
   }
 
   // -------------------- 候选加载与展示格式化 --------------------
@@ -1107,40 +1128,96 @@
   }
 
   // -------------------- 加载、草稿差异与保存 --------------------
-  async function reload() {
-    outsourcePickerOpen.value = false;
-    pickedOutsourceIds.value = [];
+  function clearDetail() {
+    activeSource.value = undefined;
+    extra.discardLoad();
+    detail.value = null;
+    originalRows.value = [];
+    draftRows.value = [];
+    deletedItems.value = [];
     selectedRowKeys.value = [];
-    if (!props.itemId || !canQuery.value) {
-      detail.value = null;
-      originalRows.value = [];
-      draftRows.value = [];
-      deletedItems.value = [];
-      selectedRowKeys.value = [];
-      return;
-    }
+    fileManagerOpen.value = false;
+    activeFileRow.value = null;
+    matchedRoutes.clear();
+  }
+
+  async function reload(saved?: { version: number; detail?: ProductItemRouteDetailVO }) {
     const seq = ++loadSeq;
     const session = captureSession();
-    loading.value = true;
+    const itemId = props.itemId;
+    const current = () => mounted && seq === loadSeq && itemId === props.itemId && isCurrentSession(session);
+    outsourcePickerOpen.value = false;
+    pickedOutsourceIds.value = [];
+    const checked = saved ? selectedRowKeys.value : [];
+    if (!saved) selectedRowKeys.value = [];
+    loading.value = !saved;
     loadFailed.value = false;
+    loadFailure.value = '';
     try {
-      const res = await itemRouteApi.queryDetail(props.itemId);
-      if (seq !== loadSeq || !isCurrentSession(session)) return;
-      const data = res.data;
-      await extra.load(data.header?.version ? data.itemId : undefined, data.header?.version);
-      if (seq !== loadSeq || !isCurrentSession(session)) return;
+      if (!itemId || !canQuery.value) {
+        clearDetail();
+        return false;
+      }
+      // 新版保存接口直接返回最新整款明细。旧响应和动态字段单独保存按同一款号回读。
+      const data = saved?.detail ?? (await itemRouteApi.queryDetail(itemId)).data;
+      if (!current()) return false;
+      if (!canQuery.value || data?.itemId !== itemId || data.header?.itemId !== itemId ||
+        !Number.isSafeInteger(data.header.version) || !Array.isArray(data.routes) ||
+        (saved && data.header.version <= saved.version) ||
+        data.routes.some((row) => !row.id || row.itemId !== itemId || !Number.isSafeInteger(row.version))) {
+        throw new Error('款工艺路线版本或归属不匹配，请刷新后核对');
+      }
+      await extra.load(data.header.version ? data.itemId : undefined, data.header.version, false, undefined, undefined, !!saved);
+      if (!current()) return false;
+      if (!canQuery.value || (saved && (!extra.ready.value || extra.problem.value || extra.recordId.value !== itemId))) {
+        throw new Error('无法核对工艺路线的动态字段或权限');
+      }
+      const originals = data.routes.map((row) => structuredClone(row));
       detail.value = data;
-      originalRows.value = (data?.routes || []).map((r) => structuredClone(r));
-      draftRows.value = (data?.routes || []).map(toRouteDraftRow);
+      originalRows.value = originals;
+      draftRows.value = originals.map(toRouteDraftRow);
       deletedItems.value = [];
-      selectedRowKeys.value = [];
+      const ids = new Set(originals.map((row) => row.id));
+      selectedRowKeys.value = isAudited.value ? [] : checked.filter((key) => ids.has(key));
+      return true;
     } catch (error) {
-      if (seq === loadSeq && isCurrentSession(session) && !isStaleSessionError(error)) {
+      if (current() && !isStaleSessionError(error)) {
+        clearDetail();
         loadFailed.value = true;
         errorReporter.captureError(error);
       }
+      return false;
     } finally {
-      if (seq === loadSeq) loading.value = false;
+      if (current()) loading.value = false;
+    }
+  }
+
+  async function afterSave(version: number, data?: ProductItemRouteDetailVO, restore?: () => Promise<void>) {
+    const itemId = props.itemId;
+    const session = captureSession();
+    const seq = loadSeq + 1;
+    const refreshed = await reload({ version, detail: data });
+    if (!mounted || seq !== loadSeq || itemId !== props.itemId || !isCurrentSession(session)) return false;
+    emit('saved');
+    if (!refreshed) {
+      loadFailed.value = true;
+      loadFailure.value = '款工艺路线已保存，未能读取最新资料。请刷新核对。';
+      message.warning(loadFailure.value);
+      return false;
+    }
+    await nextTick();
+    if (!mounted || seq !== loadSeq || itemId !== props.itemId || !isCurrentSession(session)) return false;
+    await restore?.();
+    return !hasUnsavedChanges();
+  }
+
+  async function afterCopy(id: Id) {
+    if (!detail.value || busy.value || detail.value.itemId !== id || props.itemId !== id) return;
+    saving.value = true;
+    try {
+      await afterSave(detail.value.header.version, undefined, routeTable.value?.captureScroll?.());
+    } finally {
+      saving.value = false;
     }
   }
 
@@ -1188,7 +1265,7 @@
   }
 
   async function saveInternal(): Promise<boolean> {
-    if (!detail.value || loadFailed.value || busy.value || isAudited.value || !canSave.value) return false;
+    if (!detail.value || detail.value.itemId !== props.itemId || !canQuery.value || loadFailed.value || busy.value || isAudited.value || !canSave.value) return false;
     const { payload, hasChanges } = computeDiff();
     const invalid = rowColumns.missing(rowSheet.value, {routes:originalRows.value}, () => true);
     if (invalid) {
@@ -1206,17 +1283,33 @@
       return false;
     }
     const session = captureSession();
+    const seq = loadSeq;
+    const current = () => mounted && seq === loadSeq && props.itemId === payload.itemId && isCurrentSession(session);
+    const restore = routeTable.value?.captureScroll?.();
     saving.value = true;
+    let submitted = false;
     try {
-      if (hasChanges || !detail.value.header?.version) await itemRouteApi.save(extra.attach(payload));
-      else await extra.saveOnly();
-      if (!isCurrentSession(session)) return false;
-      message.success('款工艺路线已保存');
-      await reload();
-      emit('saved');
-      return true;
+      let data: ProductItemRouteDetailVO | undefined;
+      if (hasChanges || !detail.value.header?.version) {
+        const body = extra.attach(payload);
+        submitted = true;
+        data = (await itemRouteApi.save(body))?.data || undefined;
+      } else {
+        submitted = true;
+        await extra.saveOnly();
+      }
+      if (!current()) return false;
+      const refreshed = await afterSave(payload.headerVersion, data, restore);
+      if (refreshed) message.success('款工艺路线已保存');
+      return refreshed;
     } catch (error) {
-      if (isCurrentSession(session) && !isStaleSessionError(error)) {
+      if (current() && !isStaleSessionError(error)) {
+        const { code } = readSaveFailure(error);
+        if (submitted && (code == null || code === 30004 || code === 30038)) {
+          // 保留草稿供核对，阻止旧版本经工具栏或离开确认框再次提交。
+          loadFailed.value = true;
+          loadFailure.value = code === 30038 ? '版本或权限已变化，请刷新核对后再操作' : '提交结果未确认，请刷新核对后再操作';
+        }
         errorReporter.captureError(error);
       }
       return false;
@@ -1230,7 +1323,7 @@
   }
 
   function handleDeleteSelected() {
-    if (!canDelete.value || isAudited.value || busy.value || !selectedRowKeys.value.length) return;
+    if (loadFailed.value || !canDelete.value || isAudited.value || busy.value || !selectedRowKeys.value.length) return;
     const keySet = new Set(selectedRowKeys.value.filter((key) => matchedRoutes.has(key)));
     if (!keySet.size || keySet.size !== selectedRowKeys.value.length) return;
     const remaining: ProductItemRouteDraftRow[] = [];
@@ -1249,7 +1342,7 @@
   }
 
   async function handleOpenCopy() {
-    if (!detail.value || isAudited.value || busy.value) return;
+    if (loadFailed.value || !detail.value || isAudited.value || busy.value) return;
     if (hasUnsavedChanges()) {
       const ok = await requestClose();
       if (!ok) return;
@@ -1258,7 +1351,7 @@
   }
 
   async function handleAudit() {
-    if (!detail.value || busy.value || isAudited.value || !canAudit.value) return;
+    if (loadFailed.value || !detail.value || busy.value || isAudited.value || !canAudit.value) return;
     if (hasUnsavedChanges()) {
       message.warning('当前存在未保存的工艺路线修改，请先保存后再审核');
       return;
@@ -1285,7 +1378,7 @@
   }
 
   async function handleUnaudit() {
-    if (!detail.value || busy.value || !isAudited.value || !canUnaudit.value) return;
+    if (loadFailed.value || !detail.value || busy.value || !isAudited.value || !canUnaudit.value) return;
     const session = captureSession();
     auditing.value = true;
     try {
@@ -1329,7 +1422,7 @@
     const { changedFields } = computeDiff();
     if (extra.dirty.value) changedFields.push('动态字段');
     const labels = changedFields.length ? changedFields.map((label) => `款工艺路线 · ${label}`) : ['款工艺路线'];
-    const decision = await confirmChanges(labels, canSave.value && !isAudited.value, '保存工艺路线');
+    const decision = await confirmChanges(labels, !loadFailed.value && canSave.value && !isAudited.value, '保存工艺路线');
     if (decision === 'stay') return false;
     if (decision === 'discard') {
       resetToBaseline();
@@ -1360,12 +1453,54 @@
   });
 
   onBeforeUnmount(() => {
+    mounted = false;
+    ++loadSeq;
     if (typeof window !== 'undefined') {
       window.removeEventListener('beforeunload', handleBeforeUnload);
     }
   });
 
-  defineExpose({ requestClose, hasUnsavedChanges, reload });
+  defineExpose({ requestClose, hasUnsavedChanges, reload, saving });
+
+  const readRoute = computed(() => canQuery.value && !loading.value && !loadFailed.value && detail.value?.itemId === props.itemId);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => [...columns.value, ...rowColumns.columns('routes'), ...referenceColumns.value],
+  );
+  function routeReference(field: 'outsourceId' | 'factoryId' | 'partId' | 'currencyId', source: string, label: string) {
+    return useReferenceFields<ProductItemRouteDraftRow>({
+      source, label, slot: field, rows: () => draftRows.value, id: (row) => row[field],
+      enabled: () => readRoute.value && canView(field) && referenceVisible(field) &&
+        (field !== 'factoryId' || canRefFactory.value),
+    });
+  }
+  const routeReferences = [
+    routeReference('outsourceId', 'processOutsource', '外发工序'),
+    routeReference('factoryId', 'partnerFactory', '加工厂'),
+    routeReference('partId', 'processPart', '工序部位'),
+    routeReference('currencyId', 'basicCurrency', '币种'),
+  ];
+  const referenceColumns = computed(() => routeReferences.flatMap(({ columns }) => columns.value));
+  const { columns: outsourcePickerFields } = useReferenceFields<SelectOption>({
+    source: 'processOutsource', label: '外发工序', slot: 'outsource', rows: () => filteredOutsourceList.value,
+    id: (row) => typeof row.value === 'string' ? row.value : undefined,
+    enabled: () => readRoute.value && outsourcePickerOpen.value && canView('outsourceId') && canQueryOutsource.value,
+  });
+  function setActiveSource(field: string, open: boolean) {
+    if (open) activeSource.value = field;
+    else if (activeSource.value === field) activeSource.value = undefined;
+  }
+  const outsourceDetails = useReferenceOptions({
+    source: 'processOutsource', label: '外发工序', rows: () => outsourceOptions.value,
+    enabled: () => activeSource.value === 'outsource' && readRoute.value && canView('outsourceId') && canEdit('outsourceId') && canQueryOutsource.value,
+  });
+  const partDetails = useReferenceOptions({
+    source: 'processPart', label: '工序部位', rows: () => partOptions.value,
+    enabled: () => activeSource.value === 'part' && readRoute.value && canView('partId') && canEdit('partId') && canQueryPart.value,
+  });
+  const currencyDetails = useReferenceOptions({
+    source: 'basicCurrency', label: '币种', rows: () => effectiveCurrencies.value.map(({ id }) => ({ value: id })),
+    enabled: () => activeSource.value === 'currency' && readRoute.value && canView('currencyId') && canEdit('currencyId') && canQueryCurrency.value,
+  });
 </script>
 
 <style scoped lang="less">

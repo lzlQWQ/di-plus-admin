@@ -131,6 +131,7 @@
                 :table-id="partTableId"
                 :refresh="queryTree"
                 @update:model-value="handleColumnsChange"
+                @columns-state="referenceSettingsChanged"
               />
             </div>
           </div>
@@ -139,7 +140,7 @@
           <RecordTable
             v-else
             ref="partTable"
-            :columns="companyTools?.arranged ?? columns"
+            :columns="personalListColumns"
             :data-source="treeRows"
             :expanded-row-keys="manualExpandedKeys ?? allNodeIds"
             :pagination="false"
@@ -188,6 +189,7 @@
               :show-fullscreen="false"
               :refresh="queryRelatedOperations"
               @update:model-value="handleOpColumnsChange"
+              @columns-state="opReferenceSettingsChanged"
             />
           </div>
         </div>
@@ -197,7 +199,7 @@
           <a-alert v-if="opFailed" type="error" show-icon message="关联工序加载失败，请刷新重试" style="margin-bottom: 12px" />
           <RecordTable
             v-else
-            :columns="opColumns"
+            :columns="personalOpColumns"
             :data-source="opRows"
             :query="opQuery"
             @query-change="handleOpSearch"
@@ -239,7 +241,7 @@
       </a-card>
     </div>
 
-    <ProcessPartForm ref="formRef" :navigation="list.navigation" :same-type-tree="treeRows" @reload-list="queryTree" />
+    <ProcessPartForm ref="formRef" :navigation="list.navigation" :same-type-tree="treeRows" @reload-list="saved" />
 
     <ExcelImport
       ref="importRef"
@@ -250,16 +252,19 @@
     />
 
     <a-modal
-      v-model:open="moveModalOpen"
+      :open="moveModalOpen"
+      :keyboard="!operating"
       title="移动部位（仅限同部位类型内）"
       :mask-closable="false"
       :closable="!operating"
-      @cancel="moveModalOpen = false"
+      @cancel="!operating && (moveModalOpen = false)"
     >
+      <a-alert v-if="moveMessage" :message="moveMessage" :type="moveLocked ? 'warning' : 'success'" show-icon />
       <a-form layout="vertical">
         <a-form-item label="目标上级部位">
           <a-tree-select
-            v-model:value="moveTargetParentId"
+            v-model:value="moveTarget"
+            :disabled="operating || moveLocked"
             :tree-data="moveTargetTreeOptions"
             v-bind="treeScrollProps(moveTargetTreeOptions)"
             tree-default-expand-all
@@ -267,13 +272,17 @@
             tree-node-filter-prop="title"
             placeholder="请选择同类型目标上级部位"
             style="width: 100%"
-          />
+            @dropdown-visible-change="parentHint.dropdown"
+          >
+            <template #title="{ title, value }">{{ title }}<ReferenceLabel :detail="parentHint.text(value)" /></template>
+          </a-tree-select>
+          <ReferenceLabel :detail="parentHint.selection()" />
         </a-form-item>
       </a-form>
       <template #footer>
         <a-space style="display: flex; justify-content: flex-start">
-          <a-button :disabled="operating" @click="moveModalOpen = false">取消</a-button>
-          <a-button type="primary" :loading="operating" :disabled="moveTargetParentId === undefined" @click="handleConfirmMove">确定</a-button>
+          <a-button :disabled="operating" @click="moveModalOpen = false">{{ moveMessage ? '关闭' : '取消' }}</a-button>
+          <a-button type="primary" :loading="operating" :disabled="moveDisabled" @click="confirmMove">确定</a-button>
         </a-space>
       </template>
     </a-modal>
@@ -282,6 +291,10 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { treeOptionIds, useArchiveOptions, useArchiveTable } from '/@/components/business/basic/archive-reference';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useProcessMove } from '../move-editor';
   import { treeScrollProps } from '/@/utils/tree-select';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
@@ -456,8 +469,6 @@
   const formRef = ref<InstanceType<typeof ProcessPartForm>>();
   const importRef = ref<{ open(): void }>();
 
-  const moveModalOpen = ref(false);
-  const moveTargetParentId = ref<Id | undefined>(undefined);
 
   // 右侧关联工序分页状态
   const opQuery = reactive<ProcessOperationQueryDTO>({ pageNum: 1, pageSize: PAGE_SIZE });
@@ -502,7 +513,7 @@
     key: (row) => row.id,
     disabled: () => locked.value || failed.value || !canQuery.value,
     isOpen: () => Boolean(formRef.value?.open),
-    beforeLeave: async () => (formRef.value ? formRef.value.requestClose() : true),
+    beforeLeave: leaveEditor,
     open: async (row) => {
       if (!canQuery.value) return;
       await formRef.value?.showDetail(row.id);
@@ -534,15 +545,12 @@
 
   function handleColumnsChange(next: ColumnDef[]) {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
-    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex), {
-      fallback: () => allowedColumns.value.map((col) => ({ ...col })),
-    });
+    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex));
   }
 
   function handleOpColumnsChange(next: ColumnDef[]) {
     const allowedSet = new Set(allowedOpColumns.value.map((col) => col.dataIndex));
-    const filtered = next.filter((col) => allowedSet.has(col.dataIndex));
-    opColumns.value = filtered.length ? filtered : allowedOpColumns.value.map((col) => ({ ...col }));
+    opColumns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex));
   }
 
   const relationTitle = computed(() => {
@@ -655,8 +663,16 @@
   let treeSeq = 0;
   let opSeq = 0;
 
-  async function queryTree() {
-    if (!canQuery.value) return;
+  let pendingRefresh: Promise<boolean> | undefined;
+  function saved(id?: Id) {
+    pendingRefresh = list.refreshAfterSave(() => fetchRecords(true), id);
+    return pendingRefresh;
+  }
+  function queryTree() {
+    return fetchRecords(false);
+  }
+  async function fetchRecords(retained: boolean) {
+    if (!canQuery.value) return false;
     const seq = ++treeSeq;
     const session = captureSession();
     loading.value = true;
@@ -665,16 +681,18 @@
       const params = buildQueryParams();
       const extra = extensionFilter.value;
       const result = await processPartApi.queryTree(params);
-      if (!mounted || seq !== treeSeq || !isCurrentSession(session)) return;
+      if (!mounted || seq !== treeSeq || !isCurrentSession(session)) return false;
       const rows = await filterTree('processPart', result.data ?? [], extra);
-      if (!mounted || seq !== treeSeq || !isCurrentSession(session)) return;
+      if (!mounted || seq !== treeSeq || !isCurrentSession(session)) return false;
       loadedFiltered.value = hasFilters(params, extra);
       treeRows.value = Array.isArray(rows) ? rows : [];
-      list.clear();
+      if (!retained) list.clear();
+      return true;
     } catch (error) {
-      if (!mounted || seq !== treeSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      if (!mounted || seq !== treeSeq || !isCurrentSession(session) || isStaleSessionError(error)) return false;
       failed.value = true;
       errorReporter.captureError(error);
+      return false;
     } finally {
       if (mounted && seq === treeSeq) loading.value = false;
     }
@@ -730,7 +748,9 @@
 
   async function leaveEditor(): Promise<boolean> {
     if (!formRef.value?.open) return true;
-    return (await formRef.value.requestClose()) === true;
+    const previous = pendingRefresh;
+    if (!(await formRef.value.requestClose())) return false;
+    return previous === pendingRefresh || (await pendingRefresh) === true;
   }
 
   async function handleSelectPartType(partType: number) {
@@ -837,49 +857,17 @@
     }
   }
 
-  const moveSelection = shallowRef<ReturnType<typeof actions.capture>>();
-  watch(() => moveModalOpen.value && !operating.value && !moveSelection.value?.valid(), (stale) => {
-    if (stale) moveModalOpen.value = false;
+  const { moveModalOpen, moveTarget, moveMessage, moveLocked, moveDisabled, openMoveModal, confirmMove } = useProcessMove({
+    busy: operating,
+    blocked: () => locked.value || failed.value || !canQuery.value,
+    allowed: () => moveAllowed() && !!list.single,
+    leave: leaveEditor,
+    rows: () => actionTargets.value,
+    choices: moveTargetTreeOptions,
+    parent: (row) => row.parentId || '0',
+    submit: ([target], targetParentId) => processPartApi.move({ ...target, targetParentId }),
+    refresh: () => saved(),
   });
-
-  function openMoveModal() {
-    const selection = actions.capture(() => moveAllowed() && !!list.single);
-    if (!selection) return;
-    moveSelection.value = selection;
-    moveTargetParentId.value = list.single?.parentId || '0';
-    moveModalOpen.value = true;
-  }
-
-  async function handleConfirmMove() {
-    const action = moveSelection.value;
-    const targetId = moveTargetParentId.value;
-    if (!moveModalOpen.value || !action?.valid() || !targetId) return;
-    if ((list.single?.parentId || '0') === targetId) {
-      message.warning('目标上级部位未发生变化');
-      return;
-    }
-    if (!(await action.prepare()) || !action.valid() || !moveModalOpen.value ||
-        action !== moveSelection.value || targetId !== moveTargetParentId.value) return;
-    const { items: [target], session } = action;
-    operating.value = true;
-    try {
-      await processPartApi.move({
-        id: target.id,
-        version: target.version,
-        targetParentId: targetId,
-      });
-      if (!mounted || !isCurrentSession(session)) return;
-      message.success('部位已移动');
-      moveModalOpen.value = false;
-      await queryTree();
-      list.locate(target.id);
-    } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
-      errorReporter.captureError(error);
-    } finally {
-      if (mounted) operating.value = false;
-    }
-  }
 
   function handleDelete() {
     const action = actions.capture(deleteAllowed);
@@ -964,6 +952,56 @@
     opColumns,
     treeRows,
     opRows,
+  });
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => archiveColumns.value,
+  );
+  const archiveColumns = useArchiveTable(
+    () => companyTools.value?.arranged ?? columns.value,
+    () => visibleRows.value,
+    [
+      {
+        source: 'processPart', label: '上级部位', slot: 'parent', ids: (row) => row.parentId,
+        enabled: () => !loading.value && canQuery.value && !failed.value &&
+          canView('parentId') && ((canView('code') && referenceVisible('code')) || (canView('name') && referenceVisible('name'))),
+      },
+      {
+        source: 'processOperation', label: '默认工序', slot: 'defaultOperation', ids: (row) => row.defaultOperationId,
+        enabled: () => !loading.value && canQuery.value && !failed.value &&
+          canView('defaultOperationId') && canViewOp('name') &&
+          referenceVisible('defaultOperationName'),
+      },
+    ]
+  );
+
+  const { columns: personalOpColumns, visible: opReferenceVisible, changed: opReferenceSettingsChanged } = useReferenceTable(
+    () => opColumns.value, () => undefined, () => relatedColumns.value, () => false,
+  );
+  const relatedColumns = useArchiveTable(
+    () => opColumns.value,
+    () => opRows.value,
+    [
+      {
+        source: 'processOperation', label: '关联工序', slot: 'relatedOperation', ids: (row) => row.id,
+        enabled: () => canQueryOperation.value && !!list.current && !opFailed.value && !opLoading.value &&
+          ((canViewOp('name') && opReferenceVisible('name')) ||
+            (canViewOp('code') && opReferenceVisible('code'))),
+      },
+      {
+        source: 'processGroup', label: '工序组', slot: 'relatedGroup', ids: (row) => row.groupId,
+        enabled: () => canQueryOperation.value && !!list.current && !opFailed.value && !opLoading.value &&
+          canViewOp('groupId') && userStore.canViewField('processGroup', 'name') &&
+          opReferenceVisible('groupName'),
+      },
+    ]
+  );
+
+  const parentHint = useArchiveOptions({
+    source: 'processPart', label: '目标部位', slot: 'moveParent', view: 'detail',
+    enabled: () => canQuery.value && canMove.value && moveModalOpen.value && canView('parentId') && (canView('code') || canView('name')),
+    selected: () => moveTarget.value,
+    options: () => treeOptionIds(moveTargetTreeOptions.value),
   });
 </script>
 

@@ -106,6 +106,7 @@
                 :table-id="tableId"
                 :refresh="queryPage"
                 @update:model-value="handleColumnsChange"
+                @columns-state="referenceSettingsChanged"
               />
             </div>
           </div>
@@ -113,7 +114,7 @@
           <a-alert v-if="failed" type="error" show-icon message="外发工序列表加载失败，请刷新重试" style="margin-bottom: 12px" />
           <RecordTable
             v-else
-            :columns="companyTools?.arranged ?? columns"
+            :columns="personalListColumns"
             :data-source="rows"
             :pagination="false"
             :loading="loading"
@@ -177,12 +178,14 @@
       </div>
     </div>
 
-    <ProcessOutsourceForm ref="formRef" :navigation="list.navigation" @reload-list="queryPage" />
+    <ProcessOutsourceForm ref="formRef" :navigation="list.navigation" @reload-list="saved" />
   </div>
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useArchiveTable } from '/@/components/business/basic/archive-reference';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
   const extensionFilter = filterRef<string>();
@@ -344,7 +347,7 @@
     key: (row) => row.id,
     disabled: () => locked.value || failed.value || !canQuery.value,
     isOpen: () => Boolean(formRef.value?.open),
-    beforeLeave: async () => (formRef.value ? formRef.value.requestClose() : true),
+    beforeLeave: leaveEditor,
     open: async (row) => {
       if (!canQuery.value) return;
       await formRef.value?.showDetail(row.id);
@@ -362,9 +365,7 @@
 
   function handleColumnsChange(next: OutsourceColumnDef[]) {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
-    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex), {
-      fallback: () => allowedColumns.value.map((col) => ({ ...col })),
-    });
+    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex));
   }
 
   const actionTargets = computed(() => failed.value ? [] : list.targets);
@@ -452,22 +453,32 @@
   let mounted = true;
   let querySeq = 0;
 
-  async function queryPage() {
-    if (!canQuery.value) return;
+  let pendingRefresh: Promise<boolean> | undefined;
+  function saved(id?: Id) {
+    pendingRefresh = list.refreshAfterSave(() => fetchRecords(true), id);
+    return pendingRefresh;
+  }
+  function queryPage() {
+    return fetchRecords(false);
+  }
+  async function fetchRecords(retained: boolean) {
+    if (!canQuery.value) return false;
     const seq = ++querySeq;
     const session = captureSession();
     loading.value = true;
     failed.value = false;
     try {
       const res = await processOutsourceApi.queryPage(buildQueryParams());
-      if (!mounted || seq !== querySeq || !isCurrentSession(session)) return;
+      if (!mounted || seq !== querySeq || !isCurrentSession(session)) return false;
       rows.value = Array.isArray(res.data?.list) ? res.data.list : [];
       total.value = Number(res.data?.total ?? 0);
-      list.clear();
+      if (!retained) list.clear();
+      return true;
     } catch (error) {
-      if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return false;
       failed.value = true;
       errorReporter.captureError(error);
+      return false;
     } finally {
       if (mounted && seq === querySeq) loading.value = false;
     }
@@ -475,7 +486,9 @@
 
   async function leaveEditor(): Promise<boolean> {
     if (!formRef.value?.open) return true;
-    return (await formRef.value.requestClose()) === true;
+    const previous = pendingRefresh;
+    if (!(await formRef.value.requestClose())) return false;
+    return previous === pendingRefresh || (await pendingRefresh) === true;
   }
 
   async function handleSelectOutsourceType(outsourceType: number) {
@@ -596,6 +609,28 @@
     columns,
     rows,
   });
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => archiveColumns.value,
+  );
+  const archiveColumns = useArchiveTable(
+    () => companyTools.value?.arranged ?? columns.value,
+    () => rows.value,
+    [
+      {
+        source: 'processGroup', label: '工序组', slot: 'groups', ids: (row) => row.groupIds ?? row.groupItems?.map((item) => item.id),
+        enabled: () => !loading.value && canQuery.value && !failed.value &&
+          canView('groupIds') && userStore.canViewField('processGroup', 'name') &&
+          referenceVisible('groupNames'),
+      },
+      {
+        source: 'processOperation', label: '关联工序', slot: 'operations', ids: (row) => row.operationIds ?? row.operationItems?.map((item) => item.id),
+        enabled: () => !loading.value && canQuery.value && !failed.value &&
+          canView('operationIds') && userStore.canViewField('processOperation', 'name') &&
+          referenceVisible('operationNames'),
+      },
+    ]
+  );
 </script>
 
 <style scoped lang="less">

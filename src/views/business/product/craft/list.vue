@@ -75,6 +75,7 @@
                 :table-id="tableId"
                 :refresh="queryPage"
                 @update:model-value="handleColumnsChange"
+                @columns-state="referenceSettingsChanged"
               />
             </div>
           </div>
@@ -82,7 +83,7 @@
           <a-alert v-if="failed" type="error" show-icon message="工艺说明列表加载失败，请刷新重试" style="margin-bottom: 12px" />
           <RecordTable
             v-else
-            :columns="companyTools?.arranged ?? columns"
+            :columns="personalListColumns"
             :data-source="rows"
             :pagination="false"
             :loading="loading"
@@ -144,7 +145,7 @@
       ref="formRef"
       :navigation="list.navigation"
       :category-tree="categoryTree"
-      @reload-list="queryPage"
+      @reload-list="reloadSaved"
     />
 
     <FilePreviewModal ref="previewModalRef" :content-reader="readCraftFile" />
@@ -153,6 +154,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
   const extensionFilter = filterRef<string>();
@@ -383,7 +386,11 @@
     };
   }
 
-  async function queryPage() {
+  function reloadSaved(id?: Id) {
+    return list.refreshAfterSave(() => queryPage(true), id);
+  }
+
+  async function queryPage(retain = false) {
     if (!canQuery.value) return;
     const seq = ++querySeq;
     const session = captureSession();
@@ -395,7 +402,7 @@
       const listData = Array.isArray(res.data?.list) ? res.data.list : [];
       rows.value = listData;
       total.value = Number(res.data?.total ?? 0);
-      list.clear();
+      if (!retain) list.clear();
       void loadPageThumbnails(listData, session);
     } catch (error) {
       if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
@@ -537,6 +544,15 @@
     columns,
     rows,
     thumbUrls,
+  });
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => [...(companyTools.value?.arranged ?? columns.value), ...referenceColumns.value],
+  );
+  const { columns: referenceColumns } = useReferenceFields({
+    source: 'productCraftCategory', label: '工艺说明分类', slot: 'category',
+    rows: () => rows.value, refreshKey: () => rows.value, id: (row) => row.categoryId,
+    enabled: () => canQuery.value && canQueryCategory.value && canView('categoryId') && referenceVisible('categoryName') && !failed.value && !loading.value,
   });
 </script>
 

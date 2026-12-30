@@ -11,10 +11,10 @@
     :draft="trackedDraft"
     :change-labels="CHANGE_LABELS"
     :tracking-ready="open && !loadingDetail"
-    :save-changes="canSubmit ? handleSave : undefined"
-    :title="panelTitle"
-    :navigation="original ? navigation : undefined"
-    :dirty="isPanelDirty"
+    :save-changes="canSubmit && !blocked && !savedNotice ? handleSave : undefined"
+    :title="savedNotice ? '工序档案' : panelTitle"
+    :navigation="original && original.id === navigation?.recordKey ? navigation : undefined"
+    :dirty="!savedNotice && isPanelDirty"
     :busy="saving || loadingDetail"
     @close="close"
   >
@@ -27,16 +27,16 @@
 
     <a-spin :spinning="loadingDetail">
       <div class="process-form-body">
-        <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
+        <a-alert v-if="blocked || savedNotice" type="warning" show-icon :message="savedNotice || blocked" />
         <a-alert v-else-if="isAuditedLocked" type="warning" show-icon message="该工序档案已审核锁定，不可编辑，请先撤销审核后再修改" />
         <a-alert v-if="loadFailed" type="error" show-icon message="工序档案详情加载失败，请关闭重试或刷新列表" />
 
         <a-form
-          v-if="open && !loadFailed"
+          v-if="open && !loadFailed && !savedNotice"
           ref="formRef"
           :model="draft"
           layout="vertical"
-          :disabled="saving || formReadonly"
+          :disabled="saving || formReadonly || !!blocked"
           class="process-form"
         >
           <!-- 板块一：基础资料与归属关联 -->
@@ -56,8 +56,12 @@
                     tree-node-filter-prop="title"
                     placeholder="请选择所属分类"
                     style="width: 100%"
-                  />
+                    @dropdown-visible-change="categoryHint.dropdown"
+                  >
+                    <template #title="{ title, value }">{{ title }}<ReferenceLabel :detail="categoryHint.text(value)" /></template>
+                  </a-tree-select>
                   <div v-else class="readonly-field-box">{{ original?.categoryName || '—' }}</div>
+                  <ReferenceLabel :detail="categoryHint.selection()" />
                   <p v-if="showNoEditTip('categoryId')" class="field-readonly-tip">【无修改权限】</p>
                 </a-form-item>
               </a-col>
@@ -153,7 +157,7 @@
                       :closable="!isFieldReadonly('partIds') && !saving"
                       @close="handleRemoveDisabledPart(item.id)"
                     >
-                      {{ formatPartItemLabel(item) }}（已停用）
+                      {{ formatPartItemLabel(item) }}（已停用）<ReferenceLabel :detail="partHistory.text(item.id)" />
                     </a-tag>
                   </div>
                   <p v-if="showNoEditTip('partIds')" class="field-readonly-tip">【无修改权限】</p>
@@ -441,9 +445,9 @@
     <template #footer="{ close: closePanel }">
       <div class="process-form-footer">
         <a-space>
-          <a-button :disabled="saving" @click="closePanel">{{ canSubmit ? '取消' : '关闭' }}</a-button>
+          <a-button :disabled="saving" @click="closePanel">{{ canSubmit && !savedNotice ? '取消' : '关闭' }}</a-button>
           <a-button
-            v-if="canSubmit"
+            v-if="canSubmit && !savedNotice"
             type="primary"
             :loading="saving"
             :disabled="!!blocked || loadFailed || loadingDetail || !extra.ready.value"
@@ -467,6 +471,8 @@
 </template>
 
 <script setup lang="ts">
+  import { treeOptionIds, useArchiveOptions } from '/@/components/business/basic/archive-reference';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
   import { treeScrollProps } from '/@/utils/tree-select';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
@@ -507,7 +513,8 @@
   import { DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM } from '/@/constants/support/data-change-log-const';
   import { displayDecimal } from '/@/lib/decimal';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
+  import { useProcessArchiveSave } from '/@/views/business/process/archive-save';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
 
@@ -518,7 +525,7 @@
     categoryTree: ProcessCategoryVO[];
   }>();
 
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
 
   const RESOURCE = 'processOperation';
   const userStore = useUserStore();
@@ -969,6 +976,9 @@
   }
 
   function hydrateFromDetail(detail: ProcessOperationVO) {
+    isCopyMode.value = false;
+    partsTouched.value = false;
+    createBaseline.value = null;
     original.value = detail;
     const partItems = Array.isArray(detail.partItems) ? detail.partItems : [];
     disabledPartItems.value = partItems.filter((item) => item.status === PROCESS_ENABLE_STATUS_ENUM.DISABLED.value);
@@ -1110,12 +1120,15 @@
   });
 
   async function showCreate(presetCategoryId?: Id) {
+    if (saving.value) return;
     if (!canCreatePerm.value) {
       message.warning('无工序档案新建权限');
       return;
     }
     if (!checkCreateRequiredPermissions()) return;
-    openSeq += 1;
+    const seq = ++openSeq;
+    const session = captureSession();
+    savedNotice.value = '';
     blocked.value = '';
     loadFailed.value = false;
     original.value = null;
@@ -1127,11 +1140,13 @@
     createBaseline.value = { ...initialDraft, partIds: [...(initialDraft.partIds ?? [])] };
     open.value = true;
     await extra.load(undefined, undefined);
+    if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
     await nextTick();
     panelRef.value?.resetChanges?.();
   }
 
   async function showCopy(sourceId: Id) {
+    if (saving.value || !userStore.permissionsReady || !userStore.hasPermission('process:operation:query')) return;
     if (!canCreatePerm.value) {
       message.warning('无工序档案新建权限');
       return;
@@ -1139,6 +1154,7 @@
     if (!checkCreateRequiredPermissions()) return;
     const seq = ++openSeq;
     const session = captureSession();
+    savedNotice.value = '';
     blocked.value = '';
     loadFailed.value = false;
     original.value = null;
@@ -1151,6 +1167,10 @@
     try {
       const res = await processOperationApi.queryDetail(sourceId);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
+      if (!userStore.hasPermission('process:operation:query') || res.data?.id !== sourceId || !Number.isSafeInteger(res.data.version)) {
+        loadFailed.value = true;
+        return;
+      }
       draft.value = buildCopyDraft(res.data);
       await extra.load(undefined, undefined);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
@@ -1166,9 +1186,11 @@
   }
 
   async function showDetail(id: Id) {
+    if (saving.value || !userStore.permissionsReady || !userStore.hasPermission('process:operation:query')) return;
     const seq = ++openSeq;
     logRequestSeq += 1;
     const session = captureSession();
+    savedNotice.value = '';
     blocked.value = '';
     loadFailed.value = false;
     isCopyMode.value = false;
@@ -1179,6 +1201,10 @@
     try {
       const res = await processOperationApi.queryDetail(id);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
+      if (!userStore.hasPermission('process:operation:query') || res.data?.id !== id || !Number.isSafeInteger(res.data.version)) {
+        loadFailed.value = true;
+        return;
+      }
       hydrateFromDetail(res.data);
       await extra.load(id, original.value?.version);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
@@ -1193,54 +1219,42 @@
     }
   }
 
-  async function handleSave(): Promise<boolean> {
-    if (saving.value || formReadonly.value || loadFailed.value) return false;
-    saving.value = true;
-    const session = captureSession();
-    try {
-      if (!extra.validate()) return false;
-      const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
-      if (!onlyExtra) await formRef.value?.validate();
-      if (!onlyExtra && !validateMutexFlags()) return false;
-      if (!original.value) {
-        if (isCopyMode.value) extra.design.markCopy();
-        const config = extra.design.actionConfig();
-        const input = extra.attach(buildCreatePayload());
-        if (config) await processOperationApi.create(input, config);
-        else await processOperationApi.create(input);
-        if (!mounted || !isCurrentSession(session)) return false;
-        message.success('工序档案已创建');
-        emit('reloadList');
-        close();
-        return true;
-      }
-      const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange && !extra.dirty.value) {
-        message.info('当前没有未保存的修改');
-        return true;
-      }
-      if (hasChange) await processOperationApi.update(extra.attach(payload));
-      else await extra.saveOnly();
-      if (!mounted || !isCurrentSession(session)) return false;
-      message.success('工序档案已保存');
-      emit('reloadList');
-      close();
-      return true;
-    } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return false;
-      if (error && typeof error === 'object' && 'errorFields' in error) return false;
-      errorReporter.captureError(error);
-      const { code, msg } = readSaveFailure(error);
-      if (!code || code === 30004) {
-        blocked.value = '请求结果未知，请刷新核对后再操作';
-      } else if (code === 30038 || code === 30002 || code === 30005) {
-        blocked.value = msg || '工序档案数据或权限已发生变化，请关闭窗口后刷新核对';
-      }
-      return false;
-    } finally {
-      if (mounted) saving.value = false;
-    }
-  }
+  const { handleSave, savedNotice } = useProcessArchiveSave({
+    title: '工序档案',
+    permission: 'process:operation',
+    open,
+    saving,
+    blocked,
+    loadingDetail,
+    loadFailed,
+    formReadonly,
+    original,
+    mainDirty,
+    extra,
+    formRef,
+    panelRef,
+    generation: () => openSeq,
+    close,
+    clearRecord: () => {
+      original.value = null;
+      draft.value = {};
+      disabledPartItems.value = [];
+      createBaseline.value = null;
+      isCopyMode.value = false;
+    },
+    check: validateMutexFlags,
+    create: () => {
+      if (isCopyMode.value) extra.design.markCopy();
+      const config = extra.design.actionConfig();
+      const input = extra.attach(buildCreatePayload());
+      return config ? processOperationApi.create(input, config) : processOperationApi.create(input);
+    },
+    buildUpdatePayload,
+    update: processOperationApi.update,
+    read: processOperationApi.queryDetail,
+    hydrate: hydrateFromDetail,
+    reload: (id) => emit('reloadList', id),
+  });
 
   function openLogPanel() {
     if (!savedId.value || !canQueryLogs.value) return;
@@ -1311,6 +1325,24 @@
     openLogPanel,
     requestClose,
     close,
+  });
+
+  const categoryHint = useArchiveOptions({
+    source: 'processCategory', label: '所属分类', slot: 'category', view: 'detail',
+    enabled: () => open.value && !loadingDetail.value && !loadFailed.value && !savedNotice.value &&
+      userStore.hasPermission('process:operation:query') && canView('categoryId') && canQueryCategory.value &&
+      (userStore.canViewField('processCategory', 'code') || userStore.canViewField('processCategory', 'name')),
+    selected: () => draft.value.categoryId,
+    options: () => treeOptionIds(categoryTreeOptions.value),
+  });
+
+  const partHistory = useArchiveOptions({
+    source: 'processPart', label: '停用部位', slot: 'disabledPart', view: 'detail',
+    enabled: () => open.value && !loadingDetail.value && !loadFailed.value && !savedNotice.value &&
+      userStore.hasPermission('process:operation:query') && canView('partIds') && canQueryPart.value &&
+      (userStore.canViewField('processPart', 'code') || userStore.canViewField('processPart', 'name')),
+    selected: () => disabledPartItems.value.map((item) => item.id),
+    options: () => [],
   });
 </script>
 

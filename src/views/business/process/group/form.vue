@@ -11,10 +11,10 @@
     :draft="trackedDraft"
     :change-labels="CHANGE_LABELS"
     :tracking-ready="open && !loadingDetail"
-    :save-changes="canSubmit ? handleSave : undefined"
-    :title="panelTitle"
-    :navigation="original ? navigation : undefined"
-    :dirty="isPanelDirty"
+    :save-changes="canSubmit && !blocked && !savedNotice ? handleSave : undefined"
+    :title="savedNotice ? '工序组档案' : panelTitle"
+    :navigation="original && original.id === navigation?.recordKey ? navigation : undefined"
+    :dirty="!savedNotice && isPanelDirty"
     :busy="saving || loadingDetail"
     @close="close"
   >
@@ -27,15 +27,15 @@
 
     <a-spin :spinning="loadingDetail">
       <div class="process-form-body">
-        <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
+        <a-alert v-if="blocked || savedNotice" type="warning" show-icon :message="savedNotice || blocked" />
         <a-alert v-if="loadFailed" type="error" show-icon message="工序组档案详情加载失败，请关闭重试或刷新列表" />
 
         <a-form
-          v-if="open && !loadFailed"
+          v-if="open && !loadFailed && !savedNotice"
           ref="formRef"
           :model="draft"
           layout="vertical"
-          :disabled="saving || formReadonly"
+          :disabled="saving || formReadonly || !!blocked"
           class="process-form"
         >
           <!-- 板块一：基础信息与配置 -->
@@ -195,9 +195,9 @@
     <template #footer="{ close: closePanel }">
       <div class="process-form-footer">
         <a-space>
-          <a-button :disabled="saving" @click="closePanel">{{ canSubmit ? '取消' : '关闭' }}</a-button>
+          <a-button :disabled="saving" @click="closePanel">{{ canSubmit && !savedNotice ? '取消' : '关闭' }}</a-button>
           <a-button
-            v-if="canSubmit"
+            v-if="canSubmit && !savedNotice"
             type="primary"
             :loading="saving"
             :disabled="!!blocked || loadFailed || loadingDetail || !extra.ready.value"
@@ -247,14 +247,15 @@
   } from '/@/constants/business/process/process-const';
   import { DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM } from '/@/constants/support/data-change-log-const';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
+  import { useProcessArchiveSave } from '/@/views/business/process/archive-save';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
 
   defineOptions({ name: 'ProcessGroupForm' });
 
   defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
 
   const RESOURCE = 'processGroup';
   const userStore = useUserStore();
@@ -531,6 +532,7 @@
   });
 
   async function showCreate() {
+    if (saving.value) return;
     if (!canCreatePerm.value) {
       message.warning('无工序组档案新建权限');
       return;
@@ -539,21 +541,26 @@
       message.warning('缺少必填字段「名称」的修改权限，无法新建工序组档案');
       return;
     }
-    openSeq += 1;
+    const seq = ++openSeq;
+    const session = captureSession();
+    savedNotice.value = '';
     blocked.value = '';
     loadFailed.value = false;
     original.value = null;
     draft.value = buildCreateDefaults();
     open.value = true;
     await extra.load(undefined, undefined);
+    if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
     await nextTick();
     panelRef.value?.resetChanges?.();
   }
 
   async function showDetail(id: Id) {
+    if (saving.value || !userStore.permissionsReady || !userStore.hasPermission('process:group:query')) return;
     const seq = ++openSeq;
     logRequestSeq += 1;
     const session = captureSession();
+    savedNotice.value = '';
     blocked.value = '';
     loadFailed.value = false;
     open.value = true;
@@ -561,6 +568,10 @@
     try {
       const res = await processGroupApi.queryDetail(id);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
+      if (!userStore.hasPermission('process:group:query') || res.data?.id !== id || !Number.isSafeInteger(res.data.version)) {
+        loadFailed.value = true;
+        return;
+      }
       hydrateFromDetail(res.data);
       await extra.load(id, original.value?.version);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
@@ -575,50 +586,33 @@
     }
   }
 
-  async function handleSave(): Promise<boolean> {
-    if (saving.value || formReadonly.value || loadFailed.value) return false;
-    saving.value = true;
-    const session = captureSession();
-    try {
-      if (!extra.validate()) return false;
-      const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
-      if (!onlyExtra) await formRef.value?.validate();
-      if (!original.value) {
-        const payload = buildCreatePayload();
-        await processGroupApi.create(extra.attach(payload));
-        if (!mounted || !isCurrentSession(session)) return false;
-        message.success('工序组档案已创建');
-        emit('reloadList');
-        close();
-        return true;
-      }
-      const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange && !extra.dirty.value) {
-        message.info('当前没有未保存的修改');
-        return true;
-      }
-      if (hasChange) await processGroupApi.update(extra.attach(payload));
-      else await extra.saveOnly();
-      if (!mounted || !isCurrentSession(session)) return false;
-      message.success('工序组档案已保存');
-      emit('reloadList');
-      close();
-      return true;
-    } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return false;
-      if (error && typeof error === 'object' && 'errorFields' in error) return false;
-      errorReporter.captureError(error);
-      const { code, msg } = readSaveFailure(error);
-      if (!code || code === 30004) {
-        blocked.value = '请求结果未知，请刷新核对后再操作';
-      } else if (code === 30038 || code === 30002 || code === 30005) {
-        blocked.value = msg || '工序组数据或权限已发生变化，请关闭窗口后刷新核对';
-      }
-      return false;
-    } finally {
-      if (mounted) saving.value = false;
-    }
-  }
+  const { handleSave, savedNotice } = useProcessArchiveSave({
+    title: '工序组档案',
+    permission: 'process:group',
+    open,
+    saving,
+    blocked,
+    loadingDetail,
+    loadFailed,
+    formReadonly,
+    original,
+    mainDirty,
+    extra,
+    formRef,
+    panelRef,
+    generation: () => openSeq,
+    close,
+    clearRecord: () => {
+      original.value = null;
+      draft.value = {};
+    },
+    create: () => processGroupApi.create(extra.attach(buildCreatePayload())),
+    buildUpdatePayload,
+    update: processGroupApi.update,
+    read: processGroupApi.queryDetail,
+    hydrate: hydrateFromDetail,
+    reload: (id) => emit('reloadList', id),
+  });
 
   function openLogPanel() {
     if (!savedId.value || !canQueryLogs.value) return;

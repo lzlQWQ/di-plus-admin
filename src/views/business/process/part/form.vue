@@ -11,10 +11,10 @@
     :draft="trackedDraft"
     :change-labels="CHANGE_LABELS"
     :tracking-ready="open && !loadingDetail"
-    :save-changes="canSubmit ? handleSave : undefined"
-    :title="panelTitle"
-    :navigation="original ? navigation : undefined"
-    :dirty="isPanelDirty"
+    :save-changes="canSubmit && !blocked && !savedNotice ? handleSave : undefined"
+    :title="savedNotice ? '部位档案' : panelTitle"
+    :navigation="original && original.id === navigation?.recordKey ? navigation : undefined"
+    :dirty="!savedNotice && isPanelDirty"
     :busy="saving || loadingDetail"
     @close="close"
   >
@@ -27,15 +27,15 @@
 
     <a-spin :spinning="loadingDetail">
       <div class="process-form-body">
-        <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
+        <a-alert v-if="blocked || savedNotice" type="warning" show-icon :message="savedNotice || blocked" />
         <a-alert v-if="loadFailed" type="error" show-icon message="部位档案详情加载失败，请关闭重试或刷新列表" />
 
         <a-form
-          v-if="open && !loadFailed"
+          v-if="open && !loadFailed && !savedNotice"
           ref="formRef"
           :model="draft"
           layout="vertical"
-          :disabled="saving || formReadonly"
+          :disabled="saving || formReadonly || !!blocked"
         >
           <!-- 板块一：基本资料 -->
           <div class="form-section-card">
@@ -67,7 +67,11 @@
                     tree-node-filter-prop="title"
                     placeholder="不选择则为顶级部位"
                     style="width: 100%"
-                  />
+                    @dropdown-visible-change="parentHint.dropdown"
+                  >
+                    <template #title="{ title, value }">{{ title }}<ReferenceLabel :detail="parentHint.text(value)" /></template>
+                  </a-tree-select>
+                  <ReferenceLabel :detail="parentHint.selection()" />
                   <p v-if="showNoEditTip('parentId')" class="field-readonly-tip">【无修改权限】</p>
                 </a-form-item>
               </a-col>
@@ -214,9 +218,9 @@
     <template #footer="{ close: closePanel }">
       <div class="process-form-footer">
         <a-space>
-          <a-button :disabled="saving" @click="closePanel">{{ canSubmit ? '取消' : '关闭' }}</a-button>
+          <a-button :disabled="saving" @click="closePanel">{{ canSubmit && !savedNotice ? '取消' : '关闭' }}</a-button>
           <a-button
-            v-if="canSubmit"
+            v-if="canSubmit && !savedNotice"
             type="primary"
             :loading="saving"
             :disabled="!!blocked || loadFailed || loadingDetail || !extra.ready.value"
@@ -240,6 +244,8 @@
 </template>
 
 <script setup lang="ts">
+  import { treeOptionIds, useArchiveOptions } from '/@/components/business/basic/archive-reference';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
   import { treeScrollProps } from '/@/utils/tree-select';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
@@ -269,7 +275,8 @@
   } from '/@/constants/business/process/process-const';
   import { DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM } from '/@/constants/support/data-change-log-const';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
+  import { useProcessArchiveSave } from '/@/views/business/process/archive-save';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
 
@@ -280,7 +287,7 @@
     sameTypeTree: ProcessPartVO[];
   }>();
 
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
 
   const RESOURCE = 'processPart';
   const userStore = useUserStore();
@@ -570,6 +577,7 @@
   });
 
   async function showCreate(partType: number, parentId: Id = '0') {
+    if (saving.value) return;
     if (!canCreatePerm.value) {
       message.warning('无部位档案新建权限');
       return;
@@ -581,7 +589,9 @@
       message.warning(`缺少必填字段「${missing.join('、')}」的修改权限，无法新建部位档案`);
       return;
     }
-    openSeq += 1;
+    const seq = ++openSeq;
+    const session = captureSession();
+    savedNotice.value = '';
     blocked.value = '';
     loadFailed.value = false;
     original.value = null;
@@ -593,14 +603,38 @@
     };
     open.value = true;
     await extra.load(undefined, undefined);
+    if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
     await nextTick();
     panelRef.value?.resetChanges?.();
   }
 
+  function hydrateFromDetail(detail: ProcessPartVO) {
+    defaultOpTouched.value = false;
+    original.value = detail;
+    draft.value = {
+      partType: detail.partType ?? null,
+      parentId: detail.parentId ?? '0',
+      code: detail.code ?? null,
+      shortCode: detail.shortCode ?? null,
+      name: detail.name ?? null,
+      nameEn: detail.nameEn ?? null,
+      nameTw: detail.nameTw ?? null,
+      nameVi: detail.nameVi ?? null,
+      nameJa: detail.nameJa ?? null,
+      defaultOperationId: detail.defaultOperationId ?? null,
+      isAccessoryBomPart: detail.isAccessoryBomPart ?? null,
+      partIdentification: detail.partIdentification ?? null,
+      sortOrder: detail.sortOrder ?? null,
+      remark: detail.remark ?? null,
+    };
+  }
+
   async function showDetail(id: Id) {
+    if (saving.value || !userStore.permissionsReady || !userStore.hasPermission('process:part:query')) return;
     const seq = ++openSeq;
     logRequestSeq += 1;
     const session = captureSession();
+    savedNotice.value = '';
     blocked.value = '';
     loadFailed.value = false;
     defaultOpTouched.value = false;
@@ -609,24 +643,11 @@
     try {
       const res = await processPartApi.queryDetail(id);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
-      const detail = res.data;
-      original.value = detail;
-      draft.value = {
-        partType: detail.partType ?? null,
-        parentId: detail.parentId ?? '0',
-        code: detail.code ?? null,
-        shortCode: detail.shortCode ?? null,
-        name: detail.name ?? null,
-        nameEn: detail.nameEn ?? null,
-        nameTw: detail.nameTw ?? null,
-        nameVi: detail.nameVi ?? null,
-        nameJa: detail.nameJa ?? null,
-        defaultOperationId: detail.defaultOperationId ?? null,
-        isAccessoryBomPart: detail.isAccessoryBomPart ?? null,
-        partIdentification: detail.partIdentification ?? null,
-        sortOrder: detail.sortOrder ?? null,
-        remark: detail.remark ?? null,
-      };
+      if (!userStore.hasPermission('process:part:query') || res.data?.id !== id || !Number.isSafeInteger(res.data.version)) {
+        loadFailed.value = true;
+        return;
+      }
+      hydrateFromDetail(res.data);
       await extra.load(id, original.value?.version);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       await nextTick();
@@ -640,49 +661,33 @@
     }
   }
 
-  async function handleSave(): Promise<boolean> {
-    if (saving.value || formReadonly.value || loadFailed.value) return false;
-    saving.value = true;
-    const session = captureSession();
-    try {
-      if (!extra.validate()) return false;
-      const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
-      if (!onlyExtra) await formRef.value?.validate();
-      if (!original.value) {
-        await processPartApi.create(extra.attach(buildCreatePayload()));
-        if (!mounted || !isCurrentSession(session)) return false;
-        message.success('部位档案已创建');
-        emit('reloadList');
-        close();
-        return true;
-      }
-      const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange && !extra.dirty.value) {
-        message.info('当前没有未保存的修改');
-        return true;
-      }
-      if (hasChange) await processPartApi.update(extra.attach(payload));
-      else await extra.saveOnly();
-      if (!mounted || !isCurrentSession(session)) return false;
-      message.success('部位档案已保存');
-      emit('reloadList');
-      close();
-      return true;
-    } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return false;
-      if (error && typeof error === 'object' && 'errorFields' in error) return false;
-      errorReporter.captureError(error);
-      const { code, msg } = readSaveFailure(error);
-      if (!code || code === 30004) {
-        blocked.value = '请求结果未知，请刷新核对后再操作';
-      } else if (code === 30038 || code === 30002 || code === 30005) {
-        blocked.value = msg || '部位数据或权限已发生变化，请关闭窗口后刷新核对';
-      }
-      return false;
-    } finally {
-      if (mounted) saving.value = false;
-    }
-  }
+  const { handleSave, savedNotice } = useProcessArchiveSave({
+    title: '部位档案',
+    permission: 'process:part',
+    open,
+    saving,
+    blocked,
+    loadingDetail,
+    loadFailed,
+    formReadonly,
+    original,
+    mainDirty,
+    extra,
+    formRef,
+    panelRef,
+    generation: () => openSeq,
+    close,
+    clearRecord: () => {
+      original.value = null;
+      draft.value = {};
+    },
+    create: () => processPartApi.create(extra.attach(buildCreatePayload())),
+    buildUpdatePayload,
+    update: processPartApi.update,
+    read: processPartApi.queryDetail,
+    hydrate: hydrateFromDetail,
+    reload: (id) => emit('reloadList', id),
+  });
 
   function openLogPanel() {
     if (!savedId.value || !canQueryLogs.value) return;
@@ -744,6 +749,14 @@
     openLogPanel,
     requestClose,
     close,
+  });
+
+  const parentHint = useArchiveOptions({
+    source: 'processPart', label: '上级部位', slot: 'parentPart', view: 'detail',
+    enabled: () => open.value && !loadingDetail.value && !loadFailed.value && !savedNotice.value &&
+      userStore.hasPermission('process:part:query') && canView('parentId') && (canView('name') || canView('code')),
+    selected: () => draft.value.parentId,
+    options: () => treeOptionIds(parentTreeOptions.value),
   });
 </script>
 

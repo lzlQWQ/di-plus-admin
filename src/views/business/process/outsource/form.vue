@@ -11,10 +11,10 @@
     :draft="trackedDraft"
     :change-labels="CHANGE_LABELS"
     :tracking-ready="open && !loadingDetail"
-    :save-changes="canSubmit ? handleSave : undefined"
-    :title="panelTitle"
-    :navigation="original ? navigation : undefined"
-    :dirty="isPanelDirty"
+    :save-changes="canSubmit && !blocked && !savedNotice ? handleSave : undefined"
+    :title="savedNotice ? '外发工序' : panelTitle"
+    :navigation="original && original.id === navigation?.recordKey ? navigation : undefined"
+    :dirty="!savedNotice && isPanelDirty"
     :busy="saving || loadingDetail"
     @close="close"
   >
@@ -27,15 +27,15 @@
 
     <a-spin :spinning="loadingDetail">
       <div class="process-form-body">
-        <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
+        <a-alert v-if="blocked || savedNotice" type="warning" show-icon :message="savedNotice || blocked" />
         <a-alert v-if="loadFailed" type="error" show-icon message="外发工序详情加载失败，请关闭重试或刷新列表" />
 
         <a-form
-          v-if="open && !loadFailed"
+          v-if="open && !loadFailed && !savedNotice"
           ref="formRef"
           :model="draft"
           layout="vertical"
-          :disabled="saving || formReadonly"
+          :disabled="saving || formReadonly || !!blocked"
         >
           <!-- 板块一：基础信息与业务配置 -->
           <div class="form-section-card">
@@ -186,7 +186,7 @@
                       :closable="!isFieldReadonly('operationIds') && !saving"
                       @close="handleRemoveDisabledOp(item.id)"
                     >
-                      {{ formatRefItemLabel(item) }}（已停用）
+                      {{ formatRefItemLabel(item) }}（已停用）<ReferenceLabel :detail="operationHistory.text(item.id)" />
                     </a-tag>
                   </div>
                   <p v-if="showNoEditTip('operationIds')" class="field-readonly-tip">【无修改权限】</p>
@@ -236,9 +236,9 @@
     <template #footer="{ close: closePanel }">
       <div class="process-form-footer">
         <a-space>
-          <a-button :disabled="saving" @click="closePanel">{{ canSubmit ? '取消' : '关闭' }}</a-button>
+          <a-button :disabled="saving" @click="closePanel">{{ canSubmit && !savedNotice ? '取消' : '关闭' }}</a-button>
           <a-button
-            v-if="canSubmit"
+            v-if="canSubmit && !savedNotice"
             type="primary"
             :loading="saving"
             :disabled="!!blocked || loadFailed || loadingDetail || !extra.ready.value"
@@ -262,6 +262,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useArchiveOptions } from '/@/components/business/basic/archive-reference';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import Decimal from 'decimal.js';
@@ -298,14 +300,15 @@
   } from '/@/constants/business/process/process-const';
   import { DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM } from '/@/constants/support/data-change-log-const';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
+  import { useProcessArchiveSave } from '/@/views/business/process/archive-save';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
 
   defineOptions({ name: 'ProcessOutsourceForm' });
 
   defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
 
   const RESOURCE = 'processOutsource';
   const userStore = useUserStore();
@@ -725,6 +728,7 @@
   });
 
   async function showCreate(outsourceType: number) {
+    if (saving.value) return;
     if (!canCreatePerm.value) {
       message.warning('无外发工序新建权限');
       return;
@@ -739,7 +743,9 @@
       message.warning(`缺少必填字段「${missing.join('、')}」的修改权限，无法新建外发工序`);
       return;
     }
-    openSeq += 1;
+    const seq = ++openSeq;
+    const session = captureSession();
+    savedNotice.value = '';
     blocked.value = '';
     loadFailed.value = false;
     original.value = null;
@@ -765,14 +771,48 @@
     draft.value = next;
     open.value = true;
     await extra.load(undefined, undefined);
+    if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
     await nextTick();
     panelRef.value?.resetChanges?.();
   }
 
+  function hydrateFromDetail(detail: ProcessOutsourceVO) {
+    groupsTouched.value = false;
+    operationsTouched.value = false;
+    original.value = detail;
+    const opItems = Array.isArray(detail.operationItems) ? detail.operationItems : [];
+    disabledOpItems.value = opItems.filter((item) => item.status === PROCESS_ENABLE_STATUS_ENUM.DISABLED.value);
+    draft.value = {
+      outsourceType: detail.outsourceType ?? null,
+      code: detail.code ?? null,
+      name: detail.name ?? null,
+      factoryTypeId: detail.factoryTypeId ?? null,
+      sendType: detail.sendType ?? null,
+      price: detail.price ?? null,
+      businessType: detail.businessType ?? null,
+      specialProcessType: detail.specialProcessType ?? null,
+      groupIds: dedupeIds(detail.groupIds),
+      operationIds: dedupeIds(detail.operationIds),
+      status: detail.status ?? null,
+      isOutsourceCut: detail.isOutsourceCut ?? null,
+      isWholeSew: detail.isWholeSew ?? null,
+      isWholeOutsource: detail.isWholeOutsource ?? null,
+      backBySecondCard: detail.backBySecondCard ?? null,
+      isOutsourcingIn: detail.isOutsourcingIn ?? null,
+      isScanInFilter: detail.isScanInFilter ?? null,
+      defaultQuote: detail.defaultQuote ?? null,
+      defaultItemQuote: detail.defaultItemQuote ?? null,
+      defaultOrderQuote: detail.defaultOrderQuote ?? null,
+      remark: detail.remark ?? null,
+    };
+  }
+
   async function showDetail(id: Id) {
+    if (saving.value || !userStore.permissionsReady || !userStore.hasPermission('process:outsource:query')) return;
     const seq = ++openSeq;
     logRequestSeq += 1;
     const session = captureSession();
+    savedNotice.value = '';
     blocked.value = '';
     loadFailed.value = false;
     groupsTouched.value = false;
@@ -782,33 +822,11 @@
     try {
       const res = await processOutsourceApi.queryDetail(id);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
-      const detail = res.data;
-      original.value = detail;
-      const opItems = Array.isArray(detail.operationItems) ? detail.operationItems : [];
-      disabledOpItems.value = opItems.filter((item) => item.status === PROCESS_ENABLE_STATUS_ENUM.DISABLED.value);
-      draft.value = {
-        outsourceType: detail.outsourceType ?? null,
-        code: detail.code ?? null,
-        name: detail.name ?? null,
-        factoryTypeId: detail.factoryTypeId ?? null,
-        sendType: detail.sendType ?? null,
-        price: detail.price ?? null,
-        businessType: detail.businessType ?? null,
-        specialProcessType: detail.specialProcessType ?? null,
-        groupIds: dedupeIds(detail.groupIds),
-        operationIds: dedupeIds(detail.operationIds),
-        status: detail.status ?? null,
-        isOutsourceCut: detail.isOutsourceCut ?? null,
-        isWholeSew: detail.isWholeSew ?? null,
-        isWholeOutsource: detail.isWholeOutsource ?? null,
-        backBySecondCard: detail.backBySecondCard ?? null,
-        isOutsourcingIn: detail.isOutsourcingIn ?? null,
-        isScanInFilter: detail.isScanInFilter ?? null,
-        defaultQuote: detail.defaultQuote ?? null,
-        defaultItemQuote: detail.defaultItemQuote ?? null,
-        defaultOrderQuote: detail.defaultOrderQuote ?? null,
-        remark: detail.remark ?? null,
-      };
+      if (!userStore.hasPermission('process:outsource:query') || res.data?.id !== id || !Number.isSafeInteger(res.data.version)) {
+        loadFailed.value = true;
+        return;
+      }
+      hydrateFromDetail(res.data);
       await extra.load(id, original.value?.version);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       await nextTick();
@@ -822,49 +840,34 @@
     }
   }
 
-  async function handleSave(): Promise<boolean> {
-    if (saving.value || formReadonly.value || loadFailed.value) return false;
-    saving.value = true;
-    const session = captureSession();
-    try {
-      if (!extra.validate()) return false;
-      const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
-      if (!onlyExtra) await formRef.value?.validate();
-      if (!original.value) {
-        await processOutsourceApi.create(extra.attach(buildCreatePayload()));
-        if (!mounted || !isCurrentSession(session)) return false;
-        message.success('外发工序已创建');
-        emit('reloadList');
-        close();
-        return true;
-      }
-      const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange && !extra.dirty.value) {
-        message.info('当前没有未保存的修改');
-        return true;
-      }
-      if (hasChange) await processOutsourceApi.update(extra.attach(payload));
-      else await extra.saveOnly();
-      if (!mounted || !isCurrentSession(session)) return false;
-      message.success('外发工序已保存');
-      emit('reloadList');
-      close();
-      return true;
-    } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return false;
-      if (error && typeof error === 'object' && 'errorFields' in error) return false;
-      errorReporter.captureError(error);
-      const { code, msg } = readSaveFailure(error);
-      if (!code || code === 30004) {
-        blocked.value = '请求结果未知，请刷新核对后再操作';
-      } else if (code === 30038 || code === 30002 || code === 30005) {
-        blocked.value = msg || '外发工序数据或权限已发生变化，请关闭窗口后刷新核对';
-      }
-      return false;
-    } finally {
-      if (mounted) saving.value = false;
-    }
-  }
+  const { handleSave, savedNotice } = useProcessArchiveSave({
+    title: '外发工序',
+    permission: 'process:outsource',
+    open,
+    saving,
+    blocked,
+    loadingDetail,
+    loadFailed,
+    formReadonly,
+    original,
+    mainDirty,
+    extra,
+    formRef,
+    panelRef,
+    generation: () => openSeq,
+    close,
+    clearRecord: () => {
+      original.value = null;
+      draft.value = {};
+      disabledOpItems.value = [];
+    },
+    create: () => processOutsourceApi.create(extra.attach(buildCreatePayload())),
+    buildUpdatePayload,
+    update: processOutsourceApi.update,
+    read: processOutsourceApi.queryDetail,
+    hydrate: hydrateFromDetail,
+    reload: (id) => emit('reloadList', id),
+  });
 
   function openLogPanel() {
     if (!savedId.value || !canQueryLogs.value) return;
@@ -933,6 +936,15 @@
     openLogPanel,
     requestClose,
     close,
+  });
+
+  const operationHistory = useArchiveOptions({
+    source: 'processOperation', label: '停用工序', slot: 'disabledOperation', view: 'detail',
+    enabled: () => open.value && !loadingDetail.value && !loadFailed.value && !savedNotice.value &&
+      userStore.hasPermission('process:outsource:query') && canView('operationIds') && canQueryOperation.value &&
+      (userStore.canViewField('processOperation', 'code') || userStore.canViewField('processOperation', 'name')),
+    selected: () => disabledOpItems.value.map((item) => item.id),
+    options: () => [],
   });
 </script>
 

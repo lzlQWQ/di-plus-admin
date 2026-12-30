@@ -68,7 +68,10 @@
           :selected-keys="selectedId ? [selectedId] : []"
           @select="handleTreeSelect"
           @dblclick="openTreeNode"
-        />
+          @expand="categoryExpansion"
+        >
+          <template #title="{ title, value }">{{ title }}<ReferenceLabel :detail="categoryHint.text(value)" /></template>
+        </a-tree>
         <a-empty v-else-if="!loading" description="暂无工序分类" />
       </a-spin>
     </div>
@@ -76,16 +79,19 @@
     <ProcessCategoryForm ref="categoryFormRef" :tree-nodes="treeNodes" @reload-tree="handleCategorySaved" />
 
     <a-modal
-      v-model:open="moveModalOpen"
+      :open="moveModalOpen"
+      :keyboard="!moving"
       title="移动工序分类"
       :mask-closable="false"
       :closable="!moving"
-      @cancel="moveModalOpen = false"
+      @cancel="!moving && (moveModalOpen = false)"
     >
+      <a-alert v-if="moveMessage" :message="moveMessage" :type="moveLocked ? 'warning' : 'success'" show-icon />
       <a-form layout="vertical">
         <a-form-item label="目标上级分类">
           <a-tree-select
-            v-model:value="moveTargetParentId"
+            v-model:value="moveTarget"
+            :disabled="moving || moveLocked"
             :tree-data="moveTargetTreeOptions"
             v-bind="treeScrollProps(moveTargetTreeOptions)"
             tree-default-expand-all
@@ -93,13 +99,17 @@
             tree-node-filter-prop="title"
             placeholder="请选择目标上级分类"
             style="width: 100%"
-          />
+            @dropdown-visible-change="parentHint.dropdown"
+          >
+            <template #title="{ title, value }">{{ title }}<ReferenceLabel :detail="parentHint.text(value)" /></template>
+          </a-tree-select>
+          <ReferenceLabel :detail="parentHint.selection()" />
         </a-form-item>
       </a-form>
       <template #footer>
         <a-space style="display: flex; justify-content: flex-start">
-          <a-button :disabled="moving" @click="moveModalOpen = false">取消</a-button>
-          <a-button type="primary" :loading="moving" :disabled="moveTargetParentId === undefined" @click="handleConfirmMove">确定</a-button>
+          <a-button :disabled="moving" @click="moveModalOpen = false">{{ moveMessage ? '关闭' : '取消' }}</a-button>
+          <a-button type="primary" :loading="moving" :disabled="moveDisabled" @click="confirmMove">确定</a-button>
         </a-space>
       </template>
     </a-modal>
@@ -107,6 +117,9 @@
 </template>
 
 <script setup lang="ts">
+  import { treeOptionIds, useArchiveOptions } from '/@/components/business/basic/archive-reference';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useProcessMove } from '../../move-editor';
   import { treeScrollProps } from '/@/utils/tree-select';
   import { watch as watchHook } from 'vue';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
@@ -171,9 +184,7 @@
   const treeNodes = shallowRef<ProcessCategoryVO[]>([]);
   const categoryFormRef = ref<InstanceType<typeof ProcessCategoryForm>>();
 
-  const moveModalOpen = ref(false);
   const moving = ref(false);
-  const moveTargetParentId = ref<Id | undefined>(undefined);
 
   let mounted = true;
   let loadSeq = 0;
@@ -265,17 +276,17 @@
   }
 
   async function loadTree() {
-    if (!canQuery.value) return;
+    if (!canQuery.value) return false;
     const seq = ++loadSeq;
     const session = captureSession();
     loading.value = true;
     failed.value = false;
     try {
       const res = await processCategoryApi.queryTree();
-      if (!mounted || seq !== loadSeq || !isCurrentSession(session)) return;
+      if (!mounted || seq !== loadSeq || !isCurrentSession(session)) return false;
       const nodes = Array.isArray(res.data) ? res.data : [];
       const visible = extensionFilter.value ? await filterTree('processCategory', nodes, extensionFilter.value) : nodes;
-      if (!mounted || seq !== loadSeq || !isCurrentSession(session)) return;
+      if (!mounted || seq !== loadSeq || !isCurrentSession(session)) return false;
       // 仅裁剪左侧展示树，移动及上级选择仍使用完整授权树，避免漏判循环关系。
       treeNodes.value = nodes;
       visibleNodes.value = visible;
@@ -283,10 +294,12 @@
       if (props.selectedId && !findNodeAndSiblings(visible, props.selectedId)) {
         emit('select', undefined);
       }
+      return true;
     } catch (error) {
-      if (!mounted || seq !== loadSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      if (!mounted || seq !== loadSeq || !isCurrentSession(session) || isStaleSessionError(error)) return false;
       failed.value = true;
       errorReporter.captureError(error);
+      return false;
     } finally {
       if (mounted && seq === loadSeq) loading.value = false;
     }
@@ -302,7 +315,7 @@
   }
 
   async function openCreate(asChild: boolean) {
-    if (!canCreate.value || busy.value) return;
+    if (!canCreate.value || props.disabled || busy.value || loading.value || categoryFormRef.value?.open) return;
     const parentId = asChild && selectedNode.value ? selectedNode.value.id : '0';
     await categoryFormRef.value?.showCreate(parentId);
   }
@@ -337,38 +350,16 @@
     }
   }
 
-  function openMoveModal() {
-    if (!canMove.value || busy.value || !selectedNode.value) return;
-    moveTargetParentId.value = selectedNode.value.parentId || '0';
-    moveModalOpen.value = true;
-  }
-
-  async function handleConfirmMove() {
-    if (!selectedNode.value || moveTargetParentId.value === undefined || moving.value) return;
-    const target = selectedNode.value;
-    if ((target.parentId || '0') === moveTargetParentId.value) {
-      message.warning('目标上级分类未发生变化');
-      return;
-    }
-    const session = captureSession();
-    moving.value = true;
-    try {
-      await processCategoryApi.move({
-        id: target.id,
-        version: target.version,
-        targetParentId: moveTargetParentId.value,
-      });
-      if (!mounted || !isCurrentSession(session)) return;
-      message.success('工序分类已移动');
-      moveModalOpen.value = false;
-      await loadTree();
-    } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
-      errorReporter.captureError(error);
-    } finally {
-      if (mounted) moving.value = false;
-    }
-  }
+  const { moveModalOpen, moveTarget, moveMessage, moveLocked, moveDisabled, openMoveModal, confirmMove } = useProcessMove({
+    busy: moving,
+    blocked: () => !!props.disabled || busy.value || moving.value || loading.value || failed.value || !canQuery.value,
+    allowed: () => canMove.value && !!selectedNode.value,
+    rows: () => selectedNode.value ? [selectedNode.value] : [],
+    choices: moveTargetTreeOptions,
+    parent: (row) => row.parentId || '0',
+    submit: ([target], targetParentId) => processCategoryApi.move({ ...target, targetParentId }),
+    refresh: loadTree,
+  });
 
   function handleDelete() {
     if (!canDelete.value || busy.value || !selectedNode.value) return;
@@ -414,6 +405,26 @@
   });
 
   defineExpose({ loadTree, treeNodes });
+
+  const parentHint = useArchiveOptions({
+    source: 'processCategory', label: '上级分类', slot: 'moveParent', view: 'detail',
+    enabled: () => moveModalOpen.value && canMove.value && canQuery.value && canView('parentId') && (canView('name') || canView('code')),
+    selected: () => moveTarget.value,
+    options: () => treeOptionIds(moveTargetTreeOptions.value),
+  });
+
+  const openCategories = ref<Set<Id>>();
+  function categoryExpansion(keys: (string | number)[]) {
+    openCategories.value = new Set(keys.filter((key): key is Id => typeof key === 'string'));
+  }
+  watchHook([keyword, extensionFilter], () => { openCategories.value = undefined; });
+
+  const categoryHint = useArchiveOptions({
+    source: 'processCategory', label: '工序分类', slot: 'category', view: 'list',
+    enabled: () => canQuery.value && !loading.value && !failed.value && (canView('name') || canView('code')),
+    selected: () => treeOptionIds(filteredTreeData.value, openCategories.value),
+    options: () => [],
+  });
 </script>
 
 <style scoped lang="less">

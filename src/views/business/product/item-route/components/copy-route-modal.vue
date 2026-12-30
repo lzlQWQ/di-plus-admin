@@ -56,7 +56,11 @@
           placeholder="请选择包含工艺路线的源款号"
           :options="sourceOptions"
           style="width: 100%"
-        />
+        >
+          <template #option="{ value, label }">{{ label }}<ReferenceLabel :detail="sourceFields(value)" /></template>
+        </a-select>
+        <ReferenceValues v-if="sourceItemId" source="productItem" label="源款号" :id="sourceItemId" :enabled="readSource" inline />
+        <ReferenceValues v-if="sourceItemId" source="productItemRoute" label="源工艺路线" :id="sourceItemId" :enabled="readSource" inline />
       </a-form-item>
 
       <a-form-item label="复制方式" required>
@@ -87,6 +91,9 @@
 </template>
 
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
   import { computed, onBeforeUnmount, ref } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import type { Id } from '/@/types/id';
@@ -97,7 +104,7 @@
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
 
-  const emit = defineEmits<{ copied: [] }>();
+  const emit = defineEmits<{ copied: [id: Id] }>();
   const userStore = useUserStore();
 
   const open = ref(false);
@@ -161,6 +168,7 @@
   }
 
   function openModal(itemId: Id, headerVersion: number, existingRoutes: boolean) {
+    if (submitting.value) return;
     targetItemId.value = itemId;
     targetHeaderVersion.value = headerVersion;
     hasExistingRoutes.value = existingRoutes;
@@ -179,6 +187,8 @@
   }
 
   onBeforeUnmount(() => {
+    open.value = false;
+    ++searchSeq;
     if (searchTimer) clearTimeout(searchTimer);
   });
 
@@ -212,23 +222,23 @@
       message.warning('请先选择源款号');
       return;
     }
-    if (coverFlag.value && hasExistingRoutes.value) {
-      const confirmed = await confirmOverwrite();
-      if (!confirmed) return;
-    }
     const session = captureSession();
+    const input = {
+      sourceItemId: sourceItemId.value,
+      targetItemId: targetItemId.value,
+      targetHeaderVersion: targetHeaderVersion.value,
+      coverFlag: coverFlag.value,
+    };
+    const current = () => open.value && isCurrentSession(session) && targetItemId.value === input.targetItemId;
     submitting.value = true;
     try {
-      await itemRouteApi.copy({
-        sourceItemId: sourceItemId.value,
-        targetItemId: targetItemId.value,
-        targetHeaderVersion: targetHeaderVersion.value,
-        coverFlag: coverFlag.value,
-      });
-      if (!isCurrentSession(session)) return;
+      if (input.coverFlag && hasExistingRoutes.value && !(await confirmOverwrite())) return;
+      if (!current() || !userStore.hasPermission('product:route:copy')) return;
+      await itemRouteApi.copy(input);
+      if (!current()) return;
       message.success('工艺路线已复制');
       open.value = false;
-      emit('copied');
+      emit('copied', input.targetItemId);
     } catch (error) {
       if (isCurrentSession(session) && !isStaleSessionError(error)) {
         errorReporter.captureError(error);
@@ -239,6 +249,12 @@
   }
 
   defineExpose({ openModal });
+
+  const readSource = computed(() => open.value && !loadingSources.value && (canViewItemCode.value || canViewItemName.value) &&
+    userStore.hasPermission('product:route:copy') && userStore.hasPermission('product:route:query') && userStore.hasPermission('product:item:query'));
+  const sourceFields = useReferenceOptions({
+    source: 'productItem', label: '源款号', rows: () => sourceOptions.value, enabled: () => readSource.value,
+  });
 </script>
 
 <style scoped lang="less">

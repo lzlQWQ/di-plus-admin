@@ -18,7 +18,7 @@
           <template #icon><PlusOutlined /></template>
           新建
         </a-button>
-        <a-button :disabled="disabled || busy || loading" @click="loadTree">
+        <a-button :disabled="disabled || busy || loading" @click="loadTree()">
           <template #icon><ReloadOutlined /></template>
           刷新
         </a-button>
@@ -49,7 +49,7 @@
       >
         下移
       </a-button>
-      <a-button v-if="canMove" :disabled="disabled || busy" @click="openMoveModal">移动</a-button>
+      <a-button v-if="canMove" :disabled="disabled || busy || loading || failed" @click="openMoveModal">移动</a-button>
       <a-button v-if="canDelete" danger :disabled="disabled || busy" @click="handleDelete">删除</a-button>
     </div>
 
@@ -68,7 +68,9 @@
           :selected-keys="selectedId ? [selectedId] : []"
           @select="handleTreeSelect"
           @dblclick="handleDoubleClick"
-        />
+        >
+          <template #title="{ title, value }">{{ title }}<ReferenceLabel :detail="visibleFields(value)" /></template>
+        </a-tree>
         <a-empty v-else-if="!loading" description="暂无工艺说明分类" />
       </a-spin>
     </div>
@@ -76,30 +78,38 @@
     <CraftCategoryForm ref="categoryFormRef" :tree-nodes="treeNodes" @reload-tree="loadTree" />
 
     <a-modal
-      v-model:open="moveModalOpen"
+      :open="moveModalOpen"
       title="移动工艺说明分类"
       :mask-closable="false"
       :closable="!moving"
-      @cancel="moveModalOpen = false"
+      :keyboard="!moving"
+      @cancel="!moving && (moveModalOpen = false)"
     >
-      <a-form layout="vertical">
+      <a-alert v-if="moveIssue" type="warning" :message="moveIssue" />
+      <a-form v-else layout="vertical">
         <a-form-item label="目标上级分类">
           <a-tree-select
             v-model:value="moveTargetParentId"
+            :disabled="moving"
             :tree-data="moveTargetTreeOptions"
+            @dropdown-visible-change="referenceOpen = $event"
             v-bind="treeScrollProps(moveTargetTreeOptions)"
             tree-default-expand-all
             show-search
             tree-node-filter-prop="title"
             placeholder="请选择目标上级分类"
             style="width: 100%"
-          />
+          >
+            <template #title="{ title, value }">{{ title }}<ReferenceLabel :detail="moveFields(value)" /></template>
+          </a-tree-select>
+          <ReferenceValues v-if="moveTargetParentId && moveTargetParentId !== '0'" source="productCraftCategory" label="目标上级分类"
+            :id="moveTargetParentId" :enabled="moveModalOpen && canMove && canQuery && !moveIssue" inline />
         </a-form-item>
       </a-form>
       <template #footer>
         <a-space style="display: flex; justify-content: flex-start">
-          <a-button :disabled="moving" @click="moveModalOpen = false">取消</a-button>
-          <a-button type="primary" :loading="moving" :disabled="moveTargetParentId === undefined" @click="handleConfirmMove">确定</a-button>
+          <a-button :disabled="moving" @click="moveModalOpen = false">{{ moveSaved || moveIssue ? '关闭' : '取消' }}</a-button>
+          <a-button v-if="!moveIssue" type="primary" :loading="moving" :disabled="!canSaveMove" @click="handleConfirmMove">确定</a-button>
         </a-space>
       </template>
     </a-modal>
@@ -107,6 +117,10 @@
 </template>
 
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
+  import { useCategoryMove } from '../../use-category-move';
   import { treeScrollProps } from '/@/utils/tree-select';
   import { watch as watchHook } from 'vue';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
@@ -154,7 +168,7 @@
   const canUpdate = computed(() => userStore.hasPermission('product:craftCategory:update'));
   const canDelete = computed(() => userStore.hasPermission('product:craftCategory:delete'));
   const canSort = computed(() => userStore.hasPermission('product:craftCategory:sort') && canEdit('sortOrder'));
-  const canMove = computed(() => userStore.hasPermission('product:craftCategory:move') && canEdit('parentId'));
+  const canMove = computed(() => userStore.hasPermission('product:craftCategory:move') && canView('parentId') && canEdit('parentId'));
 
   const keyword = ref('');
   const extensionFilter = ref<string>();
@@ -169,10 +183,6 @@
   const busy = ref(false);
   const treeNodes = shallowRef<ProductCraftCategoryVO[]>([]);
   const categoryFormRef = ref<InstanceType<typeof CraftCategoryForm>>();
-
-  const moveModalOpen = ref(false);
-  const moving = ref(false);
-  const moveTargetParentId = ref<Id | undefined>(undefined);
 
   let mounted = true;
   let loadSeq = 0;
@@ -242,7 +252,7 @@
   }
   const filteredTreeData = computed(() => filterAntTree(toAntTree(visibleNodes.value), keyword.value));
 
-  watchHook([filteredTreeData, () => hookTools.value?.selectionEnabled], () => { hookIds.value = []; });
+  watchHook([filteredTreeData, () => hookTools.value?.selectionEnabled], () => { hookIds.value = []; }, { flush: 'sync' });
   const moveTargetTreeOptions = computed<AntTreeNode[]>(() => {
     const excludeSet = new Set<Id>();
     if (selectedNode.value) collectDescendantIds(selectedNode.value, excludeSet);
@@ -255,21 +265,23 @@
     return direction === 'UP' ? index > 0 : index < siblings.length - 1;
   }
 
-  async function loadTree() {
+  async function loadTree(saved?: ProductCraftCategoryVO[]) {
     if (!canQuery.value) return;
     const seq = ++loadSeq;
     const session = captureSession();
     loading.value = true;
     failed.value = false;
     try {
-      const res = await productCraftCategoryApi.queryTree();
-      if (!mounted || seq !== loadSeq || !isCurrentSession(session)) return;
-      const nodes = Array.isArray(res.data) ? res.data : [];
+      const data = saved ?? (await productCraftCategoryApi.queryTree()).data;
+      if (!mounted || seq !== loadSeq || !isCurrentSession(session) || !canQuery.value) return;
+      const nodes = Array.isArray(data) ? data : [];
       const visible = extensionFilter.value ? await filterTree('productCraftCategory', nodes, extensionFilter.value) : nodes;
-      if (!mounted || seq !== loadSeq || !isCurrentSession(session)) return;
+      if (!mounted || seq !== loadSeq || !isCurrentSession(session) || !canQuery.value) return;
       // 仅裁剪左侧展示树，移动及上级选择仍使用完整授权树，避免漏判循环关系。
+      const checked = (saved || moving.value) && hookTools.value?.selectionEnabled ? hookIds.value : [];
       treeNodes.value = nodes;
       visibleNodes.value = visible;
+      if (checked.length) hookIds.value = checked.filter((id) => findNodeAndSiblings(visible, id));
       emit('treeChange', treeNodes.value);
       if (props.selectedId && !findNodeAndSiblings(visible, props.selectedId)) {
         emit('select', undefined);
@@ -339,38 +351,15 @@
     }
   }
 
-  function openMoveModal() {
-    if (!canMove.value || busy.value || !selectedNode.value) return;
-    moveTargetParentId.value = selectedNode.value.parentId || '0';
-    moveModalOpen.value = true;
-  }
-
-  async function handleConfirmMove() {
-    if (!selectedNode.value || moveTargetParentId.value === undefined || moving.value) return;
-    const target = selectedNode.value;
-    if ((target.parentId || '0') === moveTargetParentId.value) {
-      message.warning('目标上级分类未发生变化');
-      return;
-    }
-    const session = captureSession();
-    moving.value = true;
-    try {
-      await productCraftCategoryApi.move({
-        id: target.id,
-        version: target.version,
-        targetParentId: moveTargetParentId.value,
-      });
-      if (!mounted || !isCurrentSession(session)) return;
-      message.success('工艺说明分类已移动');
-      moveModalOpen.value = false;
-      await loadTree();
-    } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
-      errorReporter.captureError(error);
-    } finally {
-      if (mounted) moving.value = false;
-    }
-  }
+  const { moveModalOpen, moving, moveTargetParentId, moveSaved, moveIssue, canSaveMove, openMoveModal, handleConfirmMove } =
+    useCategoryMove({
+      selected: () => selectedNode.value,
+      allowed: () => canQuery.value && canMove.value && !failed.value,
+      blocked: () => !!props.disabled || busy.value || loading.value,
+      move: (input) => productCraftCategoryApi.move(input),
+      reload: loadTree,
+      success: '工艺说明分类已移动',
+    });
 
   function handleDelete() {
     if (!canDelete.value || busy.value || !selectedNode.value) return;
@@ -412,6 +401,17 @@
   });
 
   defineExpose({ loadTree, treeNodes, handleMoveOrder, handleDelete });
+
+  const visibleFields = useReferenceOptions({
+    source: 'productCraftCategory', label: '工艺说明分类',
+    rows: () => filteredTreeData.value, enabled: () => canQuery.value && !failed.value && !loading.value,
+  });
+  const referenceOpen = ref(false);
+  const moveFields = useReferenceOptions({
+    source: 'productCraftCategory', label: '上级分类',
+    rows: () => moveTargetTreeOptions.value,
+    enabled: () => referenceOpen.value && moveModalOpen.value && !moveIssue.value && canMove.value && canQuery.value && !loading.value,
+  });
 </script>
 
 <style scoped lang="less">

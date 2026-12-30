@@ -12,7 +12,7 @@
     :draft="trackedDraft"
     :change-labels="CHANGE_LABELS"
     :tracking-ready="open"
-    :save-changes="canSubmit ? handleSave : undefined"
+    :save-changes="canSubmit && !blocked ? handleSave : undefined"
     :title="panelTitle"
     :dirty="isPanelDirty"
     :busy="saving"
@@ -21,13 +21,14 @@
     <div class="category-form-body">
       <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
 
-      <a-form v-if="open" ref="formRef" :model="draft" layout="vertical" :disabled="saving || formReadonly">
+      <a-form v-if="open && !refreshFailed" ref="formRef" :inert="saving || undefined" :model="draft" layout="vertical" :disabled="saving || formReadonly">
         <a-row :gutter="16">
           <a-col v-if="canView('parentId')" :xs="24" :md="12">
             <a-form-item label="上级分类" name="parentId">
               <a-tree-select
                 v-model:value="draft.parentId"
                 :tree-data="parentTreeOptions"
+                @dropdown-visible-change="referenceOpen = $event"
                 v-bind="treeScrollProps(parentTreeOptions)"
                 :disabled="isParentDisabled || saving"
                 tree-default-expand-all
@@ -35,7 +36,10 @@
                 tree-node-filter-prop="title"
                 placeholder="不选择则为顶级分类"
                 style="width: 100%"
-              />
+              >
+                <template #title="{ title, value }">{{ title }}<ReferenceLabel :detail="parentFields(value)" /></template>
+              </a-tree-select>
+              <ReferenceValues v-if="draft.parentId && draft.parentId !== '0'" source="productCraftCategory" label="上级分类" :id="draft.parentId" :enabled="canView('parentId')" inline />
               <p v-if="showNoEditTip('parentId')" class="field-readonly-tip">【无修改权限】</p>
             </a-form-item>
           </a-col>
@@ -115,6 +119,9 @@
 </template>
 
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
   import { treeScrollProps } from '/@/utils/tree-select';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
@@ -133,11 +140,12 @@
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
+  import { findSavedNode, refreshSaved } from '../../refresh-saved';
 
   defineOptions({ name: 'ProductCraftCategoryForm' });
 
   const props = defineProps<{ treeNodes: ProductCraftCategoryVO[] }>();
-  const emit = defineEmits<{ reloadTree: [] }>();
+  const emit = defineEmits<{ reloadTree: [nodes?: ProductCraftCategoryVO[]] }>();
 
   const RESOURCE = 'productCraftCategory';
   const userStore = useUserStore();
@@ -167,6 +175,7 @@
   const open = ref(false);
   const saving = ref(false);
   const blocked = ref('');
+  const refreshFailed = ref(false);
   const extra = useInlineFields('productCraftCategory');
   const original = ref<ProductCraftCategoryVO | null>(null);
   const draft = ref<CraftCategoryDraft>({});
@@ -189,7 +198,8 @@
     return true;
   }
 
-  const canSubmit = computed(() => (!!original.value && canUpdatePerm.value && extra.writable.value) || EDITABLE_FIELDS.some((field) => isWritableField(field)));
+  const canSubmit = computed(() => !refreshFailed.value &&
+    ((!!original.value && canUpdatePerm.value && extra.writable.value) || EDITABLE_FIELDS.some((field) => isWritableField(field))));
   const formReadonly = computed(() => !canSubmit.value);
 
   function isFieldReadonly(field: CraftCategoryEditableField): boolean {
@@ -219,6 +229,7 @@
   });
 
   const panelTitle = computed(() => {
+    if (refreshFailed.value) return '工艺说明分类已保存';
     if (!original.value) return '新建工艺说明分类';
     const title = [canView('code') ? original.value.code : '', canView('name') ? original.value.name : ''].filter(Boolean).join(' · ');
     return title ? `工艺说明分类详情 - ${title}` : '工艺说明分类详情';
@@ -296,7 +307,7 @@
     return normalizeFieldValue(field, draft.value[field]) !== normalizeFieldValue(field, original.value[field]);
   }
 
-  const isPanelDirty = computed(() => mainDirty.value || (open.value && extra.dirty.value));
+  const isPanelDirty = computed(() => !refreshFailed.value && (mainDirty.value || (open.value && extra.dirty.value)));
   const mainDirty = computed(() => {
     if (!open.value) return false;
     if (!original.value) {
@@ -329,7 +340,9 @@
     return { payload: payload as unknown as ProductCraftCategoryUpdateDTO, hasChange };
   }
 
+  let openSeq = 0;
   async function showCreate(parentId: Id = '0') {
+    if (saving.value) return;
     if (!canCreatePerm.value) {
       message.warning('无工艺说明分类新建权限');
       return;
@@ -338,7 +351,9 @@
       message.warning('缺少必填字段「名称」的修改权限，无法新建工艺说明分类');
       return;
     }
+    const seq = ++openSeq;
     blocked.value = '';
+    refreshFailed.value = false;
     original.value = null;
     draft.value = {
       parentId: canView('parentId') && canEdit('parentId') ? parentId : undefined,
@@ -346,11 +361,21 @@
     open.value = true;
     await extra.load(undefined, undefined);
     await nextTick();
-    panelRef.value?.resetChanges?.();
+    if (seq === openSeq) panelRef.value?.resetChanges?.();
   }
 
   async function showEdit(node: ProductCraftCategoryVO) {
+    if (saving.value) return;
+    const seq = ++openSeq;
+    open.value = true;
+    await hydrateNode(node);
+    await nextTick();
+    if (seq === openSeq) panelRef.value?.resetChanges?.();
+  }
+
+  async function hydrateNode(node: ProductCraftCategoryVO) {
     blocked.value = '';
+    refreshFailed.value = false;
     original.value = node;
     draft.value = {
       parentId: node.parentId ?? '0',
@@ -359,42 +384,57 @@
       sortOrder: node.sortOrder ?? null,
       remark: node.remark ?? null,
     };
-    open.value = true;
-    await extra.load(node.id, node.version);
-    await nextTick();
-    panelRef.value?.resetChanges?.();
+    await extra.load(node.id, node.version, false, undefined, undefined, saving.value);
   }
 
   async function handleSave(): Promise<boolean> {
-    if (saving.value || formReadonly.value) return false;
+    if (!open.value || !!blocked.value || saving.value || formReadonly.value) return false;
     saving.value = true;
     const session = captureSession();
+    const seq = openSeq;
+    const current = () => mounted && seq === openSeq && open.value && isCurrentSession(session);
+    const canQuery = () => userStore.hasPermission('product:craftCategory:query');
     try {
       if (!extra.validate()) return false;
       const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
       if (!onlyExtra) await formRef.value?.validate();
+      if (!current() || formReadonly.value || !canQuery()) return false;
+      const restore = panelRef.value?.captureScroll?.();
+      const previousVersion = original.value?.version;
+      let id = original.value?.id;
       if (!original.value) {
-        await productCraftCategoryApi.create(extra.attach(buildCreatePayload()));
-        if (!mounted || !isCurrentSession(session)) return false;
-        message.success('工艺说明分类已创建');
-        emit('reloadTree');
-        close();
-        return true;
+        id = (await productCraftCategoryApi.create(extra.attach(buildCreatePayload())))?.data;
+      } else {
+        const { payload, hasChange } = buildUpdatePayload();
+        if (!hasChange && !extra.dirty.value) {
+          message.info('当前没有未保存的修改');
+          return true;
+        }
+        if (hasChange) await productCraftCategoryApi.update(extra.attach(payload));
+        else await extra.saveOnly();
       }
-      const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange && !extra.dirty.value) {
-        message.info('当前没有未保存的修改');
-        return true;
-      }
-      if (hasChange) await productCraftCategoryApi.update(extra.attach(payload));
-      else await extra.saveOnly();
-      if (!mounted || !isCurrentSession(session)) return false;
-      message.success('工艺说明分类已保存');
-      emit('reloadTree');
-      close();
-      return true;
+      if (!current()) return false;
+      message.success(previousVersion === undefined ? '工艺说明分类已创建' : '工艺说明分类已保存');
+      let tree: ProductCraftCategoryVO[] | undefined;
+      const refreshed = await refreshSaved<ProductCraftCategoryVO>({
+        id, previousVersion, current, canQuery, extra, restore,
+        panel: panelRef.value,
+        read: async (key) => {
+          tree = (await productCraftCategoryApi.queryTree()).data;
+          return findSavedNode(tree, key);
+        },
+        apply: hydrateNode,
+        unavailable: (reason) => {
+          refreshFailed.value = true;
+          blocked.value = reason;
+          original.value = null;
+          draft.value = {};
+        },
+      });
+      if (current()) emit('reloadTree', canQuery() ? tree : undefined);
+      return refreshed;
     } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return false;
+      if (!current() || isStaleSessionError(error)) return false;
       if (error && typeof error === 'object' && 'errorFields' in error) return false;
       errorReporter.captureError(error);
       const { code, msg } = readSaveFailure(error);
@@ -410,8 +450,11 @@
   }
 
   function close() {
+    openSeq++;
+    extra.discardLoad();
     open.value = false;
     blocked.value = '';
+    refreshFailed.value = false;
     original.value = null;
     draft.value = {};
   }
@@ -421,6 +464,13 @@
   });
 
   defineExpose({ showCreate, showEdit, handleSave, close, open, saving, draft });
+
+  const referenceOpen = ref(false);
+  const parentFields = useReferenceOptions({
+    source: 'productCraftCategory', label: '上级分类',
+    rows: () => parentTreeOptions.value,
+    enabled: () => referenceOpen.value && open.value && !refreshFailed.value && canView('parentId') && userStore.hasPermission('product:craftCategory:query'),
+  });
 </script>
 
 <style scoped lang="less">

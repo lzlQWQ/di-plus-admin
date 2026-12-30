@@ -172,6 +172,7 @@
                 :table-id="tableId"
                 :refresh="queryPage"
                 @update:model-value="handleColumnsChange"
+                @columns-state="referenceSettingsChanged"
               />
             </div>
           </div>
@@ -179,7 +180,7 @@
           <a-alert v-if="failed" type="error" show-icon message="工序档案列表加载失败，请刷新重试" style="margin-bottom: 12px" />
           <RecordTable
             v-else
-            :columns="companyTools?.arranged ?? columns"
+            :columns="personalListColumns"
             :data-source="rows"
             :pagination="false"
             :loading="loading"
@@ -244,7 +245,7 @@
       ref="formRef"
       :navigation="list.navigation"
       :category-tree="categoryTree"
-      @reload-list="queryPage"
+      @reload-list="saved"
     />
 
     <ExcelImport
@@ -256,16 +257,19 @@
     />
 
     <a-modal
-      v-model:open="moveModalOpen"
-      :title="'批量移动工序分类（' + (moveSelection?.items.length || 0) + ' 条）'"
+      :open="moveModalOpen"
+      :keyboard="!operating"
+      :title="'批量移动工序分类（' + moveCount + ' 条）'"
       :mask-closable="false"
       :closable="!operating"
-      @cancel="moveModalOpen = false"
+      @cancel="!operating && (moveModalOpen = false)"
     >
+      <a-alert v-if="moveMessage" :message="moveMessage" :type="moveLocked ? 'warning' : 'success'" show-icon />
       <a-form layout="vertical">
         <a-form-item label="目标工序分类">
           <a-tree-select
-            v-model:value="moveTargetCategoryId"
+            v-model:value="moveTarget"
+            :disabled="operating || moveLocked"
             :tree-data="moveCategoryTreeOptions"
             v-bind="treeScrollProps(moveCategoryTreeOptions)"
             tree-default-expand-all
@@ -273,13 +277,17 @@
             tree-node-filter-prop="title"
             placeholder="请选择目标工序分类"
             style="width: 100%"
-          />
+            @dropdown-visible-change="categoryHint.dropdown"
+          >
+            <template #title="{ title, value }">{{ title }}<ReferenceLabel :detail="categoryHint.text(value)" /></template>
+          </a-tree-select>
+          <ReferenceLabel :detail="categoryHint.selection()" />
         </a-form-item>
       </a-form>
       <template #footer>
         <a-space style="display: flex; justify-content: flex-start">
-          <a-button :disabled="operating" @click="moveModalOpen = false">取消</a-button>
-          <a-button type="primary" :loading="operating" :disabled="!moveTargetCategoryId" @click="handleConfirmMoveCategory">确定</a-button>
+          <a-button :disabled="operating" @click="moveModalOpen = false">{{ moveMessage ? '关闭' : '取消' }}</a-button>
+          <a-button type="primary" :loading="operating" :disabled="moveDisabled" @click="confirmMove">确定</a-button>
         </a-space>
       </template>
     </a-modal>
@@ -288,6 +296,10 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { treeOptionIds, useArchiveOptions, useArchiveTable } from '/@/components/business/basic/archive-reference';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useProcessMove } from '../move-editor';
   import { treeScrollProps } from '/@/utils/tree-select';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
@@ -521,8 +533,6 @@
   });
   const importRef = ref<{ open(): void }>();
 
-  const moveModalOpen = ref(false);
-  const moveTargetCategoryId = ref<Id | undefined>(undefined);
 
   const busy = computed(() => loading.value || operating.value);
   const locked = computed(() => busy.value || exportingScope.value !== null);
@@ -539,7 +549,7 @@
     key: (row) => row.id,
     disabled: () => locked.value || failed.value || !canQuery.value,
     isOpen: () => Boolean(formRef.value?.open),
-    beforeLeave: async () => (formRef.value ? formRef.value.requestClose() : true),
+    beforeLeave: leaveEditor,
     open: async (row) => {
       if (!canQuery.value) return;
       await formRef.value?.showDetail(row.id);
@@ -557,9 +567,7 @@
 
   function handleColumnsChange(next: OperationColumnDef[]) {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
-    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex), {
-      fallback: () => allowedColumns.value.map((col) => ({ ...col })),
-    });
+    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex));
   }
 
   const actionTargets = computed(() => failed.value ? [] : list.targets);
@@ -700,8 +708,16 @@
   let mounted = true;
   let querySeq = 0;
 
-  async function queryPage() {
-    if (!canQuery.value) return;
+  let pendingRefresh: Promise<boolean> | undefined;
+  function saved(id?: Id) {
+    pendingRefresh = list.refreshAfterSave(() => fetchRecords(true), id);
+    return pendingRefresh;
+  }
+  function queryPage() {
+    return fetchRecords(false);
+  }
+  async function fetchRecords(retained: boolean) {
+    if (!canQuery.value) return false;
     const seq = ++querySeq;
     const session = captureSession();
     loading.value = true;
@@ -710,15 +726,17 @@
       const params = buildQueryParams();
       const signature = JSON.stringify(params);
       const res = await processOperationApi.queryPage(params);
-      if (!mounted || seq !== querySeq || !isCurrentSession(session)) return;
+      if (!mounted || seq !== querySeq || !isCurrentSession(session)) return false;
       rows.value = Array.isArray(res.data?.list) ? res.data.list : [];
       total.value = Number(res.data?.total ?? 0);
       loadedQuery.value = signature;
-      list.clear();
+      if (!retained) list.clear();
+      return true;
     } catch (error) {
-      if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return false;
       failed.value = true;
       errorReporter.captureError(error);
+      return false;
     } finally {
       if (mounted && seq === querySeq) loading.value = false;
     }
@@ -726,7 +744,9 @@
 
   async function leaveEditor(): Promise<boolean> {
     if (!formRef.value?.open) return true;
-    return (await formRef.value.requestClose()) === true;
+    const previous = pendingRefresh;
+    if (!(await formRef.value.requestClose())) return false;
+    return previous === pendingRefresh || (await pendingRefresh) === true;
   }
 
   function handleCategoryTreeChange(nodes: ProcessCategoryVO[]) {
@@ -877,43 +897,17 @@
     }
   }
 
-  const moveSelection = shallowRef<ReturnType<typeof actions.capture>>();
-  watch(() => moveModalOpen.value && !operating.value && !moveSelection.value?.valid(), (stale) => {
-    if (stale) moveModalOpen.value = false;
+  const { moveModalOpen, moveTarget, moveMessage, moveLocked, moveCount, moveDisabled, openMoveModal, confirmMove } = useProcessMove({
+    busy: operating,
+    blocked: () => locked.value || failed.value || !canQuery.value,
+    allowed: () => moveAllowed() && canBatchMove.value,
+    leave: leaveEditor,
+    rows: () => actionTargets.value,
+    choices: moveCategoryTreeOptions,
+    parent: (row) => row.categoryId,
+    submit: (items, targetCategoryId) => processOperationApi.moveCategory({ items, targetCategoryId }),
+    refresh: () => saved(),
   });
-
-  function openMoveModal() {
-    const selection = actions.capture(() => moveAllowed() && canBatchMove.value);
-    if (!selection) return;
-    moveSelection.value = selection;
-    moveTargetCategoryId.value = undefined;
-    moveModalOpen.value = true;
-  }
-
-  async function handleConfirmMoveCategory() {
-    const action = moveSelection.value;
-    const targetId = moveTargetCategoryId.value;
-    if (!moveModalOpen.value || !action?.valid() || !targetId) return;
-    if (!(await action.prepare()) || !action.valid() || !moveModalOpen.value ||
-        action !== moveSelection.value || targetId !== moveTargetCategoryId.value) return;
-    const { items: targets, session } = action;
-    operating.value = true;
-    try {
-      await processOperationApi.moveCategory({
-        items: targets,
-        targetCategoryId: targetId,
-      });
-      if (!mounted || !isCurrentSession(session)) return;
-      message.success(`已移动 ${targets.length} 条工序档案`);
-      moveModalOpen.value = false;
-      await queryPage();
-    } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
-      errorReporter.captureError(error);
-    } finally {
-      if (mounted) operating.value = false;
-    }
-  }
 
   function handleGeneratePre(scope: 'selected' | 'category') {
     const categoryId = query.categoryId;
@@ -1063,6 +1057,48 @@
     query,
     columns,
     rows,
+  });
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => archiveColumns.value,
+  );
+  const archiveColumns = useArchiveTable(
+    () => companyTools.value?.arranged ?? columns.value,
+    () => rows.value,
+    [
+      {
+        source: 'processCategory', label: '所属分类', slot: 'category', ids: (row) => row.categoryId,
+        enabled: () => !loading.value && canQuery.value && !failed.value &&
+          canView('categoryId') && userStore.canViewField('processCategory', 'name') &&
+          referenceVisible('categoryName'),
+      },
+      {
+        source: 'processGroup', label: '工序组', slot: 'group', ids: (row) => row.groupId,
+        enabled: () => !loading.value && canQuery.value && !failed.value &&
+          canView('groupId') && userStore.canViewField('processGroup', 'name') &&
+          referenceVisible('groupName'),
+      },
+      {
+        source: 'processPart', label: '部位', slot: 'parts', ids: (row) => row.partIds ?? row.partItems?.map((item) => item.id),
+        enabled: () => !loading.value && canQuery.value && !failed.value &&
+          canView('partIds') && userStore.canViewField('processPart', 'name') &&
+          referenceVisible('partNames'),
+      },
+      {
+        source: 'processOperation', label: '前置工序', slot: 'previous', ids: (row) => row.preOperationId,
+        enabled: () => !loading.value && canQuery.value && !failed.value &&
+          canView('preOperationId') && canView('name') &&
+          referenceVisible('preOperationName'),
+      },
+    ]
+  );
+
+  const categoryHint = useArchiveOptions({
+    source: 'processCategory', label: '目标分类', slot: 'moveCategory', view: 'detail',
+    enabled: () => canQuery.value && canMove.value && moveModalOpen.value && canView('categoryId') &&
+      (userStore.canViewField('processCategory', 'code') || userStore.canViewField('processCategory', 'name')),
+    selected: () => moveTarget.value,
+    options: () => treeOptionIds(moveCategoryTreeOptions.value),
   });
 </script>
 

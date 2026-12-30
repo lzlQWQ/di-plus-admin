@@ -11,7 +11,7 @@
     :draft="trackedDraft"
     :change-labels="CHANGE_LABELS"
     :tracking-ready="open && !loadingDetail"
-    :save-changes="canSubmit ? handleSave : undefined"
+    :save-changes="canSubmit && !blocked ? handleSave : undefined"
     :title="panelTitle"
     :navigation="original ? navigation : undefined"
     :dirty="isPanelDirty"
@@ -23,16 +23,17 @@
     </template>
 
     <a-spin :spinning="loadingDetail">
-      <div v-if="activeTab === TAB_BASIC" class="craft-form-body">
+      <div v-show="activeTab === TAB_BASIC" class="craft-form-body">
         <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
         <a-alert v-if="loadFailed" type="error" show-icon message="工艺说明详情加载失败，请关闭重试或刷新列表" />
 
         <a-form
-          v-if="open && !loadFailed"
+          v-if="open && !loadFailed && !refreshFailed"
           ref="formRef"
           :model="draft"
           layout="vertical"
           :disabled="saving || formReadonly"
+          :inert="saving || undefined"
         >
           <div class="form-section-card">
             <div class="form-section-title">基础信息</div>
@@ -43,6 +44,7 @@
                     v-if="canQueryCategory"
                     v-model:value="draft.categoryId"
                     :tree-data="categoryTreeOptions"
+                    @dropdown-visible-change="referenceOpen = $event"
                     v-bind="treeScrollProps(categoryTreeOptions)"
                     :disabled="isFieldReadonly('categoryId') || saving"
                     tree-default-expand-all
@@ -50,8 +52,12 @@
                     tree-node-filter-prop="title"
                     placeholder="请选择所属工艺说明分类"
                     style="width: 100%"
-                  />
+                  >
+                    <template #title="{ title, value }">{{ title }}<ReferenceLabel :detail="candidateFields(value)" /></template>
+                  </a-tree-select>
                   <div v-else class="readonly-relation-text">{{ original?.categoryName || '—' }}</div>
+                  <ReferenceValues v-if="draft.categoryId" source="productCraftCategory" label="工艺说明分类" :id="draft.categoryId"
+                    :enabled="canQueryCategory && canView('categoryId')" inline />
                   <p v-if="showNoEditTip('categoryId')" class="field-readonly-tip">【无修改权限】</p>
                 </a-form-item>
               </a-col>
@@ -166,13 +172,13 @@
               </a-col>
             </a-row>
           </div>
-          <InlineFields :unsaved="isPanelDirty" v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
+          <InlineFields :unsaved="isPanelDirty" v-if="!loadingDetail && !loadFailed && !refreshFailed" :disabled="formReadonly || saving || !!blocked" />
         </a-form>
 
         <ArchiveSummary v-if="open && !loadFailed && original && auditFields.length" :fields="auditFields" />
       </div>
 
-      <div v-else-if="activeTab === TAB_LOGS && savedId && canQueryLogs" class="craft-log-body">
+      <div v-if="activeTab === TAB_LOGS && savedId && canQueryLogs" class="craft-log-body">
         <DataChangeLog
           :key="savedId"
           :target-data-id="savedId"
@@ -204,6 +210,9 @@
 </template>
 
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
   import { treeScrollProps } from '/@/utils/tree-select';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
@@ -237,6 +246,7 @@
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
+  import { refreshSaved } from '../refresh-saved';
 
   defineOptions({ name: 'ProductCraftForm' });
 
@@ -244,7 +254,7 @@
     navigation?: RecordNavigation;
     categoryTree: ProductCraftCategoryVO[];
   }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
 
   const RESOURCE = 'productCraft';
   const CATEGORY_RESOURCE = 'productCraftCategory';
@@ -287,6 +297,7 @@
   const saving = ref(false);
   const uploadingCount = ref(0);
   const blocked = ref('');
+  const refreshFailed = ref(false);
   const extra = useInlineFields('productCraft');
   const original = ref<ProductCraftVO | null>(null);
   const draft = ref<CraftFormDraft>({});
@@ -331,7 +342,8 @@
     return true;
   }
 
-  const canSubmit = computed(() => (!!original.value && canUpdatePerm.value && extra.writable.value) || EDITABLE_FIELDS.some((field) => isWritableField(field)));
+  const canSubmit = computed(() => !refreshFailed.value &&
+    ((!!original.value && canUpdatePerm.value && extra.writable.value) || EDITABLE_FIELDS.some((field) => isWritableField(field))));
   const formReadonly = computed(() => !canSubmit.value);
 
   function isFieldReadonly(field: CraftEditableField): boolean {
@@ -365,6 +377,7 @@
   });
 
   const panelTitle = computed(() => {
+    if (refreshFailed.value) return '工艺说明已保存';
     if (!original.value) return '新建工艺说明';
     const label = [canView('code') ? original.value.code : '', canView('name') ? original.value.name : ''].filter(Boolean).join(' · ');
     return label ? `工艺说明详情 - ${label}` : '工艺说明详情';
@@ -639,7 +652,7 @@
     return { payload: payload as unknown as ProductCraftUpdateDTO, hasChange };
   }
 
-  const isPanelDirty = computed(() => mainDirty.value || (open.value && extra.dirty.value));
+  const isPanelDirty = computed(() => !refreshFailed.value && (mainDirty.value || (open.value && extra.dirty.value)));
   const mainDirty = computed(() => {
     if (!open.value || loadFailed.value || loadingDetail.value) return false;
     if (!original.value) {
@@ -656,6 +669,7 @@
   });
 
   async function showCreate(defaultCategoryId?: Id) {
+    if (saving.value) return;
     if (!canCreatePerm.value) {
       message.warning('无工艺说明新建权限');
       return;
@@ -667,11 +681,12 @@
       message.warning(`缺少必填字段「${missing.join('、')}」的修改权限，无法新建工艺说明`);
       return;
     }
-    openSeq += 1;
+    const seq = ++openSeq;
     imageBlobSeq += 1;
     revokeAllImageBlobs();
     activeTab.value = TAB_BASIC;
     blocked.value = '';
+    refreshFailed.value = false;
     loadFailed.value = false;
     original.value = null;
     imagesTouched.value = false;
@@ -686,10 +701,11 @@
     open.value = true;
     await extra.load(undefined, undefined);
     await nextTick();
-    panelRef.value?.resetChanges?.();
+    if (seq === openSeq) panelRef.value?.resetChanges?.();
   }
 
   async function showDetail(id: Id) {
+    if (saving.value) return;
     const seq = ++openSeq;
     logRequestSeq += 1;
     imageBlobSeq += 1;
@@ -697,6 +713,7 @@
     const session = captureSession();
     activeTab.value = TAB_BASIC;
     blocked.value = '';
+    refreshFailed.value = false;
     loadFailed.value = false;
     open.value = true;
     loadingDetail.value = true;
@@ -718,40 +735,62 @@
   }
 
   async function handleSave(): Promise<boolean> {
-    if (saving.value || formReadonly.value || loadFailed.value || uploadingCount.value > 0) return false;
+    if (!open.value || !!blocked.value || saving.value || formReadonly.value || loadingDetail.value || loadFailed.value || uploadingCount.value > 0) return false;
     saving.value = true;
     const session = captureSession();
+    const seq = openSeq;
+    const current = () => mounted && seq === openSeq && open.value && isCurrentSession(session);
+    const canQuery = () => userStore.hasPermission('product:craft:query');
     try {
-      if (activeTab.value !== TAB_BASIC) {
+      if (!extra.validate()) {
         activeTab.value = TAB_BASIC;
-        await nextTick();
+        return false;
       }
-      if (!extra.validate()) return false;
       const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
       if (!onlyExtra) await formRef.value?.validate();
+      if (!current() || formReadonly.value || !canQuery()) return false;
+      const restore = panelRef.value?.captureScroll?.();
+      const previousVersion = original.value?.version;
+      let id = original.value?.id;
       if (!original.value) {
-        await productCraftApi.create(extra.attach(buildCreatePayload()));
-        if (!mounted || !isCurrentSession(session)) return false;
-        message.success('工艺说明已创建');
-        emit('reloadList');
-        close();
-        return true;
+        id = (await productCraftApi.create(extra.attach(buildCreatePayload())))?.data;
+      } else {
+        const { payload, hasChange } = buildUpdatePayload();
+        if (!hasChange && !extra.dirty.value) {
+          message.info('当前没有未保存的修改');
+          return true;
+        }
+        if (hasChange) await productCraftApi.update(extra.attach(payload));
+        else await extra.saveOnly();
       }
-      const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange && !extra.dirty.value) {
-        message.info('当前没有未保存的修改');
-        return true;
-      }
-      if (hasChange) await productCraftApi.update(extra.attach(payload));
-      else await extra.saveOnly();
-      if (!mounted || !isCurrentSession(session)) return false;
-      message.success('工艺说明已保存');
-      emit('reloadList');
-      close();
-      return true;
+      if (!current()) return false;
+      message.success(previousVersion === undefined ? '工艺说明已创建' : '工艺说明已保存');
+      emit('reloadList', id);
+      return await refreshSaved<ProductCraftVO>({
+        id, previousVersion, current, canQuery, extra, restore,
+        panel: panelRef.value,
+        read: async (key) => (await productCraftApi.queryDetail(key)).data,
+        apply: async (detail) => {
+          hydrateFromDetail(detail, session);
+          await extra.load(detail.id, detail.version, false, undefined, undefined, true);
+        },
+        unavailable: (reason) => {
+          refreshFailed.value = true;
+          blocked.value = reason;
+          original.value = null;
+          draft.value = {};
+          imageBlobSeq++;
+          revokeAllImageBlobs();
+          imageMetas.value = [];
+          attachmentMetas.value = [];
+        },
+      });
     } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return false;
-      if (error && typeof error === 'object' && 'errorFields' in error) return false;
+      if (!current() || isStaleSessionError(error)) return false;
+      if (error && typeof error === 'object' && 'errorFields' in error) {
+        activeTab.value = TAB_BASIC;
+        return false;
+      }
       errorReporter.captureError(error);
       const { code, msg } = readSaveFailure(error);
       if (!code || code === 30004) {
@@ -790,6 +829,7 @@
   }
 
   function close() {
+    extra.discardLoad();
     openSeq += 1;
     logRequestSeq += 1;
     imageBlobSeq += 1;
@@ -797,6 +837,7 @@
     open.value = false;
     activeTab.value = TAB_BASIC;
     blocked.value = '';
+    refreshFailed.value = false;
     loadFailed.value = false;
     original.value = null;
     draft.value = {};
@@ -829,6 +870,12 @@
     handleQueryLogs,
     requestClose,
     close,
+  });
+
+  const referenceOpen = ref(false);
+  const candidateFields = useReferenceOptions({
+    source: 'productCraftCategory', label: '工艺说明分类', rows: () => categoryTreeOptions.value,
+    enabled: () => referenceOpen.value && open.value && !refreshFailed.value && canQueryCategory.value && canView('categoryId'),
   });
 </script>
 

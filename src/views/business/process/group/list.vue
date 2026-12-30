@@ -129,7 +129,7 @@
       </div>
     </a-card>
 
-    <ProcessGroupForm ref="formRef" :navigation="list.navigation" @reload-list="queryPage" />
+    <ProcessGroupForm ref="formRef" :navigation="list.navigation" @reload-list="saved" />
   </div>
   <a-result v-else status="403" title="没有查询权限" />
 </template>
@@ -155,6 +155,7 @@
     ReloadOutlined,
     SearchOutlined,
   } from '@ant-design/icons-vue';
+  import type { Id } from '/@/types/id';
   import { processGroupApi } from '/@/api/business/process/group/group-api';
   import type {
     ProcessGroupQueryDTO,
@@ -260,7 +261,7 @@
     key: (row) => row.id,
     disabled: () => locked.value || failed.value || !canQuery.value,
     isOpen: () => Boolean(formRef.value?.open),
-    beforeLeave: async () => (formRef.value ? formRef.value.requestClose() : true),
+    beforeLeave: leaveEditor,
     open: async (row) => {
       if (!canQuery.value) return;
       await formRef.value?.showDetail(row.id);
@@ -331,8 +332,16 @@
   let mounted = true;
   let querySeq = 0;
 
-  async function queryPage() {
-    if (!canQuery.value) return;
+  let pendingRefresh: Promise<boolean> | undefined;
+  function saved(id?: Id) {
+    pendingRefresh = list.refreshAfterSave(() => fetchRecords(true), id);
+    return pendingRefresh;
+  }
+  function queryPage() {
+    return fetchRecords(false);
+  }
+  async function fetchRecords(retained: boolean) {
+    if (!canQuery.value) return false;
     const seq = ++querySeq;
     const session = captureSession();
     loading.value = true;
@@ -341,15 +350,17 @@
       const params = buildQueryParams();
       const signature = JSON.stringify(params);
       const res = await processGroupApi.queryPage(params);
-      if (!mounted || seq !== querySeq || !isCurrentSession(session)) return;
+      if (!mounted || seq !== querySeq || !isCurrentSession(session)) return false;
       rows.value = Array.isArray(res.data?.list) ? res.data.list : [];
       total.value = Number(res.data?.total ?? 0);
       loadedQuery.value = signature;
-      list.clear();
+      if (!retained) list.clear();
+      return true;
     } catch (error) {
-      if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return false;
       failed.value = true;
       errorReporter.captureError(error);
+      return false;
     } finally {
       if (mounted && seq === querySeq) {
         loading.value = false;
@@ -359,7 +370,9 @@
 
   async function leaveEditor(): Promise<boolean> {
     if (!formRef.value?.open) return true;
-    return (await formRef.value.requestClose()) === true;
+    const previous = pendingRefresh;
+    if (!(await formRef.value.requestClose())) return false;
+    return previous === pendingRefresh || (await pendingRefresh) === true;
   }
 
   async function handleSearch() {
