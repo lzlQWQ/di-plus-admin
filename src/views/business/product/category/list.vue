@@ -39,11 +39,11 @@
             :disabled="locked"
             @success="requestRefresh"
           />
-          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.single" @click="handleOpenDetail">详情</a-button>
           <a-button
             v-if="user.hasPermission(color ? 'product:color:add' : 'product:category:add') && edit('parentId')"
             :disabled="locked || !list.single"
-            @click="create({ parentId: list.single?.id })"
+            @click="list.single && create({ parentId: list.single.id })"
           >
             新增下级
           </a-button>
@@ -178,5 +178,12 @@
     expanded.value = !expanded.value;
   }
   defineExpose({ locked, editing: computed(() => !!form.value?.open) });
+  function handleOpenDetail() {
+    const target = list.single;
+    if (locked.value || !target) return;
+    const open = () => list.open(target);
+    return companyTools.value ? companyTools.value.detail(target.id, open) : open();
+  }
+
   onMounted(refresh);
 </script>

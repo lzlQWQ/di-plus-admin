@@ -39,6 +39,7 @@ import ProductSizePartForm from '../size-part/form.vue';
 import ProductSizePartCategoryTree from '../size-part/components/category-tree.vue';
 import ProductSizePartCategoryForm from '../size-part/components/category-form.vue';
 import ProductSizePartMatrix from '../size-part/components/size-part-matrix.vue';
+import GeneratedSizePreview from '../size-part/components/generated-size-preview.vue';
 
 const {
   suitPartApiMock,
@@ -180,6 +181,7 @@ vi.mock('ant-design-vue', async () => {
   };
 });
 
+const revoked = VueRuntime.reactive(new Set<string>());
 vi.mock('../../../../store/modules/system/user', () => ({
   useUserStore: () => ({
     get permissionsReady() {
@@ -191,7 +193,7 @@ vi.mock('../../../../store/modules/system/user', () => ({
     get getToken() {
       return 'test-token';
     },
-    hasPermission: (code: string) => permState.administratorFlag || permState.permissions.has(code),
+    hasPermission: (code: string) => !revoked.has(code) && (permState.administratorFlag || permState.permissions.has(code)),
     canViewField: (resource: string, field: string) => {
       if (!permState.permissionsReady) return false;
       return !permState.hiddenFields.has(`${resource}.${field}`);
@@ -211,6 +213,14 @@ vi.mock('../../../../store/modules/system/dict', () => ({
 }));
 
 const extraMock = vi.hoisted(() => ({ enabled: false, save: vi.fn() }));
+const companyDetail = vi.hoisted(() => vi.fn((_id: Id, open: () => unknown) => open()));
+vi.mock('/@/components/business/design/company-tools.vue', () => ({
+  __esModule: true,
+  default: { setup: () => () => null, methods: { detail: companyDetail } },
+}));
+vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/matrix-settings.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/design-tools.vue', () => ({ default: () => null }));
 vi.mock('/@/lib/axios', () => ({
   putRequest: extraMock.save,
   getRequest: async (path: string) => ({
@@ -418,6 +428,7 @@ ensureClientRender(ProductSizePartForm as unknown as Record<string, unknown>, '.
 ensureClientRender(ProductSizePartCategoryTree as unknown as Record<string, unknown>, '../size-part/components/category-tree.vue');
 ensureClientRender(ProductSizePartCategoryForm as unknown as Record<string, unknown>, '../size-part/components/category-form.vue');
 ensureClientRender(ProductSizePartMatrix as unknown as Record<string, unknown>, '../size-part/components/size-part-matrix.vue');
+ensureClientRender(GeneratedSizePreview as unknown as Record<string, unknown>, '../size-part/components/generated-size-preview.vue');
 
 function ok<T>(data: T): ResponseModel<T> {
   return { code: 0, msg: 'ok', data } as ResponseModel<T>;
@@ -450,6 +461,7 @@ function mountComponent(comp: unknown, props: Record<string, unknown> = {}) {
     'a-button',
     'a-alert',
     'a-spin',
+    'a-skeleton',
     'a-tag',
     'a-table',
     'a-empty',
@@ -487,6 +499,7 @@ let blobUrlSeq = 0;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  revoked.clear();
   extraMock.enabled = false;
   blobUrlSeq = 0;
   advanceSession();
@@ -546,6 +559,135 @@ afterEach(() => {
   }
   createObjectUrlSpy.mockRestore();
   revokeObjectUrlSpy.mockRestore();
+});
+
+describe('产品档案工具栏按已勾选记录办理', () => {
+  const records = ['甲', '乙', '丙'].map((name, index) => ({
+    id: '900719925474099' + index, version: index + 1, name, status: 1, categoryId: '401',
+  }));
+  const [a, b, c] = records;
+  const cases = [
+    ['套装部位', ProductSuitPartList, suitPartApiMock],
+    ['工艺说明', ProductCraftList, craftApiMock],
+    ['尺寸部位', ProductSizePartList, sizePartApiMock],
+  ] as const;
+  async function openList(component: unknown, api: (typeof cases)[number][2]) {
+    craftCategoryApiMock.queryTree.mockResolvedValue(ok([]));
+    sizePartCategoryApiMock.queryTree.mockResolvedValue(ok([]));
+    api.queryPage.mockResolvedValue(pageOk(records));
+    api.remove.mockResolvedValue(ok(undefined));
+    if ('queryDetail' in api) api.queryDetail.mockImplementation((id: Id) => Promise.resolve(ok(records.find((row) => row.id === id))));
+    const { root, vm } = mountComponent(component);
+    await settle();
+    const table = () => findNodes(root, (n) => n.type === 'record-table')[0].props;
+    const check = async (...keys: Id[]) => { table().rowSelection.onChange(keys); await settle(); };
+    const button = (label: string) => findNodes(root, (n) => n.type === 'a-button' && content(n).trim() === label).at(-1)!.props;
+    table().customRow(a).onClick({ detail: 1, target: {} });
+    await settle();
+    await check(b.id);
+    return { root, vm, check, table, button };
+  }
+
+  it.each(cases)('%s 详情与联动使用同一主键，勾选多条不能退回定位行', async (_name, component, api) => {
+    const { root, button, check, table } = await openList(component, api);
+    await check(b.id, c.id);
+    expect(button('详情').disabled).toBe(true);
+    await button('详情').onClick();
+    expect(companyDetail).not.toHaveBeenCalled();
+    await check(b.id);
+    await click(root, '详情');
+    expect(companyDetail).toHaveBeenCalledExactlyOnceWith(b.id, expect.any(Function));
+    if ('queryDetail' in api) expect(api.queryDetail).toHaveBeenCalledWith(b.id);
+    else expect(findNodes(root, (n) => n.type === 'record-panel').at(-1)?.props.title).toContain(b.name);
+    table().customRow(c).onDblclick({ target: {} });
+    await settle();
+    if ('queryDetail' in api) expect(api.queryDetail).toHaveBeenLastCalledWith(c.id);
+    else expect(findNodes(root, (n) => n.type === 'record-panel').at(-1)?.props.title).toContain(c.name);
+    expect(companyDetail).toHaveBeenCalledOnce();
+  });
+
+  it.each(cases)('%s 删除前重新校验选择，过期确认不生效，重复确认只提交一次', async (_name, component, api) => {
+    const { button, check } = await openList(component, api);
+    const destroy = vi.fn();
+    modalConfirmMock.mockReturnValueOnce({ destroy });
+    button('删除').onClick();
+    const initial = modalConfirmMock.mock.calls[0][0];
+    expect(initial.content).toContain(b.name);
+    await check(c.id);
+    expect(destroy).toHaveBeenCalledOnce();
+    await initial.onOk();
+    expect(api.remove).not.toHaveBeenCalled();
+    button('删除').onClick();
+    const next = modalConfirmMock.mock.calls[1][0];
+    await Promise.all([next.onOk(), next.onOk()]);
+    expect(api.remove).toHaveBeenCalledExactlyOnceWith({ items: [{ id: c.id, version: c.version }] });
+  });
+
+  it('工艺说明在确认时撤销删除权，旧确认不能继续', async () => {
+    const { button } = await openList(ProductCraftList, craftApiMock);
+    button('删除').onClick();
+    const initial = modalConfirmMock.mock.calls[0][0];
+    revoked.add('product:craft:delete');
+    await initial.onOk();
+    expect(craftApiMock.remove).not.toHaveBeenCalled();
+  });
+
+  it('尺寸部位汇总批量停用核对记录数量，过期会话不能继续', async () => {
+    const { button, check } = await openList(ProductSizePartList, sizePartApiMock);
+    await check(b.id, c.id);
+    button('停用').onClick();
+    const initial = modalConfirmMock.mock.calls[0][0];
+    expect(initial.title).toContain('2 条');
+    expect(initial.content).toContain('乙、丙');
+    advanceSession();
+    await initial.onOk();
+    expect(sizePartApiMock.updateStatus).not.toHaveBeenCalled();
+  });
+
+  it('尺寸部位停用只提交勾选的已启用行和对应版本', async () => {
+    sizePartApiMock.updateStatus.mockResolvedValue(ok(undefined));
+    const { button } = await openList(ProductSizePartList, sizePartApiMock);
+    button('停用').onClick();
+    const pending = modalConfirmMock.mock.calls[0][0];
+    expect(sizePartApiMock.updateStatus).not.toHaveBeenCalled();
+    await pending.onOk();
+    expect(sizePartApiMock.updateStatus).toHaveBeenCalledExactlyOnceWith({ items: [{ id: b.id, version: b.version }], status: 0 });
+  });
+
+  it('刷新失败后不能打开、删除上一页的旧目标', async () => {
+    const { button, vm } = await openList(ProductSuitPartList, suitPartApiMock);
+    suitPartApiMock.queryPage.mockRejectedValueOnce(new Error('查询失败'));
+    await (vm.queryPage as () => Promise<void>)();
+    await settle();
+    for (const label of ['详情', '删除']) {
+      expect(button(label).disabled).toBe(true);
+      await button(label).onClick();
+    }
+    expect(companyDetail).not.toHaveBeenCalled();
+    expect(modalConfirmMock).not.toHaveBeenCalled();
+  });
+
+  it('尺寸部位移动不得沿用旧分类或失效选区的确认', async () => {
+    const { vm, check } = await openList(ProductSizePartList, sizePartApiMock);
+    vm.categoryTree = ['401', '402', '403'].map((id, index) => ({ id, version: 3, sizeGroupId: '50' + index }));
+    const open = vm.openMoveModal as (targets: ProductSizePartVO[]) => Promise<void>;
+    const submit = vm.handleConfirmMove as () => Promise<void>;
+    await open([a]);
+    expect(vm.moveSourceRows).toEqual([]);
+    await open([b]);
+    vm.moveTargetCategoryId = '402';
+    await submit();
+    const first = modalConfirmMock.mock.calls[0][0];
+    vm.moveTargetCategoryId = '403';
+    await first.onOk();
+    expect(sizePartApiMock.move).not.toHaveBeenCalled();
+    await submit();
+    const second = modalConfirmMock.mock.calls[1][0];
+    await check(c.id);
+    await second.onOk();
+    expect(sizePartApiMock.move).not.toHaveBeenCalled();
+    expect(vm.moveSourceRows).toEqual([]);
+  });
 });
 
 describe('CommonSelect 产品基础 3 档案下拉加载器', () => {
@@ -890,7 +1032,7 @@ describe('尺寸部位档案：双视图、双删除语义、decimal.js 生成�
 
   it('decimal.js 生成尺寸：支持常规/明细跳码高精度字符串样本，缺基码或推算负值整批中止不写入', async () => {
     sizePartApiMock.queryMatrix.mockResolvedValue(ok(sampleMatrixData));
-    const { vm } = mountComponent(ProductSizePartMatrix, { categoryId: '401' as Id });
+    const { root, vm } = mountComponent(ProductSizePartMatrix, { categoryId: '401' as Id });
     await settle();
 
     const rows = vm.draftRows as Array<{ rowKey: string; sizeMap: Record<string, { sizeValue: string | null; skipValue: string | null }> }>;
@@ -912,8 +1054,10 @@ describe('尺寸部位档案：双视图、双删除语义、decimal.js 生成�
 
     // 3. 仅勾选第 1 行（常规模式）：M=70.1234，前跳 1.25 -> S=68.8734，后跳 1.5 -> L=71.6234
     (vm.selectedRowKeys as string[]).splice(0, 2, '801');
-    const okRegular = (vm.computeAndApplyGeneratedSizes as () => { ok: boolean })();
-    expect(okRegular.ok).toBe(true);
+    await settle();
+    await click(root, '生成尺寸');
+    expect(rows[0].sizeMap['601'].sizeValue).toBeNull();
+    await click(root, '仅补空值（2）');
     expect(rows[0].sizeMap['601'].sizeValue).toBe('68.8734');
     expect(rows[0].sizeMap['602'].sizeValue).toBe('70.1234');
     expect(rows[0].sizeMap['603'].sizeValue).toBe('71.6234');
@@ -921,10 +1065,160 @@ describe('尺寸部位档案：双视图、双删除语义、decimal.js 生成�
 
     // 4. 开启明细跳码：S skip=1.1 -> S=69.0234；L skip=-0.25 -> L=69.8734
     vm.detailSkipFlagDraft = 1;
-    const okDetailSkip = (vm.computeAndApplyGeneratedSizes as () => { ok: boolean })();
-    expect(okDetailSkip.ok).toBe(true);
+    await settle();
+    await click(root, '生成尺寸');
+    expect(rows[0].sizeMap['601'].sizeValue).toBe('68.8734');
+    expect(findNodes(root, (n) => n.type === 'a-button' && content(n).trim() === '仅补空值（0）')[0].props.disabled).toBe(true);
+    findNodes(root, (n) => n.type === 'a-checkbox' && content(n).includes('允许覆盖'))[0].props['onUpdate:checked'](true);
+    await settle();
+    await click(root, '确认覆盖（2）');
     expect(rows[0].sizeMap['601'].sizeValue).toBe('69.0234');
     expect(rows[0].sizeMap['603'].sizeValue).toBe('69.8734');
+  });
+
+  it('尺寸预览只列变化的尺码，保留勾选、手填零和原始精度，取消或撤权不改草稿', async () => {
+    permState.hiddenFields.add('productSizePart.name');
+    sizePartApiMock.queryMatrix.mockResolvedValue(ok(sampleMatrixData));
+    const { root, vm } = mountComponent(ProductSizePartMatrix, { categoryId: '401' as Id });
+    await settle();
+    const rows = vm.draftRows as Array<{ sizeMap: Record<string, { sizeValue: string | null }> }>;
+    const sizes = rows[0].sizeMap;
+    sizes['601'].sizeValue = '0.0000';
+    sizes['602'].sizeValue = '70.1000';
+    (vm.selectedRowKeys as string[]).push('801');
+    const modal = () => findNodes(root, (n) => n.type === 'a-modal' && n.props.title === '生成尺寸预览')[0];
+    const preview = () => findNodes(modal(), (n) => n.type === 'record-table')[0].props;
+    await settle();
+    await click(root, '生成尺寸');
+    expect(preview().dataSource).toMatchObject([
+      { rowKey: '801', part: '第 1 行 · ZP01 · cm', size: 'S', before: '0', after: '68.85' },
+      { rowKey: '801', part: '第 1 行 · ZP01 · cm', size: 'L', before: null, after: '71.6' },
+    ]);
+    await click(modal(), '取消');
+    expect(sizes['603'].sizeValue).toBeNull();
+    expect(vm.selectedRowKeys).toEqual(['801']);
+    await click(root, '生成尺寸');
+    await click(modal(), '仅补空值（1）');
+    expect(sizes['601'].sizeValue).toBe('0.0000');
+    expect(sizes['602'].sizeValue).toBe('70.1000');
+    expect(sizes['603'].sizeValue).toBe('71.6');
+    expect(rows[1].sizeMap['601'].sizeValue).toBeNull();
+    await click(root, '生成尺寸');
+    expect(preview().dataSource).toHaveLength(1);
+    findNodes(modal(), (n) => n.type === 'a-checkbox')[0].props['onUpdate:checked'](true);
+    await settle();
+    permState.readonlyFields.add('productSizePart.sizeValues');
+    await click(modal(), '确认覆盖（1）');
+    expect(sizes['601'].sizeValue).toBe('0.0000');
+    expect(sizePartApiMock.saveBatch).not.toHaveBeenCalled();
+  });
+
+  it('生成尺寸的筛选只能回填预览可见项，原基码或跳码变化后旧确认失效', async () => {
+    sizePartApiMock.queryMatrix.mockResolvedValue(ok(sampleMatrixData));
+    const { root, vm } = mountComponent(ProductSizePartMatrix, { categoryId: '401' as Id });
+    await settle();
+    (vm.selectedRowKeys as string[]).push('801');
+    const sizes = (vm.draftRows as Array<{ sizeMap: Record<string, { sizeValue: string | null }> }>)[0].sizeMap;
+    await settle();
+    await click(root, '生成尺寸');
+    const preview = findNodes(root, (n) => n.type === 'record-table').at(-1)!.props;
+    preview.onLocalRows([preview.dataSource[1]]);
+    await settle();
+    await click(root, '仅补空值（1）');
+    expect(sizes['601'].sizeValue).toBeNull();
+    expect(sizes['603'].sizeValue).toBe('71.6234');
+    await click(root, '生成尺寸');
+    const stale = findNodes(root, (n) => n.type === 'a-button' && content(n).trim() === '仅补空值（1）')[0];
+    sizes['602'].sizeValue = '73.5';
+    stale.props.onClick();
+    await settle();
+    expect(sizes['601'].sizeValue).toBeNull();
+    expect(sizes['603'].sizeValue).toBe('71.6234');
+    expect(findNodes(root, (n) => n.type === 'a-modal' && n.props.title === '生成尺寸预览')).toHaveLength(0);
+    expect(sizePartApiMock.saveBatch).not.toHaveBeenCalled();
+  });
+
+  it('尺寸部位支持混合补空与覆盖，保留未授权尺码标识和未选行的边界', async () => {
+    permState.hiddenFields.add('productSize.name');
+    permState.hiddenFields.add('productSize.code');
+    sizePartApiMock.queryMatrix.mockResolvedValue(ok(sampleMatrixData));
+    const { root, vm } = mountComponent(ProductSizePartMatrix, { categoryId: '401' as Id });
+    await settle();
+    const rows = vm.draftRows as Array<{ sizeMap: Record<string, { sizeValue: string | null }> }>;
+    rows[0].sizeMap['601'].sizeValue = '80.05';
+    (vm.selectedRowKeys as string[]).push('801');
+    await settle();
+    await click(root, '生成尺寸');
+    const preview = findNodes(root, (n) => n.type === 'record-table').at(-1)!.props;
+    expect(preview.dataSource).toMatchObject([{ size: '第 1 码' }, { size: '第 3 码' }]);
+    findNodes(root, (n) => n.type === 'a-checkbox' && content(n).includes('允许覆盖'))[0].props['onUpdate:checked'](true);
+    await settle();
+    await click(root, '确认覆盖并补空值（2）');
+    expect(rows[0].sizeMap['601'].sizeValue).toBe('68.8734');
+    expect(rows[0].sizeMap['603'].sizeValue).toBe('71.6234');
+    expect(rows[1].sizeMap['603'].sizeValue).toBeNull();
+    await click(root, '生成尺寸');
+    expect(messageInfoMock).toHaveBeenLastCalledWith(expect.stringContaining('无需修改'));
+    expect(sizePartApiMock.saveBatch).not.toHaveBeenCalled();
+  });
+
+  it('矩阵变更记录、同级调序和移动分类优先使用勾选行，多选或待删时禁用单行操作', async () => {
+    sizePartApiMock.queryMatrix.mockResolvedValue(ok(sampleMatrixData));
+    sizePartApiMock.sort.mockResolvedValueOnce(ok(undefined));
+    const onOpenLogs = vi.fn();
+    const onRequestMove = vi.fn();
+    const { root, vm } = mountComponent(ProductSizePartMatrix, { categoryId: '401', onOpenLogs, onRequestMove });
+    const button = (label: string) => findNodes(root, (n) => n.type === 'a-button' && content(n).trim() === label)[0].props;
+    await settle();
+    vm.currentRowKey = '801';
+    await settle();
+    await click(root, '变更记录');
+    expect(onOpenLogs).toHaveBeenLastCalledWith(sampleMatrixData.rows[0]);
+    vm.selectedRowKeys = ['802'];
+    await settle();
+    await click(root, '变更记录');
+    await click(root, '移动分类');
+    expect(onOpenLogs).toHaveBeenLastCalledWith(sampleMatrixData.rows[1]);
+    expect(onRequestMove).toHaveBeenCalledWith([sampleMatrixData.rows[1]]);
+    expect(vm.savedActionTargets).toEqual([sampleMatrixData.rows[1]]);
+    expect(button('下移').disabled).toBe(true);
+    await click(root, '上移');
+    expect(sizePartApiMock.sort).toHaveBeenCalledWith({ id: '802', version: 2, direction: 'UP' });
+    expect(vm.currentRowKey).toBe('802');
+    vm.selectedRowKeys = ['801', '802'];
+    await settle();
+    expect(button('变更记录').disabled).toBe(true);
+    expect(button('上移').disabled).toBe(true);
+    button('变更记录').onClick();
+    await button('上移').onClick();
+    expect(sizePartApiMock.sort).toHaveBeenCalledOnce();
+    vm.selectedRowKeys = ['801'];
+    await settle();
+    await click(root, '删除');
+    expect(vm.savedActionTargets).toEqual([]);
+    expect(button('变更记录').disabled).toBe(true);
+    vm.selectedRowKeys = ['801', '802'];
+    await settle();
+    expect(vm.savedActionTargets).toEqual([sampleMatrixData.rows[1]]);
+    expect(button('变更记录').disabled).toBe(true);
+    button('变更记录').onClick();
+    expect(onOpenLogs).toHaveBeenCalledTimes(2);
+  });
+
+  it('矩阵缺少分类查询权时隐藏移动入口，重新加载期间不沿用旧勾选行', async () => {
+    permState.permissions.delete('product:sizePartCategory:query');
+    sizePartApiMock.queryMatrix.mockResolvedValueOnce(ok(sampleMatrixData));
+    const { root, vm } = mountComponent(ProductSizePartMatrix, { categoryId: '401' });
+    await settle();
+    vm.selectedRowKeys = ['801'];
+    await settle();
+    expect(vm.savedActionTargets).toEqual([sampleMatrixData.rows[0]]);
+    expect(findNodes(root, (n) => n.type === 'a-button' && content(n).trim() === '移动分类')).toHaveLength(0);
+    sizePartApiMock.queryMatrix.mockResolvedValueOnce(ok({ ...sampleMatrixData, rows: [] }));
+    const reload = (vm.loadMatrix as () => Promise<void>)();
+    expect(vm.savedActionTargets).toEqual([]);
+    await reload;
+    expect(vm.savedActionTargets).toEqual([]);
   });
 
   it('汇总详情按分类和行版本保存授权字段，自动编码与动态资料一并修改且不覆盖只读字段', async () => {
@@ -1048,6 +1342,8 @@ describe('尺寸部位档案：双视图、双删除语义、decimal.js 生成�
     expect(content(root)).toContain('删除');
 
     // 跨不同尺码组移动触发二次确认
+    findNodes(root, (node) => node.type === 'record-table')[0].props.rowSelection.onChange([summaryRow.id]);
+    await settle();
     await (vm.openMoveModal as (targets: ProductSizePartVO[]) => Promise<void>)([summaryRow]);
     vm.moveTargetCategoryId = '402' as Id;
     modalConfirmMock.mockImplementationOnce((cfg: { title: string; onOk?: () => void }) => {
@@ -1055,6 +1351,7 @@ describe('尺寸部位档案：双视图、双删除语义、decimal.js 生成�
       cfg.onOk?.();
     });
     await (vm.handleConfirmMove as () => Promise<void>)();
+    await settle();
     expect(modalConfirmMock).toHaveBeenCalledOnce();
     expect(sizePartApiMock.move).toHaveBeenCalledWith({
       items: [{ id: '801', version: 3 }],

@@ -31,7 +31,7 @@
             新建
           </a-button>
           <ArchiveImport v-if="user.hasPermission('product:brand:import')" target="productBrand" :disabled="locked" @success="requestRefresh" />
-          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.single" @click="handleOpenDetail">详情</a-button>
           <template v-if="user.hasPermission('product:brand:disabled') && edit('disabledFlag')">
             <a-button :disabled="locked || !batchRows('disabled', false).length" @click="batch('disabled', false)">启用</a-button>
             <a-button :disabled="locked || !batchRows('disabled', true).length" @click="batch('disabled', true)">停用</a-button>
@@ -158,5 +158,12 @@
     { title: '备注', dataIndex: 'remark', width: 250, ellipsis: true },
     ...translationColumns,
   ]);
+  function handleOpenDetail() {
+    const target = list.single;
+    if (locked.value || !target) return;
+    const open = () => list.open(target);
+    return companyTools.value ? companyTools.value.detail(target.id, open) : open();
+  }
+
   onMounted(refresh);
 </script>

@@ -51,7 +51,7 @@
                 <template #icon><PlusOutlined /></template>
                 新建
               </a-button>
-              <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()">
+              <a-button :disabled="locked || !list.single" @click="handleOpenDetail">
                 <template #icon><EyeOutlined /></template>
                 详情
               </a-button>
@@ -162,13 +162,13 @@
   import { shallowRef as companyRef } from 'vue';
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
-  import { Modal, message } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
+  import { useRecordAction } from '/@/components/business/record-action';
   import { DeleteOutlined, ExportOutlined, EyeOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { productCraftApi } from '/@/api/business/product/craft/craft-api';
   import type {
     ProductCraftCategoryVO,
     ProductCraftQueryDTO,
-    ProductCraftTargetDTO,
     ProductCraftVO,
   } from '/@/api/business/product/craft/craft-model';
   import { useRecordList } from '/@/components/framework/record-list';
@@ -293,9 +293,11 @@
     });
   }
 
-  const actionTargets = computed<ProductCraftVO[]>(() => {
-    if (list.selected.length) return list.selected;
-    return list.current ? [list.current] : [];
+  const actionTargets = computed(() => list.targets);
+  const actions = useRecordAction({
+    targets: () => list.targets,
+    blocked: () => locked.value || failed.value || !canQuery.value,
+    leave: leaveEditor,
   });
 
   let mounted = true;
@@ -398,6 +400,9 @@
     } catch (error) {
       if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
       failed.value = true;
+      rows.value = [];
+      total.value = 0;
+      list.clear();
       revokeThumbUrls();
       errorReporter.captureError(error);
     } finally {
@@ -453,27 +458,29 @@
     await formRef.value?.showCreate(query.categoryId);
   }
 
-  async function handleOpenDetail() {
-    if (!list.current || locked.value) return;
-    await list.open(list.current);
+  function handleOpenDetail() {
+    const target = list.single;
+    if (locked.value || !canQuery.value || !target) return;
+    const open = () => list.open(target);
+    return companyTools.value ? companyTools.value.detail(target.id, open) : open();
   }
 
   function handleDelete() {
-    if (!canDelete.value || operating.value || !actionTargets.value.length) return;
-    const targets: ProductCraftTargetDTO[] = actionTargets.value.map((row) => ({ id: row.id, version: row.version }));
+    const signature = columnSignature.value;
+    const action = actions.capture(() => canDelete.value && columnSignature.value === signature);
+    if (!action) return;
+    const { session, items: targets } = action;
     const labels = actionTargets.value
       .slice(0, 5)
       .map((row) => (canView('name') && row.name) || (canView('code') && row.code) || '所选记录')
       .join('、');
-    Modal.confirm({
+    action.confirm({
       title: `确认删除选中的 ${targets.length} 条工艺说明？`,
       content: `${labels}${targets.length > 5 ? ' 等' : ''}，删除后不影响历史快照单据。`,
       okText: '删除',
       okType: 'danger',
       cancelText: '取消',
       onOk: async () => {
-        if (!(await leaveEditor())) return;
-        const session = captureSession();
         operating.value = true;
         try {
           await productCraftApi.remove({ items: targets });

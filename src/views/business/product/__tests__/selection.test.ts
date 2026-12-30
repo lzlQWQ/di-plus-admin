@@ -1,0 +1,150 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { reactive, type Component } from 'vue';
+import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
+import Brand from '../brand/list.vue';
+import Category from '../category/list.vue';
+import Color from '../color/list.vue';
+import SizeGroup from '../size-group/list.vue';
+import Size from '../size-group/components/size/list.vue';
+import Style from '../style/list.vue';
+
+const state = vi.hoisted(() => {
+  const data = ['A', 'B', 'C'].map((code, index) => ({ id: '9007199254740990' + index, code, name: code, version: index }));
+  const show = vi.fn();
+  const close = vi.fn(() => Promise.resolve(true));
+  const opened = { open: false };
+  const form = { default: { setup: () => () => null, methods: { showModal: show, requestClose: close }, data: () => ({ open: opened.open }) } };
+  const detail = vi.fn((_id: string, open: () => unknown) => open());
+  return { data, show, close, opened, form, detail };
+});
+vi.mock('/@/lib/axios', () => ({
+  getRequest: async (path: string) => ({ data: path.endsWith('/page') ? { list: state.data, total: state.data.length } : state.data }),
+}));
+vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: { value: {} } }) } }));
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
+const grants = reactive({ readable: true, add: false });
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: true,
+    hasPermission: (code: string) => grants.readable && (code.endsWith(':query') || (grants.add && code.endsWith(':add'))),
+    canViewField: () => grants.readable,
+    canEditField: () => grants.add,
+  }),
+}));
+vi.mock('/@/components/business/design/company-tools.vue', () => ({
+  __esModule: true,
+  default: { setup: () => () => null, methods: { detail: state.detail } },
+}));
+vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/product/dispatch-preview.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/product/archive-import.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/product/category-tree-select/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/product/product-photo.vue', () => ({ default: () => null }));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: 'record-table' }));
+vi.mock('/@/components/framework/record-panel/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/framework/boolean-select/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/system/common-select/index.vue', () => ({ default: () => null }));
+vi.mock('../brand/form.vue', () => state.form);
+vi.mock('../category/form.vue', () => state.form);
+vi.mock('../color/form.vue', () => state.form);
+vi.mock('../style/form.vue', () => state.form);
+vi.mock('../size-group/form.vue', () => state.form);
+vi.mock('../size-group/components/size/form.vue', () => state.form);
+
+async function mount(component: Component, props = {}) {
+  const root = node('root');
+  const app = renderer.createApp(component, props);
+  for (const tag of ['form', 'row', 'form-item', 'input', 'space', 'button', 'card', 'pagination', 'alert', 'tag', 'result']) {
+    app.component('a-' + tag, container(tag));
+  }
+  for (const icon of ['SearchOutlined', 'ReloadOutlined', 'PlusOutlined', 'ApartmentOutlined', 'OrderedListOutlined']) app.component(icon, () => null);
+  app.mount(root);
+  const table = () => all(root).find((n) => n.type === 'record-table')!.props;
+  const button = () => all(root).find((n) => n.type === 'button' && content(n).trim() === '详情')!.props;
+  const check = async (...codes: string[]) => { table().rowSelection.onChange(codes); await settle(); };
+  const event = { detail: 1, target: {} };
+  const point = async (row: typeof state.data[number]) => { table().customRow(row).onClick(event); await settle(); };
+  const double = async (row: typeof state.data[number]) => { table().customRow(row).onDblclick(event); await settle(); };
+  await settle();
+  return { root, app, table, button, check, point, double };
+}
+
+beforeEach(() => {
+  state.opened.open = false;
+  grants.readable = true;
+  grants.add = false;
+});
+
+describe('产品档案列表详情入口和公司联动', () => {
+  it('勾选另一行时取消离开或失去查询权，都不打开新记录', async () => {
+    state.opened.open = true;
+    const { root, app, check } = await mount(Brand);
+    try {
+      await check(state.data[1].id);
+      state.close.mockResolvedValueOnce(false);
+      await click(root, '详情');
+      expect(state.close).toHaveBeenCalledOnce();
+      expect(state.show).not.toHaveBeenCalled();
+      state.close.mockImplementationOnce(async () => {
+        grants.readable = false;
+        return true;
+      });
+      await click(root, '详情');
+      expect(state.close).toHaveBeenCalledTimes(2);
+      expect(state.show).not.toHaveBeenCalled();
+    } finally {
+      app.unmount();
+    }
+  });
+  it('勾选的分类作为新增下级的父级，多选不会误建根分类', async () => {
+    grants.add = true;
+    const { root, app, point, check } = await mount(Category);
+    const [a, b, c] = state.data;
+    try {
+      await point(a);
+      await check(b.id, c.id);
+      const addChild = all(root).find((n) => n.type === 'button' && content(n).trim() === '新增下级')!.props;
+      expect(addChild.disabled).toBe(true);
+      await addChild.onClick();
+      expect(state.show).not.toHaveBeenCalled();
+      await check(b.id);
+      await click(root, '新增下级');
+      expect(state.show).toHaveBeenCalledExactlyOnceWith(undefined, { parentId: b.id });
+    } finally {
+      app.unmount();
+    }
+  });
+  it.each([
+    ['品牌', Brand, {}], ['款号分类', Category, {}], ['颜色分类', Category, { color: true }], ['颜色', Color, {}],
+    ['尺码组', SizeGroup, {}], ['组内尺码', Size, { groupId: '123' }], ['款式', Style, {}],
+  ] as const)('%s 只打开唯一目标，显式双击独立于勾选', async (_kind, component, props) => {
+    const { root, app, button, point, check, double } = await mount(component, props);
+    const [a, b, c] = state.data;
+    try {
+      expect(button().disabled).toBe(true);
+      await check(b.id);
+      await click(root, '详情');
+      expect(state.detail).toHaveBeenLastCalledWith(b.id, expect.any(Function));
+      expect(state.show).toHaveBeenLastCalledWith(expect.objectContaining({ id: b.id }));
+      await point(a);
+      await click(root, '详情');
+      expect(state.show).toHaveBeenLastCalledWith(expect.objectContaining({ id: b.id }));
+      await check(b.id, c.id);
+      expect(button().disabled).toBe(true);
+      await button().onClick();
+      expect(state.detail).toHaveBeenCalledTimes(2);
+      expect(state.show).toHaveBeenCalledTimes(2);
+      await double(c);
+      expect(state.show).toHaveBeenLastCalledWith(expect.objectContaining({ id: c.id }));
+      expect(state.detail).toHaveBeenCalledTimes(2);
+      await check();
+      await point(a);
+      await click(root, '详情');
+      expect(state.show).toHaveBeenLastCalledWith(expect.objectContaining({ id: a.id }));
+      expect(state.detail).toHaveBeenLastCalledWith(a.id, expect.any(Function));
+    } finally {
+      app.unmount();
+    }
+  });
+});

@@ -41,7 +41,7 @@
             新建
           </a-button>
           <ArchiveImport v-if="user.hasPermission('product:sizeGroup:import')" target="productSize" :disabled="locked" @success="refreshAll" />
-          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.single" @click="handleOpenDetail">详情</a-button>
           <template v-if="user.hasPermission('product:sizeGroup:disabled') && edit('disabledFlag')">
             <a-button :disabled="locked || !batchRows('disabled', false).length" @click="batch('disabled', false)">启用</a-button>
             <a-button :disabled="locked || !batchRows('disabled', true).length" @click="batch('disabled', true)">停用</a-button>
@@ -182,5 +182,12 @@
   query.groupId = props.groupId;
   watch(() => !!query.keyword || query.disabledFlag != null, (active) => emit('filterActive', active));
   defineExpose({ locked, editing: computed(() => !!form.value?.open) });
+  function handleOpenDetail() {
+    const target = list.single;
+    if (locked.value || !target) return;
+    const open = () => list.open(target);
+    return companyTools.value ? companyTools.value.detail(target.id, open) : open();
+  }
+
   onMounted(reload);
 </script>

@@ -45,7 +45,7 @@
             新建
           </a-button>
           <ArchiveImport v-if="user.hasPermission('product:color:import')" target="productColor" :disabled="locked" @success="refreshAll" />
-          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.single" @click="handleOpenDetail">详情</a-button>
           <a-button :disabled="locked" @click="openCategories">
             <template #icon><ApartmentOutlined /></template>
             分类管理
@@ -211,5 +211,12 @@
     manage.value = false;
     reload();
   }
+  function handleOpenDetail() {
+    const target = list.single;
+    if (locked.value || !target) return;
+    const open = () => list.open(target);
+    return companyTools.value ? companyTools.value.detail(target.id, open) : open();
+  }
+
   onMounted(reload);
 </script>

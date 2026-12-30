@@ -28,7 +28,7 @@
             <template #icon><PlusOutlined /></template>
             新建
           </a-button>
-          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.single" @click="handleOpenDetail">详情</a-button>
           <a-button
             v-if="user.hasPermission('product:style:delete')"
             danger
@@ -127,5 +127,12 @@
     { title: '参考工时（分钟/件）', dataIndex: 'workMinutes', width: 198 },
     { title: '备注', dataIndex: 'remark', width: 250, ellipsis: true },
   ]);
+  function handleOpenDetail() {
+    const target = list.single;
+    if (locked.value || !target) return;
+    const open = () => list.open(target);
+    return companyTools.value ? companyTools.value.detail(target.id, open) : open();
+  }
+
   onMounted(refresh);
 </script>

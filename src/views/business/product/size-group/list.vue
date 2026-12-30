@@ -36,7 +36,7 @@
             :disabled="locked"
             @success="requestRefresh"
           />
-          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.single" @click="handleOpenDetail">详情</a-button>
           <a-button :disabled="locked" @click="showSizes()">
             <template #icon><OrderedListOutlined /></template>
             全部尺码
@@ -169,5 +169,12 @@
   async function showSizes() {
     if (await leave()) manage.value = true;
   }
+  function handleOpenDetail() {
+    const target = list.single;
+    if (locked.value || !target) return;
+    const open = () => list.open(target);
+    return companyTools.value ? companyTools.value.detail(target.id, open) : open();
+  }
+
   onMounted(refresh);
 </script>
