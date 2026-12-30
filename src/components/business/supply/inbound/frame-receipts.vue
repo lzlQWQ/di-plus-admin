@@ -36,17 +36,11 @@
         <a-alert v-if="problem" type="warning" show-icon :message="problem" />
         <InlineFields :unsaved="dirty" :disabled="saving || !ready" />
       </RecordSection>
-      <RecordSection child title="入库明细" hint="日期和动态字段应用到每一框。首框库位仅带入有相同可用库位的空白行，可逐框更改。">
-        <div class="table-btn-block">
-          <div class="table-operate-block">
-            <span>已扫 {{ rows.length }} / {{ limit }} 框</span>
-            <a-button :disabled="saving || !list.targets.length" @click="remove">移除所选</a-button>
-            <a-button v-if="table?.hasQuery" :disabled="saving" @click="table.reset()">清除查排</a-button>
-          </div>
-        </div>
+      <RecordSection child title="入库明细" hint="日期和动态字段应用到每一框。可逐框选择库位，也可勾选同仓空白行，沿用首框的可用库位。">
         <RecordTable
           ref="table"
           v-bind="list.table"
+          :table-id="TABLE_ID_CONST.BUSINESS.INBOUND_FRAME_RECEIPTS"
           :columns="columns"
           :data-source="rows"
           :pagination="false"
@@ -55,6 +49,13 @@
           bordered
           :scroll="{ x: 'max-content', y: 'max(230px, 42dvh)' }"
         >
+          <template #action>
+            <a-button :disabled="saving || !ready || !fillable.length" @click="applyFirstBin">沿用首框库位（{{ fillable.length }}）</a-button>
+            <a-button danger :disabled="saving || !ready || !list.selected.length" @click="remove">移除所选</a-button>
+            <a-button v-if="table?.hasQuery" :disabled="saving" @click="table.reset()">清除查排</a-button>
+            <span>已扫 {{ rows.length }} / {{ limit }} 框，勾选 {{ list.selected.length }} 框</span>
+            <span v-if="rows[0]?.bin">首框 {{ rows[0].barcode }} · {{ rows[0].bin }}</span>
+          </template>
           <template #bodyCell="{ column, record }">
             <template v-if="column.dataIndex === 'barcode'">{{ record.barcode }}</template>
             <template v-else-if="column.dataIndex === 'quantity'">{{ displayDecimal(record.quantity) || '—' }}</template>
@@ -101,10 +102,11 @@
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { mainViolation } from '/@/components/business/design/value-rule';
   import { useRecordList } from '/@/components/framework/record-list';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
-  import { displayDecimal } from '/@/lib/decimal';
+  import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import type { Id } from '/@/types/id';
@@ -142,12 +144,11 @@
   const draft = computed(() => ({
     bizDate: date.value, code: code.value, remark: remark.value, frames: rows.value.map(({ barcode, binId }) => ({ barcode, binId })),
   }));
-  const list = useRecordList<Frame>(() => rows.value, { key: row => row.barcode, disabled: () => saving.value });
   const columns = [
-    { dataIndex: 'barcode', title: '供应商框码', width: 172 },
-    { dataIndex: 'source', title: '辅料检验来源', width: 282 },
-    { dataIndex: 'quantity', title: '整框数量', width: 124 },
-    { dataIndex: 'bin', title: '入库库位', width: 210 },
+    { dataIndex: 'barcode', title: '供应商框码', width: 172, configurable: false },
+    { dataIndex: 'source', title: '辅料检验来源', width: 282, headerValue: (row: Frame) => row.error || row.source || '正在核对框码…' },
+    { dataIndex: 'quantity', title: '整框数量', width: 124, headerValue: (row: Frame) => displayDecimal(row.quantity), headerCompare: compareNumber },
+    { dataIndex: 'bin', title: '入库库位', width: 210, configurable: false },
   ];
   const problem = computed(() => {
     if (remarkRequired.value && !allowRemark.value) return '公司要求填写入库备注，请核对备注新增权限。';
@@ -155,6 +156,7 @@
     return '';
   });
   const ready = computed(() => props.allowed && extra.ready.value && !extra.problem.value && !problem.value);
+  const list = useRecordList<Frame>(() => rows.value, { key: row => row.barcode, disabled: () => saving.value || !ready.value });
   let mounted = true;
   const active = () => mounted && props.allowed && isCurrentSession(session);
   onBeforeUnmount(() => { mounted = false; });
@@ -165,22 +167,32 @@
   });
 
   function remove() {
-    if (saving.value) return;
-    const selected = new Set(list.targets);
-    rows.value = rows.value.filter(row => !selected.has(row));
+    if (saving.value || !ready.value || !active() || !list.selected.length) return;
+    const selected = new Set(list.selected.map(row => row.barcode));
+    rows.value = rows.value.filter(row => !selected.has(row.barcode));
     list.clear();
     list.locate(undefined);
   }
 
   function chooseBin(row: Frame, id: Id) {
     const bin = row.bins.find(item => item.value === id);
-    if (!bin || saving.value || !active()) return;
+    if (!bin || saving.value || !ready.value || !active() || !rows.value.includes(row)) return;
     row.binId = bin.value;
     row.bin = bin.label;
-    if (row === rows.value[0]) {
-      // 库位主键全局唯一，名称相同不能推断同仓。
-      for (const other of rows.value.slice(1)) if (!other.binId) chooseBin(other, id);
-    }
+  }
+
+  // 库位主键全局唯一，名称相同不能推断同仓。待返回查询不补填，已填写和被过滤的行也不改。
+  const fillable = computed(() => {
+    const id = rows.value[0]?.binId;
+    return id ? list.selected.filter(row =>
+      !row.binId && !row.loading && !row.error && row.sourceId && row.bins.some(bin => bin.value === id)
+    ) : [];
+  });
+  function applyFirstBin() {
+    const id = rows.value[0]?.binId;
+    if (!id || saving.value || !ready.value || !active() || !fillable.value.length) return;
+    for (const row of fillable.value) chooseBin(row, id);
+    list.clear();
   }
 
   async function searchBins(row: Frame, keyword: string) {
@@ -194,8 +206,6 @@
       const selected = row.bins.find(bin => bin.value === row.binId);
       row.bins = selected && !data.some(bin => bin.value === selected.value) ? [selected, ...data] : data;
       if (!keyword && !row.bins.length) row.error = '原仓没有可用库位，请移除并核对仓库';
-      const first = rows.value[0];
-      if (!keyword && row !== first && !row.binId && first?.binId) chooseBin(row, first.binId);
     } catch (error) {
       if (active() && token === row.request && rows.value.includes(row)) {
         errorReporter.captureError(error);

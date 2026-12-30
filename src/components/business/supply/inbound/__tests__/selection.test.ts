@@ -26,8 +26,11 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
   default: defineComponent({
     setup: (_, { attrs, slots, expose }) => {
       expose({ hasQuery: false, reset: vi.fn() });
-      return () => h('grid', attrs, (attrs['data-source'] as object[]).map(record => h('row',
-        (attrs.columns as object[]).map(column => h('cell', slots.bodyCell?.({ column, record }) ?? [])))));
+      return () => h('grid', attrs, [
+        ...slots.action?.() ?? [],
+        ...(attrs['data-source'] as object[]).map(record => h('row',
+          (attrs.columns as object[]).map(column => h('cell', slots.bodyCell?.({ column, record }) ?? [])))),
+      ]);
     },
   }),
 }));
@@ -96,6 +99,10 @@ describe('采购入库 · 多框扫码', () => {
     expect(api.getRequest).toHaveBeenCalledWith(rootPath + 'options/sourceId', { keyword: '001', inboundMode: 'FRAME' });
     await scan('002');
     await scan('003');
+    expect(rows()[1].binId).toBeUndefined();
+    controls('grid')[0].rowSelection.onChange(['002', '003']);
+    await settle();
+    await click(root, '沿用首框库位（1）');
     expect(rows()[1].binId).toBe(firstBin.value);
     expect(rows()[2].binId).toBeUndefined();
     expect(api.getRequest).toHaveBeenCalledWith(rootPath + 'options/binId', { parent: ids[2], keyword: undefined });
@@ -128,6 +135,10 @@ describe('采购入库 · 多框扫码', () => {
     await opening;
     expect(rows().map((row: { sourceId: string }) => row.sourceId)).toEqual([ids[1], ids[0]]);
     await choose(0, firstBin.value);
+    expect(rows()[1].binId).toBeUndefined();
+    controls('grid')[0].rowSelection.onChange(['001']);
+    await settle();
+    await click(root, '沿用首框库位（1）');
     api.validate.mockReturnValueOnce(false);
     await click(root, '保存草稿');
     expect(api.postRequest).not.toHaveBeenCalled();

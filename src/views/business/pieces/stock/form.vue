@@ -82,13 +82,14 @@
         </a-card>
         <a-card v-if="batch" size="small" title="按箱收货" data-change-field="receipts">
           <RecordTable
+            ref="receiptTable"
             v-bind="selection.table"
             row-key="ticketId"
             :table-id="TABLE_ID_CONST.BUSINESS.PIECE_STOCK_RECEIPTS"
             :columns="receiptColumns"
             :data-source="receipts"
             :pagination="false"
-            :scroll="{ x: 'max-content' }"
+            :scroll="{ x: 'max-content', y: 'max(230px, 42dvh)' }"
             size="small"
             bordered
           >
@@ -100,20 +101,22 @@
                 :filter-option="false"
                 :options="options"
                 :loading="searching"
-                :disabled="busy || receipts.length >= batchLimit"
+                :disabled="!canEditReceipts || receipts.length >= batchLimit"
                 style="width: min(100%, 320px)"
                 placeholder="扫码或搜索已扫码工票，选择后加入"
                 @search="find"
                 @keydown.enter.stop
                 @select="addTicket"
               />
-              <a-button :disabled="busy || !selection.targets.length" @click="removeTickets">移除工票</a-button>
-              <span>已加入 {{ receipts.length }} / {{ batchLimit }} 张</span>
+              <a-button danger :disabled="!canEditReceipts || !selection.selected.length" @click="removeTickets">移除所选工票</a-button>
+              <a-button v-if="receiptTable?.hasQuery" :disabled="busy" @click="receiptTable.reset()">清除查排</a-button>
+              <span>已加入 {{ receipts.length }} / {{ batchLimit }} 张，勾选 {{ selection.selected.length }} 张</span>
             </template>
             <template #bodyCell="{ record, column }">
               <a-input
                 v-if="column.dataIndex === 'boxCode'"
                 v-model:value.trim="record.boxCode"
+                :disabled="!canEditReceipts"
                 :maxlength="64"
                 :aria-label="record.ticketNo + ' 收货箱码'"
                 placeholder="扫描或填写箱码"
@@ -122,6 +125,7 @@
               <a-input-number
                 v-else-if="column.dataIndex === 'quantity'"
                 v-model:value="record.quantity"
+                :disabled="!canEditReceipts"
                 :min="1"
                 :max="99999999"
                 :precision="0"
@@ -146,11 +150,12 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { ref, computed, nextTick, onBeforeUnmount } from 'vue';
+  import { ref, computed, nextTick, onBeforeUnmount, shallowRef } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
+  import { compareNumber } from '/@/lib/decimal';
   import type { Id } from '/@/types/id';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useRecordList, type RecordNavigation } from '/@/components/framework/record-list';
@@ -196,11 +201,11 @@
   const busy = computed(() => loading.value || saving.value);
   const batch = ref(false);
   const receipts = ref<ReceiptTicket[]>([]);
-  const selection = useRecordList<ReceiptTicket>(() => receipts.value, { key: (row) => row.ticketId, disabled: () => busy.value });
+  const receiptTable = shallowRef<{ hasQuery: boolean; reset(): void }>();
   const receiptColumns = [
-    { dataIndex: 'ticketNo', title: '工票', width: 164 },
+    { dataIndex: 'ticketNo', title: '工票', width: 164, configurable: false },
     { dataIndex: 'boxCode', title: '收货箱码 *', width: 164, configurable: false },
-    { dataIndex: 'quantity', title: '入库件数 *', width: 140, configurable: false },
+    { dataIndex: 'quantity', title: '入库件数 *', width: 140, configurable: false, headerCompare: compareNumber },
   ];
   const editable = computed(
     () =>
@@ -212,6 +217,10 @@
       (original.value ? original.value.status === 'DRAFT' && can('update') : can(kind.value))
   );
   const writable = (key: Column) => editable.value && write(key, !original.value);
+  const canEditReceipts = computed(() =>
+    batch.value && !busy.value && !!kind.value && writable('boxCode') && required(kind.value).every(writable)
+  );
+  const selection = useRecordList<ReceiptTicket>(() => receipts.value, { key: (row) => row.ticketId, disabled: () => !canEditReceipts.value });
   const title = computed(
     () => (original.value ? (editable.value ? '修改' : '查看') : batch.value ? '批量' : '新增') + (kind.value ? kinds[kind.value] : '专账单据')
   );
@@ -265,9 +274,10 @@
     draft.value.factoryId = row?.id;
   }
   function addTicket(ticketId: Id) {
-    if (busy.value || !batch.value || !editable.value || receipts.value.length >= batchLimit) return;
+    if (!canEditReceipts.value || receipts.value.length >= batchLimit) return;
     const ticket = tickets.value.find((row) => row.id === ticketId);
     if (!ticket || receipts.value.some((row) => row.ticketId === ticketId)) return;
+    receiptTable.value?.reset();
     receipts.value.push({
       ticketId,
       ticketVersion: ticket.version,
@@ -278,8 +288,8 @@
     void find();
   }
   function removeTickets() {
-    if (busy.value || !batch.value) return;
-    const ids = new Set(selection.targets.map((row) => row.ticketId));
+    if (!canEditReceipts.value || !selection.selected.length) return;
+    const ids = new Set(selection.selected.map((row) => row.ticketId));
     receipts.value = receipts.value.filter((row) => !ids.has(row.ticketId));
     selection.clear();
     selection.locate(undefined);
@@ -421,6 +431,7 @@
         }
         const invalid = receipts.value.find((r) => !r.boxCode?.trim() || !r.quantity || r.quantity < 1 || !Number.isInteger(r.quantity));
         if (invalid) {
+          receiptTable.value?.reset();
           message.warning('请核对工票 ' + invalid.ticketNo + ' 的箱码和入库件数');
           return false;
         }

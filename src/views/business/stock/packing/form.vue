@@ -80,33 +80,57 @@
       <template v-if="plan">
         <a-tabs v-model:active-key="tab">
           <a-tab-pane v-if="view('boxes')" key="boxes" tab="箱贴与称重">
-            <div class="controls">
-              <RowSettings group="boxes" :disabled="busy || dirty" />
-              <a-button v-if="canPrint" :disabled="busy || dirty" @click="preview(false)">预览箱贴</a-button>
-              <a-button v-if="canPrint" :disabled="busy || dirty" @click="preview(true)">预览单件码</a-button>
-            </div>
             <RecordTable
+              ref="detailTable"
+              v-bind="boxBindings"
               row-key="id"
               size="small"
               bordered
               :table-id="TABLE_ID_CONST.BUSINESS.STOCK_PACKING_LABELS"
               :columns="boxColumns"
-              :data-source="plan.boxes ?? []"
-              :scroll="{ x: 'max-content' }"
-              :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: true }"
+              :data-source="boxes"
+              :scroll="{ x: 'max-content', y: 'max(230px, 42dvh)' }"
+              :pagination="false"
+              :local-page="localPage"
+              @local-rows="syncRows"
+              @query-change="queryChanged"
             >
+              <template #action>
+                <a-button v-if="canChoose" type="primary" :disabled="busy || !boxList.current?.boxCode" @click="choose(boxList.current)">
+                  进入扫码与稽查
+                </a-button>
+                <a-button v-if="canPrint" :disabled="busy || dirty" @click="preview(false)">预览箱贴</a-button>
+                <a-button v-if="canPrint" :disabled="busy || dirty" @click="preview(true)">预览单件码</a-button>
+                <RowSettings group="boxes" :disabled="busy || dirty" />
+                <a-button v-if="detailTable?.hasQuery" :disabled="busy" @click="reveal(0)">清除查排</a-button>
+              </template>
               <template #bodyCell="{ record, column, text }">
                 <RowCell v-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="boxes" :editable="editable && writeBoxes && !busy" />
-                <a v-else-if="column.dataIndex === 'boxCode'" @click="choose(record)">{{ text }}</a>
+                <a-button v-else-if="column.dataIndex === 'boxCode' && canChoose" type="link" size="small" :disabled="busy || !text" @click="choose(record)">
+                  {{ text }}
+                </a-button>
                 <a-tag v-else-if="column.dataIndex === 'boxStatus'">{{ seals[text] }}</a-tag>
                 <span v-else-if="column.dataIndex === 'weight'">{{ text == null ? '—' : displayDecimal(text) }}</span>
               </template>
             </RecordTable>
+            <div v-if="hasPages" class="query-table-page">
+              <a-pagination
+                :total="matched.length"
+                :page-size="size"
+                :current="page"
+                :page-size-options="PAGE_SIZE_OPTIONS"
+                :show-total="showTableTotal"
+                show-size-changer
+                show-less-items
+                show-quick-jumper
+                @change="switchPage"
+              />
+            </div>
           </a-tab-pane>
-          <a-tab-pane v-if="view('boxes') && view('boxCode')" key="items" tab="扫码与稽查">
+          <a-tab-pane v-if="canChoose" key="items" tab="扫码与稽查">
             <div class="controls">
               <a-input v-model:value.trim="boxCode" :maxlength="40" placeholder="扫描箱贴" :disabled="busy" allow-clear />
-              <a-tag v-if="current?.boxStatus">{{ seals[current.boxStatus] }}</a-tag>
+              <a-tag v-if="view('boxStatus') && current?.boxStatus">{{ seals[current.boxStatus] }}</a-tag>
               <span v-if="current && view('quantity')">{{ current.quantity }} 件</span>
               <span v-if="boxCode && !current">未匹配此计划下的箱贴</span>
             </div>
@@ -246,11 +270,13 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import RowFields from '/@/components/business/design/row-fields.vue';
-  import { PAGE_SIZE } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import type { DetailRow } from '/@/components/business/design/row-columns';
   import RowCell from '/@/components/business/design/row-cell.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
@@ -370,7 +396,31 @@
   });
   const visibleColumns = (keys: string[]) =>
     keys.filter(view).map((key) => ({ dataIndex: key, title: titles[key], width: key.endsWith('Code') || key === 'sku' ? 216 : 122 }));
-  const boxColumns = computed(() => [...visibleColumns(['boxCode', 'boxStatus', 'quantity', 'weight', 'openCount']), ...rows.columns('boxes')]);
+  const boxColumns = computed(() => [
+    ...visibleColumns(['boxCode', 'boxStatus', 'quantity', 'weight', 'openCount']).map((column) => {
+      if (column.dataIndex === 'boxCode') return { ...column, configurable: false };
+      if (column.dataIndex === 'boxStatus') return { ...column, headerValue: (row: Box) => seals[row.boxStatus ?? ''] ?? '' };
+      return { ...column, ...detailHeader<Box>(true, (row) => Reflect.get(row, column.dataIndex)) };
+    }),
+    ...rows.columns('boxes'),
+  ]);
+  const boxes = computed(() => plan.value?.boxes ?? []);
+  const canChoose = computed(() => permit('query') && view('boxes') && view('boxCode'));
+  const { detailTable, page, size, offset, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } = useDetailPage(boxes);
+  const currentBoxes = computed(() => matched.value.slice(offset.value, offset.value + size.value));
+  const boxList = useRecordList<Box>(() => currentBoxes.value, { disabled: () => busy.value || !canChoose.value, open: choose });
+  const boxBindings = computed(() => canChoose.value ? {
+    ...boxList.table,
+    rowSelection: {
+      type: 'radio',
+      selectedRowKeys: boxList.current ? [boxList.current.id] : [],
+      getCheckboxProps: (row: Box) => ({ disabled: busy.value || !row.boxCode }),
+      onChange(ids: Id[]) {
+        if (!busy.value && canChoose.value) boxList.locate(ids[0]);
+      },
+    },
+  } : {});
+  watch([page, size], () => boxList.locate(undefined));
   const pieceColumns = computed(() => visibleColumns(['pieceCode', 'sku', 'packed', 'stopped']));
   let seq = 0;
   let request = 0;
@@ -401,22 +451,42 @@
       if (token === request) checking.value = false;
     }
   }, { flush: 'sync' });
-  function clearScans() {
+  function clearBoxInputs() {
     boxDefaults.value = {};
     weight.value = undefined;
     scans.value = '';
     pieceCode.value = '';
     targetBox.value = '';
+  }
+  function clearScans() {
+    clearBoxInputs();
     shipment.value = '';
   }
-  watch(boxCode, clearScans);
-  function choose(box: Box) {
-    if (!box.boxCode) return;
-    boxCode.value = box.boxCode;
-    tab.value = 'items';
+  watch(boxCode, clearBoxInputs);
+  function choose(box?: Box) {
+    if (!visible.value || !canChoose.value || busy.value || !box?.boxCode || !currentBoxes.value.includes(box)) return;
+    const code = box.boxCode;
+    const enter = () => {
+      if (!visible.value || !canChoose.value || busy.value || !currentBoxes.value.includes(box)) return;
+      boxList.locate(box.id);
+      boxCode.value = code;
+      tab.value = 'items';
+      void nextTick(() => scanInput.value?.focus());
+    };
+    if (code !== boxCode.value && (pieceCode.value || scans.value || targetBox.value || weight.value || boxDefaults.value.rowExtensions)) {
+      Modal.confirm({
+        title: '切换到箱贴 ' + code + '？',
+        content: '切换会清除当前箱未提交的扫码、称重和重组内容。',
+        okText: '切换箱贴',
+        cancelText: '取消',
+        onOk: enter,
+      });
+    } else enter();
   }
   function close() {
     seq++;
+    boxList.locate(undefined);
+    reveal(0);
     collapsed.value = false;
     visible.value = false;
     busy.value = false;
