@@ -1,4 +1,4 @@
-import { reactive } from 'vue';
+import { defineComponent, h, reactive } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Preview from '../index.vue';
 import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
@@ -21,18 +21,43 @@ async function mount(fileList: UploadPreviewFile[]) {
   const root = node('root');
   const app = renderer.createApp(Preview, { fileList, type: 'image' });
   app.component('a-image-preview-group', container('group'));
-  app.component('a-image', container('image'));
+  app.component('a-image', defineComponent({
+    inheritAttrs: false,
+    setup: (_, { attrs, slots }) => () => h('image', attrs, slots.previewMask?.()),
+  }));
   app.mount(root);
   cleanups.push(() => app.unmount());
   await settle();
   return {
     images: () => all(root).filter((n) => n.type === 'image'),
-    placeholder: () => all(root).find((n) => n.type === 'button'),
+    triggers: () => all(root).filter((n) => n.props.class === 'preview-icon'),
+    placeholder: () => all(root).find((n) => n.props.class === 'missing-image'),
     preview: () => all(root).find((n) => n.type === 'group')!.props.preview,
   };
 }
 
 describe('公共图片缺失与受控重试', () => {
+  it('预览使用具名原生按钮，双击只申请一次，事件不传给表格行', async () => {
+    const { triggers, preview } = await mount([
+      { fileType: 'png', fileName: '色图', fileKey: 'private/common/example.png', fileUrl: 'blob:previous' },
+      { fileType: 'jpg', fileUrl: 'blob:other' },
+    ]);
+    const button = triggers()[0];
+    expect(button.type).toBe('button');
+    expect(button.props).toMatchObject({ type: 'button', 'aria-label': '放大预览色图' });
+    expect(triggers()[1].props['aria-label']).toBe('放大预览图片 2');
+    mocks.query.mockResolvedValueOnce({ data: 'blob:fresh' });
+    const stopPropagation = vi.fn();
+    const pending = button.props.onClick({ detail: 1, stopPropagation });
+    button.props.onClick({ detail: 2, stopPropagation });
+    button.props.onDblclick({ stopPropagation });
+    await pending;
+    await settle();
+    expect(stopPropagation).toHaveBeenCalledTimes(3);
+    expect(mocks.query).toHaveBeenCalledTimes(1);
+    expect(preview()).toMatchObject({ visible: true, current: 0 });
+  });
+
   it('失效的临时图片退出预览，不尝试换地址或下载，下一张仍能打开', async () => {
     const source = { fileType: 'png', fileUrl: 'blob:failed' };
     const { images, placeholder, preview } = await mount([source, { fileType: 'jpg', fileUrl: 'blob:valid' }]);

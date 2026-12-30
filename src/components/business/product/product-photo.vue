@@ -1,9 +1,9 @@
 <template>
-  <div class="product-photo" :aria-label="label" :style="{ '--photo-size': width + 'px' }" @click.stop @dblclick.stop>
+  <div class="product-photo" :aria-label="label" :style="{ '--photo-size': width + 'px' }" @click="guardPhoto" @dblclick="guardPhoto">
     <span v-if="label" class="caption">{{ label }}</span>
     <div class="frame">
       <FilePreview v-if="preview" :key="preview.fileUrl || preview.id" class="photo-preview" type="image"
-        :file-list="[preview]" :width="width" @error.capture="failed" />
+        :file-list="[preview]" :label="label" :width="width" @error.capture="failed" />
       <PictureOutlined v-else class="placeholder" :title="hint" :aria-label="hint" />
       <a-button
         v-if="editable && file"
@@ -51,6 +51,10 @@
     () => user.hasPermission('support:file:query'), () => user.loginStamp + '/' + user.permissionVersion);
   const canUpload = computed(() => props.editable && user.hasPermission('support:file:upload'));
   const pending = ref(false);
+  // 列表中的空图只是行内容，预览、上传和删除操作则不传给行。
+  function guardPhoto(event: MouseEvent) {
+    if (preview.value || props.editable || pending.value) event.stopPropagation();
+  }
   function setPending(value: boolean) {
     pending.value = value;
     emit('pending', value);

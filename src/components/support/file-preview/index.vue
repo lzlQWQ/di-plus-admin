@@ -18,11 +18,21 @@
             :src="imageUrl(item)"
             :style="{ display: 'block', width: '100%', height: '100%', padding: '2px', objectFit: 'contain', boxSizing: 'border-box' }"
             :width="width"
-            @click="preview(item)"
+            @click="preview(item, $event)"
             @error="imageFailed(item)"
           >
             <template #previewMask>
-              <span class="preview-icon" aria-label="放大预览" title="放大预览"><EyeOutlined /></span>
+              <button
+                :ref="element => rememberTrigger(item, element)"
+                type="button"
+                class="preview-icon"
+                :aria-label="'放大预览' + (item.fileName || label || ('图片 ' + (index + 1)))"
+                title="放大预览"
+                @click.stop="preview(item, $event)"
+                @dblclick.stop
+              >
+                <EyeOutlined />
+              </button>
             </template>
           </a-image>
           <button
@@ -33,7 +43,7 @@
             :disabled="!item.fileKey"
             :title="item.fileKey ? '图片不可用，点击重试' : '图片不可用'"
             :aria-label="item.fileKey ? '图片不可用，点击重试' : '图片不可用'"
-            @click="preview(item)"
+            @click="preview(item, $event)"
           >
             <PictureOutlined />
           </button>
@@ -73,6 +83,11 @@
   const previewCurrent = ref(0);
   const groupVersion = ref(0);
   let previewRequest = 0;
+  const triggers = new WeakMap<UploadPreviewFile, HTMLButtonElement>();
+  function rememberTrigger(file: UploadPreviewFile, element: unknown) {
+    if (typeof HTMLButtonElement !== 'undefined' && element instanceof HTMLButtonElement) triggers.set(file, element);
+    else triggers.delete(file);
+  }
   // 与当前附件对象及来源绑定，行复用、换图后不沿用其他记录的失败状态或临时链接。
   const accessUrls = shallowReactive(new WeakMap<UploadPreviewFile, { key?: string; original: string; url: string }>());
   const files = computed(() => normalizePreviewFiles(props.fileList));
@@ -98,7 +113,8 @@
   }
 
   /** 只在访问时刷新签发地址，WebP 与其他图片共用已有格式判定。 */
-  async function preview(file: UploadPreviewFile) {
+  async function preview(file: UploadPreviewFile, event?: MouseEvent) {
+    if (visible.value || (event && event.detail > 1)) return;
     const request = ++previewRequest;
     const key = file.fileKey;
     const original = thumbnail(file);
@@ -135,7 +151,11 @@
       }
       previewCurrent.value = availableImages.value.indexOf(file);
       await nextTick();
-      if (isCurrent() && availableImages.value[previewCurrent.value] === file) visible.value = true;
+      if (isCurrent() && availableImages.value[previewCurrent.value] === file) {
+        // 换签和重试会重建缩略图，在打开前让弹层记住新的回焦按钮。
+        if (props.type !== 'text') triggers.get(file)?.focus({ preventScroll: true });
+        visible.value = true;
+      }
     } catch (error) {
       if (isCurrent() && isImagePreview(getPreviewFileType(file))) imageFailed(file);
       errorReporter.captureError(error);
@@ -165,10 +185,24 @@
       border-radius: 5px;
       overflow: hidden;
     }
+    :deep(.ant-image-mask:focus-within) {
+      opacity: 1;
+    }
     .preview-icon {
       display: grid;
       place-items: center;
+      width: 100%;
+      height: 100%;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
       font-size: 17px;
+      &:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: -3px;
+      }
     }
     .missing-image {
       display: grid;
