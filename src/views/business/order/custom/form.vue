@@ -56,88 +56,114 @@
         <a-tab-pane key="technical" tab="款号技术资料" />
       </a-tabs>
       <div v-if="section === 'technical' && showTechnical" class="technical">
-        <a-space wrap>
-          <a-select
-            v-if="draft.technicalData?.length"
-            v-model:value="styleIndex"
-            :options="styleOptions"
-            class="style-select"
-            aria-label="选择款号"
-            show-search
-            option-filter-prop="label"
-          />
-          <a-typography-text v-if="style" type="secondary">带入时的款号版本 {{ style.version }}</a-typography-text>
-        </a-space>
-        <a-empty v-if="!style" description="暂无可见资料。保存草稿后可按明细款号带入。" />
+        <a-empty v-if="!overview.length" description="暂无可见资料。保存草稿后可按明细款号带入。" />
         <template v-else>
-          <a-tabs :key="styleIndex" size="small">
-            <a-tab-pane v-if="sourceView('measurements') && style.measurements" key="measurements" tab="尺寸表">
-              <a-list :data-source="style.measurements" size="small" :locale="{ emptyText: '此款未填写尺寸' }">
-                <template #renderItem="{ item }">
-                  <a-list-item>
-                    <a-space wrap>
-                      <strong>{{ item.position }}</strong>
-                      <span v-if="item.sizeCode">尺码 {{ item.sizeCode }}</span>
-                      <span>尺寸 {{ displayDecimal(item.length) }}</span>
-                      <span v-if="item.tolerance != null">允差 {{ displayDecimal(item.tolerance) }}</span>
-                      <span>{{ item.remark }}</span>
-                    </a-space>
-                  </a-list-item>
+          <RecordTable
+            ref="styleTable"
+            :table-id="TABLE_ID_CONST.BUSINESS.ORDER_CUSTOM_TECHNICAL"
+            :columns="styleColumns"
+            :data-source="overview"
+            :custom-row="styles.customRow"
+            :record-view="styles.table.recordView"
+            :row-selection="styleSelection"
+            row-key="id"
+            size="small"
+            bordered
+            :pagination="false"
+            :scroll="{ x: 'max-content', y: 'clamp(132px, 24dvh, 288px)' }"
+            @local-rows="syncStyles"
+          >
+            <template #action>
+              <strong>共 {{ overview.length }} 款</strong>
+              <span v-if="styleCount !== overview.length" role="status">当前显示 {{ styleCount }} 款</span>
+              <span class="transfer-hint">点选款号，在下方核对带入时的资料</span>
+              <a-button v-if="styleTable?.hasQuery" @click="styleTable.reset()">清除筛选与排序</a-button>
+            </template>
+            <template #bodyCell="{ column, text }">
+              <strong v-if="column.dataIndex === 'itemCode'" class="technical-value">{{ text }}</strong>
+              <template v-else-if="column.dataIndex === 'version' || text == null">{{ displayDecimal(text) }}</template>
+              <template v-else>{{ displayDecimal(text) }} {{ column.dataIndex === 'attachmentFiles' ? '份' : '行' }}</template>
+            </template>
+          </RecordTable>
+          <template v-if="style">
+            <strong class="current-style" aria-live="polite">{{ style.itemCode }} · 带入版本 {{ style.version }}</strong>
+            <a-empty v-if="!activeGroup" description="此款暂无可见的技术明细" />
+            <template v-else>
+              <a-tabs v-model:active-key="groupKey" size="small">
+                <a-tab-pane v-for="group in styleGroups" :key="group.key" :tab="group.title" />
+              </a-tabs>
+              <template v-if="activeGroup.key === 'attachmentFiles'">
+                <a-empty v-if="!canPreviewFiles" description="预览技术附件需要文件查询权限" />
+                <FileUpload
+                  v-else-if="style.attachmentFiles?.length"
+                  :key="styles.current?.id"
+                  :default-file-list="style.attachmentFiles"
+                  disabled
+                  :show-upload-btn="false"
+                  list-type="text"
+                />
+                <a-empty v-else description="此款没有可预览的附件" />
+              </template>
+              <RecordTable
+                v-else
+                :key="styles.current?.id + '-' + activeGroup.key"
+                ref="groupTable"
+                :table-id="activeGroup.tableId"
+                :columns="activeGroup.columns"
+                :data-source="style[activeGroup.key]"
+                :row-key="snapshotKey"
+                :empty-hint="'此款未填写' + activeGroup.title"
+                size="small"
+                bordered
+                :pagination="false"
+                :scroll="{ x: 'max-content', y: 'clamp(184px, 34dvh, 420px)' }"
+              >
+                <template #action>
+                  <a-button v-if="groupTable?.hasQuery" @click="groupTable.reset()">清除明细筛选与排序</a-button>
                 </template>
-              </a-list>
-            </a-tab-pane>
-            <a-tab-pane v-if="sourceView('crafts') && style.crafts" key="crafts" tab="工艺说明">
-              <a-list :data-source="style.crafts" size="small" :locale="{ emptyText: '此款未填写工艺说明' }">
-                <template #renderItem="{ item }">
-                  <a-list-item><a-list-item-meta :title="item.position" :description="item.instruction" /></a-list-item>
+                <template #bodyCell="{ column, text }">
+                  <span class="technical-value">{{ column.numeric ? displayDecimal(text) : text || '—' }}</span>
                 </template>
-              </a-list>
-            </a-tab-pane>
-            <a-tab-pane v-if="sourceView('operations') && style.operations" key="operations" tab="二次工艺">
-              <a-list :data-source="style.operations" size="small" :locale="{ emptyText: '此款未填写二次工艺' }">
-                <template #renderItem="{ item }">
-                  <a-list-item>
-                    <a-space wrap>
-                      <strong>{{ item.name }}</strong>
-                      <span>{{ item.position }}</span>
-                      <span v-if="item.quantity != null">数量 {{ displayDecimal(item.quantity) }}</span>
-                      <span>{{ item.remark }}</span>
-                    </a-space>
-                  </a-list-item>
-                </template>
-              </a-list>
-            </a-tab-pane>
-            <a-tab-pane v-if="sourceView('attachments') && style.attachmentFiles" key="attachments" tab="技术附件">
-              <FileUpload
-                v-if="style.attachmentFiles.length && user.hasPermission('support:file:query')"
-                :default-file-list="style.attachmentFiles"
-                disabled
-                :show-upload-btn="false"
-                list-type="text"
-              />
-              <a-empty v-else-if="style.attachmentFiles.length" description="预览技术附件需要文件查询权限" />
-              <a-empty v-else description="此款没有可预览的附件" />
-            </a-tab-pane>
-          </a-tabs>
+              </RecordTable>
+            </template>
+          </template>
         </template>
       </div>
-      <template v-else>
-        <div class="table-btn-block">
-          <div class="table-operate-block">
-            <a-button v-if="!notice && mayAppend" :disabled="busy" @click="append">添加明细</a-button>
-            <RowSettings group="lines" :disabled="busy || dirty" />
-          </div>
-        </div>
+      <div v-else ref="lineArea" class="line-area">
         <RecordTable
+          ref="lineTable"
           :table-id="TABLE_ID_CONST.BUSINESS.ORDER_CUSTOM_LINE"
           :columns="columns"
+          :loading="busy"
           :row-key="rowKey"
           :data-source="draft.lines || []"
           size="small"
           bordered
           :pagination="false"
           :scroll="{ x: 'max-content', y: 360 }"
+          @local-rows="syncLines"
         >
+          <template #action>
+            <a-button v-if="!notice && mayAppend" :disabled="busy" @click="append">添加明细</a-button>
+            <RowSettings group="lines" :disabled="busy || dirty" />
+            <template v-if="canCooperate && productionOptions.length">
+              <span v-if="productionOptions.length === 1">{{ productionOptions[0].label }}</span>
+              <a-select
+                v-else
+                v-model:value="selectedProduction"
+                aria-label="选择转外协的生产单"
+                placeholder="选择转外协的生产单"
+                class="style-select"
+                :options="productionOptions"
+                :disabled="busy || dirty"
+                option-filter-prop="label"
+                show-search
+              />
+              <a-button :disabled="busy || dirty || !productionTarget" @click="openCooperation">整单转外协</a-button>
+              <span v-if="hiddenProduction" class="transfer-hint">部分行已被筛除，请清除筛选后整单办理</span>
+            </template>
+            <a-button v-if="lineTable?.hasQuery" :disabled="busy" @click="lineTable.reset()">清除筛选与排序</a-button>
+          </template>
           <template #bodyCell="{ column, record, text }">
             <RowCell v-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="lines" :editable="write('lines') && !busy" />
             <template v-else-if="column.dataIndex === 'skuId'">
@@ -145,6 +171,9 @@
                 v-if="!notice && write('skuId')"
                 v-model:value="record.skuId"
                 type="salesOrder"
+                class="custom-sku"
+                popup-class-name="custom-order-sku-options"
+                :virtual="false"
                 :params="skuParams"
                 remote-search
                 :historical-labels="labels(record.skuId, record.skuLabel)"
@@ -152,8 +181,9 @@
                 :disabled="busy"
                 @option-change="(_id?: Id, label?: string) => (record.skuLabel = label)"
               />
-              <span v-else>{{ record.skuLabel || '—' }}</span>
+              <span v-else class="technical-value">{{ record.skuLabel || '—' }}</span>
             </template>
+            <span v-else-if="column.dataIndex === 'salesPo'" class="technical-value">{{ salesPo(record) || '—' }}</span>
             <template v-else-if="column.dataIndex === 'quantity'">
               <DecimalNumber
                 v-if="!notice && write('quantity')"
@@ -172,14 +202,10 @@
               aria-label="明细说明"
             />
             <a-button v-else-if="column.dataIndex === 'remove'" type="link" danger :disabled="busy" @click="remove(record)">移除</a-button>
-            <a-space v-else-if="column.dataIndex === 'productionNo' && canCooperate && record.productionLineId" wrap>
-              <span>{{ text }}</span>
-              <a-button type="link" :disabled="busy || dirty" @click="openCooperation(record)">整单转外协</a-button>
-            </a-space>
             <span v-else>{{ text || '—' }}</span>
           </template>
         </RecordTable>
-      </template>
+      </div>
     </RecordSection>
     <template #footer="{ close }">
       <a-space wrap>
@@ -201,17 +227,18 @@
   </RecordPanel>
   <CooperationForm v-if="canCooperate" ref="cooperationPanel" kind="process" @saved="emit('reloadList')" />
   <a-modal
-    v-model:open="picker"
+    :open="picker"
     title="从已审核销售单引入明细"
     width="min(920px,96vw)"
     :confirm-loading="loadingSource"
-    :ok-button-props="{ disabled: !checked.length || !source }"
-    ok-text="引入选中行"
+    :ok-button-props="{ disabled: !selectedSales.length || !source || loadingSource || !mayImport }"
+    :ok-text="'引入选中行（' + selectedSales.length + '）'"
     @ok="acceptSales"
+    @cancel="closeSales"
   >
     <a-space wrap>
       <a-input-search
-        v-if="!original"
+        v-if="!salesLocked"
         v-model:value="keyword"
         placeholder="按销售单号查找"
         allow-clear
@@ -219,17 +246,17 @@
         @search="findSales()"
       />
       <a-select
-        v-if="!original"
-        style="width: 260px"
+        v-if="!salesLocked"
+        style="width: min(260px, 74vw)"
         :value="source?.id"
         placeholder="请选择销售订单"
         :disabled="loadingSource"
-        :options="choices.map((c: SalesOrder) => ({ label: c.number, value: c.id }))"
+        :options="choices"
         @change="selectSales"
       />
-      <span v-else>{{ source?.number }}</span>
+      <span v-else class="technical-value">销售订单 · {{ source?.number || draft.salesNumber || '—' }}</span>
       <a-pagination
-        v-if="!original && sourceTotal > PAGE_SIZE"
+        v-if="!salesLocked && sourceTotal > PAGE_SIZE"
         :current="sourcePage"
         :page-size="PAGE_SIZE"
         :total="sourceTotal"
@@ -240,17 +267,28 @@
       />
     </a-space>
     <RecordTable
+      ref="detailTable"
       :table-id="TABLE_ID_CONST.BUSINESS.ORDER_CUSTOM_SOURCE"
       :columns="sourceColumns"
       row-key="id"
       :loading="loadingSource"
       :data-source="candidates"
-      :row-selection="{ selectedRowKeys: checked, onChange: (ids: Id[]) => (checked = ids) }"
+      :row-selection="{ selectedRowKeys: checked, onChange: checkSales }"
+      @local-rows="syncRows"
       size="small"
       bordered
       :pagination="false"
       :scroll="{ x: 'max-content', y: 360 }"
-    />
+    >
+      <template #action>
+        <span v-if="source" role="status">已选 {{ selectedSales.length }} 行 · 显示 {{ matched.length }} / {{ candidates.length }} 行</span>
+        <a-button v-if="detailTable?.hasQuery" :disabled="loadingSource" @click="detailTable.reset()">清除筛选与排序</a-button>
+      </template>
+      <template #bodyCell="{ column, text }">
+        <span class="technical-value">{{ column.dataIndex === 'quantity' ? displayDecimal(text) : text || '—' }}</span>
+      </template>
+      <template #emptyText>{{ candidates.length ? '没有匹配的销售行，请调整筛选条件' : source ? '没有可引入的销售明细' : '请选择已审核的销售单' }}</template>
+    </RecordTable>
   </a-modal>
   <a-modal v-model:open="historyOpen" title="变更记录" :footer="null">
     <a-list size="small" :data-source="events">
@@ -261,14 +299,15 @@
   </a-modal>
 </template>
 <script setup lang="ts">
-  import { computed, ref, watch, onBeforeUnmount } from 'vue';
+  import { computed, nextTick, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { Modal, message } from 'ant-design-vue';
   import type { Id } from '/@/types/id';
-  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import { useRecordList, type RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import FileUpload from '/@/components/support/file-upload/index.vue';
@@ -300,6 +339,7 @@
     type CustomOrder,
     type Kind,
     type Line,
+    type Technical,
   } from '/@/api/business/order/custom/custom-model';
   import { salesApi } from '/@/api/business/sales/order/order-api';
   import type { SalesOrder } from '/@/api/business/sales/order/order-model';
@@ -355,11 +395,91 @@
       ['number', 'dueDate', 'customerId', 'skuId', 'quantity', 'status', 'lineClosed'].every(sales.view)
   );
   const section = ref('lines');
-  const styleIndex = ref(0);
-  const style = computed(() => draft.value.technicalData?.[styleIndex.value]);
-  const styleOptions = computed(() => draft.value.technicalData?.map((item, index) => ({ value: index, label: item.itemCode })));
   const sourceView = (key: string) => user.hasPermission('product:item:query') && user.canViewField('productItem', key);
   const showTechnical = computed(() => !!original.value && view('technicalData') && view('skuId') && view('lines') && sourceView('code'));
+  const canPreviewFiles = computed(() => sourceView('attachments') && user.hasPermission('support:file:query'));
+  // 快照没有归档明细主键。按对象分配临时键，同部位同尺码也不得合并，查排不改变原单。
+  const snapshotKeys = new WeakMap<object, string>();
+  let snapshotSequence = 0;
+  function snapshotKey(row: object) {
+    if (!snapshotKeys.has(row)) snapshotKeys.set(row, 'technical-' + ++snapshotSequence);
+    return snapshotKeys.get(row)!;
+  }
+  function numericColumn(dataIndex: string, title: string, width = 130) {
+    return { dataIndex, title, numeric: true, width, ...detailHeader(true, (row: object) => Reflect.get(row, dataIndex)) };
+  }
+  const position = { title: '部位', dataIndex: 'position', width: 140 };
+  const remark = { title: '备注', dataIndex: 'remark', width: 240 };
+  const technicalGroups = [
+    {
+      key: 'measurements',
+      title: '尺寸表',
+      tableId: TABLE_ID_CONST.BUSINESS.ORDER_CUSTOM_MEASUREMENTS,
+      columns: [
+        position,
+        { title: '尺码', dataIndex: 'sizeCode', width: 110 },
+        numericColumn('length', '尺寸', 110),
+        numericColumn('tolerance', '允差', 110),
+        remark,
+      ],
+    },
+    {
+      key: 'crafts',
+      title: '工艺说明',
+      tableId: TABLE_ID_CONST.BUSINESS.ORDER_CUSTOM_CRAFTS,
+      columns: [position, { title: '工艺说明', dataIndex: 'instruction', width: 480 }],
+    },
+    {
+      key: 'operations',
+      title: '二次工艺',
+      tableId: TABLE_ID_CONST.BUSINESS.ORDER_CUSTOM_OPERATIONS,
+      columns: [{ title: '工艺名称', dataIndex: 'name', width: 200, configurable: false }, position, numericColumn('quantity', '数量'), remark],
+    },
+    { key: 'attachmentFiles', title: '技术附件' },
+  ] as const;
+  const permittedGroups = computed(() => technicalGroups.filter((group) => sourceView(group.key === 'attachmentFiles' ? 'attachments' : group.key)));
+  const countGroups = computed(() => permittedGroups.value.filter((group) => group.key !== 'attachmentFiles' || canPreviewFiles.value));
+  const technical = computed<Technical[]>(() => (showTechnical.value ? draft.value.technicalData ?? [] : []));
+  const overview = computed(() =>
+    technical.value.map((row) => ({
+      id: snapshotKey(row),
+      itemCode: row.itemCode,
+      version: row.version,
+      ...Object.fromEntries(countGroups.value.map(({ key }) => [key, row[key]?.length])),
+    }))
+  );
+  // 汇总保留款号和全部可见数量。单位随数量显示，查排仍使用原值，详细页签保留全称。
+  const styleColumns = computed(() => [
+    { title: '款号', dataIndex: 'itemCode', width: 166, configurable: false },
+    numericColumn('version', '版本', 96),
+    ...countGroups.value.map(({ key, title }) => numericColumn(key, key === 'attachmentFiles' ? '附件' : key === 'crafts' ? '工艺' : title, 96)),
+  ]);
+  type OverviewRow = (typeof overview.value)[number];
+  type QueryTable = { hasQuery: boolean; reset(): void };
+  const styleTable = shallowRef<QueryTable>();
+  const groupTable = shallowRef<QueryTable>();
+  const styleCount = ref(0);
+  const styles = useRecordList(() => overview.value, { disabled: () => busy.value });
+  const styleSelection = computed(() => ({
+    type: 'radio' as const,
+    selectedRowKeys: styles.current ? [styles.current.id] : [],
+    getCheckboxProps: (row: OverviewRow) => ({ disabled: busy.value, 'aria-label': '查看款号 ' + row.itemCode }),
+    onSelect: (row: OverviewRow) => {
+      if (!busy.value) styles.locate(row.id);
+    },
+  }));
+  function syncStyles(rows: OverviewRow[]) {
+    styleCount.value = rows.length;
+    if (!styles.current || !rows.includes(styles.current)) styles.locate(rows[0]?.id);
+  }
+  const style = computed(() => technical.value.find((row) => snapshotKey(row) === styles.current?.id));
+  const styleGroups = computed(() => permittedGroups.value.filter(({ key }) => style.value?.[key] != null));
+  const preferredGroup = ref('measurements');
+  const activeGroup = computed(() => styleGroups.value.find((group) => group.key === preferredGroup.value) ?? styleGroups.value[0]);
+  const groupKey = computed({
+    get: () => activeGroup.value?.key,
+    set: (key: string) => (preferredGroup.value = key),
+  });
   const operations = computed(() =>
     original.value && view('status') && view('kind')
       ? allowedActions(original.value, (op) => {
@@ -378,17 +498,67 @@
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
   const dirty = computed(() => visible.value && (initial.value !== draftValue(draft.value) || extra.dirty.value));
   const labels = (id?: Id, label?: string) => (id && label ? { [id]: label } : {});
+  const salesLocked = computed(() => !!original.value || !!draft.value.lines?.length);
+  const canReadPo = computed(() =>
+    notice.value && ['lines', 'salesId', 'salesLineId', 'skuId'].every(view) && ['number', 'lines', 'po'].every(sales.view)
+  );
+  // PO 属于销售订单。只按有权读取的来源行键回显，不写入通知草稿和保存载荷。
+  const salesPoByLine = shallowRef(new Map<Id, string>());
+  function rememberSalesPo(sale: SalesOrder) {
+    if (!canReadPo.value || sale.id !== draft.value.salesId) return;
+    const values = new Map<Id, string>();
+    for (const row of sale.lines ?? []) if (row.id && row.po) values.set(row.id, row.po);
+    salesPoByLine.value = values;
+  }
+  const salesPo = (row: Line) => (canReadPo.value && row.salesLineId ? salesPoByLine.value.get(row.salesLineId) : undefined);
+  async function readSalesPo(id: Id, ticket: number) {
+    try {
+      const { data } = await salesApi.detail(id);
+      if (ticket === epoch && isCurrentSession(session) && data.id === id) rememberSalesPo(data);
+    } catch {
+      if (ticket === epoch && isCurrentSession(session) && canReadPo.value) message.warning('未取得销售明细的 PO，请重新打开核对');
+    }
+  }
   const columns = computed(() => [
-    ...['skuId', 'quantity', 'lineRemark', 'productionId']
-      .filter((key) => view(key) && (key !== 'productionId' || notice.value))
+    ...['skuId', 'salesPo', 'quantity', 'lineRemark', 'productionId']
+      .filter((key) => (key === 'salesPo' ? canReadPo.value && !!draft.value.salesId : view(key) && (key !== 'productionId' || notice.value)))
       .map((key) => ({
-        title: titles[key],
+        title: key === 'salesPo' ? '销售 PO' : titles[key],
         dataIndex: key === 'productionId' ? 'productionNo' : key,
-        width: key === 'skuId' ? 330 : key === 'quantity' ? 140 : 220,
+        width: key === 'skuId' ? 320 : key === 'salesPo' ? 150 : key === 'quantity' ? 124 : 220,
+        configurable: !mayAppend.value || !['skuId', 'quantity'].includes(key),
+        customCell: () => ({ 'data-custom-field': key }),
+        ...(key === 'skuId' ? detailHeader(false, (row: Line) => row.skuLabel) : {}),
+        ...(key === 'salesPo' ? detailHeader(false, salesPo) : {}),
+        ...(key === 'quantity' ? detailHeader(true, (row: Line) => row.quantity) : {}),
       })),
-    ...rows.columns('lines'),
-    ...(mayAppend.value && (!notice.value || mayImport.value) ? [{ title: '操作', dataIndex: 'remove', width: 80 }] : []),
+    ...rows.columns('lines').map((column) => ({ ...column, customCell: () => ({ 'data-custom-field': column.dataIndex }) })),
+    ...(mayAppend.value && (!notice.value || mayImport.value) ? [{ title: '操作', dataIndex: 'remove', width: 80, headerQuery: false }] : []),
   ]);
+  const lineArea = ref<HTMLElement>();
+  const { detailTable: lineTable, matched: visibleLines, syncRows: syncLines } = useDetailPage(computed(() => draft.value.lines || []));
+  const selectedProduction = ref<Id>();
+  // 一个通知可生成多张生产单。整单转出必须保留生产单边界，不能把被表头筛掉的行悄悄带入。
+  const productionOptions = computed(() => {
+    const groups = new Map<Id, { label: string; value: Id; count: number; disabled: boolean }>();
+    if (!canCooperate.value || !view('lines')) return [];
+    const displayed = new Set(visibleLines.value);
+    for (const row of draft.value.lines || []) {
+      if (!row.productionId || !row.productionNo) continue;
+      const group = groups.get(row.productionId) ?? { label: row.productionNo, value: row.productionId, count: 0, disabled: false };
+      group.count++;
+      if (!displayed.has(row)) group.disabled = true;
+      groups.set(group.value, group);
+    }
+    return [...groups.values()].map((option) => ({ ...option, label: option.label + '（' + option.count + ' 行）' }));
+  });
+  const hiddenProduction = computed(() => productionOptions.value.some((option) => option.disabled));
+  const productionTarget = computed(() => {
+    const options = productionOptions.value;
+    const selected = options.length === 1 ? options[0] : options.find((option) => option.value === selectedProduction.value);
+    if (!selected || selected.disabled) return;
+    return draft.value.lines?.find((row) => row.productionId === selected.value);
+  });
   provideRowSheet(
     () => draft.value,
     () => write('lines'),
@@ -404,7 +574,21 @@
     return local.get(row)!;
   }
   function append() {
-    if (mayAppend.value && !notice.value) draft.value.lines?.push({});
+    if (!mayAppend.value || busy.value || notice.value || !draft.value.lines) return;
+    draft.value.lines.push({});
+    void revealLine(draft.value.lines.length - 1);
+  }
+  async function revealLine(index: number, field?: string) {
+    const row = draft.value.lines?.[index];
+    if (!row) return;
+    section.value = 'lines';
+    await nextTick();
+    lineTable.value?.reset();
+    await nextTick();
+    const target = Array.from(lineArea.value?.querySelectorAll?.<HTMLElement>('tr[data-row-key]') ?? []).find((el) => el.dataset.rowKey === rowKey(row));
+    const cell = field && Array.from(target?.querySelectorAll<HTMLElement>('[data-custom-field]') ?? []).find((el) => el.dataset.customField === field);
+    (cell || target)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    (cell || target)?.querySelector<HTMLElement>('input:not(:disabled),textarea:not(:disabled)')?.focus({ preventScroll: true });
   }
   function remove(row: Line) {
     draft.value.lines = draft.value.lines?.filter((item) => item !== row);
@@ -412,73 +596,101 @@
   const picker = ref(false),
     loadingSource = ref(false),
     keyword = ref('');
-  const choices = ref<SalesOrder[]>([]),
+  const choices = ref<{ label: string; value: Id }[]>([]),
     source = ref<SalesOrder>(),
     checked = ref<Id[]>([]);
   const sourceTotal = ref(0),
     sourcePage = ref(1);
-  const candidates = computed(() =>
-    (source.value?.lines || []).filter(
-      (row) =>
-        row.id && row.skuId && row.quantity && row.lineClosed === 'false' && !draft.value.lines?.some((existing) => existing.salesLineId === row.id)
-    )
-  );
+  const candidates = computed(() => {
+    const used = new Set(draft.value.lines?.map((line) => line.salesLineId));
+    return (source.value?.lines || []).flatMap(({ id, skuId, skuLabel, po, quantity, lineClosed }) =>
+      id && skuId && quantity && lineClosed === 'false' && !used.has(id)
+        ? [{ id, skuId, skuLabel, quantity, ...(canReadPo.value ? { po } : {}) }]
+        : []
+    );
+  });
+  const { detailTable, matched, syncRows } = useDetailPage(candidates, checked, (row) => row.id);
+  const inScope = computed(() => new Set(matched.value.map((row) => row.id)));
+  const selectedSales = computed(() => {
+    const ids = new Set(checked.value);
+    return candidates.value.filter((row) => row.id && ids.has(row.id) && inScope.value.has(row.id));
+  });
   const sourceColumns = computed(() => [
-    { title: '款色码规格', dataIndex: 'skuLabel', width: 320 },
-    ...(sales.view('po') ? [{ title: 'PO', dataIndex: 'po', width: 180 }] : []),
-    { title: '件数', dataIndex: 'quantity', width: 150 },
+    { title: '款色码规格', dataIndex: 'skuLabel', width: 320, configurable: false },
+    ...(canReadPo.value ? [{ title: 'PO', dataIndex: 'po', width: 180 }] : []),
+    { title: '件数', dataIndex: 'quantity', width: 150, ...detailHeader(true, (row: { quantity?: string }) => row.quantity) },
   ]);
+  let sourceEpoch = 0;
+  let appliedKeyword = '';
+  const activeSales = () => picker.value && visible.value && !busy.value && mayImport.value && isCurrentSession(session);
+  function checkSales(ids: Id[]) {
+    if (activeSales() && !loadingSource.value) checked.value = ids.filter((id) => inScope.value.has(id));
+  }
+  function closeSales() {
+    sourceEpoch++;
+    picker.value = false;
+    loadingSource.value = false;
+    source.value = undefined;
+    checked.value = [];
+    choices.value = [];
+    detailTable.value?.reset();
+  }
   function openSales() {
-    if (!mayImport.value || busy.value) return;
+    if (!mayImport.value || busy.value || picker.value || !visible.value || !isCurrentSession(session)) return;
     picker.value = true;
     keyword.value = '';
     source.value = undefined;
     choices.value = [];
     checked.value = [];
     sourceTotal.value = 0;
-    if (draft.value.salesId) void selectSales(draft.value.salesId);
+    if (salesLocked.value && draft.value.salesId) void selectSales(draft.value.salesId);
     else void findSales();
   }
-  async function findSales(pageNum = 1) {
-    if (!mayImport.value || loadingSource.value) return;
-    const ticket = epoch;
+  async function findSales(pageNum?: number) {
+    if (!activeSales() || loadingSource.value || salesLocked.value) return;
+    const ticket = ++sourceEpoch;
+    const term = pageNum == null ? keyword.value.trim() : appliedKeyword;
+    detailTable.value?.reset();
     loadingSource.value = true;
     source.value = undefined;
     checked.value = [];
     try {
-      const { data } = await salesApi.page({ pageNum, pageSize: PAGE_SIZE, keyword: keyword.value.trim(), status: 'APPROVED' });
-      if (ticket !== epoch || !isCurrentSession(session)) return;
-      sourcePage.value = pageNum;
+      const { data } = await salesApi.page({ pageNum: pageNum ?? 1, pageSize: PAGE_SIZE, keyword: term, status: 'APPROVED' });
+      if (ticket !== sourceEpoch || !activeSales()) return;
+      appliedKeyword = term;
+      sourcePage.value = pageNum ?? 1;
       sourceTotal.value = Number(data.total);
-      choices.value = data.list.filter((row) => !!row.number && !!row.customerId);
+      choices.value = data.list.flatMap((row) => (row.number && row.customerId ? [{ label: row.number, value: row.id }] : []));
       if (!choices.value.length) message.info('没有符合条件的已审核销售单');
     } finally {
-      loadingSource.value = false;
+      if (ticket === sourceEpoch) loadingSource.value = false;
     }
   }
   async function selectSales(id: Id) {
-    if (!mayImport.value || loadingSource.value) return;
-    if (draft.value.lines?.length && draft.value.salesId !== id) {
+    if (!activeSales() || loadingSource.value) return;
+    if (salesLocked.value && draft.value.salesId !== id) {
       message.warning('同一通知只能选择一张销售单');
       return;
     }
-    const ticket = epoch;
+    const ticket = ++sourceEpoch;
+    detailTable.value?.reset();
     source.value = undefined;
     checked.value = [];
     loadingSource.value = true;
     try {
       const { data } = await salesApi.detail(id);
-      if (ticket !== epoch || !isCurrentSession(session) || !mayImport.value) return;
-      if (data.status !== 'APPROVED' || !data.customerId || !data.dueDate) return message.warning('来源不可用');
+      if (ticket !== sourceEpoch || !activeSales()) return;
+      if (data.id !== id || !data.number || data.status !== 'APPROVED' || !data.customerId || !data.dueDate) return message.warning('来源不可用');
       source.value = data;
     } finally {
-      loadingSource.value = false;
+      if (ticket === sourceEpoch) loadingSource.value = false;
     }
   }
   function acceptSales() {
     const sale = source.value;
-    if (!sale || !mayImport.value || !checked.value.length) return;
-    const selected = candidates.value.filter((row) => row.id && checked.value.includes(row.id));
+    if (!sale || !activeSales() || loadingSource.value || !selectedSales.value.length) return;
+    const selected = selectedSales.value;
+    if (salesLocked.value && draft.value.salesId !== sale.id) return;
     Object.assign(draft.value, {
       salesId: sale.id,
       salesNumber: sale.number,
@@ -487,8 +699,11 @@
       customerName: sale.customerName,
       dueDate: sale.dueDate,
     });
+    rememberSalesPo(sale);
+    const index = draft.value.lines?.length ?? 0;
     draft.value.lines?.push(...selected.map((row) => ({ salesLineId: row.id, skuId: row.skuId, skuLabel: row.skuLabel, quantity: row.quantity })));
-    picker.value = false;
+    closeSales();
+    void revealLine(index);
   }
   const events = ref<{ operation: string; occurTime: string }[]>([]),
     historyOpen = ref(false);
@@ -507,19 +722,19 @@
   }
   function reset() {
     epoch++;
+    salesPoByLine.value = new Map();
+    selectedProduction.value = undefined;
     section.value = 'lines';
-    styleIndex.value = 0;
+    styles.locate(undefined);
+    preferredGroup.value = 'measurements';
     visible.value = false;
     busy.value = false;
     collapsed.value = false;
     original.value = undefined;
     draft.value = {};
-    picker.value = false;
+    closeSales();
     historyOpen.value = false;
     events.value = [];
-    checked.value = [];
-    source.value = undefined;
-    choices.value = [];
   }
   async function leave() {
     return !visible.value || !!(await panel.value?.requestClose());
@@ -555,13 +770,16 @@
       if (doc?.salesId && write('lines')) {
         const sale = (await salesApi.detail(doc.salesId)).data;
         if (ticket !== epoch || !isCurrentSession(session)) return;
+        if (sale.id !== doc.salesId) return message.warning('销售来源不匹配，请重新打开核对');
         draft.value.salesVersion = sale.version;
+        rememberSalesPo(sale);
       }
       await extra.load(doc?.id, doc?.version, false, doc, editable.value);
       if (ticket !== epoch || !isCurrentSession(session)) return;
       if (!extra.ready.value || extra.problem.value) return message.warning(extra.problem.value || '请刷新页面配置');
       initial.value = draftValue(draft.value);
       visible.value = true;
+      if (doc?.salesId && doc.lines?.length && !write('lines') && canReadPo.value) void readSalesPo(doc.salesId, ticket);
     } finally {
       if (ticket === epoch) busy.value = false;
     }
@@ -581,9 +799,16 @@
     const body = headerBody(doc, write);
     if (write('lines')) {
       if (!doc.lines?.length) return message.warning('请至少选择一条明细');
-      if (doc.lines.some((row) => !row.skuId || !row.quantity || numberIssue(row.quantity, 'quantity'))) return message.warning('请核对规格和件数');
+      const index = doc.lines.findIndex((row) => !row.skuId || !row.quantity || numberIssue(row.quantity, 'quantity'));
+      if (index >= 0) {
+        void revealLine(index, doc.lines[index].skuId ? 'quantity' : 'skuId');
+        return message.warning('请核对第 ' + (index + 1) + ' 行规格和件数');
+      }
       const invalid = rows.missing(doc, original.value, () => write('lines'));
-      if (invalid) return message.warning(invalid.message);
+      if (invalid) {
+        void revealLine(invalid.index, invalid.code);
+        return message.warning(invalid.message);
+      }
       const output = doc.lines.map((row) => lineBody(row, notice.value, write));
       rows.prepare('lines', doc, original.value, output);
       body.lines = output;
@@ -602,15 +827,16 @@
       if (ticket === epoch) busy.value = false;
     }
   }
-  async function openCooperation(line: Line) {
-    if (!original.value || busy.value || dirty.value || !canCooperate.value || !isCurrentSession(session)) return;
+  async function openCooperation() {
+    const line = productionTarget.value;
+    if (!line || !original.value || busy.value || dirty.value || !canCooperate.value || !isCurrentSession(session)) return;
     const source = cooperationSource(original.value, line);
     if (!source) return message.warning('生产单明细或版本不完整，请刷新后再试');
     const ticket = epoch;
     busy.value = true;
     try {
       const { data } = await previewProductionTransfer(source.id, source.version, 'cooperation');
-      if (ticket !== epoch || !isCurrentSession(session) || !canCooperate.value) return;
+      if (ticket !== epoch || !isCurrentSession(session) || !canCooperate.value || productionTarget.value !== line) return;
       const matched = resolveSelection({ id: source.id, version: source.version }, data, source.ids, 'cooperation');
       if (!matched || data.id !== source.id || data.version !== source.version || data.lines?.length !== source.ids.length || !data.orderNo) {
         return message.warning('生产单状态、版本或明细已变化，请核对原生产单');
@@ -669,12 +895,45 @@
   .head :deep(.ant-picker) {
     width: 100%;
   }
+  .custom-sku.ant-select-single :deep(.ant-select-selector) {
+    min-height: 32px;
+    height: auto;
+    align-items: center;
+  }
+  .custom-sku.ant-select-single :deep(.ant-select-selector .ant-select-selection-item) {
+    padding-block: 4px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 20px;
+  }
+  :global(.custom-order-sku-options .ant-select-item-option .ant-select-item-option-content) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 480px) {
+    .custom-sku {
+      max-width: 70vw;
+    }
+  }
   .technical {
     min-width: 0;
+  }
+  .current-style {
+    display: block;
+    margin-top: 12px;
+    overflow-wrap: anywhere;
+  }
+  .technical-value {
     overflow-wrap: anywhere;
     white-space: pre-wrap;
   }
   .style-select {
     width: min(280px, 65vw);
+  }
+  .line-area {
+    min-width: 0;
+  }
+  .transfer-hint {
+    color: var(--di-secondary);
   }
 </style>
