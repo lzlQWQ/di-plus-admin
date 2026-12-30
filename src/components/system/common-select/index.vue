@@ -1,31 +1,96 @@
 <template>
-  <a-select
-    v-model:value="selectValue"
-    :allow-clear="true"
-    :mode="multiple ? 'multiple' : undefined"
-    :disabled="disabled"
-    :filter-option="remoteSearch ? false : filterByLabel"
-    :loading="loading"
-    :options="visibleOptions"
-    :placeholder="placeholder"
-    :show-search="true"
-    :size="size"
-    :style="{ width }"
-    @change="handleChange"
-    @search="handleSearch"
-    @dropdown-visible-change="handleDropdownVisibleChange"
-  />
+  <span class="common-select-shell" :style="[{ width }, $attrs.style as StyleValue]">
+    <a-select
+      v-bind="$attrs"
+      v-model:value="selectValue"
+      :allow-clear="true"
+      :mode="multiple ? 'multiple' : undefined"
+      :disabled="disabled"
+      :filter-option="remoteSearch ? false : filterByLabel"
+      :loading="loading"
+      :options="visibleOptions"
+      :dropdown-style="dropdownStyle($attrs)"
+      :dropdown-match-select-width="dropdownWidth($attrs)"
+      :title="selectedReference || ($attrs.title as string | undefined)"
+      :aria-description="selectedReference || ($attrs['aria-description'] as string | undefined)"
+      :placeholder="placeholder"
+      :show-search="true"
+      :size="size"
+      style="width: 100%; min-width: 0; flex: 1 1 auto"
+      @change="handleChange"
+      @search="handleSearch"
+      @dropdown-visible-change="handleDropdownVisibleChange"
+      @focus="focused = true"
+      @blur="focused = false"
+    >
+      <template v-if="canInspect && dropdownOpen" #option="entry">
+        <span v-candidate="entry.value" class="reference-option" :title="candidateTitle(entry.value, entry.label) || entry.label">
+          <span class="option-label">{{ entry.label }}</span>
+          <span v-if="summary(entry.value)" class="option-fields">{{ summary(entry.value) }}</span>
+        </span>
+      </template>
+    </a-select>
+    <a-popover
+      v-if="inspectable"
+      v-model:open="inspectorOpen"
+      placement="bottomRight"
+      trigger="click"
+      :destroy-tooltip-on-hide="true"
+    >
+      <template #content>
+        <div
+          :id="inspectorId"
+          v-focus-details
+          role="region"
+          aria-label="已选档案资料"
+          class="reference-details"
+          aria-live="polite"
+          tabindex="0"
+          @keydown="detailsKeydown"
+        >
+          <div v-for="row in selectedRows" :key="row.value" class="reference-entry">
+            <strong>{{ row.label }}</strong>
+            <div v-if="summary(row.value)">{{ summary(row.value) }}</div>
+          </div>
+          <span v-if="readingFields">正在读取档案资料…</span>
+          <span v-else-if="!selectedReference">暂无可显示的扩展资料</span>
+        </div>
+      </template>
+      <button
+        ref="inspectorButton"
+        type="button"
+        aria-label="查看已选档案资料"
+        :aria-expanded="inspectorOpen"
+        :aria-controls="inspectorOpen ? inspectorId : undefined"
+        class="inspect-reference"
+        :title="selectedReference || '查看已选档案资料'"
+        @click.stop
+        @mousedown.stop
+        @dblclick.stop
+        @keydown="inspectorKeydown"
+      >
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.4" />
+          <path d="M8 7v4M8 4.5v.4" stroke-linecap="round" />
+        </svg>
+      </button>
+    </a-popover>
+  </span>
 </template>
 
 <script setup lang="ts">
   import type { DefaultOptionType, SelectValue } from 'ant-design-vue/es/select';
-  import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
+  import { computed, getCurrentInstance, onMounted, onBeforeUnmount, ref, shallowReactive, shallowRef, watch, type CSSProperties, type ObjectDirective, type StyleValue } from 'vue';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import { inspectionAccess } from '/@/api/business/supply/quality-model';
+  import { useUserStore } from '/@/store/modules/system/user';
   import { COMMON_SELECT_LOADER_MAP, excludeOptions, type CommonSelectType, type CommonSelectParams } from './loaders';
+  import { accessoryReference, inspectionKind, inspectionMaterialId, inspectionMaterialReference, referenceId, selectReference, type ReferenceOption } from './references';
   import { errorReporter } from '/@/lib/error-reporter';
   import { toId, type Id, type IdInput } from '/@/types/id';
   import type { SelectOption } from '/@/types/select-option';
 
-  defineOptions({ name: 'CommonSelect' });
+  defineOptions({ name: 'CommonSelect', inheritAttrs: false });
 
   interface CommonSelectProps {
     type: CommonSelectType;
@@ -44,8 +109,8 @@
     historicalLabels?: Readonly<Record<Id, string>>;
   }
 
-  interface CommonSelectOption extends Omit<SelectOption, 'value'> {
-    value: Id;
+  interface CommonSelectOption extends Omit<SelectOption, 'value'>, ReferenceOption {
+    disabled?: boolean;
   }
 
   const props = withDefaults(defineProps<CommonSelectProps>(), {
@@ -82,6 +147,7 @@
   }
   const loadFailed = ref(false);
   const options = ref<CommonSelectOption[]>([]);
+  const optionRevision = ref(0);
   const pagedSelectors: CommonSelectType[] = [
     'personnelEmployee',
     'personnelTeam',
@@ -99,55 +165,286 @@
     'taskProduction',
     'notice',
   ];
-  const visibleOptions = computed(() => {
-    const visible = excludeOptions(options.value, props.excludeValues);
-    // 远程搜索结果只有当前一页，已选行不在本页时保留授权标签，不能将主键显示为名称。
-    if (pagedSelectors.includes(props.type)) {
-      const entries = visible.map((entry) => ({ ...entry, label: entry.label && entry.label !== entry.value ? entry.label : '—' }));
-      const value = selectValue.value;
-      if (typeof value !== 'string' || entries.some((entry) => entry.value === value)) return entries;
-      const label = props.historicalLabels?.[value] || selectedLabel.value || '—';
-      return [...entries, { value, label: label === value ? '—' : label, disabled: true }];
-    }
-    if (props.historicalLabels) {
-      const known = new Set(visible.filter((entry) => entry.label).map((entry) => entry.value));
-      const selected = Array.isArray(selectValue.value) ? selectValue.value : selectValue.value ? [selectValue.value] : [];
-      return [
-        ...visible.filter((entry) => entry.label),
-        ...selected
-          .filter((id) => !known.has(id))
-          .map((value) => {
-            const label = props.historicalLabels?.[value];
-            return { value, label: label ? label + (loading.value || loadFailed.value ? '' : '（已停用）') : '—', disabled: !props.multiple };
-          }),
-      ];
-    }
-    if (!['ruleWarehouse', 'ruleDepartment', 'ruleCategory', 'basicTrade', 'freightSupplier', 'basicTransport', 'basicBankAccount', 'basicDeliveryCompany', 'basicDeliveryAddress', 'customer', 'productBrand', 'productStandard', 'user', 'basicDeliveryCategory', 'deliverySupplier', 'basicCompany', 'basicCountry', 'basicCurrency', 'supplySubject'].includes(props.type)) return visible;
-    // 候选加载中或当前员工不在可见范围时，阻止 Select 默认将主键作为标签展示。
-    const selected = Array.isArray(selectValue.value) ? selectValue.value : selectValue.value ? [selectValue.value] : [];
-    const known = new Set(visible.map((entry) => entry.value));
-    return [
-      ...visible.map((entry) => ({ ...entry, label: entry.label && entry.label !== entry.value ? entry.label : '—' })),
-      ...selected
-        .filter((id) => !known.has(id))
-        .map((value) => ({
-          value,
-          label:
-            props.type !== 'user' && props.historicalLabel
-              ? (props.multiple ? props.historicalLabel.split('、')[selected.indexOf(value)] || '—' : props.historicalLabel) + '（已失效）'
-              : '—',
-          disabled: true,
-        })),
-    ];
-  });
   const selectValue = ref<Id | Id[] | undefined>(normalizeValue(props.value));
-  const selectedLabel = ref<string>();
-  watch(selectValue, (value) => {
-    selectedLabel.value = options.value.find((item) => item.value === value)?.label;
-  }, { flush: 'sync' });
+  const selectedIds = computed(() => {
+    const current = selectValue.value;
+    return Array.isArray(current) ? current : current ? [current] : [];
+  });
+  const paged = computed(() => pagedSelectors.includes(props.type));
+  const selectedLabels = shallowRef(new Map<Id, string>());
+  const originalLabels = shallowRef(new Map<Id, string>());
+  function displayLabel(value: Id, label?: string) {
+    return label && (label !== value || props.type === 'processOutsourceFactoryType') ? label : undefined;
+  }
+  function rememberLabels() {
+    if (!paged.value) return;
+    const previous = selectedLabels.value;
+    const labels = new Map<Id, string>();
+    const wanted = new Set(selectedIds.value);
+    for (const row of options.value) {
+      if (!wanted.delete(row.value)) continue;
+      const label = displayLabel(row.value, row.label);
+      if (label && !props.excludeValues.includes(row.value)) labels.set(row.value, label);
+      if (!wanted.size) break;
+    }
+    for (const value of wanted) {
+      const label = previous.get(value);
+      if (label && !props.excludeValues.includes(value)) labels.set(value, label);
+    }
+    selectedLabels.value = labels;
+  }
+  function missingLabel(value: Id) {
+    const saved = displayLabel(value, props.historicalLabels?.[value]);
+    if (paged.value) return saved || selectedLabels.value.get(value) || '—';
+    const label = props.historicalLabels ? saved : originalLabels.value.get(value);
+    if (!label || loading.value || loadFailed.value) return label || '—';
+    return label + (props.historicalLabels ? '（已停用）' : '（已失效）');
+  }
+  const visibleOptions = computed(() => {
+    // Select 会把选项的额外属性透传给 DOM，授权单头键和检验业务数据仅在组件内部使用。
+    const visible = excludeOptions(options.value, props.excludeValues).map((row) => {
+      const label = displayLabel(row.value, row.label) || '—';
+      if (inspectionKind(props.type)) {
+        return row.disabled == null ? { value: row.value, label } : { value: row.value, label, disabled: row.disabled };
+      }
+      if (!row.referenceKeys && label === row.label) return row;
+      const item = { ...row, label };
+      delete item.referenceKeys;
+      return item;
+    });
+    // 所有选择器均需显式给已选项补位，否则 Select 会把当前页外或无权记录的主键当作名称。
+    if (!selectedIds.value.length) return visible;
+    const known = new Set(visible.map((entry) => entry.value));
+    for (const value of new Set(selectedIds.value)) {
+      if (!known.has(value)) visible.push({ value, label: missingLabel(value), disabled: !props.multiple });
+    }
+    return visible;
+  });
+  const user = useUserStore();
+  function authorizedSource(source: ReturnType<typeof selectReference>) {
+    if (!source) return;
+    const kind = inspectionKind(props.type);
+    if (kind) {
+      const access = inspectionAccess(kind);
+      const mode = props.params.inspectionSource ?? 'RECEIPT';
+      if (!access.can('transfer') || !access.viewForSource('sourceId', mode)) return;
+      if (source === inspectionMaterialReference(props.type, props.params) && !access.viewForSource('materialId', mode)) return;
+    }
+    if (accessoryReference(props.type, props.params)) {
+      // 销售候选混合两类档案，一类有权不能代另一类放行。
+      const permission = source === 'materialItem' ? 'material:item:query' : 'material:accessory:query';
+      if (!user.permissionsReady || !user.hasPermission('sales:order:query') || !user.canViewField('salesOrder', 'costs') ||
+        !user.canViewField('salesOrder', 'costMaterialId') || !user.hasPermission(permission) ||
+        !user.canViewField(source, 'code') || !user.canViewField(source, 'name')) return;
+    }
+    return source;
+  }
+  const referenceSource = computed(() => authorizedSource(selectReference(props.type, props.params)));
+  const secondarySource = computed(() => authorizedSource(
+    accessoryReference(props.type, props.params) ?? inspectionMaterialReference(props.type, props.params)
+  ));
+  function dropdownStyle(attrs: Record<string, unknown>): CSSProperties | undefined {
+    const style = (attrs['dropdown-style'] ?? attrs.dropdownStyle) as CSSProperties | undefined;
+    if (!dropdownOpen.value || !canInspect.value) return style;
+    const limit = typeof style?.maxWidth === 'number' ? style.maxWidth + 'px' : style?.maxWidth;
+    const minWidth = 'min(440px, calc(100vw - 24px)' + (limit ? ', ' + limit : '') + ')';
+    return { minWidth, maxWidth: 'calc(100vw - 24px)', ...style };
+  }
+  function dropdownWidth(attrs: Record<string, unknown>): number | boolean | undefined {
+    const override = attrs['dropdown-match-select-width'] ?? attrs.dropdownMatchSelectWidth;
+    if (typeof override === 'number' || typeof override === 'boolean') return override;
+    // Ant 默认等宽时不做水平避让。数字宽度兼顾视口右侧定位与虚拟滚动。
+    return dropdownOpen.value && canInspect.value ? 440 : undefined;
+  }
+  const dropdownOpen = ref(false);
+  const focused = ref(false);
+  const inspectorOpen = ref(false);
+  const inspectorId = 'select-reference-' + getCurrentInstance()!.uid;
+  const inspectorButton = ref<HTMLButtonElement>();
+  let pendingDetails: ResizeObserver | undefined;
+  function stopDetailsFocus() {
+    pendingDetails?.disconnect();
+    pendingDetails = undefined;
+  }
+  const vFocusDetails: ObjectDirective<HTMLElement> = {
+    mounted(el) {
+      // Popover 先挂载隐藏内容，再显示浮层。等资料区首次有尺寸，避免隐藏时 focus 无效。
+      stopDetailsFocus();
+      if (!inspectorOpen.value) return;
+      if (typeof ResizeObserver === 'undefined') {
+        el.focus?.({ preventScroll: true });
+        return;
+      }
+      const observer = new ResizeObserver(([entry]) => {
+        if (pendingDetails !== observer || !entry?.contentRect.width || !entry.contentRect.height) return;
+        stopDetailsFocus();
+        const { activeElement, body } = el.ownerDocument;
+        // 浮层准备期间用户可能已按 Tab 到其他控件，不能再把焦点拉回来。
+        if (!inspectorOpen.value || !el.isConnected || (activeElement !== inspectorButton.value && activeElement !== body)) return;
+        el.focus({ preventScroll: true });
+      });
+      pendingDetails = observer;
+      observer.observe(el);
+    },
+    beforeUnmount: stopDetailsFocus,
+  };
+  function detailsKeydown(event: KeyboardEvent) {
+    if (event.key !== 'Escape' && event.key !== 'Tab') return;
+    event.stopPropagation();
+    if (event.key === 'Escape') event.preventDefault();
+    // Tab 保留默认前进/后退行为，从触发按钮继续，不跳到挂载浮层的页面末尾。
+    inspectorOpen.value = false;
+    inspectorButton.value?.focus?.({ preventScroll: true });
+  }
+  function inspectorKeydown(event: KeyboardEvent) {
+    // 保留原生按钮 Enter / 空格激活，阻止外层查询表单同时提交。
+    if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+    if (event.key === 'Escape' && inspectorOpen.value) {
+      event.stopPropagation();
+      event.preventDefault();
+      inspectorOpen.value = false;
+    }
+  }
+  function optionId(row: CommonSelectOption) {
+    return referenceId(props.type, props.params, row);
+  }
+  function secondaryId(row: CommonSelectOption) {
+    return inspectionKind(props.type) ? inspectionMaterialId(props.type, props.params, row) : optionId(row);
+  }
+  // 只认当前业务接口返回的有效候选。历史补位、已排除和仅有文字的选项不能凭 ID 反查来源。
+  const available = computed(() => {
+    const rows = new Map<Id, CommonSelectOption>();
+    if ((!referenceSource.value && !secondarySource.value) || loading.value || loadFailed.value) return rows;
+    const excluded = new Set(props.excludeValues);
+    const wanted = dropdownOpen.value ? undefined : new Set(selectedIds.value);
+    for (const entry of options.value) {
+      if (wanted && !wanted.has(entry.value)) continue;
+      if (!excluded.has(entry.value) && !entry.disabled && typeof entry.value === 'string' && /^[1-9]\d*$/.test(entry.value) &&
+        entry.label && entry.label !== '—' && entry.label !== entry.value &&
+        ((referenceSource.value && optionId(entry)) || (secondarySource.value && secondaryId(entry)))) rows.set(entry.value, entry);
+      if (wanted && rows.size === wanted.size) break;
+    }
+    return rows;
+  });
+  const selectedRows = computed(() => {
+    const rows: CommonSelectOption[] = [];
+    for (const id of new Set(selectedIds.value)) {
+      const row = available.value.get(id);
+      if (row) rows.push(row);
+    }
+    return rows;
+  });
+
+  // 只收集虚拟列表实际挂载的候选。滚动复用节点时换键，收起后只按需查看已选项。
+  const candidates = shallowReactive(new Map<HTMLElement, Id>());
+  function rememberCandidate(el: HTMLElement, { value }: { value: unknown }) {
+    if (typeof value === 'string' && value) candidates.set(el, value);
+    else candidates.delete(el);
+  }
+  const vCandidate: ObjectDirective<HTMLElement, unknown> = {
+    mounted: rememberCandidate,
+    updated: rememberCandidate,
+    unmounted: (el) => { candidates.delete(el); },
+  };
+  const renderedCandidates = computed(() => dropdownOpen.value ? [...new Set(candidates.values())] : []);
+  const settledCandidates = shallowRef<Id[]>([]);
+  watch(renderedCandidates, (ids, previous, cleanup) => {
+    const current = settledCandidates.value;
+    // 首屏直接读。连续滚动跨过多行时，只读最后停留的候选，收起或卸载时取消等待。
+    if (!ids.length || !previous.length || (ids.length === current.length && ids.every((id, i) => id === current[i]))) {
+      settledCandidates.value = ids;
+      return;
+    }
+    const timer = setTimeout(() => { settledCandidates.value = ids; }, 80);
+    cleanup(() => clearTimeout(timer));
+  });
+  const referenceRows = computed(() => {
+    if (!(dropdownOpen.value || inspectorOpen.value || focused.value)) return [];
+    if (dropdownOpen.value && settledCandidates.value !== renderedCandidates.value) return [];
+    const ids = new Set(selectedIds.value);
+    if (dropdownOpen.value) for (const id of settledCandidates.value) ids.add(id);
+    if (!ids.size) return [];
+    const rows: CommonSelectOption[] = [];
+    for (const id of ids) {
+      const row = available.value.get(id);
+      if (row) rows.push(row);
+    }
+    return rows;
+  });
+  function useOptionFields(source: typeof referenceSource, slot: string, id: typeof optionId) {
+    const rows = computed(() => source.value ? referenceRows.value.filter(row => id(row)) : []);
+    return useReferenceFields<CommonSelectOption>({
+      source: () => source.value,
+      slot,
+      label: '档案',
+      rows: () => rows.value,
+      id,
+      enabled: () => rows.value.length > 0,
+      // 下拉只剩一个候选时，选中前后的来源主键相同。选中或重新获取候选后仍需核对当前资料。
+      refreshKey: () => optionRevision.value + ':' + selectedIds.value.join(','),
+      view: 'list',
+    });
+  }
+  const primary = useOptionFields(referenceSource, 'select', optionId);
+  const secondary = useOptionFields(secondarySource, 'selectMaterial', secondaryId);
+  const canInspect = computed(() => primary.available.value || secondary.available.value);
+  const inspectable = computed(() => selectedRows.value.some(row =>
+    (primary.available.value && optionId(row)) || (secondary.available.value && secondaryId(row))));
+  watch(inspectable, (value) => { if (!value) inspectorOpen.value = false; });
+  const readingFields = computed(() => (!!referenceSource.value && primary.loading.value) || (!!secondarySource.value && secondary.loading.value));
+  const referenceLabels = computed(() => {
+    const labels = new Map<Id, string>();
+    if (!referenceRows.value.length) return labels;
+    for (const [source, fields, id] of [[referenceSource, primary, optionId], [secondarySource, secondary, secondaryId]] as const) {
+      if (!source.value || fields.loading.value || fields.failed.value || !fields.columns.value.length) continue;
+      for (const row of referenceRows.value) {
+        if (!id(row)) continue;
+        const parts: string[] = [];
+        for (const column of fields.columns.value) {
+          const text = column.companyDisplay(row);
+          if (text && text !== '—') parts.push(column.title.replace(/^档案·/, '') + ' ' + text);
+        }
+        if (!parts.length) continue;
+        const prefix = fields === secondary && inspectionKind(props.type) ? '物料·' : '';
+        const note = prefix + parts.join('　');
+        labels.set(row.value, [labels.get(row.value), note].filter(Boolean).join('　'));
+      }
+    }
+    return labels;
+  });
+  function summary(value: unknown) {
+    return typeof value === 'string' ? referenceLabels.value.get(value) : undefined;
+  }
+  function candidateTitle(value: unknown, label: unknown) {
+    const note = summary(value);
+    return note && typeof label === 'string' ? label + '　' + note : undefined;
+  }
+  const selectedReference = computed(() => {
+    if (!referenceLabels.value.size) return;
+    return selectedRows.value.map(row => candidateTitle(row.value, row.label))
+      .filter(Boolean).join('\n') || undefined;
+  });
+  watch([selectValue, () => props.excludeValues], rememberLabels, { flush: 'sync', deep: true });
 
   // 查询条件均为标量。比对快照，避免父表单每次重绘时的新对象触发重复请求。
   const queryContext = computed(() => JSON.stringify([props.type, props.remoteSearch, props.params]));
+  watch([queryContext, () => props.historicalLabel, () => props.multiple], () => {
+    // 旧接口用顿号拼接多选历史名称。按原始键绑定一次，删除或重排后不能再按当前位置猜测。
+    const labels = new Map<Id, string>();
+    const source = props.historicalLabel;
+    if (source && props.type !== 'user') {
+      const original = normalizeValue(props.value);
+      const ids = Array.isArray(original) ? original : original ? [original] : [];
+      const names = props.multiple ? source.split('、') : [source];
+      if (ids.length === names.length) {
+        ids.forEach((id, index) => {
+          const name = displayLabel(id, names[index]);
+          if (name) labels.set(id, name);
+        });
+      }
+    }
+    originalLabels.value = labels;
+  }, { immediate: true });
   watch(
     [queryContext, () => props.value, () => props.multiple],
     ([context], [previous]) => {
@@ -155,9 +452,10 @@
       if (context !== previous) {
         // 切换单据或上游关联后，旧上下文的候选和缓存名称均不能继续使用。
         clearTimeout(searchTimer);
+        inspectorOpen.value = false;
         searchKeyword.value = '';
         options.value = [];
-        selectedLabel.value = undefined;
+        selectedLabels.value = new Map();
         void loadOptions();
       } else if (
         props.remoteSearch &&
@@ -188,12 +486,14 @@
       if (generation !== requestGeneration) return;
       // 候选接口使用字符串主键；保留响应值，不重复格式化。
       options.value = (data ?? []) as CommonSelectOption[];
-      const current = options.value.find((option) => option.value === selectValue.value);
-      if (current) selectedLabel.value = current.label;
+      optionRevision.value++;
+      rememberLabels();
       loadFailed.value = false;
     } catch (error) {
       if (generation === requestGeneration) {
         loadFailed.value = true;
+        options.value = [];
+        selectedLabels.value = new Map();
         errorReporter.captureError(error);
       }
     } finally {
@@ -202,6 +502,8 @@
   }
 
   function handleDropdownVisibleChange(open: boolean): void {
+    dropdownOpen.value = open;
+    if (open) inspectorOpen.value = false;
     if (open && (loadFailed.value || (props.type === 'sampleRepair' && !loading.value && !options.value.length))) {
       void loadOptions();
     }
@@ -226,3 +528,82 @@
     return value === null || value === undefined || Array.isArray(value) ? undefined : toId(value);
   }
 </script>
+
+<style scoped>
+  .common-select-shell {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    min-width: 0;
+    vertical-align: middle;
+  }
+  .inspect-reference {
+    display: inline-grid;
+    flex: 0 0 28px;
+    height: 28px;
+    place-items: center;
+    padding: 0;
+    color: var(--ant-primary-color, #5942bc);
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+  }
+  .inspect-reference:focus-visible,
+  .inspect-reference:hover {
+    outline: 1px solid currentColor;
+    outline-offset: -2px;
+  }
+  .reference-details {
+    max-width: min(440px, 75vw);
+    max-height: min(300px, 55vh);
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .reference-details:focus-visible {
+    outline: 1px solid currentColor;
+    outline-offset: 3px;
+  }
+  .reference-entry + .reference-entry {
+    margin-top: 8px;
+  }
+  .reference-option {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    min-width: 0;
+  }
+  .option-label,
+  .option-fields {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .option-label {
+    flex: 0 1 auto;
+    min-width: 34%;
+  }
+  .option-fields {
+    flex: 1 1 52%;
+    font-size: 0.93em;
+    opacity: 0.82;
+  }
+  @media (pointer: coarse), (max-width: 600px) {
+    .inspect-reference {
+      flex-basis: 44px;
+      height: 44px;
+    }
+    .reference-option {
+      /* 两行固定高度，异步补充资料时虚拟列表的行高保持不变。 */
+      display: grid;
+      grid-template-rows: repeat(2, 1.5em);
+      grid-template-columns: minmax(0, 1fr);
+      align-items: center;
+      gap: 0;
+    }
+    .option-label:only-child {
+      grid-row: 1 / -1;
+    }
+  }
+</style>
