@@ -92,7 +92,8 @@ export function changes(draft: Partial<Rule>, original: Rule | undefined, keys: 
     if (!write(key)) continue;
     const value = Reflect.get(draft, key);
     const next = typeof value === 'string' ? value.trim() : value;
-    const old = original && Reflect.get(original, key);
+    const before = original && Reflect.get(original, key);
+    const old = typeof before === 'string' ? before.trim() : before;
     if ((next ?? '') !== (old ?? '')) Reflect.set(result, key, next ?? '');
   }
   return result;

@@ -160,25 +160,31 @@
       </div>
     </div>
   </a-spin>
-  <SkuForm v-if="canOpenBarcode" ref="barcodeForm" module="productBarcode" :fixed-item-id="item.id" :sku-rows="item.skus" @reload-list="refresh" />
-  <SkuForm v-if="canOpenPrice" ref="priceForm" module="productPrice" :fixed-item-id="item.id" :sku-rows="item.skus" @reload-list="refresh" />
+  <SkuForm v-if="canOpenBarcode" ref="barcodeForm" module="productBarcode" :fixed-item-id="item.id" :sku-rows="item.skus" @reload-list="refreshItemAfterSave" />
+  <SkuForm v-if="canOpenPrice" ref="priceForm" module="productPrice" :fixed-item-id="item.id" :sku-rows="item.skus" @reload-list="refreshItemAfterSave" />
   <SkuScope v-if="scopeAction"
     :mode="scopeAction"
     :item="item"
     :initial="list.selected"
-    :allowed="!blocked && (scopeAction === 'generate' ? generateAllowed() : canPrice())"
+    :allowed="scopeAction === 'generate' ? generateAllowed() : canPrice()"
+    :blocked="blocked"
+    :refresh-saved="refreshItemAfterSave"
     @close="closeScope"
   />
   <RecordPanel
+    ref="mappingPanel"
     v-model:open="mapping"
     :draft="mappingDraft"
+    :dirty="mappingDirty"
     :change-labels="{ mappings: '子规格对照' }"
     :save-changes="!needsReview && canMap() && mappedSku?.disabledFlag === true ? () => act('mapping', mappedSku) : undefined"
     title="套装规格对照"
     :busy="busy"
   >
-    <a-alert v-if="needsReview" type="warning" message="保存结果需核对，请保留需要的内容，关闭后刷新规格再操作。" />
-    <a-alert v-if="mappedSku?.disabledFlag !== true" type="info" message="只允许为停用的套装规格调整对照。" show-icon />
+    <a-alert v-if="savedUnread" type="warning" message="子规格对照已保存，未能核对最新对照。请关闭后刷新款号再操作。" />
+    <a-alert v-else-if="needsReview && !mappedSku" type="warning" message="当前对照操作权限已变化，请关闭后刷新款号核对。" />
+    <a-alert v-else-if="needsReview" type="warning" message="保存结果需核对，请保留需要的内容，关闭后刷新规格再操作。" />
+    <a-alert v-if="mappedSku && mappedSku.disabledFlag !== true" type="info" message="只允许为停用的套装规格调整对照。" show-icon />
     <a-form v-if="mapping && mappingDraft" data-change-field="mappings" layout="vertical">
       <a-space wrap>
         <a-button v-if="canEditMap && canMatch" :disabled="!matchingRows.length" @click="completeMatches">
@@ -201,12 +207,12 @@
     </a-form>
     <template #footer="{ close: requestClose }"
       ><a-space style="display: flex">
-        <a-button :disabled="busy" @click="requestClose()">取消</a-button>
+        <a-button :disabled="busy" @click="requestClose()">{{ mappingDirty ? '取消' : '关闭' }}</a-button>
         <a-button
           v-if="canMap() && mappedSku?.disabledFlag === true"
           type="primary"
           :loading="busy"
-          :disabled="loadingChildren || needsReview"
+          :disabled="!canEditMap || !mappingDirty"
           @click="act('mapping', mappedSku)"
           >保存</a-button
         >
@@ -218,11 +224,13 @@
 <script setup lang="ts">
   import { displayDecimal } from '/@/lib/decimal';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { draftValue } from '/@/components/framework/record-panel/draft-value';
+  import { captureRows } from '/@/views/business/product/item/components/saved-position';
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
-  import { computed, inject, ref, shallowRef, watch } from 'vue';
+  import { computed, inject, nextTick, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import SkuForm from '/@/components/business/product/sku/form.vue';
@@ -243,7 +251,9 @@
   import { ENABLE_STATUS_ENUM, PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import EnableSwitch from '/@/components/framework/enable-switch/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
-  const props = defineProps<{ item: Item; colors: Item['colors']; blocked: boolean; skuDrafts?: Sku[]; editable?: boolean }>();
+  const props = defineProps<{
+    item: Item; colors: Item['colors']; blocked: boolean; skuDrafts?: Sku[]; editable?: boolean; refreshSaved?: () => Promise<boolean>;
+  }>();
   const emit = defineEmits<{ refresh: []; navigate: [id: string, owner?: string] }>();
   const user = useUserStore();
   const view = (key: string, resource = 'productItem') => user.canViewField(resource, key);
@@ -364,6 +374,30 @@
   const total = ref(0);
   const pageRows = shallowRef<Sku[]>([]);
   const list = useRecordList(() => pageRows.value, { disabled: () => busy.value });
+  let afterSave: (() => void) | undefined;
+  watch(busy, (active) => {
+    if (active || !afterSave) return;
+    afterSave();
+    afterSave = undefined;
+  }, { flush: 'post' });
+  function capturePosition() {
+    const itemId = item.value.id;
+    const restore = captureRows(list, pageRows.value, (row) => row.id, (row) => row.id);
+    return () => {
+      const apply = () => {
+        if (item.value.id === itemId && view('skus')) restore(pageRows.value);
+      };
+      if (busy.value) afterSave = apply;
+      else apply();
+    };
+  }
+  watch(total, (count) => {
+    page.value = Math.min(page.value, Math.max(1, Math.ceil(count / pageSize.value)));
+  });
+  watch(item, (next) => {
+    if (!next.colors?.some((row) => row.id === selected.value.colors)) selected.value.colors = undefined;
+    if (!next.sizes?.some((row) => row.id === selected.value.sizes)) selected.value.sizes = undefined;
+  });
   function skuPhoto(row: Sku) {
     const color = row.itemColorId && view('colors') ? props.colors?.find((c) => c.id === row.itemColorId) : undefined;
     return color?.garmentFile || color?.imageFile;
@@ -456,11 +490,15 @@
     },
   });
   const needsReview = ref(false);
+  const savedUnread = ref(false);
+  const mappingPanel = ref<InstanceType<typeof RecordPanel>>();
+  const mappingBaseline = ref('');
   const scopeAction = ref<'generate' | 'price'>();
   const mapping = ref(false);
   const mappedSku = shallowRef<Sku>();
   const loadingChildren = ref(false);
   const mappingDraft = ref<{ id: string; ownerSetId?: string | null; skuId: string; mappings: Mapping[] }>();
+  const mappingDirty = computed(() => mapping.value && !!mappingDraft.value && !savedUnread.value && draftValue(mappingDraft.value) !== mappingBaseline.value);
   const partLabels = computed(() => new Map(item.value.parts?.map((part) => [part.id, childName(part) + ' × ' + part.quantity])));
   const canEditMap = computed(() => mapping.value && !props.blocked && !busy.value && !needsReview.value &&
     !loadingChildren.value && mappedSku.value?.disabledFlag === true && canMap());
@@ -480,6 +518,12 @@
   );
   const options = ref<Record<string, { value: string; label: string }[]>>({});
   const session = captureSession();
+  async function refreshItemAfterSave() {
+    if (!isCurrentSession(session)) return false;
+    if (props.refreshSaved) return props.refreshSaved();
+    emit('refresh');
+    return false;
+  }
   function refresh() {
     if (!props.blocked && !busy.value) emit('refresh');
     else if (props.blocked) message.warning('请先保存款号修改再刷新');
@@ -492,9 +536,7 @@
     scopeAction.value = undefined;
     if (reload && isCurrentSession(session)) emit('refresh');
   }
-  async function openMapping(sku: Sku) {
-    const current = item.value;
-    if (props.blocked || !current || !view('parts') || !view('mappings') || !view('skus')) return;
+  function fillMapping(current: Item, sku: Sku) {
     mappedSku.value = sku;
     const previous = new Map(current.mappings?.filter((row) => row.setSkuId === sku.id).map((row) => [row.partId, row]));
     mappingDraft.value = {
@@ -505,6 +547,15 @@
         return [{ ...before, partId: id, childSkuId: before?.childSkuId ?? '', rowExtensions: { ...before?.rowExtensions } }];
       }),
     };
+    mappingBaseline.value = draftValue(mappingDraft.value);
+    return previous;
+  }
+  async function openMapping(sku: Sku) {
+    const current = item.value;
+    if (props.blocked || !current || !view('parts') || !view('mappings') || !view('skus')) return;
+    needsReview.value = false;
+    savedUnread.value = false;
+    const previous = fillMapping(current, sku);
     const draft = mappingDraft.value;
     suggestions.value = {};
     options.value = {};
@@ -545,31 +596,70 @@
       return;
     busy.value = true;
     const id = identity(current);
+    let mappingSaved = false;
     try {
       if (action === 'itemStatus' && statusAllowed('productItem') && typeof current.disabledFlag === 'boolean') {
         await itemApi.status(id, !current.disabledFlag);
       } else if (action === 'mapping' && canMap() && sku?.disabledFlag === true && !loadingChildren.value) {
         const draft = mappingDraft.value;
-        if (!mapping.value || draft?.skuId !== sku.id || draft.id !== current.id) return;
+        if (!mapping.value || !mappingDirty.value || draft?.skuId !== sku.id || draft.id !== current.id) return false;
         const mappings: Mapping[] = draft.mappings.map(({ id, version, partId, childSkuId }) =>
           ({ ...(id ? { id, version } : {}), partId, childSkuId }));
         if (!mappings.length || mappings.some((m) => !m.childSkuId)) return message.warning('每个组成均需指定子规格');
         const issue = rowColumns.missing(draft, current, (key) => key === 'mappings');
         if (issue) return message.warning(issue.message);
         rowColumns.prepare('mappings', draft, current, mappings);
+        const restore = mappingPanel.value?.captureScroll?.();
         await itemApi.map(id, sku.id, mappings);
+        if (!isCurrentSession(session) || !mapping.value || mappingDraft.value !== draft || current !== item.value) return false;
+        mappingSaved = true;
+        const refreshed = await refreshItemAfterSave();
+        if (!isCurrentSession(session) || !mapping.value || mappingDraft.value !== draft) return false;
+        const latest = item.value;
+        const target = latest.skus?.find((row) => row.id === sku.id);
+        const links = new Map(latest.mappings?.filter((row) => row.setSkuId === sku.id).map((row) => [row.partId, row]));
+        if (!refreshed || !target || latest.id !== id.id || !canMap() || links.size !== mappings.length ||
+          mappings.some((row) => {
+            const link = links.get(row.partId);
+            return !link?.id || !Number.isSafeInteger(link.version) || link.version! < (row.version ?? 0) ||
+              (row.id && link.id !== row.id) || link.childSkuId !== row.childSkuId;
+          })) {
+          savedUnread.value = needsReview.value = true;
+          return false;
+        }
+        fillMapping(latest, target);
+        await nextTick();
+        mappingPanel.value?.resetChanges?.();
+        try {
+          await restore?.();
+        } catch (error) {
+          if (isCurrentSession(session)) errorReporter.captureError(error);
+        }
+        if (!isCurrentSession(session) || !mapping.value || item.value !== latest) return false;
+        message.success('子规格对照已保存');
+        return true;
       } else return;
       if (!isCurrentSession(session)) return;
-      mapping.value = false;
       message.success('已更新');
       busy.value = false;
       emit('refresh');
     } catch (e) {
       if (isCurrentSession(session) && !isStaleSessionError(e)) {
+        if (mappingSaved) {
+          savedUnread.value = needsReview.value = true;
+          return false;
+        }
         errorReporter.captureError(e);
         if (action === 'mapping') {
           const { code } = readSaveFailure(e);
-          needsReview.value = !code || code === 30038 || code === 30004;
+          needsReview.value = !code || code === 30038 || code === 30004 || code === 30005;
+          if (code === 30005) {
+            mappingDraft.value = undefined;
+            mappedSku.value = undefined;
+            mappingBaseline.value = '';
+            suggestions.value = {};
+            options.value = {};
+          }
         } else {
           busy.value = false;
           emit('refresh');
@@ -627,7 +717,7 @@
     if (!open && needsReview.value) emit('refresh');
   });
   const locked = computed(() => !!barcodeForm.value?.open || !!priceForm.value?.open || busy.value || !!scopeAction.value || mapping.value || list.previewOpen);
-  defineExpose({ locked });
+  defineExpose({ locked, capturePosition });
 </script>
 <style scoped>
   .sku-summary {

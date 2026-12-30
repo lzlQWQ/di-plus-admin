@@ -1,0 +1,552 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defineComponent, h, reactive, ref, type App } from 'vue';
+import { all, click, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
+import ItemList from '../list.vue';
+
+const api = vi.hoisted(() => ({
+  page: vi.fn(),
+  move: vi.fn(),
+  syncPeers: vi.fn(),
+  generateColors: vi.fn(),
+  volumes: vi.fn(),
+  detail: vi.fn(),
+  user: vi.fn(),
+  current: vi.fn(),
+  reset: vi.fn(),
+  restore: vi.fn(),
+  success: vi.fn(),
+  warning: vi.fn(),
+}));
+vi.mock('vue', async (load) => ({ ...(await load<typeof import('vue')>()), vShow: {} }));
+vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: api }));
+vi.mock('/@/store/modules/system/user', () => ({ useUserStore: api.user }));
+vi.mock('/@/lib/session-response', () => ({
+  captureSession: () => ({}),
+  isCurrentSession: api.current,
+  isStaleSessionError: () => false,
+  readSaveFailure: (error: unknown) => error,
+}));
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({
+  Modal: { confirm: vi.fn() },
+  message: { success: api.success, warning: api.warning },
+  theme: { useToken: () => ({ token: ref({}) }) },
+}));
+vi.mock('vue-router', () => ({ useRouter: () => ({}) }));
+vi.mock('@ant-design/icons-vue', () => ({
+  UpOutlined: 'up',
+  DownOutlined: 'down',
+  ReloadOutlined: 'reload',
+  PlusOutlined: 'add',
+  SearchOutlined: 'search',
+}));
+vi.mock('/@/components/business/product/usage-link', () => ({ useUsageLink: vi.fn() }));
+vi.mock('/@/components/business/product/category-tree-select/sidebar', () => ({ useCategorySidebar: () => false }));
+vi.mock('/@/components/business/partner/reference', () => ({ canReference: () => false }));
+vi.mock('/@/components/business/design/page-design', () => ({
+  provideDesign: () => ({ searchable: ref([]), columns: ref([]), schema: ref({}) }),
+}));
+vi.mock('/@/components/business/design/company-tools.vue', () => ({ __esModule: true, default: container('company') }));
+vi.mock('/@/components/business/design/filter-pins.vue', () => ({ default: 'pins' }));
+vi.mock('/@/components/business/design/filter-settings.vue', () => ({ default: 'settings' }));
+vi.mock('/@/components/business/design/field-filters.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/product/archive-import.vue', () => ({ default: 'archive-import' }));
+vi.mock('/@/components/business/product/dispatch-preview.vue', () => ({ default: 'dispatch-preview' }));
+vi.mock('/@/components/business/product/product-photo.vue', () => ({ default: 'product-photo' }));
+vi.mock('/@/components/business/product/category-tree-select/index.vue', () => ({ default: 'category' }));
+vi.mock('/@/components/business/partner/reference-select.vue', () => ({ default: 'partner' }));
+vi.mock('/@/components/business/sample/quote-batch.vue', () => ({ default: 'quote' }));
+vi.mock('/@/components/framework/boolean-select/index.vue', () => ({ default: 'bool' }));
+vi.mock('/@/components/system/common-select/index.vue', () => ({ default: 'select' }));
+vi.mock('/@/components/support/file-upload/index.vue', () => ({ default: 'upload' }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: 'operator' }));
+vi.mock('../form.vue', async () => {
+  const { defineComponent, h } = await import('vue');
+  return {
+    default: defineComponent({
+      inheritAttrs: false,
+      setup(_, { attrs, expose }) {
+        expose({ beforeLeave: () => true });
+        return () => h('form-stub', attrs);
+      },
+    }),
+  };
+});
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('grid') }));
+vi.mock('/@/components/framework/record-panel/index.vue', async () => {
+  const { defineComponent, h } = await import('vue');
+  return {
+    default: defineComponent({
+      props: ['open'],
+      emits: ['close'],
+      inheritAttrs: false,
+      setup(props, { attrs, slots, expose, emit }) {
+        expose({ captureScroll: () => api.restore, resetChanges: api.reset });
+        return () =>
+          props.open ? h('panel', attrs, [...(slots.default?.() ?? []), ...(slots.footer?.({ close: () => emit('close') }) ?? [])]) : null;
+      },
+    }),
+  };
+});
+
+const first = '9223372036854775806';
+const second = '9223372036854775807';
+const row = (id: string, version: number, volume?: string) => ({ id, code: id === first ? 'A' : 'B', version, volume });
+type ListRow = ReturnType<typeof row> & { categoryId?: string; designDescription?: string; theme?: string };
+const page = (...list: ListRow[]) => ({ data: { list, total: list.length } });
+const initial = page(row(first, 3), row(second, 7, '2.1000'));
+const staff = reactive({
+  permissionsReady: true,
+  sessionGeneration: 1,
+  permissionVersion: 'a',
+  writable: true,
+  hasPermission: (action: string) =>
+    [
+      'product:item:query',
+      'product:item:update',
+      'product:item:move',
+      'product:category:query',
+      'product:item:syncPeers',
+      'product:item:generateColors',
+      'product:color:query',
+    ].includes(action),
+  canViewField: (_: string, field: string) =>
+    ['code', 'volume', 'approvedFlag', 'categoryId', 'name', 'designDescription', 'theme', 'colors'].includes(field),
+  canEditField(_: string, field: string) {
+    return ['categoryId', 'volume', 'designDescription', 'theme', 'colors'].includes(field) && this.writable;
+  },
+});
+let app: App<TestNode>;
+beforeEach(() => {
+  staff.writable = true;
+  api.user.mockReturnValue(staff);
+  api.current.mockReturnValue(true);
+  api.move.mockResolvedValue({});
+  api.syncPeers.mockResolvedValue({});
+  api.generateColors.mockResolvedValue({});
+  api.volumes.mockResolvedValue({});
+  api.page.mockResolvedValue(initial);
+});
+afterEach(() => app?.unmount());
+
+async function mount() {
+  const root = node('root');
+  app = renderer.createApp(ItemList);
+  app.component(
+    'a-dropdown',
+    defineComponent({
+      setup:
+        (_, { slots }) =>
+        () =>
+          h('dropdown', [...(slots.default?.() ?? []), ...(slots.overlay?.() ?? [])]),
+    })
+  );
+  for (const tag of [
+    'input',
+    'form',
+    'form-item',
+    'button',
+    'space',
+    'row',
+    'modal',
+    'pagination',
+    'alert',
+    'card',
+    'tag',
+    'select',
+    'menu',
+    'menu-item',
+    'checkbox',
+  ]) {
+    app.component('a-' + tag, container(tag));
+  }
+  app.mount(root);
+  await settle();
+  const find = (type: string, scope = root) => all(scope).filter((el) => el.type === type);
+  const grid = () => find('grid')[0].props;
+  const panel = () => find('panel')[0];
+  const inputs = () => find('input', panel()).map((input) => input.props);
+  const fill = async (index: number, value: string) => {
+    inputs()[index]['onUpdate:value'](value);
+    await settle();
+  };
+  const open = async (...keys: string[]) => {
+    grid().rowSelection.onChange(keys);
+    await settle();
+    await click(root, '批量填写体积');
+  };
+  const save = () => click(panel(), '保存变更');
+  const action = () => find('button', panel()).find((el) => content(el).trim() === '保存变更')!.props;
+  return { root, find, grid, panel, inputs, fill, open, save, action };
+}
+
+describe('款号列表保存回填', () => {
+  it('回填后只保留仍可见记录的勾选，并按保存主键更新导航', async () => {
+    const { grid, find } = await mount();
+    grid().rowSelection.onChange([first, second]);
+    await settle();
+    api.page.mockResolvedValueOnce(page(row(second, 9, '3.5000')));
+    await find('form-stub')[0].props.onReloadList(second);
+    await settle();
+    expect(grid().rowSelection.selectedRowKeys).toEqual([second]);
+    expect(find('form-stub')[0].props.navigation.recordKey).toBe(second);
+  });
+});
+
+describe('批量移动款号分类', () => {
+  const entry = (id: string, version: number, categoryId: string) => ({ ...row(id, version), categoryId });
+  async function selectMove() {
+    api.page.mockResolvedValueOnce(page(entry(first, 3, '10'), entry(second, 7, '20')));
+    const { root, find, grid, panel } = await mount();
+    grid().rowSelection.onChange([first, second]);
+    await settle();
+    await click(root, '批量移动分类');
+    const choose = async (id: string) => {
+      find('category', panel())[0].props['onUpdate:value'](id);
+      await settle();
+    };
+    const action = () => find('button', panel()).find((el) => content(el).trim() === '确认移动')!.props;
+    const save = () => click(panel(), '确认移动');
+    await choose('20');
+    return { panel, find, grid, choose, save, action };
+  }
+  it('跳过已在目标分类的款号，按返回版本连续移动，用户手动关闭时保留可见勾选', async () => {
+    const { panel, grid, choose, save, action } = await selectMove();
+    const original = panel();
+    api.page.mockResolvedValueOnce(page(entry(second, 7, '20'), entry(first, 6, '20')));
+    await save();
+    expect(api.move).toHaveBeenCalledWith('20', [{ id: first, version: 3 }]);
+    expect(panel()).toBe(original);
+    expect(panel().props.draft.categoryId).toBe('20');
+    expect(panel().props.dirty).toBe(false);
+    expect(action().disabled).toBe(true);
+    expect(api.restore).toHaveBeenCalledOnce();
+    await choose('30');
+    api.page.mockResolvedValueOnce(page(entry(second, 12, '30')));
+    api.detail.mockResolvedValueOnce({ data: entry(first, 15, '30') });
+    await save();
+    expect(api.move).toHaveBeenLastCalledWith('30', [
+      { id: first, version: 6 },
+      { id: second, version: 7 },
+    ]);
+    expect(api.detail).toHaveBeenCalledWith(first);
+    expect(panel()).toBe(original);
+    await click(panel(), '关闭');
+    expect(panel()).toBeUndefined();
+    expect(grid().rowSelection.selectedRowKeys).toEqual([second]);
+  });
+  it('业务校验失败保留选择，保存后回读分类不一致时保留窗口并禁止重提', async () => {
+    const { panel, find, save, action } = await selectMove();
+    api.move.mockRejectedValueOnce({ code: 30001 });
+    await save();
+    expect(panel().props.dirty).toBe(true);
+    expect(action().disabled).toBe(false);
+    api.page.mockResolvedValueOnce(page(entry(first, 6, '21'), entry(second, 8, '20')));
+    await save();
+    expect(find('alert', panel())[0].props.message).toContain('分类已保存');
+    expect(action().disabled).toBe(true);
+    await action().onClick();
+    expect(api.move).toHaveBeenCalledTimes(2);
+  });
+  it('请求期间不允许重复点击，撤权后晚到结果不再回填', async () => {
+    const { panel, action } = await selectMove();
+    let resolve!: (value: unknown) => void;
+    api.move.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      })
+    );
+    const post = action().onClick;
+    const pending = post();
+    await post();
+    expect(api.move).toHaveBeenCalledOnce();
+    staff.writable = false;
+    await settle();
+    expect(panel()).toBeUndefined();
+    resolve({});
+    await pending;
+    expect(api.page).toHaveBeenCalledOnce();
+    expect(api.success).not.toHaveBeenCalled();
+  });
+});
+
+describe('款号流转中的批量资料修改', () => {
+  const source = { ...row(first, 3), designDescription: '翻领', theme: '秋冬' };
+  async function openFlow(label: string) {
+    api.page.mockResolvedValueOnce(page(source, row(second, 7)));
+    const view = await mount();
+    view.grid().rowSelection.onChange([first, second]);
+    await settle();
+    await click(view.root, label);
+    const panel = view.panel();
+    const select = async (id: string | string[]) => {
+      view.find('select', panel)[0].props['onUpdate:value'](id);
+      await settle();
+    };
+    const button = () => view.find('button', panel)[1].props;
+    return { ...view, panel, select, button };
+  }
+  it('同步同类款保留来源、勾选及新版本，只再同步后续不一致字段', async () => {
+    const { panel, select, button, find, grid } = await openFlow('同步同类款');
+    await select(first);
+    api.page.mockResolvedValueOnce(page({ ...row(second, 9), designDescription: '翻领' }, source));
+    await click(panel, '同步所选资料');
+    expect(api.syncPeers).toHaveBeenCalledWith({
+      source: { id: first, version: 3 },
+      rows: [{ id: second, version: 7 }],
+      peerFields: ['designDescription'],
+    });
+    expect(find('panel')[0]).toBe(panel);
+    expect(find('select', panel)[0].props.value).toBe(first);
+    expect(find('checkbox', panel)[0].props.checked).toBe(true);
+    expect(button().disabled).toBe(true);
+    find('checkbox', panel)[1].props.onChange();
+    await settle();
+    api.page.mockResolvedValueOnce(page(source, { ...source, id: second, version: 12 }));
+    await click(panel, '同步所选资料');
+    expect(api.syncPeers).toHaveBeenLastCalledWith({ source: { id: first, version: 3 }, rows: [{ id: second, version: 9 }], peerFields: ['theme'] });
+    expect(grid().rowSelection.selectedRowKeys).toEqual([first, second]);
+    expect(panel.props.dirty).toBe(false);
+  });
+  it('生成款色保留已选项，允许已有颜色款号版本不变，下一批只处理新色', async () => {
+    const { panel, select, button, find } = await openFlow('生成款色');
+    await select(['911']);
+    api.page.mockResolvedValueOnce(page(row(second, 8), source));
+    await click(panel, '生成所选款色');
+    expect(api.generateColors).toHaveBeenCalledWith({
+      rows: [
+        { id: first, version: 3 },
+        { id: second, version: 7 },
+      ],
+      colorIds: ['911'],
+    });
+    expect(find('panel')[0]).toBe(panel);
+    expect(find('select', panel)[0].props.value).toEqual(['911']);
+    expect(button().disabled).toBe(true);
+    await select(['911', '912']);
+    api.page.mockResolvedValueOnce(page(row(first, 5), row(second, 11)));
+    await click(panel, '生成所选款色');
+    expect(api.generateColors).toHaveBeenLastCalledWith({
+      rows: [
+        { id: first, version: 3 },
+        { id: second, version: 8 },
+      ],
+      colorIds: ['912'],
+    });
+    expect(panel.props.dirty).toBe(false);
+  });
+  it('生成款色业务校验失败保留选择，回读失败时禁止再提交', async () => {
+    const { panel, select, button, find } = await openFlow('生成款色');
+    await select(['911']);
+    api.generateColors.mockRejectedValueOnce({ code: 30001 });
+    await click(panel, '生成所选款色');
+    expect(find('select', panel)[0].props.value).toEqual(['911']);
+    expect(button().disabled).toBe(false);
+    api.page.mockRejectedValueOnce(new Error('超时'));
+    await click(panel, '生成所选款色');
+    expect(find('alert', panel)[0].props.message).toContain('已保存');
+    expect(button().disabled).toBe(true);
+    await button().onClick();
+    expect(api.generateColors).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('批量填写款号体积', () => {
+  it('按 ID 回填原顺序，保留窗口，二次仅更新修改的行并使用回读版本', async () => {
+    const { open, panel, inputs, fill, save, grid, action } = await mount();
+    await open(first, second);
+    const original = panel();
+    await fill(1, '2.10');
+    expect(action().disabled).toBe(true);
+    await fill(0, '0');
+    api.page.mockResolvedValueOnce(page(row(second, 9, '3.5000'), row(first, 8, '0.0000')));
+    await save();
+    expect(api.volumes).toHaveBeenCalledWith([{ id: first, version: 3, volume: '0' }]);
+    expect(api.detail).not.toHaveBeenCalled();
+    expect(panel()).toBe(original);
+    expect(inputs().map((field) => field.value)).toEqual(['0', '3.5']);
+    expect(action().disabled).toBe(true);
+    expect(panel().props.dirty).toBe(false);
+    expect(api.reset).toHaveBeenCalledOnce();
+    expect(api.restore).toHaveBeenCalledOnce();
+    await fill(1, '12345678901234.1234');
+    api.page.mockResolvedValueOnce(page(row(first, 8, '0'), row(second, 11, '12345678901234.1234')));
+    await save();
+    expect(api.volumes).toHaveBeenLastCalledWith([{ id: second, version: 9, volume: '12345678901234.1234' }]);
+    expect(panel()).toBe(original);
+    await click(panel(), '关闭');
+    expect(panel()).toBeUndefined();
+    expect(grid().rowSelection.selectedRowKeys).toEqual([first, second]);
+  });
+
+  it('按原条件刷新列表，已不符合未填写筛选的款号从详情补读，保留当前批次', async () => {
+    const { root, find, open, panel, inputs, fill, save, grid } = await mount();
+    await click(root, '展开');
+    const toggle = find('bool').find((el) => el.props['true-label'] === '已填写')!;
+    toggle.props['onUpdate:value'](false);
+    api.page.mockResolvedValueOnce(page(row(first, 3), row(second, 7)));
+    find('form')[0].props.onFinish();
+    await settle();
+    await open(first, second);
+    await fill(0, '4.3');
+    api.page.mockResolvedValueOnce(page(row(second, 7)));
+    api.detail.mockResolvedValueOnce({ data: row(first, 11, '4.3000') });
+    await save();
+    expect(api.page).toHaveBeenLastCalledWith(expect.objectContaining({ hasVolume: false }));
+    expect(api.detail).toHaveBeenCalledOnce();
+    expect(api.detail).toHaveBeenCalledWith(first);
+    expect(inputs().map((field) => field.value)).toEqual(['4.3', '']);
+    await fill(0, '4.4');
+    api.page.mockResolvedValueOnce(page(row(second, 7)));
+    api.detail.mockResolvedValueOnce({ data: row(first, 12, '4.4000') });
+    await save();
+    expect(api.volumes).toHaveBeenLastCalledWith([{ id: first, version: 11, volume: '4.4' }]);
+    await click(panel(), '关闭');
+    expect(grid().rowSelection.selectedRowKeys).toEqual([second]);
+  });
+
+  it('已保存但一行失去访问权时只锁定该行，不重试失败行', async () => {
+    const { open, panel, find, inputs, fill, save } = await mount();
+    await open(first, second);
+    await fill(0, '7');
+    api.page.mockResolvedValueOnce(page(row(second, 7, '2.1')));
+    api.detail.mockRejectedValueOnce({ code: 30005 });
+    await save();
+    expect(inputs()[0]).toMatchObject({ value: '', disabled: true });
+    expect(find('form-item', panel())[0].props).toMatchObject({ label: '第 1 行', help: '已无查看权限' });
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('体积已保存'));
+    expect(inputs()[1].disabled).toBe(false);
+    await fill(1, '2.2');
+    api.page.mockResolvedValueOnce(page(row(second, 8, '2.2000')));
+    await save();
+    expect(api.detail).toHaveBeenCalledOnce();
+    expect(api.volumes).toHaveBeenLastCalledWith([{ id: second, version: 7, volume: '2.2' }]);
+  });
+
+  it('异步保存防连点，正常业务错误保留草稿，版本冲突不重发', async () => {
+    const { open, fill, inputs, panel, find, action, save } = await mount();
+    await open(first);
+    await fill(0, '1.25');
+    let reject!: (error: unknown) => void;
+    api.volumes.mockReturnValueOnce(
+      new Promise((_, fail) => {
+        reject = fail;
+      })
+    );
+    const post = action().onClick;
+    const pending = post();
+    await post();
+    expect(api.volumes).toHaveBeenCalledOnce();
+    reject({ code: 30006 });
+    await pending;
+    await settle();
+    expect(inputs()[0]).toMatchObject({ value: '1.25', disabled: false });
+    expect(action().disabled).toBe(false);
+    api.volumes.mockRejectedValueOnce({ code: 30038 });
+    await save();
+    expect(action().disabled).toBe(true);
+    expect(find('alert', panel())[0].props.message).toContain('款号资料已变化');
+    await post();
+    expect(api.volumes).toHaveBeenCalledTimes(2);
+  });
+
+  it('保存已完成而列表回读失败时明确提示，禁止旧版本重提', async () => {
+    const { open, panel, find, fill, action, save } = await mount();
+    await open(first);
+    await fill(0, '1.25');
+    api.page.mockRejectedValueOnce(new Error('network'));
+    await save();
+    expect(find('alert', panel())[0].props.message).toContain('体积已保存');
+    expect(action().disabled).toBe(true);
+    expect(api.detail).not.toHaveBeenCalled();
+    expect(api.success).not.toHaveBeenCalled();
+    await action().onClick();
+    expect(api.volumes).toHaveBeenCalledOnce();
+  });
+
+  it('新增审核状态后原行改为只读，不允许夹带已锁定行的值', async () => {
+    const { open, fill, save, inputs, panel, find } = await mount();
+    await open(first, second);
+    await fill(0, '4');
+    api.page.mockResolvedValueOnce({ data: { list: [{ ...row(first, 9, '4.0000'), approvedFlag: true }, row(second, 7, '2.1')], total: 2 } });
+    await save();
+    expect(inputs()[0].disabled).toBe(true);
+    expect(find('form-item', panel())[0].props.help).toContain('已审核');
+    await fill(0, '5');
+    await fill(1, '6');
+    api.page.mockResolvedValueOnce(page(row(first, 9, '4'), row(second, 10, '6')));
+    await save();
+    expect(api.volumes).toHaveBeenLastCalledWith([{ id: second, version: 7, volume: '6' }]);
+  });
+
+  it('体积校验先拦截，网络结果未明不继续提交', async () => {
+    const { open, panel, find, fill, save, action } = await mount();
+    await open(first);
+    await fill(0, '1.00001');
+    await save();
+    expect(api.volumes).not.toHaveBeenCalled();
+    await fill(0, '0.01');
+    api.volumes.mockRejectedValueOnce(new Error('network'));
+    await save();
+    expect(find('alert', panel())[0].props.message).toContain('保存结果未知');
+    expect(action().disabled).toBe(true);
+    await action().onClick();
+    expect(api.volumes).toHaveBeenCalledOnce();
+  });
+
+  it('回填过程中撤权不允许晚到的结果恢复敏感值或触发成功提示', async () => {
+    const { open, panel, fill, action } = await mount();
+    await open(first);
+    await fill(0, '1.25');
+    let finish!: (value: unknown) => void;
+    api.page.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    const post = action().onClick();
+    await settle();
+    staff.writable = false;
+    staff.permissionVersion = 'b';
+    await settle();
+    expect(panel()).toBeUndefined();
+    finish(page(row(first, 4, '1.25')));
+    await post;
+    expect(panel()).toBeUndefined();
+    expect(api.reset).not.toHaveBeenCalled();
+    expect(api.success).not.toHaveBeenCalled();
+    expect(api.detail).not.toHaveBeenCalled();
+  });
+
+  it('筛掉多条时同时最多补读三条，同 ID 旧版本或其他 ID 不可覆盖原记录', async () => {
+    const source = ['1', '2', '3', '4', '5'];
+    api.page.mockResolvedValueOnce(page(...source.map((id) => row(id, 1))));
+    const { open, inputs, fill, action } = await mount();
+    await open(...source);
+    for (const index of source.keys()) await fill(index, '3');
+    api.page.mockResolvedValueOnce(page());
+    const releases: Array<() => void> = [];
+    let active = 0,
+      peak = 0;
+    api.detail.mockImplementation(
+      (id: string) =>
+        new Promise((resolve) => {
+          peak = Math.max(peak, ++active);
+          releases.push(() => {
+            active--;
+            resolve({ data: row(id === '2' ? '6' : id, id === '1' ? 1 : 2, '3') });
+          });
+        })
+    );
+    const post = action().onClick();
+    await settle();
+    expect(api.detail).toHaveBeenCalledTimes(3);
+    for (let i = 0; i < source.length; i++) {
+      releases.shift()!();
+      await settle();
+    }
+    await post;
+    expect(peak).toBe(3);
+    expect(inputs().map((field) => field.disabled)).toEqual([true, true, false, false, false]);
+  });
+});

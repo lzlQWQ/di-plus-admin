@@ -108,7 +108,7 @@
         v-for="slot in paperSlots"
         :key="slot.key"
         :data-design-button="slot.title"
-        :disabled="posting || blocked || stale || copying || reviewing || prompting"
+        :disabled="loading || posting || blocked || stale || copying || reviewing || prompting"
         :max-upload-size="20"
         :max-size="20"
         :accept="slot.key === 'picture' ? '.jpg,.jpeg,.png,.webp' : ''"
@@ -155,7 +155,8 @@
         <span v-if="rights.view('schemeName') && browser.parent?.schemeName">方案 {{ browser.parent.schemeName }}</span>
       </template>
     </TechSourceBrowser>
-    <a-alert v-if="stale" type="warning" show-icon message="保存结果待核对，请刷新本页，确认最新资料后再操作。" />
+    <a-alert v-if="readbackWarning" type="warning" show-icon :message="readbackWarning" />
+    <a-alert v-else-if="stale" type="warning" show-icon message="保存结果待核对，请刷新本页，确认最新资料后再操作。" />
     <a-alert v-else-if="blocked" type="info" show-icon message="请先保存款号资料或放弃主表修改，再维护本页。" />
     <a-alert v-else-if="item.disabledFlag" type="info" show-icon message="已停用款号仅可查看。" />
     <a-alert v-else-if="!original && !loading" type="warning" show-icon message="读取失败，请刷新本页重试。" />
@@ -198,7 +199,7 @@
             <ProductPhoto
               v-if="column.kind === 'image'"
               :file="row.pictureFile"
-              :editable="!posting && !copying && !stale && !blocked && !item.disabledFlag && canWrite(row, column.key)"
+              :editable="!loading && !posting && !reviewing && !copying && !stale && !blocked && !item.disabledFlag && canWrite(row, column.key)"
               @pending="pending"
               @change="setPicture(row, $event)"
             />
@@ -300,7 +301,7 @@
     type TechSheet,
   } from '/@/api/business/product/item/item-tech-model';
   import type { Item } from '/@/api/business/product/item/item-model';
-  import { useRecordList } from '/@/components/framework/record-list';
+  import { useSheetView, watchSheetSource } from '/@/views/business/product/item/components/tech-sheet-view';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
@@ -317,7 +318,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { displayDecimal } from '/@/lib/decimal';
 
-  const props = defineProps<{ item: Item; blocked: boolean }>();
+  const props = defineProps<{ item: Item; blocked: boolean; captureScroll?: () => (() => Promise<void>) | undefined }>();
   const user = useUserStore();
   const design = useDesign();
   const dynamic = useRowColumns();
@@ -631,15 +632,12 @@
       return { key: part.value, draft, blocked, values: { part: part.label, quantity: displayDecimal(part.quantity), issueQty: draft.issueQty } };
     });
   }
-  const keys = new WeakMap<TechRow, string>();
-  let serial = 0,
-    request = 0;
-  function rowKey(row: TechRow) {
-    if (row.id) return row.id;
-    if (!keys.has(row)) keys.set(row, 'draft-' + ++serial);
-    return keys.get(row)!;
-  }
-  const list = useRecordList(() => visible.value, { key: rowKey, disabled: () => busy.value });
+  let request = 0;
+  const { list, rowKey, capture, readbackWarning } = useSheetView<TechRow>(props, {
+    rows, visible, busy, stale, apply,
+    version: () => original.value?.version,
+    fields: (row) => techPatch(group.value, row, undefined, () => true),
+  });
   const removable = computed(
     () =>
       list.targets.length &&
@@ -673,7 +671,7 @@
   });
   const dirty = computed(
     () =>
-      !!original.value &&
+      !!original.value && !readbackWarning.value &&
       (rows.value.length !== original.value.rows.length ||
         patches.value.some((row, index) => !row.id || row.id !== original.value?.rows[index]?.id || Object.keys(row).length > 1))
   );
@@ -801,7 +799,7 @@
     else message.info('没有可匹配的空白关联，请核对编号、审核状态和填写权限');
   }
   function matchPaper(key: 'paperFile' | 'picture', file: UploadPreviewFile) {
-    if (!file.id || !batchPapers.value || props.blocked || posting.value || stale.value) return;
+    if (!file.id || !batchPapers.value || props.blocked || loading.value || posting.value || reviewing.value || stale.value) return;
     const code = (file.fileName || file.name || '').replace(/\.[^.]+$/, '').trim();
     if (!code || code.length > 80) return message.warning('请使用不超过 80 个字符的纸样编号作为文件名');
     const matches = rows.value.filter((row) => row.code?.trim() === code);
@@ -817,12 +815,12 @@
     if (!matches.length) void append([row]);
   }
   function setPaperFile(row: TechRow, files: UploadPreviewFile[]) {
-    if (group.value !== 'paper' || !canWrite(row, 'paperFile') || !rows.value.includes(row) || stale.value || props.blocked || posting.value) return;
+    if (group.value !== 'paper' || !canWrite(row, 'paperFile') || !rows.value.includes(row) || stale.value || props.blocked || posting.value || loading.value) return;
     row.paperFileInfo = files[0];
     row.paperFile = files[0]?.id ?? null;
   }
   function setPicture(row: TechRow, file?: UploadPreviewFile) {
-    if (!canWrite(row, 'picture') || !rows.value.includes(row) || stale.value || props.blocked || posting.value) return;
+    if (!canWrite(row, 'picture') || !rows.value.includes(row) || stale.value || props.blocked || posting.value || loading.value || reviewing.value) return;
     row.picture = file?.id ?? null;
     row.pictureFile = file;
   }
@@ -959,7 +957,7 @@
     void design.runHook(hook.value, [props.item.id], { section: section.value, ids: list.targets.map((row) => row.id!) });
   }
 
-  function apply(sheet: TechSheet) {
+  function apply(sheet: TechSheet, retain = false) {
     rows.value = sheet.rows.map((row) => {
       const copy = { ...row };
       for (const key of ['quantity', 'lossRate', 'price', 'tagRate'] as const) if (copy[key] != null) copy[key] = displayDecimal(copy[key]);
@@ -967,27 +965,37 @@
     });
     // 金额比较使用同一显示精度，不因服务端补尾零产生虚假修改。
     original.value = { version: sheet.version, approvedFlag: sheet.approvedFlag, rows: rows.value.map((row) => ({ ...row })) };
-    paperCategory.value = '';
+    if (!retain) paperCategory.value = '';
     paperCount.value = 0;
     closeBrowser();
-    list.clear();
-    list.locate(undefined);
-    table.value?.reset();
+    if (!retain) {
+      list.clear();
+      list.locate(undefined);
+      table.value?.reset();
+    }
     stale.value = false;
   }
-  async function load() {
+  async function load(retain = false) {
     const seq = ++request,
       session = captureSession();
-    original.value = undefined;
-    rows.value = [];
-    visible.value = [];
     closeBrowser();
-    countryRequest = 0;
-    countries.value = [];
-    paperOptions.value = [];
-    approvedPapers.value = new Map();
-    stale.value = false;
-    if (!rights.value.visible) return;
+    const keep = retain && !!original.value && rights.value.visible;
+    if (!keep) {
+      readbackWarning.value = '';
+      original.value = undefined;
+      rows.value = [];
+      visible.value = [];
+      countryRequest = 0;
+      countries.value = [];
+      paperOptions.value = [];
+      approvedPapers.value = new Map();
+      stale.value = false;
+    }
+    if (!rights.value.visible) {
+      loading.value = false;
+      return;
+    }
+    const finish = capture(() => seq === request && isCurrentSession(session) && rights.value.visible, keep ? 'refresh' : 'load');
     loading.value = true;
     try {
       const [sheet, papers] = await Promise.all([
@@ -995,6 +1003,8 @@
         group.value === 'pattern' && rights.value.view('paperId') ? itemTechApi.read(props.item.id, 'paper', session) : undefined,
       ]);
       if (seq !== request || !isCurrentSession(session)) return;
+      paperOptions.value = [];
+      approvedPapers.value = new Map();
       if (papers?.data.approvedFlag && rights.value.view('paperId')) {
         approvedPapers.value = new Map(papers.data.rows.flatMap((row) => row.id && row.code && row.name ? [[row.code, row.id] as const] : []));
         paperOptions.value = papers.data.rows.flatMap((row) =>
@@ -1002,9 +1012,15 @@
         );
       }
       const data = sheet.data;
-      if (seq === request && isCurrentSession(session)) apply(data);
+      await finish(data);
     } catch (error) {
-      if (seq === request && !isStaleSessionError(error)) errorReporter.captureError(error);
+      if (seq === request && isCurrentSession(session) && !isStaleSessionError(error)) {
+        if (keep) {
+          stale.value = true;
+          readbackWarning.value = '当前分组刷新失败，请重新刷新核对后再操作。';
+        }
+        errorReporter.captureError(error);
+      }
     } finally {
       if (seq === request) loading.value = false;
     }
@@ -1037,10 +1053,9 @@
       onOk: async () => {
         if (seq !== request || !isCurrentSession(session) || !mayReview.value || dirty.value || props.blocked || props.item.disabledFlag) return;
         try {
+          const finish = capture(() => seq === request && isCurrentSession(session) && rights.value.visible);
           const { data } = await submit(props.item.id, current, before.version, session);
-          if (seq !== request || !isCurrentSession(session)) return;
-          apply(data);
-          message.success(label.value + action + '成功');
+          await finish(data, label.value + action + '成功');
         } catch (error) {
           if (seq === request && isCurrentSession(session)) saveError(error);
         }
@@ -1091,11 +1106,9 @@
         message.warning(issue.message);
         return false;
       }
+      const finish = capture(() => seq === request && isCurrentSession(session) && rights.value.visible);
       const { data } = await itemTechApi.save(props.item.id, group.value, { version: original.value.version, rows: patches.value }, session);
-      if (seq !== request || !isCurrentSession(session)) return false;
-      apply(data);
-      message.success(label.value + '已保存');
-      return true;
+      return await finish(data, label.value + '已保存');
     } catch (error) {
       if (seq === request && isCurrentSession(session)) saveError(error);
       return false;
@@ -1127,7 +1140,7 @@
     if (target !== group.value && available.value.includes(target) && (await requestClose())) group.value = target;
   }
   async function reload() {
-    if (!busy.value && (await requestClose())) await load();
+    if (!busy.value && (await requestClose())) await load(true);
   }
   watch([browserAllowed, () => user.permissionVersion], ([allowed, version], [, old]) => {
     if (browser.value && (!allowed || version !== old)) closeBrowser();
@@ -1135,7 +1148,7 @@
   watch(available, (keys) => {
     if (keys.length && !keys.includes(group.value)) group.value = keys[0];
   });
-  watch([group, () => props.item.id, () => props.item.version, () => user.sessionGeneration], load, { immediate: true });
+  watchSheetSource(props, user, () => group.value, () => rights.value.visible, () => dirty.value || saving.value, load);
   onBeforeUnmount(() => {
     request++;
     closeBrowser();

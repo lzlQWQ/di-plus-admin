@@ -83,7 +83,8 @@
         copyIssue || (fromOther ? '仅带入来源款已审核的模板。' : '复制当前模板。') + '只追加可新增的基础字段，核对后保存。'
       }}</span>
     </div>
-    <a-alert v-if="stale" type="warning" show-icon message="保存结果待核对，请刷新本页确认最新资料。" />
+    <a-alert v-if="readbackWarning" type="warning" show-icon :message="readbackWarning" />
+    <a-alert v-else-if="stale" type="warning" show-icon message="保存结果待核对，请刷新本页确认最新资料。" />
     <a-alert v-else-if="blocked" type="info" show-icon message="请先保存款号资料或放弃主表修改，再维护箱规。" />
     <a-alert v-else-if="item.disabledFlag" type="info" show-icon message="已停用款号仅可查看。" />
     <a-alert v-else-if="!original && !loading" type="warning" show-icon message="读取失败，请刷新本页重试。" />
@@ -211,7 +212,7 @@
   } from '/@/api/business/product/item/item-packing-model';
   import { techOptions } from '/@/api/business/product/item/item-tech-model';
   import type { Item } from '/@/api/business/product/item/item-model';
-  import { useRecordList } from '/@/components/framework/record-list';
+  import { useSheetView, watchSheetSource } from '/@/views/business/product/item/components/tech-sheet-view';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
@@ -224,7 +225,7 @@
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
 
-  const props = defineProps<{ item: Item; blocked: boolean }>();
+  const props = defineProps<{ item: Item; blocked: boolean; captureScroll?: () => (() => Promise<void>) | undefined }>();
   const user = useUserStore();
   const rights = computed(() => boxRights(user));
   const design = useDesign();
@@ -268,15 +269,12 @@
     if (key === 'styleSize') return sizeOptions(row).find((s) => s.value === row.styleSize)?.label || row.styleSize || '全码';
     return String(row[key] ?? '');
   }
-  const keys = new WeakMap<BoxRow, string>();
-  let serial = 0,
-    request = 0;
-  function rowKey(row: BoxRow) {
-    if (row.id) return row.id;
-    if (!keys.has(row)) keys.set(row, 'draft-' + ++serial);
-    return keys.get(row)!;
-  }
-  const list = useRecordList(() => visible.value, { key: rowKey, disabled: () => busy.value });
+  let request = 0;
+  const { list, rowKey, capture, readbackWarning } = useSheetView<BoxRow>(props, {
+    rows, visible, busy, stale, apply,
+    version: () => original.value?.version,
+    fields: (row) => boxPatch(row, undefined, () => true),
+  });
   const draft = computed(() => ({ id: props.item.id, techBox: rows.value }));
   const initial = computed(() => ({ id: props.item.id, techBox: original.value?.rows || [] }));
   provideRowSheet(
@@ -295,7 +293,7 @@
   });
   const dirty = computed(
     () =>
-      !!original.value &&
+      !!original.value && !readbackWarning.value &&
       (rows.value.length !== original.value.rows.length ||
         patches.value.some((p, index) => !p.id || p.id !== original.value?.rows[index]?.id || Object.keys(p).length > 1))
   );
@@ -503,33 +501,49 @@
     if (props.blocked || dirty.value || stale.value || list.targets.some((row) => !row.id)) return message.info('请先保存款号和箱规');
     void design.runHook(hook, [props.item.id], { section: 'techBox', ids: list.targets.map((r) => r.id!) });
   }
-  function apply(sheet: BoxSheet) {
+  function apply(sheet: BoxSheet, retain = false) {
     expansion.value = undefined;
     rows.value = sheet.rows.map(normalizeBox);
     original.value = { ...sheet, rows: JSON.parse(JSON.stringify(rows.value)) };
     stale.value = false;
-    list.clear();
-    list.locate(undefined);
-    table.value?.reset();
-    cancelCopy();
+    if (!retain) {
+      list.clear();
+      list.locate(undefined);
+      table.value?.reset();
+    }
+    if (!retain || sheet.approvedFlag) cancelCopy();
   }
-  async function load() {
+  async function load(retain = false) {
     expansion.value = undefined;
     const seq = ++request,
       session = captureSession();
-    rows.value = [];
-    visible.value = [];
-    original.value = undefined;
-    stale.value = false;
-    mode.value = 'detail';
-    cancelCopy();
-    if (!rights.value.visible) return;
+    const keep = retain && !!original.value && rights.value.visible;
+    if (!keep) {
+      readbackWarning.value = '';
+      rows.value = [];
+      visible.value = [];
+      original.value = undefined;
+      stale.value = false;
+      mode.value = 'detail';
+      cancelCopy();
+    }
+    if (!rights.value.visible) {
+      loading.value = false;
+      return;
+    }
+    const finish = capture(() => seq === request && isCurrentSession(session) && rights.value.visible, keep ? 'refresh' : 'load');
     loading.value = true;
     try {
       const { data } = await api.read(props.item.id, session);
-      if (seq === request && isCurrentSession(session) && rights.value.visible) apply(data);
+      await finish(data);
     } catch (error) {
-      if (seq === request && isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
+      if (seq === request && isCurrentSession(session) && !isStaleSessionError(error)) {
+        if (keep) {
+          stale.value = true;
+          readbackWarning.value = '当前分组刷新失败，请重新刷新核对后再操作。';
+        }
+        errorReporter.captureError(error);
+      }
     } finally {
       if (seq === request) loading.value = false;
     }
@@ -570,11 +584,9 @@
         message.warning(issue.message);
         return false;
       }
+      const finish = capture(() => seq === request && isCurrentSession(session) && rights.value.visible);
       const { data } = await api.save(props.item.id, { version: original.value.version, rows: patches.value }, session);
-      if (seq !== request || !isCurrentSession(session)) return false;
-      apply(data);
-      message.success('箱规已保存');
-      return true;
+      return await finish(data, '箱规已保存');
     } catch (error) {
       if (seq === request && isCurrentSession(session)) failure(error);
       return false;
@@ -609,10 +621,9 @@
       onOk: async () => {
         if (seq !== request || !isCurrentSession(session) || !reviewReady.value) return;
         try {
+          const finish = capture(() => seq === request && isCurrentSession(session) && rights.value.visible);
           const { data } = await submit(props.item.id, sheet.version, session);
-          if (seq !== request || !isCurrentSession(session)) return;
-          apply(data);
-          message.success('箱规' + action + '成功');
+          await finish(data, '箱规' + action + '成功');
         } catch (error) {
           if (seq === request && isCurrentSession(session)) failure(error);
         }
@@ -642,9 +653,9 @@
     return save();
   }
   async function reload() {
-    if (!busy.value && (await requestClose())) await load();
+    if (!busy.value && (await requestClose())) await load(true);
   }
-  watch([() => props.item.id, () => props.item.version, () => user.sessionGeneration], load, { immediate: true });
+  watchSheetSource(props, user, () => 'box', () => rights.value.visible, () => dirty.value || saving.value, load);
   onBeforeUnmount(() => {
     request++;
   });

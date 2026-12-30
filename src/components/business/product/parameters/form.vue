@@ -10,12 +10,17 @@
     :change-labels="labels"
     :dirty="dirty"
     :tracking-ready="!loading"
-    :save-changes="editableDraft ? save : undefined"
+    :save-changes="editableDraft && !stale ? save : undefined"
     @close="close"
   >
     <a-spin :spinning="loading">
-      <a-alert v-if="failed" type="error" message="参数加载失败，请关闭后重试" show-icon />
-      <a-form v-else-if="isOpen && !loading" layout="vertical" :model="draft" :disabled="busy" @finish="save">
+      <a-alert v-if="failed" type="warning" :message="failed" show-icon>
+        <template #action v-if="retryTarget && can('query')">
+          <a-button :loading="loading" :disabled="busy" @click="retryRead">重新读取</a-button>
+        </template>
+      </a-alert>
+      <a-form v-else-if="isOpen && !loading" layout="vertical" :model="draft" :disabled="locked" @finish="save">
+        <a-alert v-if="stale" type="warning" :message="stale" show-icon />
         <a-alert v-if="ratio && original?.state === 1 && view('state')" type="info" message="已启用的价格系数需先停用才能修改。" show-icon />
         <a-row :gutter="16">
           <a-col v-for="key in visible" :key="key" :xs="24" :sm="12" :lg="ratio ? 8 : 12">
@@ -30,9 +35,9 @@
                 option-filter-prop="label"
                 placeholder="请选择车间仓库"
               />
-              <CategoryTreeSelect v-else-if="key === 'categoryId'" v-model:value="draft.categoryId" :historical-label="original?.categoryName" />
+              <CategoryTreeSelect v-else-if="key === 'categoryId'" v-model:value="draft.categoryId" :historical-label="original?.categoryName" :disabled="locked" />
               <a-date-picker v-else-if="key === 'effectiveDate'" v-model:value="draft.effectiveDate" value-format="YYYY-MM-DD" style="width: 100%" />
-              <EnumSelect v-else-if="key === 'specialType'" v-model:value="draft.specialType" :options="specials" width="100%" />
+              <EnumSelect v-else-if="key === 'specialType'" v-model:value="draft.specialType" :options="specials" width="100%" :disabled="locked" />
               <a-switch
                 v-else-if="key === 'addNumber' || key === 'addClothingNotes'"
                 v-model:checked="draft[key]"
@@ -57,18 +62,18 @@
           </a-col>
         </a-row>
         <ArchiveSummary :fields="summary" />
-        <InlineFields :unsaved="dirty" :disabled="!editableDraft || busy" />
+        <InlineFields :unsaved="dirty" :disabled="!editableDraft || locked" />
       </a-form>
     </a-spin>
     <template #footer>
       <a-space>
-        <a-button :disabled="busy" @click="requestClose">{{ editableDraft ? '取消' : '关闭' }}</a-button>
+        <a-button :disabled="busy" @click="requestClose">{{ editableDraft && (!original || dirty) ? '取消' : '关闭' }}</a-button>
         <a-button
           v-if="editableDraft"
           type="primary"
           data-design-button="保存"
           :loading="saving"
-          :disabled="busy || !extra.ready.value || !!extra.problem.value"
+          :disabled="locked || (!!original && !dirty) || !extra.ready.value || !!extra.problem.value"
           @click="save"
           >保存</a-button
         >
@@ -81,7 +86,7 @@
   import { message } from 'ant-design-vue';
   import dayjs from 'dayjs';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import type { Id } from '/@/types/id';
   import type { RecordNavigation } from '/@/components/framework/record-list';
@@ -98,7 +103,7 @@
   import { access, labels, types, audit, changes, issue, limit, display, type Field, type Resource } from './rules';
 
   const props = defineProps<{ resource: Resource; navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ saved: [] }>();
+  const emit = defineEmits<{ saved: [id?: Id] }>();
   const { ratio, title, editable, required, can, view, write, permitted } = access(props.resource, useUserStore());
   const api = ratio ? priceRatioApi : sizeTranslateApi;
   const extra = useInlineFields(props.resource);
@@ -116,11 +121,14 @@
   });
   const loading = ref(false),
     saving = ref(false),
-    failed = ref(false),
+    failed = ref(''),
+    stale = ref(''),
     isOpen = ref(false);
+  const retryTarget = ref<{ id: Id; version?: number }>();
   const busy = computed(() => loading.value || saving.value);
-  const mayEdit = () => (original.value ? permitted('update', original.value) : can('add') && required.every((key) => write(key)));
-  const editableDraft = computed(() => isOpen.value && !loading.value && !failed.value && mayEdit() &&
+  const locked = computed(() => busy.value || !!stale.value);
+  const mayEdit = (row?: Rule) => (row ? permitted('update', row) : can('add') && required.every((key) => write(key)));
+  const editableDraft = computed(() => isOpen.value && !loading.value && !failed.value && mayEdit(original.value) &&
     (extra.writable.value || editable.some((key) => write(key, original.value))));
   const writable = (key: Field) => editableDraft.value && write(key, original.value);
   const panelTitle = computed(() =>
@@ -130,27 +138,80 @@
   const dirty = computed(
     () =>
       editableDraft.value &&
-      (extra.dirty.value || editable.some((key) => writable(key) && Reflect.get(initial.value, key) !== Reflect.get(draft.value, key)))
+      (extra.dirty.value || (original.value ? Object.keys(patch.value).length > 0 :
+        editable.some((key) => writable(key) && Reflect.get(initial.value, key) !== Reflect.get(draft.value, key))))
   );
   const text = (key: Field) => String(Reflect.get(draft.value, key) ?? '');
   function setText(key: Field, value: string) {
-    if (writable(key)) Reflect.set(draft.value, key, value);
+    if (!locked.value && writable(key)) Reflect.set(draft.value, key, value);
   }
   let sequence = 0;
   let session = captureSession();
   const current = (token: number) => token === sequence && isOpen.value && isCurrentSession(session) && can('query');
-  function close() {
-    sequence++;
-    isOpen.value = false;
+  function clearValues() {
+    extra.discardLoad();
     original.value = undefined;
     draft.value = {};
     initial.value = {};
     warehouses.value = [];
   }
+  function close() {
+    if (busy.value) return;
+    sequence++;
+    isOpen.value = false;
+    retryTarget.value = undefined;
+    failed.value = '';
+    stale.value = '';
+    clearValues();
+  }
   async function requestClose() {
     if (!isOpen.value) return true;
     if (busy.value) return false;
     return panel.value?.requestClose() ?? false;
+  }
+  // 初次打开与保存后回读共用同一套权限、默认值和扩展字段基线。回读时不卸载原表单。
+  async function load(token: number, id?: Id, previousVersion?: number) {
+    const row = id ? (await api.detail(id)).data : undefined;
+    if (!current(token)) return false;
+    if (id && (!row || row.id !== id || !Number.isSafeInteger(row.version) || row.version < (previousVersion ?? 0))) {
+      throw new Error('参数身份或版本不可用');
+    }
+    const source: Partial<Rule> =
+      row ??
+      (ratio
+        ? { minQty: '0', multiple: '1', effectiveDate: dayjs().format('YYYY-MM-DD'), specialType: 0 }
+        : { addNumber: false, addClothingNotes: false });
+    const values: Partial<Rule> = {};
+    for (const key of visible.value) {
+      const value = Reflect.get(source, key);
+      if (value != null && (row || write(key))) Reflect.set(values, key, value);
+    }
+    let options: typeof warehouses.value = [];
+    if (ratio && mayEdit(row) && write('warehouseId', row)) {
+      const { data } = await warehouseApi.queryTree({ purpose: 'material' });
+      if (!current(token)) return false;
+      // material 选项由仓库服务按权限过滤为启用的非根节点，不返回完整档案的启用字段。
+      options = data.flatMap((item) =>
+        item.root === false && item.name ? [{ value: item.id, label: [item.code, item.name].filter(Boolean).join(' · ') }] : []
+      );
+      if (row?.warehouseId && !options.some((item) => item.value === row.warehouseId)) {
+        options.push({ value: row.warehouseId, label: row.warehouseName || '原仓库不可用', disabled: true });
+      }
+    }
+    await extra.load(row?.id, row?.version, false, row, mayEdit(row));
+    if (!current(token)) return false;
+    if (retryTarget.value && (!extra.ready.value || extra.problem.value)) throw new Error('最新扩展字段未就绪');
+    original.value = row;
+    warehouses.value = options;
+    draft.value = values;
+    initial.value = { ...values };
+    retryTarget.value = undefined;
+    failed.value = '';
+    loading.value = false;
+    await nextTick();
+    if (!current(token)) return false;
+    panel.value?.resetChanges();
+    return true;
   }
   async function open(id?: Id) {
     if (busy.value || isOpen.value || !can('query') || (!id && !mayEdit())) return;
@@ -158,51 +219,46 @@
     session = captureSession();
     isOpen.value = true;
     loading.value = true;
-    failed.value = false;
     try {
-      const row = id ? (await api.detail(id)).data : undefined;
-      if (!current(token)) return;
-      if (id && (!row || row.id !== id || row.version == null)) throw new Error('参数版本不可用，请刷新');
-      original.value = row;
-      const source: Partial<Rule> =
-        row ??
-        (ratio
-          ? { minQty: '0', multiple: '1', effectiveDate: dayjs().format('YYYY-MM-DD'), specialType: 0 }
-          : { addNumber: false, addClothingNotes: false });
-      const values: Partial<Rule> = {};
-      for (const key of visible.value) {
-        const value = Reflect.get(source, key);
-        if (value != null && (row || write(key))) Reflect.set(values, key, value);
-      }
-      draft.value = values;
-      initial.value = { ...values };
-      if (ratio && mayEdit() && write('warehouseId', row)) {
-        const { data } = await warehouseApi.queryTree({ purpose: 'material' });
-        if (!current(token)) return;
-        // material 选项由仓库服务按权限过滤为启用的非根节点，不返回完整档案的启用字段。
-        warehouses.value = data.flatMap((item) =>
-          item.root === false && item.name ? [{ value: item.id, label: [item.code, item.name].filter(Boolean).join(' · ') }] : []
-        );
-        if (row?.warehouseId && !warehouses.value.some((item) => item.value === row.warehouseId)) {
-          warehouses.value.push({ value: row.warehouseId, label: row.warehouseName || '原仓库不可用', disabled: true });
-        }
-      }
-      await extra.load(row?.id, row?.version, false, row, mayEdit());
-      if (!current(token)) return;
-      loading.value = false;
-      await nextTick();
-      if (current(token)) panel.value?.resetChanges();
+      await load(token, id);
     } catch (error) {
       if (!current(token)) return;
-      failed.value = true;
+      failed.value = '参数加载失败，请关闭后重试';
       errorReporter.captureError(error);
+    } finally {
+      if (token === sequence) loading.value = false;
+    }
+  }
+  async function readSaved(token: number) {
+    const target = retryTarget.value;
+    if (!target || !current(token)) return false;
+    try {
+      return await load(token, target.id, target.version);
+    } catch (error) {
+      if (current(token)) {
+        clearValues();
+        if (readSaveFailure(error).code === 30005) {
+          retryTarget.value = undefined;
+          failed.value = title + '已保存，当前已无权查看该记录。';
+        } else failed.value = title + '已保存，未能读取最新详情。请重新读取，无需再次保存。';
+        errorReporter.captureError(error);
+      }
+      return false;
+    }
+  }
+  async function retryRead() {
+    if (busy.value || !retryTarget.value || !current(sequence)) return;
+    const token = ++sequence;
+    loading.value = true;
+    try {
+      await readSaved(token);
     } finally {
       if (token === sequence) loading.value = false;
     }
   }
   async function save() {
     const token = sequence;
-    if (busy.value || !editableDraft.value || !current(token)) return false;
+    if (locked.value || !editableDraft.value || !current(token) || !mayEdit(original.value)) return false;
     const row = original.value,
       values = patch.value;
     const problem = issue(draft.value, required, (key) => writable(key) && (!row || Object.hasOwn(values, key)));
@@ -220,23 +276,48 @@
       return true;
     }
     saving.value = true;
+    let started = false;
+    let saved = false;
+    let id = row?.id;
     try {
-      if (row) await api.update(extra.attach({ ...values, id: row.id, version: row.version }));
-      else await api.add(extra.attach(values));
+      const restore = panel.value?.captureScroll?.();
+      const input = extra.attach(row ? { ...values, id: row.id, version: row.version } : values);
+      started = true;
+      if (row) await api.update(input);
+      else id = (await api.add(input))?.data;
       if (!current(token)) return false;
+      saved = true;
+      if (typeof id !== 'string' || !/^[1-9]\d*$/.test(id)) {
+        id = undefined;
+        clearValues();
+        failed.value = title + '已保存，但未获得有效记录编号。请关闭后到列表核对，无需重新创建。';
+        return false;
+      }
+      retryTarget.value = { id, version: row?.version };
+      if (!(await readSaved(token)) || !current(token)) return false;
       message.success(title + '已保存');
-      close();
-      emit('saved');
-      return true;
+      await restore?.();
+      return current(token);
     } catch (error) {
-      if (current(token)) errorReporter.captureError(error);
+      if (!current(token)) return false;
+      if (started && !saved) {
+        const { code } = readSaveFailure(error);
+        if (code === 30005) {
+          clearValues();
+          failed.value = title + '操作权限已变化，请关闭后重新查询。';
+        } else if (!code || code === 30004) stale.value = '保存结果未知。请关闭后在列表核对，避免重复提交。';
+        else if (code === 30038) stale.value = '参数或权限已变化，请关闭后重新查询。';
+      }
+      errorReporter.captureError(error);
       return false;
     } finally {
-      saving.value = false;
+      if (token === sequence) saving.value = false;
+      if (saved && current(token)) emit('saved', id);
     }
   }
   onBeforeUnmount(() => {
     sequence++;
   });
-  defineExpose({ open, isOpen, busy, dirty, requestClose });
+  const recordId = computed(() => original.value?.id ?? retryTarget.value?.id);
+  defineExpose({ open, isOpen, busy, dirty, recordId, requestClose });
 </script>

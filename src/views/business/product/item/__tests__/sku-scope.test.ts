@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, h, reactive, ref } from 'vue';
+import { defineComponent, h, reactive, ref, shallowRef } from 'vue';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import type { Item, Sku } from '/@/api/business/product/item/item-model';
 import SkuScope from '../components/sku-scope.vue';
 
-const api = vi.hoisted(() => ({ generate: vi.fn(), prices: vi.fn(), queryOptions: vi.fn(), validate: vi.fn() }));
-const rights = reactive({ hidden: new Set<string>(), active: true, allowed: true });
+const api = vi.hoisted(() => ({
+  generate: vi.fn(), prices: vi.fn(), queryOptions: vi.fn(), validate: vi.fn(),
+  reset: vi.fn(), restore: vi.fn(), success: vi.fn(),
+}));
+const rights = reactive({ hidden: new Set<string>(), active: true, allowed: true, blocked: false });
 vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: api }));
 vi.mock('/@/api/business/product/brand/brand-api', () => ({ productBrandApi: api }));
 vi.mock('/@/lib/session-response', () => ({
@@ -19,11 +22,15 @@ vi.mock('/@/store/modules/system/user', () => ({
     canEditField: (resource: string, key: string) => !rights.hidden.has(resource + '.' + key),
   }),
 }));
-vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: ref({}) }) }, message: { success: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: ref({}) }) }, message: { success: api.success } }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
 vi.mock('/@/components/framework/record-list/record-header.vue', () => ({ default: container('header') }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({ default: defineComponent({
-  setup: (_, { attrs, slots }) => () => h('panel', attrs, [...slots.default!(), ...slots.footer!({ close: vi.fn() })]),
+  emits: ['update:open'],
+  setup: (_, { attrs, slots, expose, emit }) => {
+    expose({ resetChanges: api.reset, captureScroll: () => api.restore });
+    return () => h('panel', attrs, [...slots.default!(), ...slots.footer!({ close: () => emit('update:open', false) })]);
+  },
 }) }));
 vi.mock('/@/components/business/product/sku/create-fields.vue', () => ({ default: defineComponent({
   setup(_, { expose }) {
@@ -47,8 +54,10 @@ const base: Item = {
 let dispose: () => void;
 afterEach(() => dispose?.());
 beforeEach(() => {
+  vi.clearAllMocks();
   rights.hidden.clear();
   rights.active = rights.allowed = true;
+  rights.blocked = false;
   api.queryOptions.mockReset().mockResolvedValue({ data: [] });
   api.generate.mockReset().mockResolvedValue({ data: 1 });
   api.prices.mockReset().mockResolvedValue({ data: 1 });
@@ -58,11 +67,26 @@ beforeEach(() => {
 async function mount(mode: 'generate' | 'price', changes: Partial<Item> = {}, initial: Sku[] = []) {
   const root = node('root');
   const item = reactive({ ...base, ...changes });
+  const current = shallowRef<Item>(item);
+  const refreshSaved = vi.fn<() => Promise<boolean>>().mockResolvedValue(false);
+  function rebind(next: Item) {
+    refreshSaved.mockImplementationOnce(async () => {
+      rights.blocked = true;
+      await settle();
+      current.value = next;
+      await settle();
+      rights.blocked = false;
+      await settle();
+      return true;
+    });
+  }
   const close = vi.fn();
   const app = renderer.createApp(defineComponent({
-    setup: () => () => h(SkuScope, { mode, item, initial, allowed: rights.allowed, onClose: close }),
+    setup: () => () => h(SkuScope, {
+      mode, item: current.value, initial, allowed: rights.allowed, blocked: rights.blocked, refreshSaved, onClose: close,
+    }),
   }));
-  for (const name of ['space', 'button', 'input', 'select', 'alert', 'empty', 'pagination']) app.component('a-' + name, container(name));
+  for (const name of ['space', 'button', 'input', 'select', 'alert', 'empty', 'pagination', 'tag']) app.component('a-' + name, container(name));
   app.component('a-table', defineComponent({
     setup: (_, { attrs, slots }) => () => {
       const columns = attrs.columns as object[];
@@ -80,12 +104,12 @@ async function mount(mode: 'generate' | 'price', changes: Partial<Item> = {}, in
   const select = async (...ids: string[]) => { table()['row-selection'].onChange(ids); await settle(); };
   const codes = () => all(root).filter((entry) => entry.type === 'input' && entry.props['aria-label']?.endsWith('外部条码'));
   const confirm = () => all(root).find((entry) => entry.type === 'button' && content(entry).includes('确认'))!.props;
-  return { item, root, close, table, select, confirm, find, codes };
+  return { item, root, close, table, select, confirm, find, codes, rebind, refreshSaved };
 }
 
 describe('款号内按组合生成', () => {
   it('只显示缺失原款。停用行占用，子款不占用，自动和手填混合时其他行不生成', async () => {
-    const { root, codes, select, table, confirm, close } = await mount('generate', {
+    const { root, codes, select, table, confirm, close, item, rebind, refreshSaved, find } = await mount('generate', {
       colors: [red, blue, { ...blue, id: '23', disabledFlag: true }],
       sizes: [small, large, { ...large, id: '33', disabledFlag: true }],
       skus: [{ ...sku, disabledFlag: true }, { ...sku, id: '82', itemColorId: blue.id, subItemCode: '01' }],
@@ -102,12 +126,38 @@ describe('款号内按组合生成', () => {
     codes()[0].props['onUpdate:value'](' 0004 ');
     await settle();
     expect(content(root)).toContain('自动发号 1 条，外部条码 1 条');
+    api.generate.mockResolvedValueOnce({ data: 2 });
+    const skus = [...item.skus!,
+      { ...sku, id: '700', itemSizeId: large.id, barcode: '0004' },
+      { ...sku, id: '701', itemColorId: blue.id, barcode: 'AUTO42' }];
+    rebind({ ...item, version: 17, skus });
     await click(root, '确认生成（2）');
     expect(api.generate).toHaveBeenCalledWith({
       id: base.id, version: 3,
       skuCombinations: [{ itemColorId: red.id, itemSizeId: large.id }, { itemColorId: blue.id, itemSizeId: small.id }],
     }, [{ itemColorId: red.id, itemSizeId: large.id, barcode: '0004' }], { ext_note: ['A'] }, undefined);
-    expect(close).toHaveBeenCalledWith(true);
+    expect(close).not.toHaveBeenCalled();
+    expect(refreshSaved).toHaveBeenCalledOnce();
+    expect(api.reset).toHaveBeenCalledOnce();
+    expect(api.restore).toHaveBeenCalledOnce();
+    expect(find('panel').draft.manual).toEqual({});
+    expect(content(root)).toContain('已生成 · AUTO42');
+    expect(codes()).toHaveLength(1);
+    expect(table()['row-selection'].selectedRowKeys).toEqual([rows[0].id, rows[1].id]);
+    expect(confirm().disabled).toBe(true);
+    await confirm().onClick();
+    expect(api.generate).toHaveBeenCalledOnce();
+    await select(rows[2].id);
+    rebind({ ...item, version: 24, skus: [...skus, { ...sku, id: '702', itemColorId: blue.id, itemSizeId: large.id, barcode: 'AUTO43' }] });
+    await click(root, '确认生成（1）');
+    expect(api.generate.mock.calls[1][0]).toEqual({
+      id: base.id, version: 17, skuCombinations: [{ itemColorId: blue.id, itemSizeId: large.id }],
+    });
+    expect(api.generate.mock.calls[1][1]).toBeUndefined();
+    expect(api.reset).toHaveBeenCalledTimes(2);
+    expect(close).not.toHaveBeenCalled();
+    await click(root, '关闭');
+    expect(close).toHaveBeenCalledExactlyOnceWith(false);
   });
   it('只用可选品牌，跨筛选勾选须复核，品牌关系和品牌档案主键不能混用', async () => {
     api.queryOptions.mockResolvedValue({ data: [{ value: '10', label: 'A' }, { value: '20', label: 'B' }] });
@@ -135,7 +185,7 @@ describe('款号内按组合生成', () => {
   });
   it('跨页手填外码未勾选时可从筛选结果直接定位，清空后才允许生成其他行', async () => {
     const sizes = Array.from({ length: 65 }, (_, i) => ({ ...small, id: '2' + i, code: 'S' + i, name: '码' + i }));
-    const { root, table, select, codes, find, confirm } = await mount('generate', { colors: [red], sizes });
+    const { root, table, select, codes, find, confirm, item, rebind } = await mount('generate', { colors: [red], sizes });
     find('pagination').onChange(1, 20);
     await settle();
     const first = table().dataSource[0].id;
@@ -156,9 +206,14 @@ describe('款号内按组合生成', () => {
     expect(codes()[0].props.value).toBe('0030');
     codes()[0].props['onUpdate:value']('');
     await select(first);
+    const tableNode = all(root).find(el => el.type === 'table');
+    rebind({ ...item, version: 4, skus: [{ ...sku, itemSizeId: sizes[0].id }] });
     await click(root, '确认生成（1）');
     expect(api.generate.mock.calls[0][0].skuCombinations).toEqual([{ itemColorId: red.id, itemSizeId: sizes[0].id }]);
     expect(api.generate.mock.calls[0][1]).toBeUndefined();
+    expect(all(root).find(el => el.type === 'table')).toBe(tableNode);
+    expect(find('pagination').current).toBe(3);
+    expect(table().dataSource[0].id).toBe(target);
   });
   it('品牌加载失败不可提交，可重读。不可查看的价格不进入预览及表头', async () => {
     rights.hidden.add('product:price:query');
@@ -194,6 +249,19 @@ describe('款号内按组合生成', () => {
     await confirm().onClick();
     expect(api.generate).not.toHaveBeenCalled();
   });
+  it('已生成但回读未包含本次组合时保留窗口，禁再次发号', async () => {
+    const { item, root, select, table, confirm, close, rebind } = await mount('generate');
+    await select(table().dataSource[0].id);
+    rebind({ ...item, version: 11, skus: [{ ...sku, itemSizeId: large.id }] });
+    expect(await confirm().onClick()).toBe(false);
+    await settle();
+    expect(findMessage(root)).toContain('已保存');
+    expect(close).not.toHaveBeenCalled();
+    expect(confirm().disabled).toBe(true);
+    await confirm().onClick();
+    expect(api.generate).toHaveBeenCalledOnce();
+    expect(api.reset).not.toHaveBeenCalled();
+  });
 });
 
 function findMessage(root: ReturnType<typeof node>) {
@@ -201,6 +269,90 @@ function findMessage(root: ReturnType<typeof node>) {
 }
 
 describe('按所选未审规格更新价格', () => {
+  it('更新后保留主表初选范围和筛选，仅以实际回读的版本继续处理剩余行', async () => {
+    const second = { ...sku, id: '2', itemSizeId: large.id, version: 5 };
+    const skus = [sku, second, { ...sku, id: '3', itemColorId: blue.id }];
+    const { root, find, table, confirm, select, item, rebind, close } = await mount('price', { skus }, skus.slice(0, 2));
+    await select(second.id);
+    find('input')['onUpdate:value']('大');
+    await settle();
+    const saved = { ...second, version: 21, outPrice: '12.0000' };
+    rebind({ ...item, version: 9, skus: [skus[2], saved, sku] });
+    await click(root, '确认更新（1）');
+    expect(find('input').value).toBe('大');
+    expect(table().dataSource).toMatchObject([{ id: second.id, condition: '已更新', target: { version: 21 } }]);
+    expect(table()['row-selection'].selectedRowKeys).toEqual([second.id]);
+    expect(confirm().disabled).toBe(true);
+    await click(root, '清除筛选与排序');
+    expect(table().dataSource.map((entry: Sku) => entry.id)).toEqual([second.id, sku.id]);
+    await select(sku.id);
+    rebind({ ...item, version: 14, skus: [{ ...sku, version: 7, outPrice: '0' }, saved, skus[2]] });
+    await click(root, '确认更新（1）');
+    expect(api.prices.mock.calls.map(args => args[0])).toEqual([
+      { id: base.id, version: 3, priceTargets: [{ id: second.id, version: 5 }] },
+      { id: base.id, version: 9, priceTargets: [{ id: sku.id, version: 0 }] },
+    ]);
+    expect(api.reset).toHaveBeenCalledTimes(2);
+    expect(api.restore).toHaveBeenCalledTimes(2);
+    expect(close).not.toHaveBeenCalled();
+  });
+  it('父档版本未前进时保留窗口并明确已保存', async () => {
+    const { root, confirm, close, refreshSaved } = await mount('price', { skus: [sku] }, [sku]);
+    refreshSaved.mockResolvedValueOnce(true);
+    await click(root, '确认更新（1）');
+    expect(findMessage(root)).toContain('已保存');
+    expect(close).not.toHaveBeenCalled();
+    expect(confirm().disabled).toBe(true);
+    await confirm().onClick();
+    expect(api.prices).toHaveBeenCalledOnce();
+    expect(api.reset).not.toHaveBeenCalled();
+  });
+  it('父档已刷新但定价目标仍是旧版本时不解锁，只有主动关闭才通知补刷', async () => {
+    const { root, item, rebind, confirm, close, find } = await mount('price', { skus: [sku] }, [sku]);
+    rebind({ ...item, version: 4 });
+    await click(root, '确认更新（1）');
+    expect(findMessage(root)).toContain('已保存');
+    expect(find('panel').dirty).toBe(false);
+    expect(confirm().disabled).toBe(true);
+    expect(close).not.toHaveBeenCalled();
+    await click(root, '关闭');
+    expect(close).toHaveBeenCalledExactlyOnceWith(true);
+    expect(api.reset).not.toHaveBeenCalled();
+  });
+  it('价格更新成功但重新读取失败时只提示核对，不允许重发或自动退出', async () => {
+    const { root, confirm, close, refreshSaved } = await mount('price', { skus: [sku] }, [sku]);
+    refreshSaved.mockRejectedValueOnce(new Error('读取超时'));
+    expect(await confirm().onClick()).toBe(false);
+    await settle();
+    expect(findMessage(root)).toContain('已保存');
+    expect(close).not.toHaveBeenCalled();
+    expect(confirm().disabled).toBe(true);
+    await confirm().onClick();
+    expect(api.prices).toHaveBeenCalledOnce();
+    expect(api.reset).not.toHaveBeenCalled();
+  });
+  it('回读阶段即便重复点击也不重复定价，撤权立即收起明细，迟到响应不能回填', async () => {
+    const { root, confirm, close, refreshSaved } = await mount('price', { skus: [sku] }, [sku]);
+    let release!: (confirmed: boolean) => void;
+    refreshSaved.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const first = confirm().onClick();
+    await settle();
+    expect(refreshSaved).toHaveBeenCalledOnce();
+    expect(confirm().disabled).toBe(true);
+    await confirm().onClick();
+    rights.allowed = false;
+    await settle();
+    release(true);
+    await first;
+    await settle();
+    expect(all(root).find(el => el.type === 'table')).toBeUndefined();
+    expect(findMessage(root)).toContain('已保存');
+    expect(api.prices).toHaveBeenCalledOnce();
+    expect(close).not.toHaveBeenCalled();
+    expect(api.reset).not.toHaveBeenCalled();
+    await click(root, '关闭');
+    expect(close).toHaveBeenCalledExactlyOnceWith(false);
+  });
   it('继承明确勾选，逐行禁用子款、审价、无权限及等价行，零价生效，缺价保留', async () => {
     rights.hidden.add('productPriceCreate.outPrice');
     const skus = [sku, { ...sku, id: '2', priceApprovedFlag: true }, { ...sku, id: '3', subItemCode: '01' },

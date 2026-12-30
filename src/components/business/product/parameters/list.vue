@@ -98,7 +98,13 @@
         />
       </div>
     </a-card>
-    <RuleForm :key="'form' + epoch" ref="form" :resource="resource" :navigation="list.navigation" @saved="saved" />
+    <RuleForm
+      :key="'form' + epoch"
+      ref="form"
+      :resource="resource"
+      :navigation="form?.recordId === list.current?.id ? list.navigation : undefined"
+      @saved="saved"
+    />
   </section>
   <a-alert
     v-else-if="user.permissionsReady"
@@ -108,7 +114,7 @@
   />
 </template>
 <script setup lang="ts">
-  import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+  import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -127,6 +133,7 @@
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import type { Rule, Query } from '/@/api/business/product/price-ratio/price-ratio-model';
+  import type { Id } from '/@/types/id';
   import { priceRatioApi } from '/@/api/business/product/price-ratio/price-ratio-api';
   import { sizeTranslateApi } from '/@/api/business/product/size-translate/size-translate-api';
   import { access, display, labels, states, type Resource } from './rules';
@@ -181,12 +188,12 @@
     return values;
   });
   let sequence = 0;
-  async function reload() {
-    if (!can('query')) return;
+  async function reload(retain = false): Promise<boolean> {
+    if (!can('query')) return false;
     const token = ++sequence,
       session = captureSession();
     const current = () => token === sequence && isCurrentSession(session) && can('query');
-    const params: Query & HeaderQuery = {
+    const params: Query & HeaderQuery = retain && applied.value ? { ...applied.value, pageNum: query.pageNum } : {
       pageNum: query.pageNum,
       pageSize: query.pageSize,
       keyword: base.value.keyword,
@@ -197,27 +204,32 @@
       headerFilters: query.headerFilters?.map((filter) => ({ ...filter })),
       headerSort: query.headerSort ? { ...query.headerSort } : undefined,
     };
-    list.clear();
-    list.locate(undefined);
-    applied.value = undefined;
+    if (!retain) {
+      list.clear();
+      list.locate(undefined);
+    }
+    if (!retain) applied.value = undefined;
     failed.value = false;
     loading.value = true;
     try {
       const { data } = await api.page(params);
-      if (!current()) return;
+      if (!current()) return false;
       total.value = Number(data.total);
       if (!data.list.length && query.pageNum > 1 && total.value <= (query.pageNum - 1) * query.pageSize) {
         query.pageNum = Math.max(1, Math.ceil(total.value / query.pageSize));
-        return await reload();
+        return await reload(retain);
       }
       rows.value = data.list;
       applied.value = params;
+      return true;
     } catch (error) {
-      if (!current()) return;
+      if (!current()) return false;
+      applied.value = undefined;
       rows.value = [];
       total.value = 0;
       failed.value = true;
       errorReporter.captureError(error);
+      return false;
     } finally {
       if (token === sequence) loading.value = false;
     }
@@ -229,7 +241,9 @@
   }
   const search = () => page(1, query.pageSize);
   const refresh = () => page(query.pageNum, query.pageSize);
-  const saved = () => nextTick(reload);
+  const saved = (id?: Id) => {
+    void list.refreshAfterSave(() => reload(true), id);
+  };
   function filter(value?: string) {
     query.extensionFilter = value;
     void search();
@@ -285,7 +299,14 @@
     });
   }
   watch(
-    () => [user.permissionVersion, user.fieldPermissionMap, can('query'), keys.value.join(',')],
+    [
+      () => user.sessionGeneration,
+      () => user.permissionVersion,
+      () => can('query'),
+      () => keys.value.join(','),
+      () => fields.filter((key) => user.canEditField(props.resource, key)).join(','),
+      () => fields.filter((key) => user.canEditField(props.resource + 'Create', key)).join(','),
+    ],
     () => {
       sequence++;
       epoch.value++;

@@ -220,6 +220,7 @@
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import RowCell from '/@/components/business/design/row-cell.vue';
   import { useRowColumns } from '/@/components/business/design/row-columns';
+  import { captureRows } from '/@/views/business/product/item/components/saved-position';
   const rowColumns = useRowColumns();
 
   import { decimalInput, displayDecimal } from '/@/lib/decimal';
@@ -375,6 +376,16 @@
   } as const;
   const colorIds = ref<string[]>([]);
   const expanded = ref<ItemColor>();
+  function capturePosition() {
+    const color = expanded.value;
+    const colors = captureRows(colorList, draft.value.colors, rowKey, (row) => row.code?.trim());
+    const sizes = captureRows(sizeList, draft.value.sizes, rowKey, (row) => row.code?.trim());
+    return () => {
+      if (view('colors')) expanded.value = colors(draft.value.colors)(color);
+      if (view('sizes')) sizes(draft.value.sizes);
+    };
+  }
+  defineExpose({ capturePosition });
   const pending = ref(false);
   const imageKeys = ['imageFile', 'garmentFile'] as const;
   const weightKeys = ['pieceWeight', 'cartonWeight'] as const;

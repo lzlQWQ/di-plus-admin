@@ -238,6 +238,7 @@
   import { useDetailPage } from '/@/components/business/design/detail-page';
   import { compareNumber, useRowColumns } from '/@/components/business/design/row-columns';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { savedRows } from '/@/views/business/product/item/components/saved-position';
   import { usageTotals, gross, materialProblem, type StyleMaterial } from '/@/api/business/product/item/item-model';
 
   function describeSpec(spec: MaterialSpec) {
@@ -263,7 +264,7 @@
   }
 
   const design = useDesign();
-  const props = defineProps<{ readonly: boolean; confirmationBlocked?: boolean; colors: { code: string; name: string }[]; sizes: { code: string; name: string }[] }>();
+  const props = defineProps<{ readonly: boolean; retaining?: boolean; confirmationBlocked?: boolean; colors: { code: string; name: string }[]; sizes: { code: string; name: string }[] }>();
   const emit = defineEmits<{ confirmMaterial: [lineIds: string[], confirm: boolean, reviewing?: boolean] }>();
   const model = defineModel<StyleMaterial[]>({ required: true });
   const user = useUserStore();
@@ -480,7 +481,7 @@
     checked.value = [];
     expanded.value = [];
     pickerKind.value = undefined;
-    resetGrid();
+    if (!props.retaining) resetGrid();
   });
   watch([() => props.readonly, () => props.confirmationBlocked, reviewEnabled], () => {
     checked.value = checked.value.filter((key) => visible.value.some((row) => rowKey(row) === key && selectable(row)));
@@ -571,7 +572,32 @@
     cell?.scrollIntoView({ block: 'nearest', inline: 'center' });
     cell?.querySelector<HTMLElement>('input:not(:disabled),button:not(:disabled),textarea:not(:disabled)')?.focus({ preventScroll: true });
   }
-  defineExpose({ revealRow });
+  function capturePosition() {
+    const before = model.value;
+    const selected = new Set(checked.value);
+    const opened = new Set(expanded.value);
+    const active = currentKey.value;
+    return () => {
+      const lookup = savedRows(before, model.value, (row) =>
+        JSON.stringify([row.materialId, row.styleColor, row.styleSize, row.usageName, row.specName, row.colorNumber].map((s) => s?.trim() || ''))
+      );
+      const shown = new Set(visible.value);
+      const nextChecked: string[] = [];
+      const nextExpanded: string[] = [];
+      currentKey.value = undefined;
+      for (const prior of before) {
+        const match = lookup(prior);
+        if (!match || !shown.has(match)) continue;
+        const key = rowKey(prior);
+        if (selected.has(key) && selectable(match)) nextChecked.push(rowKey(match));
+        if (opened.has(key)) nextExpanded.push(rowKey(match));
+        if (key === active) currentKey.value = rowKey(match);
+      }
+      checked.value = nextChecked;
+      expanded.value = nextExpanded;
+    };
+  }
+  defineExpose({ revealRow, capturePosition });
   function duplicate(source: StyleMaterial) {
     if (props.readonly || full.value || !isCurrent(source) || !canRead(source)) return;
     const index = indexOf(source) + 1;

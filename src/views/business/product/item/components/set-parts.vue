@@ -128,6 +128,7 @@
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { savedRows } from '/@/views/business/product/item/components/saved-position';
 
   const props = defineProps<{ readonly: boolean }>();
   const draft = defineModel<Draft>({ required: true });
@@ -147,6 +148,20 @@
     });
   }
   const checked = ref<boolean[]>([]);
+  function capturePosition() {
+    const before = draft.value.parts;
+    const selected = before.filter((_, index) => checked.value[index]);
+    return () => {
+      if (!editable.value || !selected.length) return;
+      const after = draft.value.parts;
+      const lookup = savedRows(before, after, (part) =>
+        part.childItemId && !part.ownerSetId ? part.childItemId : JSON.stringify([part.childName?.trim(), part.quantity, part.primaryFlag])
+      );
+      const matches = new Set(selected.map(lookup));
+      checked.value = after.map((row) => matches.has(row));
+    };
+  }
+  defineExpose({ capturePosition });
   function remove() {
     if (!editable.value) return;
     draft.value.parts = draft.value.parts.filter((_, i) => !checked.value[i]);

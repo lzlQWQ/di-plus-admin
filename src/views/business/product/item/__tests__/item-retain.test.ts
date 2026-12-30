@@ -1,0 +1,553 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defineComponent, h, reactive, ref, watch } from 'vue';
+import { all, click, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
+import type { Draft, Item } from '/@/api/business/product/item/item-model';
+import { savedRows } from '../components/saved-position';
+import ItemForm from '../form.vue';
+
+const api = vi.hoisted(() => ({
+  create: vi.fn(),
+  update: vi.fn(),
+  force: vi.fn(),
+  detail: vi.fn(),
+  map: vi.fn(),
+  sampleDetail: vi.fn(),
+  copySample: vi.fn(),
+  itemUser: vi.fn(),
+  session: vi.fn(),
+  reload: vi.fn(),
+  reset: vi.fn(),
+  resync: vi.fn(),
+  warning: vi.fn(),
+  success: vi.fn(),
+  error: vi.fn(),
+  design: vi.fn(),
+  routeDirty: vi.fn(),
+}));
+vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: api }));
+vi.mock('/@/api/business/sample/sample-api', () => ({ sampleApi: () => ({ detail: api.sampleDetail }) }));
+vi.mock('/@/api/business/product/barcode/barcode-api', () => ({ productBarcodeApi: {} }));
+vi.mock('/@/store/modules/system/user', () => ({ useUserStore: api.itemUser }));
+vi.mock('/@/lib/session-response', () => ({
+  captureSession: () => ({}),
+  isCurrentSession: api.session,
+  isStaleSessionError: () => false,
+  readSaveFailure: (e: unknown) => e,
+}));
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: api.error } }));
+vi.mock('/@/lib/axios', () => ({}));
+vi.mock('ant-design-vue', () => ({
+  Modal: { confirm: vi.fn() },
+  message: { warning: api.warning, success: api.success, info: vi.fn() },
+  theme: { useToken: () => ({ token: ref({}) }) },
+}));
+vi.mock('/@/components/business/design/page-design', async (load) => {
+  const original = await load<typeof import('/@/components/business/design/page-design')>();
+  return { ...original, useDesign: api.design };
+});
+vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: 'settings' }));
+vi.mock('/@/components/business/design/row-fields.vue', () => ({ default: 'row-fields' }));
+vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: 'row-cell' }));
+vi.mock('/@/components/business/design/design-tools.vue', () => ({ default: 'designer' }));
+vi.mock('/@/components/business/archive-summary.vue', () => ({ default: 'summary' }));
+vi.mock('/@/components/business/archive-summary', () => ({ archiveSummaryFields: () => [] }));
+vi.mock('/@/components/business/sample/list.vue', () => ({
+  default: defineComponent({
+    setup(_, { slots, expose }) {
+      expose({ locked: false });
+      return () => h('sample-list', slots.order?.({ busy: false, selected: { id: '74', version: 4, status: 'APPROVED' } }));
+    },
+  }),
+}));
+vi.mock('/@/components/business/partner/reference-select.vue', () => ({ default: 'partner' }));
+vi.mock('/@/components/business/partner/reference', () => ({ canReference: () => true }));
+vi.mock('/@/components/business/product/archive-usage.vue', () => ({ default: 'usage' }));
+vi.mock('/@/components/business/product/usage', () => ({ canReadUsage: () => true }));
+vi.mock('/@/components/business/product/product-photo.vue', () => ({ default: 'photo' }));
+vi.mock('/@/components/business/product/sku/form.vue', () => ({ default: 'sku-form' }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: 'operator' }));
+vi.mock('/@/components/framework/enable-switch/index.vue', () => ({ default: 'switch' }));
+vi.mock('/@/components/framework/record-list/record-preview.vue', () => ({ default: 'preview' }));
+vi.mock('../components/item-overview.vue', () => ({ default: 'overview' }));
+vi.mock('../components/item-fields.vue', () => ({ default: 'fields' }));
+vi.mock('../components/item-variants.vue', () => ({ default: 'variants' }));
+vi.mock('../components/item-relations.vue', () => ({ default: 'relations' }));
+vi.mock('../components/item-technical.vue', () => ({ default: 'technical' }));
+vi.mock('../components/item-measure.vue', () => ({ default: 'measure', measureVisible: () => false }));
+vi.mock('../components/item-packing.vue', () => ({ default: 'packing', packingVisible: () => false }));
+vi.mock('../components/item-tech.vue', () => ({ default: 'tech', techVisible: () => false }));
+vi.mock('../components/style-materials.vue', () => ({ default: 'materials' }));
+vi.mock('../components/set-parts.vue', () => ({ default: 'parts' }));
+vi.mock('../components/suit-comparison.vue', () => ({ default: 'suit' }));
+vi.mock('../components/sku-scope.vue', () => ({ default: 'scope' }));
+vi.mock('/@/views/business/product/item-route/components/item-route-panel.vue', () => ({
+  default: defineComponent({
+    setup(_, { expose }) {
+      expose({ hasUnsavedChanges: api.routeDirty });
+      return () => h('route');
+    },
+  }),
+}));
+vi.mock('/@/components/framework/record-panel/index.vue', () => ({
+  default: defineComponent({
+    inheritAttrs: false,
+    setup(_, { attrs, slots, expose }) {
+      expose({ resetChanges: api.reset, captureScroll: () => api.resync });
+      return () =>
+        h(
+          'panel',
+          attrs,
+          attrs.open ? [...(slots.extra?.() || []), ...(slots.default?.() || []), ...(slots.footer?.({ close: vi.fn() }) || [])] : []
+        );
+    },
+  }),
+}));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
+  default: defineComponent({
+    inheritAttrs: false,
+    props: ['dataSource', 'rowSelection'],
+    emits: ['rowsChange'],
+    setup(props, { emit }) {
+      watch(
+        () => props.dataSource,
+        (rows) => emit('rowsChange', rows),
+        { immediate: true }
+      );
+      return () => h('table', { selection: props.rowSelection });
+    },
+  }),
+}));
+
+const staff = reactive({
+  permissionVersion: 1,
+  sessionGeneration: 1,
+  permissionsReady: true,
+  fieldPermissionMap: new Map<string, { canView: boolean; canEdit: boolean }>(),
+  denied: new Set<string>(),
+  hasPermission(permission: string) {
+    return !this.denied.has(permission);
+  },
+  canViewField() {
+    return true;
+  },
+  canEditField() {
+    return true;
+  },
+});
+const design = {
+  writable: ref(true),
+  fields: ref([]),
+  values: ref({}),
+  initial: ref({}),
+  creating: ref(true),
+  patch: ref<Record<string, string[]>>({}),
+  schema: ref(),
+  callable: () => false,
+  shown: () => true,
+  actionConfig: () => undefined,
+  reset: vi.fn((row?: Item, creating?: boolean) => {
+    design.creating.value = !!creating;
+    design.values.value = row?.extensions ?? {};
+    design.patch.value = {};
+  }),
+};
+const longId = '9223372036854775806';
+const record = (more: Partial<Item> = {}): Item => ({ id: longId, version: 7, code: 'KH01', name: '夹克', ...more });
+const result = (more: Partial<Item> = {}) => ({ data: record(more) });
+let unmount: () => void;
+const first = (root: TestNode, tag: string) => all(root).find((el) => el.type === tag)!;
+async function start(input?: Item, copying = false) {
+  const root = node('root');
+  const app = renderer.createApp(ItemForm, { onReloadList: api.reload });
+  for (const tag of [
+    'alert',
+    'button',
+    'space',
+    'checkbox',
+    'checkbox-group',
+    'modal',
+    'result',
+    'form',
+    'form-item',
+    'card',
+    'row',
+    'col',
+    'tag',
+    'empty',
+    'input',
+    'input-search',
+    'select',
+    'pagination',
+    'spin',
+    'tabs',
+    'tab-pane',
+  ]) {
+    app.component('a-' + tag, container(tag));
+  }
+  const panel = app.mount(root) as unknown as InstanceType<typeof ItemForm>;
+  unmount = () => app.unmount();
+  if (input) api.detail.mockResolvedValueOnce({ data: input });
+  await panel.showModal(input, copying);
+  await settle();
+  const props = () => first(root, 'panel').props;
+  const draft = (): Draft => props().draft;
+  const save = () => (props()['save-changes'] ?? props().saveChanges)();
+  const selectTab = async (key: string) => {
+    await first(root, 'tabs').props.onChange(key);
+    await settle();
+  };
+  const tab = () => first(root, 'tabs').props['active-key'] || first(root, 'tabs').props.activeKey;
+  return { root, panel, props, draft, save, selectTab, tab };
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  staff.denied.clear();
+  staff.fieldPermissionMap = new Map([['productItem:name', { canView: true, canEdit: true }]]);
+  api.itemUser.mockReturnValue(staff);
+  api.session.mockReturnValue(true);
+  api.routeDirty.mockReturnValue(false);
+  api.design.mockReturnValue(design);
+  api.update.mockResolvedValue({ data: undefined });
+  api.create.mockResolvedValue({ data: longId });
+  api.force.mockResolvedValue({ data: undefined });
+  api.map.mockResolvedValue({ data: undefined });
+});
+afterEach(() => unmount?.());
+
+describe('款号保存与回填', () => {
+  it.each([false, true])('新建或复制后直接编辑新记录，使用服务端发号和子行版本，复制=%s', async (copying) => {
+    const { root, panel, props, draft, selectTab, tab, save } = await start(copying ? record({ id: '10', code: '源款' }) : undefined, copying);
+    draft().name = '童装';
+    draft().colors.push({ code: 'R', name: '红', sortOrder: 1 });
+    await selectTab('variants');
+    const firstPane = first(root, 'tabs');
+    api.detail.mockResolvedValueOnce(result({ name: '童装', colors: [{ id: '11', version: 4, code: 'R', name: '红', sortOrder: 1 }] }));
+    expect(await save()).toBe(true);
+    expect(api.create).toHaveBeenCalledOnce();
+    expect(api.detail).toHaveBeenLastCalledWith(longId, undefined);
+    expect(props().open).toBe(true);
+    expect(props().dirty).toBe(false);
+    expect(props().title).toContain('KH01');
+    expect(panel.open).toBe(true);
+    expect(tab()).toBe('variants');
+    expect(first(root, 'tabs')).toBe(firstPane);
+    expect(draft().colors[0]).toMatchObject({ id: '11', version: 4 });
+    draft().colors[0].name = '绯红';
+    api.detail.mockResolvedValueOnce(result({ name: '童装', version: 9, colors: [{ id: '11', version: 5, code: 'R', name: '绯红', sortOrder: 1 }] }));
+    expect(await save()).toBe(true);
+    expect(api.create).toHaveBeenCalledOnce();
+    expect(api.update).toHaveBeenCalledWith(
+      expect.objectContaining({ id: longId, version: 7, colors: [expect.objectContaining({ id: '11', version: 4, name: '绯红' })] })
+    );
+    expect(draft().version).toBe(9);
+    expect(props().dirty).toBe(false);
+    expect(api.resync).toHaveBeenCalledTimes(2);
+    expect(api.reload).toHaveBeenCalledTimes(2);
+  });
+  it('已审款强改只提交扩展差异，保留工艺路线草稿与页签实例', async () => {
+    const { root, props, save, selectTab, tab } = await start(record({ approvedFlag: true }));
+    await selectTab('route');
+    const route = first(root, 'route');
+    api.routeDirty.mockReturnValue(true);
+    design.patch.value = { ext_part: ['已核对'] };
+    api.detail.mockResolvedValueOnce(result({ approvedFlag: true, version: 12, extensions: { ext_part: ['已核对'] } }));
+    expect(await save()).toBe(true);
+    expect(api.force).toHaveBeenCalledWith({ id: longId, version: 7, extensions: { ext_part: ['已核对'] } });
+    expect(props().dirty).toBe(false);
+    expect(tab()).toBe('route');
+    expect(first(root, 'route')).toBe(route);
+    expect(design.values.value).toEqual({ ext_part: ['已核对'] });
+    expect(api.success).toHaveBeenCalledWith(expect.stringContaining('工艺路线'));
+  });
+  it('通过套装打开内建款，保存后停在子款原页签，主动返回才切回来源', async () => {
+    const parent = record({
+      setFlag: true,
+      parts: [{ id: '33', childItemId: '22', ownerSetId: longId, childName: '短袖', quantity: 1, sortOrder: 1, primaryFlag: true }],
+    });
+    const child = record({ id: '22', ownerSetId: longId, code: 'KH01-A', name: '短袖' });
+    const { root, props, draft, selectTab, tab, save } = await start(parent);
+    await selectTab('parts');
+    api.detail.mockResolvedValueOnce({ data: child });
+    await first(root, 'suit').props.onNavigate(child.id, longId, 'materials');
+    await settle();
+    expect(tab()).toBe('materials');
+    draft().name = '短袖改版';
+    api.detail.mockResolvedValueOnce({ data: { ...child, name: '短袖改版', version: 9 } });
+    expect(await save()).toBe(true);
+    expect(api.detail).toHaveBeenCalledTimes(3);
+    expect(api.detail).toHaveBeenLastCalledWith('22', longId);
+    expect(api.update).toHaveBeenCalledWith({ id: '22', ownerSetId: longId, version: 7, name: '短袖改版' });
+    expect(tab()).toBe('materials');
+    expect(props().title).toContain('KH01-A');
+    api.detail.mockResolvedValueOnce({ data: parent });
+    await click(root, '返回套装');
+    expect(tab()).toBe('parts');
+    expect(draft().id).toBe(longId);
+  });
+  it('两次子窗保存先后返回，父记录按最新版本回填且子窗不重建', async () => {
+    const { root, draft, selectTab, tab } = await start(record());
+    await selectTab('skus');
+    const nested = first(root, 'sku-form');
+    let finish!: (response: unknown) => void;
+    api.detail.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    api.detail.mockResolvedValueOnce(result({ version: 13 }));
+    const firstRead = nested.props.onReloadList();
+    await settle();
+    const secondRead = nested.props.onReloadList();
+    finish(result({ version: 11 }));
+    await Promise.all([firstRead, secondRead]);
+    await settle();
+    expect(first(root, 'sku-form')).toBe(nested);
+    expect(tab()).toBe('skus');
+    expect(draft().version).toBe(13);
+    expect(api.detail).toHaveBeenCalledTimes(3);
+  });
+  it('保存成功后详情异常保留可见输入，只允许重新读取，不会重复建档', async () => {
+    const { root, props, draft, save } = await start();
+    draft().name = '卫衣';
+    api.detail.mockRejectedValueOnce(new Error('读取超时'));
+    expect(await save()).toBe(false);
+    expect(props().open).toBe(true);
+    expect(props().dirty).toBe(false);
+    expect(first(root, 'alert').props.message).toContain('已保存');
+    expect(api.error).not.toHaveBeenCalled();
+    expect(props()['save-changes'] ?? props().saveChanges).toBeUndefined();
+    api.detail.mockResolvedValueOnce(result({ name: '卫衣' }));
+    await click(root, '重新读取');
+    expect(api.create).toHaveBeenCalledOnce();
+    expect(api.update).not.toHaveBeenCalled();
+    expect(draft()).toMatchObject({ id: longId, version: 7, name: '卫衣' });
+  });
+  it.each(['无编号', '无响应体', '无查看权限', '返回了其他记录', '版本倒退'])('写入成功但%s时，禁止再次提交', async (scenario) => {
+    const existing = scenario === '版本倒退';
+    const { props, draft, save } = await start(existing ? record() : undefined);
+    draft().name = '款号更正';
+    if (scenario === '无编号') api.create.mockResolvedValueOnce({ data: undefined });
+    else if (scenario === '无响应体') api.create.mockResolvedValueOnce(undefined);
+    else if (scenario === '无查看权限') staff.denied.add('product:item:query');
+    else api.detail.mockResolvedValueOnce(result(existing ? { version: 4 } : { id: '21' }));
+    expect(await save()).toBe(false);
+    expect(props().open).toBe(true);
+    expect(props()['save-changes'] ?? props().saveChanges).toBeUndefined();
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('已保存'));
+    if (scenario.startsWith('无')) expect(api.detail).not.toHaveBeenCalled();
+  });
+  it.each([true, false])('权限被撤回后立即清空草稿，区分写入和回读被拒，已写入=%s', async (saved) => {
+    const { root, props, draft, save } = await start(record());
+    draft().name = '注意数据权限';
+    const endpoint = saved ? api.detail : api.update;
+    endpoint.mockRejectedValueOnce({ code: 30005 });
+    expect(await save()).toBe(false);
+    await settle();
+    expect(props().open).toBe(true);
+    expect(draft().name).toBeUndefined();
+    expect(first(root, 'result').props.title.includes('已保存')).toBe(saved);
+    expect(props()['save-changes'] ?? props().saveChanges).toBeUndefined();
+  });
+  it('业务校验失败保留修改，等待期间禁止重复发送，结果未知禁止重发', async () => {
+    const { props, draft, save } = await start(record());
+    draft().name = '冲锋衣';
+    api.update.mockRejectedValueOnce({ code: 30001 });
+    expect(await save()).toBe(false);
+    expect(props().dirty).toBe(true);
+    let fail!: (error: unknown) => void;
+    api.update.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject;
+      })
+    );
+    const firstWrite = save();
+    await save();
+    expect(api.update).toHaveBeenCalledTimes(2);
+    fail({});
+    expect(await firstWrite).toBe(false);
+    expect(props().open).toBe(true);
+    expect(draft().name).toBe('冲锋衣');
+    expect(props()['save-changes'] ?? props().saveChanges).toBeUndefined();
+  });
+  it('登录资料回读时保留同权限草稿，收回字段权限才清空', async () => {
+    const { root, props, draft } = await start(record());
+    draft().name = '仍在编辑';
+    staff.fieldPermissionMap = new Map([['productItem:name', { canView: true, canEdit: true }]]);
+    await settle();
+    expect(draft().name).toBe('仍在编辑');
+    expect(props().dirty).toBe(true);
+    staff.fieldPermissionMap = new Map();
+    await settle();
+    expect(draft().name).toBeUndefined();
+    expect(first(root, 'result').props.title).toContain('权限');
+  });
+  it('晚到详情不会覆盖撤权后的空面板', async () => {
+    const { root, props, draft, save } = await start(record());
+    draft().name = '变更前的草稿';
+    let finish!: (response: unknown) => void;
+    api.detail.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    const pending = save();
+    await settle();
+    staff.permissionVersion++;
+    finish(result({ name: '无权数据' }));
+    await pending;
+    await settle();
+    expect(draft().name).toBeUndefined();
+    expect(props().open).toBe(true);
+    expect(props()['save-changes'] ?? props().saveChanges).toBeUndefined();
+    expect(first(root, 'result').props.title).toContain('权限');
+  });
+});
+
+describe('回拷并保存款号', () => {
+  async function browse() {
+    const { root, draft, selectTab, tab } = await start(record());
+    await selectTab('order');
+    api.sampleDetail.mockResolvedValueOnce({
+      data: {
+        id: '74',
+        version: 4,
+        status: 'APPROVED',
+        styleId: longId,
+        materials: [
+          { id: '31', materialId: '21', materialName: '牛仔布', quantity: 2 },
+          { id: '32', materialId: '22', materialName: '织带', quantity: 1 },
+        ],
+      },
+    });
+    await click(root, '回拷样单用料');
+    const modal = first(root, 'modal');
+    const group = first(modal, 'checkbox-group');
+    const submit = async () => {
+      await modal.props.onOk();
+      await settle();
+    };
+    group.props['onUpdate:value'](['31']);
+    await settle();
+    return { modal, group, tab, draft, submit };
+  }
+  it('保存失败保留选择，成功后留在原弹窗，连续回拷使用最新款号版本并排除已处理行', async () => {
+    const { modal, group, tab, draft, submit } = await browse();
+    api.copySample.mockRejectedValueOnce({ code: 30001 });
+    await submit();
+    expect(modal.props.open).toBe(true);
+    expect(group.props.value).toEqual(['31']);
+    api.copySample.mockResolvedValue({ data: undefined });
+    api.detail.mockResolvedValueOnce(result({ version: 12 }));
+    await submit();
+    expect(modal.props.open).toBe(true);
+    expect(tab()).toBe('order');
+    expect(draft().version).toBe(12);
+    expect(group.props.value).toEqual([]);
+    expect(content(group)).toContain('已处理');
+    expect(first(group, 'checkbox').props.disabled).toBe(true);
+    group.props['onUpdate:value'](['31']);
+    await submit();
+    expect(api.copySample).toHaveBeenCalledTimes(2);
+    group.props['onUpdate:value']([]);
+    await settle();
+    first(modal, 'checkbox').props.onChange();
+    await settle();
+    expect(group.props.value).toEqual(['32']);
+    api.detail.mockResolvedValueOnce(result({ version: 15 }));
+    await submit();
+    expect(api.copySample).toHaveBeenLastCalledWith({
+      id: longId,
+      version: 12,
+      sampleId: '74',
+      sampleVersion: 4,
+      lineIds: ['32'],
+      replaceExisting: false,
+      clearLoss: false,
+    });
+    expect(modal.props.open).toBe(true);
+    expect(content(modal)).toContain('已处理 2 行');
+    expect(draft().version).toBe(15);
+    await submit();
+    expect(api.copySample).toHaveBeenCalledTimes(3);
+    modal.props.onCancel();
+    await settle();
+    expect(modal.props.open).toBe(false);
+  });
+  it('回拷成功但回读失败时停留并提示已保存，防止重复提交', async () => {
+    const { modal, group, submit } = await browse();
+    api.copySample.mockResolvedValueOnce({ data: undefined });
+    api.detail.mockRejectedValueOnce(new Error('读取超时'));
+    await submit();
+    expect(modal.props.open).toBe(true);
+    expect(group.props.disabled).toBe(true);
+    expect(first(modal, 'alert').props.message).toContain('已保存');
+    await submit();
+    expect(api.copySample).toHaveBeenCalledOnce();
+  });
+});
+
+describe('规格对照留在当前弹窗', () => {
+  it('保存后重新取得对照主键和版本，下一次修改只更新该对照', async () => {
+    const sku = { id: '81', version: 1, itemColorId: '1', itemSizeId: '2', disabledFlag: true };
+    const parent = record({
+      setFlag: true,
+      skus: [sku],
+      mappings: [],
+      parts: [{ id: '11', childItemId: '21', childName: '短袖', quantity: 1, primaryFlag: true, sortOrder: 1 }],
+    });
+    const { root, selectTab, tab } = await start(parent);
+    await selectTab('skus');
+    first(root, 'table').props.selection.onChange(['81']);
+    await settle();
+    api.detail.mockResolvedValueOnce(result({ id: '21', skus: ['41', '42'].map((id) => ({ ...sku, id, disabledFlag: false })) }));
+    await click(root, '套装对照');
+    const mapping = () => all(root).find((el) => el.type === 'panel' && el.props.title === '套装规格对照')!;
+    const pane = mapping();
+    const saved = (id: string, version: number) => ({ id: '500', version, setSkuId: '81', partId: '11', childSkuId: id });
+    first(pane, 'select').props['onUpdate:value']('41');
+    await settle();
+    api.detail.mockResolvedValueOnce(result({ ...parent, version: 11, mappings: [saved('41', 2)] }));
+    await click(pane, '保存');
+    expect(mapping()).toBe(pane);
+    expect(pane.props.open).toBe(true);
+    expect(pane.props.dirty).toBe(false);
+    expect(pane.props.draft.mappings[0]).toMatchObject(saved('41', 2));
+    expect(tab()).toBe('skus');
+    expect(first(root, 'table').props.selection.selectedRowKeys).toEqual(['81']);
+    first(pane, 'select').props['onUpdate:value']('42');
+    await settle();
+    api.detail.mockResolvedValueOnce(result({ ...parent, version: 18, mappings: [saved('42', 4)] }));
+    await click(pane, '保存');
+    expect(api.map).toHaveBeenLastCalledWith({ id: longId, version: 11 }, '81', [{ id: '500', version: 2, partId: '11', childSkuId: '42' }]);
+    expect(pane.props.draft.mappings[0]).toMatchObject(saved('42', 4));
+    first(pane, 'select').props['onUpdate:value']('41');
+    await settle();
+    api.map.mockRejectedValueOnce({ code: 30005 });
+    await click(pane, '保存');
+    expect(pane.props.open).toBe(true);
+    expect(pane.props.draft).toBeUndefined();
+    expect(first(pane, 'alert').props.message).toContain('权限');
+  });
+});
+describe('草稿选中行匹配', () => {
+  it('明细重排后按原主键或唯一业务组合定位，不把旧选择转到同位置的其他行', () => {
+    const before = [{ id: '411', code: '旧编码' }, { code: '新码' }, { id: '399', code: '已删除' }];
+    const after = [
+      { id: '378', code: '新码' },
+      { id: '411', code: '更正编码' },
+      { id: '398', code: '已删除' },
+    ];
+    const locate = savedRows(before, after, (row) => row.code);
+    expect(before.map(locate)).toEqual([after[1], after[0], undefined]);
+  });
+  it('多行用料具有相同组合时不猜测对应关系', () => {
+    type Row = { id?: string; code: string };
+    const before: Row[] = [{ code: '底布' }, { code: '底布' }];
+    const after: Row[] = [
+      { id: '1', code: '底布' },
+      { id: '2', code: '底布' },
+    ];
+    expect(savedRows(before, after, (row) => row.code)(before[0])).toBeUndefined();
+    expect(savedRows(before.slice(0, 1), after, (row) => row.code)(before[0])).toBeUndefined();
+  });
+});

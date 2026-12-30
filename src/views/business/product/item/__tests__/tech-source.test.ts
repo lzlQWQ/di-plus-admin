@@ -56,7 +56,6 @@ beforeEach(() => {
   staff.noEdit = '';
   api.user.mockReturnValue(staff);
   api.current.mockReturnValue(true);
-  api.save.mockResolvedValue({ data: { version: 2, approvedFlag: false, rows: [] } });
 });
 afterEach(() => {
   running?.unmount();
@@ -262,7 +261,25 @@ const base: Line = { id: '51', name: '胸围', styleSize: 'M', measureUnit: 'cm'
 const previous: Line = { id: '52', name: '胸围', styleSize: 'L', measureUnit: 'cm', measureValue: '60', remark: '原备注' };
 async function setupMeasure(rows: Line[] = [base]) {
   api.read.mockResolvedValue({ data: { version: 3, approvedFlag: false, rows } });
+  let serial = 700;
+  api.save.mockImplementation(async (_id: string, _group: string, input: { version: number; rows: Line[] }) => ({
+    data: {
+      version: input.version + 1,
+      approvedFlag: false,
+      rows: input.rows.map((row) => ({
+        ...rows.find((before) => before.id === row.id),
+        ...row,
+        id: row.id ?? String(++serial),
+      })),
+    },
+  }));
   return mount(renderer.createApp(ItemMeasure, { item: sample, blocked: false }));
+}
+async function enterSize(root: TestNode, value: string) {
+  const input = all(root).find((el) => el.type === 'input' && el.props['aria-label'] === '尺寸 *')!;
+  expect(input.props.disabled).toBe(false);
+  input.props['onUpdate:value'](value);
+  await settle();
 }
 const picked = (name: string, size: string) => JSON.stringify([name, size]);
 async function gradeBrowser(root: TestNode) {
@@ -271,6 +288,53 @@ async function gradeBrowser(root: TestNode) {
   return dialog(root);
 }
 describe('尺寸推码的选择与落单', () => {
+  it('保存保持表头查排及勾选，只提交变更列并保留筛选隐藏的明细', async () => {
+    const hidden = { ...base, name: '肩宽', id: '53', measureValue: '36' };
+    const root = await setupMeasure([base, hidden, previous]);
+    sourceColumn(root, 'name').onFilter('胸围');
+    sourceColumn(root, 'measureValue').onSort();
+    await settle();
+    sourceColumn(root, 'measureValue').onSort();
+    await settle();
+    expect(table(root).dataSource.map((row: Line) => row.id)).toEqual(['52', '51']);
+    await select(root, ['52']);
+    await enterSize(root, '63');
+    await click(root, '保存尺寸推码');
+    expect(api.save).toHaveBeenLastCalledWith('77', 'grade', {version: 3, rows: [{id: '51'}, {id:'53'}, {id:'52', measureValue:'63'}]}, {});
+    expect(table(root).dataSource.map((row: Line) => row.id)).toEqual(['52', '51']);
+    expect(selection(root).selectedRowKeys).toEqual(['52']);
+    expect(button(root, '保存尺寸推码').disabled).toBe(true);
+    await enterSize(root, '64');
+    await click(root, '保存尺寸推码');
+    expect(api.save).toHaveBeenLastCalledWith('77', 'grade', {version: 4, rows: [{id: '51'}, {id:'53'}, {id:'52', measureValue:'64'}]}, {});
+  });
+  it('权限版本切换时重新读取并丢弃晚到的保存响应，不保留旧记录选择', async () => {
+    const root = await setupMeasure();
+    await select(root, ['51']);
+    await enterSize(root, '63');
+    let finish!: (reply: unknown) => void;
+    api.save.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const pending = click(root, '保存尺寸推码');
+    await settle();
+    api.read.mockResolvedValueOnce({data: { version: 8, approvedFlag: false, rows: [{...base,id:'91',measureValue:'57'}]}});
+    staff.permissionVersion++;
+    await settle();
+    finish({data: {version: 4, approvedFlag: false, rows: [{...base, measureValue:'63'}]}});
+    await pending;
+    expect(table(root).dataSource).toMatchObject([{id:'91',measureValue:'57'}]);
+    expect(selection(root).selectedRowKeys).toEqual([]);
+    expect(button(root,'保存尺寸推码').disabled).toBe(true);
+  });
+  it('服务端返回回退版本时标记已保存待核对，不允许重复提交', async () => {
+    const root = await setupMeasure();
+    await enterSize(root, '61');
+    api.save.mockResolvedValueOnce({data: { version: 2, approvedFlag: false, rows: [base]}});
+    await click(root, '保存尺寸推码');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('尺寸推码已保存'));
+    expect(button(root, '保存尺寸推码').disabled).toBe(true);
+    await button(root, '保存尺寸推码').onClick();
+    expect(api.save).toHaveBeenCalledOnce();
+  });
   it('先浏览逐行状态，选单位和勾选后只提交选中的尺寸，不猜公差', async () => {
     const root = await setupMeasure();
     await click(root, '带入尺寸表');

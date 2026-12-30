@@ -37,6 +37,8 @@ export default defineConfig({
         '**/stock-visible-rows.test.ts',
         '**/stock-batch-browser.test.ts',
         '**/item-tech-panel.test.ts',
+        '**/item-retain.test.ts',
+        '**/item-volume.test.ts',
         '**/item-packing-browser.test.ts',
         '**/criterion-picker.test.ts',
         '**/sheet-browser.test.ts',

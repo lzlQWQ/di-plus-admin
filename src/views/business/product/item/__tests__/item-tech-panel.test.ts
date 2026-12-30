@@ -1,4 +1,4 @@
-import { h, ref } from 'vue';
+import { h, reactive, ref } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import ItemTech from '../components/item-tech.vue';
@@ -57,7 +57,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
   const { defineComponent, h, watch } = await import('vue');
   return {
     default: defineComponent({
-      props: ['dataSource', 'columns', 'rowSelection', 'loading'],
+      props: ['dataSource', 'columns', 'rowSelection', 'loading', 'rowKey', 'customRow'],
       emits: ['rowsChange'],
       inheritAttrs: false,
       setup(props, { emit, slots, expose }) {
@@ -70,7 +70,13 @@ vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
         return () =>
           h(
             'grid',
-            { onCheck: props.rowSelection.onChange, loading: props.loading },
+            {
+              onCheck: props.rowSelection.onChange,
+              checked: props.rowSelection.selectedRowKeys,
+              loading: props.loading,
+              keys: props.dataSource.map(props.rowKey),
+              current: props.dataSource.find((row: TechRow) => props.customRow?.(row)['aria-current'])?.id,
+            },
             props.dataSource.map((row: TechRow) =>
               h(
                 'row',
@@ -116,7 +122,8 @@ async function mount(source: Item = item) {
   const root = node('root'),
     panel = ref<InstanceType<typeof ItemTech>>(),
     blocked = ref(false);
-  const app = renderer.createApp({ render: () => h(ItemTech, { ref: panel, item: source, blocked: blocked.value }) });
+  const restore = vi.fn(async () => {});
+  const app = renderer.createApp({ render: () => h(ItemTech, { ref: panel, item: source, blocked: blocked.value, captureScroll: () => restore }) });
   for (const name of [
     'a-button',
     'a-tabs',
@@ -147,14 +154,24 @@ async function mount(source: Item = item) {
     el.props['onUpdate:value'](value);
     await settle();
   }
-  return { root, find, panel, tab, input, blocked, app };
+  return { root, find, panel, tab, input, blocked, app, restore };
 }
 
 beforeEach(() => {
   mocks.view.mockReturnValue(true);
   mocks.edit.mockReturnValue(true);
   mocks.read.mockImplementation(async (_id: string, key: TechGroup) => ({ data: stylesheet[key] }));
-  mocks.save.mockImplementation(async (_id: string, key: TechGroup) => ({ data: stylesheet[key] }));
+  let serial = 900;
+  mocks.save.mockImplementation(async (_id: string, key: TechGroup, input: TechSheet) => ({
+    data: {
+      version: input.version + 1,
+      approvedFlag: false,
+      rows: input.rows.map((row) => ({
+        ...stylesheet[key].rows.find((prior) => prior.id === row.id),
+        ...row, id: row.id ?? String(++serial),
+      })),
+    },
+  }));
 });
 describe('款号技术资料交互', () => {
   it('按组成拆分标准包装，只补缺失子款，不继承主款价格或覆盖已配发件数', async () => {
@@ -575,6 +592,79 @@ describe('款号技术资料交互', () => {
     await click(root, '保存配色分码');
     expect(mocks.save).toHaveBeenCalledWith('123', 'consumption', { version: 3, rows: [{ id: '1' }, { materialLineId: '7', styleColor: 'R' }] }, {});
     expect(panel.value?.hasUnsavedChanges()).toBe(false);
+    app.unmount();
+  });
+  it('保存后按主键保留费用勾选，回填服务端数值和版本，主档刷新也不清空独立草稿', async () => {
+    const source = reactive({ ...item });
+    const { app, root, tab, panel, input, find, restore } = await mount(source);
+    await tab('fee');
+    find('grid')[0].props.onCheck(['4']);
+    await input('金额 *', '25');
+    source.version++;
+    await settle();
+    expect(mocks.read).toHaveBeenCalledTimes(2);
+    expect(panel.value?.hasUnsavedChanges()).toBe(true);
+    mocks.save.mockResolvedValueOnce({
+      data: { version: 14, approvedFlag: false, rows: [{ id: '4', name: '运费', price: '25.6000' }] },
+    });
+    await click(root, '保存其他费用');
+    expect(restore).toHaveBeenCalledOnce();
+    expect(find('grid')[0].props.checked).toEqual(['4']);
+    expect(find('a-input').some((field) => field.props.value === '25.6')).toBe(true);
+    expect(panel.value?.hasUnsavedChanges()).toBe(false);
+    expect(panelFor(root, '保存其他费用').disabled).toBe(true);
+    await input('金额 *', '30');
+    await click(root, '保存其他费用');
+    expect(mocks.save).toHaveBeenLastCalledWith('123', 'fee', { version: 14, rows: [{ id: '4', price: '30' }] }, {});
+    expect(find('grid')[0].props.checked).toEqual(['4']);
+    app.unmount();
+  });
+  it('新包装回包调序时按唯一内容恢复勾选和当前行，同值重复行不猜测行号', async () => {
+    const { app, root, tab, find, input } = await mount();
+    await tab('pack');
+    await click(root, '添加');
+    await input('包装名称 *', '纸箱');
+    for (const name of ['内袋', '纸箱']) {
+      await click(root, '添加');
+      const fields = find('a-input').filter((el) => el.props['aria-label'] === '包装名称 *');
+      fields[fields.length - 1].props['onUpdate:value'](name);
+      await settle();
+    }
+    const grid = find('grid')[0].props;
+    grid.onCheck([grid.keys[0], grid.keys[1]]);
+    await settle();
+    mocks.save.mockResolvedValueOnce({
+      data: { version: 8, approvedFlag: false, rows: [
+        { id: '101', name: '内袋' }, { id: '102', name: '纸箱' }, { id: '103', name: '纸箱' },
+      ] },
+    });
+    await click(root, '保存包装');
+    expect(find('grid')[0].props.checked).toEqual(['101']);
+    expect(find('grid')[0].props.current).toBeUndefined();
+    await click(root, '发送所选');
+    expect(mocks.send).toHaveBeenCalledWith('明细·techPack', ['123'], { section: 'techPack', ids: ['101'] });
+    app.unmount();
+  });
+  it('保存已生效但未返回主键时保留当前页并阻止重复请求，重新读到完整分组后才可继续', async () => {
+    const { app, root, tab, find, input, panel } = await mount();
+    await tab('pack');
+    await click(root, '添加');
+    await input('包装名称 *', '吊牌');
+    mocks.save.mockResolvedValueOnce({ data: { version: 6, approvedFlag: false, rows: [{ name: '吊牌' }] } });
+    await click(root, '保存包装');
+    expect(find('a-alert')[0].props.message).toContain('包装已保存');
+    expect(panel.value?.hasUnsavedChanges()).toBe(false);
+    expect(panelFor(root, '保存包装').disabled).toBe(true);
+    await panelFor(root, '保存包装').onClick();
+    expect(mocks.save).toHaveBeenCalledOnce();
+    await click(root, '刷新');
+    expect(find('a-alert')[0].props.message).toContain('已保存');
+    expect(panelFor(root, '保存包装').disabled).toBe(true);
+    mocks.read.mockResolvedValueOnce({ data: { version: 7, approvedFlag: false, rows: [{ id: '511', name: '吊牌' }] } });
+    await click(root, '刷新');
+    await input('包装名称 *', '新吊牌');
+    await click(root, '保存包装');
+    expect(mocks.save).toHaveBeenLastCalledWith('123', 'pack', { version: 7, rows: [{ id: '511', name: '新吊牌' }] }, {});
     app.unmount();
   });
   it('保存冲突后保留草稿并阻止重复提交，刷新放弃后恢复', async () => {

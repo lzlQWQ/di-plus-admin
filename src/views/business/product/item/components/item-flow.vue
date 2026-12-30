@@ -7,25 +7,42 @@
       </a-menu>
     </template>
   </a-dropdown>
-  <a-modal :open="!!action" :title="action ? labels[action] : ''" :closable="!busy" :mask-closable="false" :keyboard="!busy" @cancel="cancel">
+  <RecordPanel ref="panel" :open="editing" :title="action ? labels[action] : ''" :dialog-width="620" :busy="busy"
+    :dirty="!warning && (action === 'syncPeers' ? !!pendingFields.length : !!pendingColors.length)"
+    :save-changes="warning ? undefined : submit" @close="cancel">
+    <a-alert v-if="warning" type="warning" :message="warning" show-icon />
     <p>已选 {{ selected.length }} 款，任一款不符合条件时整批取消。</p>
     <template v-if="action === 'syncPeers'">
       <p>选择来源款和要同步的资料。仅覆盖本次勾选的同分类未审核款，空值不能覆盖。</p>
-      <a-select v-model:value="sourceId" :options="sources" placeholder="请选择来源款" style="width:100%" :disabled="busy" />
+      <a-select v-model:value="sourceId" :options="sources" placeholder="请选择来源款" style="width:100%" :disabled="locked" />
       <div v-if="source" class="peer-fields">
         <div v-for="field in available" :key="field" class="peer-field">
-          <a-checkbox :checked="chosen.includes(field)" :disabled="busy || !source[field]?.trim()" @change="toggleField(field)">
+          <a-checkbox :checked="chosen.includes(field)" :disabled="locked || !source[field]?.trim()" @change="toggleField(field)">
             {{ fieldNames[field] }}
           </a-checkbox>
           <span>{{ source[field]?.trim() || '未填写' }}</span>
         </div>
       </div>
-      <p v-if="source">将向另外 {{ selected.length - 1 }} 款同步 {{ chosen.length }} 项资料，原有价格、规格和审批状态不变。</p>
+      <p v-if="source && chosen.length && !pendingFields.length" role="status">所选资料已一致。</p>
+      <p v-else-if="source">将向另外 {{ selected.length - 1 }} 款同步 {{ pendingFields.length }} 项资料，原有价格、规格和审批状态不变。</p>
     </template>
     <template v-if="action === 'generateColors'">
       <p>为所选款号追加已审核的标准色，已有同来源款色不变。每批最多 500 个组合。</p>
-      <CommonSelect v-model:value="colorIds" type="productColor" multiple width="100%" :disabled="busy" />
+      <CommonSelect v-model:value="colorIds" type="productColor" multiple width="100%" :disabled="locked" />
+      <p role="status">本次待处理 {{ pendingColors.length }} 色，本窗口已处理 {{ completed.size }} 色。</p>
+      <a-alert v-if="tooMany" type="warning" message="所选款号与颜色超过 500 个组合，请分批选择颜色。" show-icon />
     </template>
+    <template #footer="{ close }">
+      <a-space>
+        <a-button :disabled="busy" @click="close()">关闭</a-button>
+        <a-button type="primary" :disabled="!ready" :loading="busy" @click="submit">
+          {{ action === 'syncPeers' ? '同步所选资料' : '生成所选款色' }}
+        </a-button>
+      </a-space>
+    </template>
+  </RecordPanel>
+  <a-modal :open="!!action && !editing" :title="action ? labels[action] : ''" :closable="!busy" :mask-closable="false" :keyboard="!busy" @cancel="cancel">
+    <p>已选 {{ selected.length }} 款，任一款不符合条件时整批取消。</p>
     <template v-if="action === 'quote' || action === 'unquote'">
       <p v-if="action === 'quote'">请选择所有款号共同关联的客户。公司启用自动报价后，由申请生成的款号将按用料快照生成报价草稿，可在款号申请中查看报价单号。</p>
       <p v-else>请选择原送审客户。如已自动生成报价，请先在报价单中作废，再撤回送审。</p>
@@ -42,18 +59,23 @@
   </a-modal>
 </template>
 <script setup lang="ts">
-  import { computed, ref, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { DownOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import CommonSelect from '/@/components/system/common-select/index.vue';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { flowInput, fieldNames, peerFields, type PeerField, type Item } from '/@/api/business/product/item/item-model';
   import type { Id } from '/@/types/id';
-  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
 
-  const props = defineProps<{ targets: Item[]; disabled: boolean }>();
+  const props = defineProps<{
+    targets: Item[];
+    disabled: boolean;
+    refreshTargets: (batch: Item[], current: () => boolean) => Promise<Map<Id, Item> | undefined>;
+  }>();
   const emit = defineEmits<{ changed: [] }>();
   const labels = {
     design: '转设计款', formalize: '设计转正', batchApprove: '审核款号', batchRevoke: '撤销审核',
@@ -61,25 +83,34 @@
   };
   type Action = keyof typeof labels;
   const action = ref<Action>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
   const selected = ref<Item[]>([]);
   const busy = ref(false);
+  const warning = ref('');
+  const locked = computed(() => busy.value || !!warning.value);
+  const editing = computed(() => action.value === 'syncPeers' || action.value === 'generateColors');
   const sourceId = ref<Id>();
   const customerId = ref<Id>();
   const colorIds = ref<Id[]>([]);
+  const completed = ref(new Set<Id>());
+  const pendingColors = computed(() => (colorIds.value ?? []).filter((id) => !completed.value.has(id)));
+  const tooMany = computed(() => pendingColors.value.length * selected.value.length > 500);
   const user = useUserStore();
   const view = (field: string) => user.canViewField('productItem', field);
   const available = computed(() => peerFields.filter(field => view(field) && user.canEditField('productItem', field)));
   const chosen = ref<PeerField[]>([]);
   const source = computed(() => selected.value.find(row => row.id === sourceId.value));
-  watch(source, (row) => {
+  const pendingFields = computed(() => chosen.value.filter((field) => selected.value.some((row) => row[field] !== source.value?.[field])));
+  watch(sourceId, () => {
+    const row = source.value;
     chosen.value = row?.designDescription?.trim() && available.value.includes('designDescription') ? ['designDescription'] : [];
   }, { flush: 'sync' });
   function toggleField(field: PeerField) {
-    if (busy.value || !available.value.includes(field) || !source.value?.[field]?.trim()) return;
+    if (locked.value || !available.value.includes(field) || !source.value?.[field]?.trim()) return;
     chosen.value = chosen.value.includes(field) ? chosen.value.filter(key => key !== field) : [...chosen.value, field];
   }
   const actions = computed(() => (Object.keys(labels) as Action[]).filter(key => {
-    if (!user.hasPermission('product:item:' + key) || !view('approvedFlag')) return false;
+    if (!user.hasPermission('product:item:query') || !user.hasPermission('product:item:' + key) || !view('approvedFlag')) return false;
     if (key === 'formalize' || key === 'design') return view('designFlag');
     if (key === 'quote' || key === 'unquote') return view('customers') && view('quoteSubmittedFlag')
       && user.hasPermission('customer:archive:query') && user.canViewField('customer', 'name')
@@ -91,21 +122,23 @@
       && user.canViewField('productColor', 'name') && user.canViewField('productColor', 'code');
     return true;
   }));
-  const sources = computed(() => selected.value.map(row => ({ value: row.id, label: [row.code,row.name].filter(Boolean).join(' · ') })));
+  const sources = computed(() => selected.value.map(row => ({
+    value: row.id, label: [view('code') && row.code, view('name') && row.name].filter(Boolean).join(' · '),
+  })));
   const customers = computed(() => (selected.value[0]?.customers ?? [])
     .filter(c => c.customerId && c.customerName && selected.value.every(row => row.customers?.some(next => next.customerId === c.customerId)))
     .map(c => ({ value: c.customerId, label: c.customerName })));
   const ready = computed(() => {
-    if (!action.value || !actions.value.includes(action.value) || props.disabled) return false;
-    if (action.value === 'syncPeers') return selected.value.length > 1 && !!source.value && chosen.value.length > 0
-      && chosen.value.every(field => available.value.includes(field) && !!source.value?.[field]?.trim());
-    if (action.value === 'generateColors') return !!colorIds.value?.length;
+    if (locked.value || !action.value || !actions.value.includes(action.value) || props.disabled) return false;
+    if (action.value === 'syncPeers') return selected.value.length > 1 && !!source.value && pendingFields.value.length > 0
+      && pendingFields.value.every(field => available.value.includes(field) && !!source.value?.[field]?.trim());
+    if (action.value === 'generateColors') return !!pendingColors.value.length && !tooMany.value;
     if (action.value === 'quote' || action.value === 'unquote') return !!customerId.value;
     return true;
   });
   let session = captureSession();
   function begin(key: Action) {
-    if (!actions.value.includes(key) || busy.value || props.disabled || !props.targets.length) return;
+    if (!actions.value.includes(key) || action.value || busy.value || props.disabled || !props.targets.length) return;
     if (key === 'syncPeers' && props.targets.length < 2) return message.warning('请至少选择两款');
     session = captureSession();
     selected.value = [...props.targets];
@@ -114,26 +147,86 @@
     colorIds.value = [];
   }
   function cancel() {
-    if (!busy.value) action.value = undefined;
+    if (busy.value) return;
+    action.value = undefined;
+    selected.value = [];
+    chosen.value = [];
+    sourceId.value = customerId.value = undefined;
+    colorIds.value = [];
+    completed.value.clear();
+    warning.value = '';
   }
+  function invalidate() {
+    busy.value = false;
+    cancel();
+  }
+  watch([() => user.permissionVersion, () => user.sessionGeneration, () => !action.value || actions.value.includes(action.value)],
+    invalidate, { flush: 'sync' });
+  onBeforeUnmount(invalidate);
   async function submit() {
     const key = action.value;
-    if (!key || !isCurrentSession(session) || !ready.value || busy.value) return;
+    if (!key || !isCurrentSession(session) || !ready.value) return false;
+    const snapshot = session;
+    const current = () => action.value === key && session === snapshot && isCurrentSession(snapshot) && actions.value.includes(key);
+    const retain = editing.value;
+    const restore = retain ? panel.value?.captureScroll?.() : undefined;
+    let saved = false;
     busy.value = true;
     try {
       const input = flowInput(selected.value,sourceId.value);
-      if (key === 'syncPeers') input.peerFields = [...chosen.value];
+      if (key === 'syncPeers') input.peerFields = [...pendingFields.value];
       if (customerId.value) input.customerId = customerId.value;
-      if (colorIds.value?.length) input.colorIds = colorIds.value;
+      if (key === 'generateColors') input.colorIds = [...pendingColors.value];
       await itemApi[key](input);
-      if (isCurrentSession(session)) message.success(labels[key] + '成功');
+      if (!current()) return false;
+      saved = true;
+      if (retain) {
+        const latest = await props.refreshTargets(selected.value, current);
+        if (!current()) return false;
+        // 已存在同来源颜色或相同字段时，后端允许版本不变。实际版本与来源值均取当前可见记录。
+        const sourceRow = source.value;
+        const rows: Item[] = [];
+        for (const previous of selected.value) {
+          const row = latest?.get(previous.id);
+          if (!row || !Number.isSafeInteger(row.version) || row.version < previous.version ||
+              input.peerFields?.some((field) => row[field] !== sourceRow?.[field])) {
+            warning.value = labels[key] + '已保存，未能核对全部款号。请关闭后重新查询，勿重复提交。';
+            return false;
+          }
+          rows.push(row);
+        }
+        selected.value = rows;
+        for (const id of input.colorIds ?? []) completed.value.add(id);
+        await nextTick();
+        if (!current()) return false;
+        panel.value?.resetChanges();
+        await restore?.();
+        if (!current()) return false;
+      }
+      message.success(labels[key] + '成功');
+      return true;
     } catch (error) {
-      if (isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
+      if (!current() || isStaleSessionError(error)) return false;
+      if (retain) {
+        const { code } = readSaveFailure(error);
+        if (saved) warning.value = labels[key] + '已保存，但回读异常。请关闭后重新查询，勿重复提交。';
+        else if (code === 30005) {
+          selected.value = [];
+          sourceId.value = undefined;
+          colorIds.value = [];
+          warning.value = '操作权限已变化，请关闭后重新查询。';
+        } else if (!code || code === 30004 || code === 30038) warning.value = '款号资料已变化或保存结果未知。请关闭后重新查询，勿重复提交。';
+      }
+      errorReporter.captureError(error);
+      return false;
     } finally {
-      busy.value = false;
-      action.value = undefined;
-      selected.value = [];
-      if (isCurrentSession(session)) emit('changed');
+      if (session === snapshot && key === action.value) {
+        busy.value = false;
+        if (!retain || !current()) {
+          cancel();
+          if (isCurrentSession(snapshot)) emit('changed');
+        }
+      }
     }
   }
 </script>

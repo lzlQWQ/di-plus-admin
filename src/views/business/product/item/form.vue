@@ -4,14 +4,14 @@
     ref="panel"
     :open="open"
     :title="title"
-    :busy="locked"
-    :navigation="original && !returnSet ? navigation : undefined"
+    :busy="locked || !!sampleSource"
+    :navigation="original && !returnSet && navigation?.recordKey === original.id ? navigation : undefined"
     :dirty="dirty"
     :draft="draft"
     :change-labels="labels"
     :tracking-ready="ready"
     :before-close="beforeClosePanel"
-    :save-changes="readonly || stale || !allowed() ? undefined : save"
+    :save-changes="!ready || readonly || stale || !allowed() ? undefined : save"
     @locate-change="locate"
     @close="close"
   >
@@ -20,7 +20,12 @@
     </template>
     <a-spin :spinning="loading">
       <div v-if="ready" ref="editor" class="item-editor">
-        <a-alert v-if="stale" type="warning" show-icon message="记录已变化或保存结果未知。请核对修改，关闭后重新查询，避免重复提交。" />
+        <a-alert v-if="readbackNotice" type="warning" show-icon :message="readbackNotice">
+          <template v-if="retryTarget && canRead()" #action>
+            <a-button :loading="busy" :disabled="locked" @click="refreshSaved">重新读取</a-button>
+          </template>
+        </a-alert>
+        <a-alert v-else-if="stale" type="warning" show-icon message="记录已变化或保存结果未知。请核对修改，关闭后重新查询，避免重复提交。" />
         <a-alert v-else-if="editNotice" type="info" show-icon :message="editNotice" />
         <a-tabs :active-key="tab" @change="changeTab" :destroy-inactive-tab-pane="false" class="item-tabs">
           <a-tab-pane key="base" tab="基本信息">
@@ -38,7 +43,7 @@
               <ItemFields section="base" v-model="draft" :readonly="readonly || locked || stale">
                 <template #adjacent>
                   <Teleport :disabled="tab !== 'variants' || !variantHost" :to="variantHost || 'body'">
-                    <ItemVariants :blocked="dirty || stale || locked" :compact="tab !== 'variants'" @expand="toggleVariants" v-model="draft" :original="original" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
+                    <ItemVariants ref="variants" :blocked="dirty || stale || locked" :compact="tab !== 'variants'" @expand="toggleVariants" v-model="draft" :original="original" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
                   </Teleport>
                   <a-card v-if="view('images') || original" class="item-overview-card" size="small" title="款号概览">
                     <ItemOverview :photo-host="tab === 'images' ? photoHost : undefined" v-model="draft" :readonly="readonly || busy || stale" :existing="!!original" @pending="pendingPhoto" />
@@ -59,6 +64,7 @@
               :sku-drafts="draft.skus"
               :editable="!readonly && !locked && !stale && writable('skus')"
               :blocked="dirty || stale || busy || !!uploads"
+              :refresh-saved="refreshSaved"
               @navigate="navigate"
               @refresh="refresh"
             />
@@ -67,6 +73,7 @@
             <a-alert v-if="original?.ownerSetId" type="info" show-icon message="按一件子款填写单耗，色码以本子款为准。整套共用的物料请在套装主档填写，避免重复计入。" />
             <StyleMaterials
               ref="materialPanel"
+              :retaining="busy"
               :colors="draft.colors"
               :sizes="draft.sizes"
               v-model="draft.materials"
@@ -105,23 +112,23 @@
             <ItemRelations v-model="draft" :readonly="readonly || locked || stale" />
           </a-tab-pane>
           <a-tab-pane v-if="view('parts') && (draft.setFlag || draft.parts.length)" key="parts" tab="套装组成">
-            <SetParts v-model="draft" :readonly="readonly || locked || stale || !!original?.partsApprovedFlag" />
+            <SetParts ref="setParts" v-model="draft" :readonly="readonly || locked || stale || !!original?.partsApprovedFlag" />
             <SuitComparison v-if="original && tab === 'parts'" :item="original" :draft-parts="draft.parts" :blocked="locked || stale" @navigate="navigate" />
           </a-tab-pane>
           <a-tab-pane v-if="view('images')" key="images" tab="款图">
             <div ref="photoHost" class="photo-host"></div>
           </a-tab-pane>
           <a-tab-pane v-for="section in techSections" :key="section.key" :tab="section.title">
-            <ItemTechnical ref="technicalPanels" :fields="section.fields" v-model="draft" :readonly="readonly || busy || stale || (section.key === 'attachments' && !!original?.attachmentsApprovedFlag)" @pending="pendingPhoto" />
+            <ItemTechnical ref="technicalPanels" :retaining="busy" :fields="section.fields" v-model="draft" :readonly="readonly || busy || stale || (section.key === 'attachments' && !!original?.attachmentsApprovedFlag)" @pending="pendingPhoto" />
           </a-tab-pane>
           <a-tab-pane v-if="original && !original.ownerSetId && measureVisible()" key="measure" tab="尺寸与充绒">
-            <ItemMeasure ref="measurePanel" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
+            <ItemMeasure ref="measurePanel" :capture-scroll="captureScroll" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
           </a-tab-pane>
           <a-tab-pane v-if="original && !original.ownerSetId && packingVisible()" key="packing" tab="箱规">
-            <ItemPacking ref="packingPanel" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
+            <ItemPacking ref="packingPanel" :capture-scroll="captureScroll" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
           </a-tab-pane>
           <a-tab-pane v-if="original && !original.ownerSetId && techVisible()" key="usageAndPack" tab="用料与包装">
-            <ItemTech ref="techPanel" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
+            <ItemTech ref="techPanel" :capture-scroll="captureScroll" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
           </a-tab-pane>
           <a-tab-pane v-if="original && !original.ownerSetId && canReadUsage('productItem', user)" key="usage" tab="关联使用">
             <ArchiveUsage v-if="tab === 'usage'" :key="original.id" source="productItem" :record-id="original.id" :blocked="dirty || locked || stale" />
@@ -143,19 +150,28 @@
           </a-tab-pane>
         </a-tabs>
       </div>
-      <a-result v-else-if="!loading" status="warning" title="款号资料已变更或无法加载，请重新打开核对" />
+      <a-result v-else-if="!loading" status="warning" :title="readbackNotice || '款号资料已变更或无法加载，请重新打开核对'" />
     </a-spin>
-    <a-modal :open="!!sampleSource" title="回拷已审样单用料" :confirm-loading="busy" :ok-button-props="{disabled: !sampleLines.length || sampleLines.length > 200}"
-      :mask-closable="false" ok-text="回拷并保存款号" @cancel="sampleSource = undefined" @ok="copySample">
+    <a-modal :open="!!sampleSource" title="回拷已审样单用料" :confirm-loading="busy"
+      :ok-button-props="{ disabled: !canSaveSample }" :cancel-button-props="{ disabled: busy }"
+      :closable="!busy" :keyboard="!busy" :mask-closable="false" :cancel-text="sampleCopied.size || stale ? '关闭' : '取消'"
+      ok-text="回拷并保存款号" @cancel="closeSample" @ok="copySample">
       <a-space direction="vertical" class="source-list">
-        <span>选择要带入当前款号的用料，保存后按款号规则处理确认和分码。</span>
-        <a-checkbox :checked="sampleLines.length === sampleSource?.options.length" :indeterminate="!!sampleLines.length && sampleLines.length !== sampleSource?.options.length"
-          @change="toggleSampleLines">全选（已选 {{ sampleLines.length }} 行）</a-checkbox>
-        <a-checkbox-group v-model:value="sampleLines" class="source-items">
-          <a-checkbox v-for="option in sampleSource?.options" :key="option.value" :value="option.value">{{ option.label }}</a-checkbox>
+        <a-alert v-if="stale" type="warning" show-icon :message="readbackNotice || '记录已变化或保存结果未知，请关闭后核对。'" />
+        <span v-else-if="sampleCopied.size">已处理 {{ sampleCopied.size }} 行，剩余 {{ sampleOptions.length }} 行。</span>
+        <span v-else>选择要带入当前款号的用料，保存后按款号规则处理确认和分码。</span>
+        <a-checkbox :checked="!!sampleLines.length && sampleLines.length === sampleOptions.length"
+          :indeterminate="!!sampleLines.length && sampleLines.length !== sampleOptions.length"
+          :disabled="sampleLocked || !sampleOptions.length" @change="toggleSampleLines">
+          全选剩余用料（已选 {{ sampleLines.length }} 行，每次最多 200 行）
+        </a-checkbox>
+        <a-checkbox-group v-model:value="sampleLines" class="source-items" :disabled="sampleLocked">
+          <a-checkbox v-for="option in sampleSource?.options" :key="option.value" :value="option.value" :disabled="sampleLocked || sampleCopied.has(option.value)">
+            <a-tag v-if="sampleCopied.has(option.value)" color="green">已处理</a-tag>{{ option.label }}
+          </a-checkbox>
         </a-checkbox-group>
-        <a-checkbox v-model:checked="replaceExisting">覆盖同物料、同规格、同部位行的单耗、损耗和备注</a-checkbox>
-        <a-checkbox v-model:checked="clearLoss">清空本次回拷的损耗率</a-checkbox>
+        <a-checkbox v-model:checked="replaceExisting" :disabled="sampleLocked || !sampleOptions.length">覆盖同物料、同规格、同部位行的单耗、损耗和备注</a-checkbox>
+        <a-checkbox v-model:checked="clearLoss" :disabled="sampleLocked || !sampleOptions.length">清空本次回拷的损耗率</a-checkbox>
       </a-space>
     </a-modal>
     <template #footer="{ close: requestClose }">
@@ -193,7 +209,7 @@
   import { archiveSummaryFields } from '/@/components/business/archive-summary';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
-  import { computed, nextTick, ref, shallowRef, toRaw } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, ref, shallowRef, toRaw, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import SampleList from '/@/components/business/sample/list.vue';
   import { sampleApi, type DocumentRow } from '/@/api/business/sample/sample-api';
@@ -222,7 +238,7 @@
   import SuitComparison from './components/suit-comparison.vue';
   import ItemRoutePanel from '/@/views/business/product/item-route/components/item-route-panel.vue';
 
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: string] }>();
   defineProps<{ navigation?: RecordNavigation }>();
   const user = useUserStore();
   import { useRowColumns } from '/@/components/business/design/row-columns';
@@ -244,6 +260,9 @@
   const loading = ref(false);
   const busy = ref(false);
   const panel = ref<InstanceType<typeof RecordPanel>>();
+  const captureScroll = () => panel.value?.captureScroll?.();
+  const variants = ref<InstanceType<typeof ItemVariants>>();
+  const setParts = ref<InstanceType<typeof SetParts>>();
   const specs = ref<InstanceType<typeof ItemSkus>>();
   const routePanel = ref<InstanceType<typeof ItemRoutePanel>>();
   const materialPanel = ref<InstanceType<typeof StyleMaterials>>();
@@ -261,6 +280,7 @@
   const sampleOpen = computed(() => samplePanels.value.some(sheet => sheet.locked));
   const locked = computed(() => !!uploads.value || busy.value || !!specs.value?.locked || sampleOpen.value || techPanels().some((child) => child?.saving));
   const stale = ref(false);
+  const readbackNotice = ref('');
   const labels = {
     ...fieldNames,
     measurements: '尺寸表',
@@ -277,7 +297,7 @@
     parts: '套装组成',
     skus: '货品规格',
   };
-  const readonly = computed(() => !allowed() || (!design.writable.value && !Object.keys(labels).some((key) => writable(key))));
+  const readonly = computed(() => !!readbackNotice.value || !allowed() || (!design.writable.value && !Object.keys(labels).some((key) => writable(key))));
   const linkedSheets = computed(() => {
     if (!original.value || original.value.ownerSetId || !view('code') || !view('name') || !user.hasPermission('product:item:query')) return [];
     return (['quote', 'order'] as const).filter(kind =>
@@ -285,25 +305,41 @@
   });
   const canCopySample = computed(() => original.value && !original.value.ownerSetId && !original.value.disabledFlag &&
     !original.value.approvedFlag && !original.value.quoteSubmittedFlag &&
-    view('materials') && edit('materials') && user.hasPermission('product:item:importSample') && user.hasPermission('product:item:update') &&
+    view('materials') && edit('materials') && user.hasPermission('product:item:query') && user.hasPermission('product:item:importSample') && user.hasPermission('product:item:update') &&
     user.hasPermission('sample:order:query') && ['styleId', 'materials', 'status', 'materialId', 'spec', 'quantity', 'usageName', 'lossRate', 'lineRemark']
       .every((key) => user.canViewField('sampleOrder', key)));
   const sampleSource = shallowRef<{ target: Item; id: string; version: number; options: { value: string; label: string }[] }>();
   const sampleLines = ref<string[]>([]);
+  const sampleCopied = shallowRef(new Set<string>());
+  const sampleOptions = computed(() => sampleSource.value?.options.filter((option) => !sampleCopied.value.has(option.value)) ?? []);
+  const sampleLocked = computed(() => locked.value || dirty.value || stale.value || !canCopySample.value || sampleSource.value?.target !== original.value);
+  const canSaveSample = computed(() => {
+    if (sampleLocked.value || !sampleLines.value.length || sampleLines.value.length > 200) return false;
+    const remaining = new Set(sampleOptions.value.map((row) => row.value));
+    return sampleLines.value.every((id) => remaining.delete(id));
+  });
   const replaceExisting = ref(false);
   const clearLoss = ref(false);
   function toggleSampleLines() {
-    const options = sampleSource.value?.options || [];
+    if (sampleLocked.value) return;
+    const options = sampleOptions.value;
     sampleLines.value = options.length === sampleLines.value.length ? [] : options.map((row) => row.value);
+  }
+  function closeSample() {
+    if (busy.value) return;
+    sampleSource.value = undefined;
+    sampleCopied.value = new Set();
+    sampleLines.value = [];
   }
   async function previewSample(source: DocumentRow) {
     const current = original.value;
     const request = captureSession();
-    if (!current || !source.id || !canCopySample.value || locked.value || dirty.value || stale.value) return;
+    if (!current || !source.id || !canCopySample.value || locked.value || dirty.value || stale.value || sampleSource.value) return;
+    const requestId = ++seq;
     busy.value = true;
     try {
       const { data } = await sampleApi('order').detail(source.id);
-      if (!isCurrentSession(request) || current !== original.value || !open.value || !canCopySample.value) return;
+      if (requestId !== seq || !isCurrentSession(request) || current !== original.value || !open.value || !canCopySample.value) return;
       if (data.id !== source.id || data.styleId !== current.id || data.status !== 'APPROVED' || data.version == null || data.version !== source.version) {
         message.warning('样单已变化或不属于当前款号，请重新选择');
         return;
@@ -314,22 +350,26 @@
             row.lossRate != null && '损耗 ' + row.lossRate + '%', row.lineRemark].filter(Boolean).join(' · ') }] : []) : [];
       if (!options.length) return message.info('此样单没有可回拷的用料');
       sampleSource.value = { target: current, id: source.id, version: data.version, options };
+      sampleCopied.value = new Set();
       sampleLines.value = [];
       replaceExisting.value = false;
       clearLoss.value = false;
     } catch (error) {
-      if (isCurrentSession(request) && !isStaleSessionError(error)) errorReporter.captureError(error);
+      if (requestId === seq && isCurrentSession(request) && !isStaleSessionError(error)) errorReporter.captureError(error);
     } finally {
-      busy.value = false;
+      if (requestId === seq) busy.value = false;
     }
   }
   async function copySample() {
     const selected = sampleSource.value;
-    if (!selected || !canCopySample.value || selected.target !== original.value || !sampleLines.value.length || sampleLines.value.length > 200) return;
+    if (!selected || !canSaveSample.value) return;
     const lineIds = [...sampleLines.value];
-    sampleSource.value = undefined;
-    await changeState((row) => itemApi.copySample({ id: row.id, version: row.version, sampleId: selected.id, sampleVersion: selected.version,
+    const restored = await changeState((row) => itemApi.copySample({ id: row.id, version: row.version, sampleId: selected.id, sampleVersion: selected.version,
       lineIds, replaceExisting: replaceExisting.value, clearLoss: clearLoss.value }), '样单用料已回拷');
+    if (!restored || sampleSource.value !== selected || original.value?.id !== selected.target.id) return;
+    sampleSource.value = { ...selected, target: original.value };
+    sampleCopied.value = new Set([...sampleCopied.value, ...lineIds]);
+    sampleLines.value = [];
   }
   const priceTargets = computed(() => (['developmentPrice', 'bulkPrice'] as const)
     .filter(key => !readonly.value && !stale.value && view(key) && edit(key) && design.shown(key)));
@@ -354,6 +394,7 @@
     });
   }
   async function changeTab(key: string | number) {
+    if (busy.value || specs.value?.locked || sampleSource.value) return;
     if (sampleOpen.value) {
       message.info('请先保存或关闭已打开的关联单据');
       return;
@@ -409,6 +450,7 @@
     return true;
   }
   async function beforeClosePanel() {
+    if (sampleSource.value) return false;
     if (!(await leaveTech())) return false;
     if (routePanel.value?.hasUnsavedChanges()) {
       return await routePanel.value.requestClose();
@@ -416,7 +458,7 @@
     return true;
   }
   async function beforeLeave() {
-    if (locked.value) return false;
+    if (locked.value || sampleSource.value) return false;
     if (!(await leaveTech())) return false;
     if (routePanel.value?.hasUnsavedChanges()) {
       const ok = await routePanel.value.requestClose();
@@ -471,37 +513,149 @@
     await changeState((row) => command(row, lineIds),
       reviewing ? (confirm ? '用料已审核' : '用料已撤审') : (confirm ? '用料已确认' : '已撤回用料确认'));
   }
+  type Target = Pick<Identity, 'id' | 'ownerSetId'> & { version?: number };
+  const retryTarget = shallowRef<Target>();
+  const canRead = () => user.permissionsReady !== false && user.hasPermission('product:item:query');
+  function responseMatches(item: Item, target: Target) {
+    return item?.id === target.id && (item.ownerSetId ?? undefined) === (target.ownerSetId ?? undefined) &&
+      Number.isInteger(item.version) && item.version >= (target.version ?? 0);
+  }
+  function fill(item?: Item, copying = false) {
+    const next = copying && item ? copyDraft(item, writable) : draftOf(structuredClone(item));
+    if (copying) rowColumns.resetCopy(next, rowGroups);
+    original.value = copying ? undefined : item;
+    design.reset(item, !original.value);
+    draft.value = next;
+    baseline.value = draftValue(toRaw(draft.value));
+    stale.value = false;
+    readbackNotice.value = '';
+    retryTarget.value = undefined;
+    ready.value = true;
+  }
+  function beginAction() {
+    const request = ++seq;
+    const snapshot = session;
+    const current = () => request === seq && open.value && isCurrentSession(snapshot);
+    // 先记录选择再锁定。只读阶段有些明细会暂时撤掉复选框。
+    const positions = [variants.value, setParts.value, materialPanel.value, specs.value, ...technicalPanels.value]
+      .map((child) => child?.capturePosition?.());
+    const scroll = captureScroll();
+    busy.value = true;
+    async function finish(restored: boolean) {
+      if (request !== seq) return;
+      busy.value = false;
+      await nextTick();
+      if (!current() || !ready.value) return;
+      try {
+        for (const restore of positions) restore?.();
+        if (!restored) return;
+        await nextTick();
+        if (current()) await scroll?.();
+      } catch (error) {
+        // 界面定位故障不能推翻服务端已确认的写入。
+        if (current()) errorReporter.captureError(error);
+      }
+    }
+    return { current, finish };
+  }
+  function readbackFailed(target?: Target) {
+    stale.value = true;
+    retryTarget.value = target;
+    readbackNotice.value = !target ? '款号已保存，未取得新款号标识。请返回列表核对，勿重复建档。'
+      : !canRead() ? '款号已保存，当前没有查看权限。'
+      : '已保存，但未能核对最新款号资料。可重新读取，勿重复提交。';
+    message.warning(readbackNotice.value);
+    return false;
+  }
+  async function reread(target: Target, current: () => boolean, saved = true) {
+    if (!current()) return false;
+    if (typeof target?.id !== 'string' || !target.id.trim()) return saved ? readbackFailed() : false;
+    const failed = () => {
+      if (saved) return readbackFailed(target);
+      message.warning('未能核对最新款号，请重新读取');
+      return false;
+    };
+    if (!canRead()) return failed();
+    try {
+      const { data } = await itemApi.detail(target.id, target.ownerSetId);
+      if (!current()) return false;
+      if (!canRead() || !responseMatches(data, target)) return failed();
+      // 不经过 showModal：保留套装返回路径、技术分组、工艺路线草稿和已打开的货品规格弹窗。
+      fill(data);
+      if (tab.value === 'parts' && !draft.value.setFlag && !draft.value.parts.length) tab.value = 'base';
+      await nextTick();
+      if (!current()) return false;
+      panel.value?.resetChanges();
+      return true;
+    } catch (error) {
+      if (!current() || isStaleSessionError(error)) return false;
+      if (readSaveFailure(error).code === 30005) {
+        forgetRecord(saved ? '已保存，但当前已无权查看该款号。' : '当前已无权查看该款号。');
+        return false;
+      }
+      if (!saved) errorReporter.captureError(error);
+      return failed();
+    }
+  }
+  function writeFailed(error: unknown) {
+    if (isStaleSessionError(error)) return;
+    const { code } = readSaveFailure(error);
+    if (code === 30005) {
+      forgetRecord('款号操作权限已变化，请重新打开核对。');
+      emit('reloadList');
+    } else if (code === 30038 || code === 30004 || !code) {
+      stale.value = true;
+      emit('reloadList');
+    }
+    errorReporter.captureError(error);
+  }
   async function changeState(action: (row: Item) => Promise<unknown>, success: string) {
     const current = original.value;
     if (!current || current.disabledFlag || dirty.value || locked.value || stale.value || !isCurrentSession(session)) return;
-    busy.value = true;
+    const operation = beginAction();
+    let restored = false;
     try {
       await action(current);
-      if (!isCurrentSession(session) || current !== original.value) return;
-      message.success(success);
-      busy.value = false;
-      await refresh();
+      if (!operation.current() || current !== original.value) return;
+      emit('reloadList', returnSet.value || current.id);
+      restored = await reread(identity(current), operation.current);
+      if (restored) message.success(success);
+      return restored;
     } catch (error) {
-      if (!isCurrentSession(session) || isStaleSessionError(error)) return;
-      const { code } = readSaveFailure(error);
-      if (!code || code === 30038 || code === 30004) stale.value = true;
-      errorReporter.captureError(error);
+      if (operation.current()) writeFailed(error);
     } finally {
-      busy.value = false;
+      await operation.finish(restored);
     }
   }
-  async function refresh() {
-    if (!original.value || dirty.value) return;
-    const current = original.value.id;
-    const active = tab.value;
-    const origin = fromSet.value;
-    emit('reloadList');
-    await showModal(original.value);
-    if (ready.value && current === original.value?.id) {
-      fromSet.value = origin;
-      if (['skus', 'materials', 'parts', 'images', 'attachments'].includes(active) && view(active)) tab.value = active;
+  // 内嵌规格可连续保存。一次读取进行中收到下一次成功事件，等它结束后按最新版本再核对。
+  let pendingRead: Promise<boolean> | undefined;
+  async function refreshRecord(saved: boolean) {
+    const recordId = retryTarget.value?.id ?? original.value?.id;
+    const snapshot = session;
+    if (!recordId || dirty.value || !open.value || !isCurrentSession(snapshot)) return false;
+    while (pendingRead) await pendingRead;
+    const target = retryTarget.value ?? (original.value && identity(original.value));
+    if (busy.value || !open.value || snapshot !== session || dirty.value || !isCurrentSession(snapshot) || target?.id !== recordId) return false;
+    const operation = beginAction();
+    emit('reloadList', returnSet.value || recordId);
+    let restored = false;
+    const reading = async () => {
+      try {
+        restored = await reread(target, operation.current, saved);
+        return restored;
+      } finally {
+        await operation.finish(restored);
+      }
+    };
+    pendingRead = reading();
+    try {
+      return await pendingRead;
+    } finally {
+      pendingRead = undefined;
     }
   }
+  const refresh = () => refreshRecord(false);
+  const refreshSaved = () => refreshRecord(true);
   const factoryEditable = computed(() => !readonly.value && !locked.value && !stale.value && edit('factories'));
   const selectedFactories = computed(() => draft.value.factories.map(row => row.factoryId));
   function addFactory(row?: { id: ItemFactory['factoryId']; code?: string; name: string }) {
@@ -510,7 +664,7 @@
   }
   const tab = ref('base');
   const title = computed(() =>
-    !ready.value ? '款号档案' : !original.value ? '新建款号' : '款号档案' + (view('code') && original.value.code ? ' · ' + original.value.code : '')
+    !ready.value ? '款号档案' : !original.value ? (readbackNotice.value ? '款号档案' : '新建款号') : '款号档案' + (view('code') && original.value.code ? ' · ' + original.value.code : '')
   );
   const variantCount = computed(() =>
     [view('colors') ? draft.value.colors.length + ' 色' : '', view('sizes') ? draft.value.sizes.length + ' 码' : '']
@@ -541,18 +695,50 @@
           ))
       : user.hasPermission('product:item:add');
   }
-  function close() {
-    if (busy.value) return;
+  function clearRecord() {
     ++seq;
-    open.value = false;
+    loading.value = false;
+    busy.value = false;
     ready.value = false;
+    uploads.value = 0;
     draft.value = draftOf();
     original.value = undefined;
-    sampleSource.value = undefined;
+    closeSample();
     fromSet.value = undefined;
+    retryTarget.value = undefined;
   }
+  function close() {
+    if (busy.value) return;
+    open.value = false;
+    clearRecord();
+  }
+  function forgetRecord(notice: string) {
+    clearRecord();
+    design.reset(undefined, false);
+    readbackNotice.value = notice;
+  }
+  // 查看范围可能随登录和字段授权同步变化。旧请求和旧草稿都不能沿用到新的权限范围。
+  function permissionsChanged() {
+    if (open.value) forgetRecord('登录或权限已变化，请重新打开款号核对。');
+  }
+  watch([() => user.sessionGeneration, () => user.permissionVersion, () => user.permissionsReady], permissionsChanged, { flush: 'sync' });
+  watch(() => user.hasPermission('product:item:query'), (permitted) => {
+    if (!permitted && original.value) permissionsChanged();
+  }, { flush: 'sync' });
+  // 个人资料刷新也会构造新的权限 Map。仅替换等价对象不能清掉未保存的草稿。
+  watch(() => user.fieldPermissionMap, (next, previous) => {
+    if (!open.value || !previous) return;
+    for (const [key, grant] of previous) {
+      const latest = next?.get(key);
+      if ((grant.canView && !latest?.canView) || (grant.canEdit && !latest?.canEdit)) {
+        permissionsChanged();
+        return;
+      }
+    }
+  }, { flush: 'sync' });
+  onBeforeUnmount(() => { seq++; });
   async function showModal(row?: Pick<Identity, 'id' | 'ownerSetId'>, copying = false,notifyOpen=false) {
-    if (locked.value || (row && !user.hasPermission('product:item:query'))) return;
+    if (locked.value || sampleSource.value || (row && !user.hasPermission('product:item:query'))) return;
     if (!row || copying) {
       if (!user.hasPermission('product:item:add')) return;
       const missing = (['name'] as const).filter((key) => !edit(key)).map((key) => fieldNames[key]);
@@ -565,6 +751,8 @@
     const request = ++seq;
     open.value = true;
     stale.value = false;
+    readbackNotice.value = '';
+    retryTarget.value = undefined;
     ready.value = false;
     loading.value = !!row;
     sampleSource.value = undefined;
@@ -573,12 +761,11 @@
     try {
       const item = row ? (await itemApi.detail(row.id, row.ownerSetId)).data : undefined;
       if (request !== seq || !isCurrentSession(session)) return;
-      original.value = copying ? undefined : item;
-      design.reset(item, !original.value);
-      draft.value = copying && item ? copyDraft(item, writable) : draftOf(structuredClone(item));
-      if (copying) rowColumns.resetCopy(draft.value,rowGroups);
-      baseline.value = draftValue(toRaw(draft.value));
-      ready.value = true;
+      if (row && (!item || !canRead() || !responseMatches(item, row))) {
+        message.warning('款号资料已变化或无法加载，请重新打开核对');
+        return;
+      }
+      fill(item, copying);
       await nextTick();
       if(notifyOpen&&item?.id&&request===seq&&design.callable('详情','click'))void design.runHook('详情',[item.id]);
       if (request === seq) panel.value?.resetChanges();
@@ -628,12 +815,13 @@
     return true;
   }
   async function save() {
-    if (stale.value || !ready.value || locked.value || readonly.value || !allowed() || !isCurrentSession(session)) return;
+    if (stale.value || !ready.value || locked.value || sampleSource.value || readonly.value || !allowed() || !isCurrentSession(session)) return;
     if (hasTechChanges.value) {
       message.info('请先保存或放弃尺寸、箱规或用料与包装中的修改');
       return false;
     }
-    busy.value = true;
+    const operation = beginAction();
+    let restored = false;
     try {
       // 仅更新扩展字段时，旧资料里未维护的客户或款色不参与本次变更。
       const onlyExtensions = original.value && draftValue(draft.value) === baseline.value;
@@ -677,45 +865,29 @@
         message.info('没有需要保存的变更');
         return;
       }
-      const config=design.actionConfig();
-      if (original.value?.approvedFlag) await itemApi.force(input, ...(config ? [config] as const : []));
-      else if (original.value) await itemApi.update(input,...(config?[config] as const:[]));
-      else await itemApi.create(input,...(config?[config] as const:[]));
-      if (!isCurrentSession(session)) return;
-      emit('reloadList');
-      if (original.value && routePanel.value?.hasUnsavedChanges()) {
-        // 款工艺路线仍有未保存草稿时，仅刷新款号主档基线并保留窗口打开
-        const refreshed = (await itemApi.detail(original.value.id, original.value.ownerSetId)).data;
-        if (!isCurrentSession(session)) return;
-        original.value = refreshed;
-        design.reset(refreshed, false);
-        draft.value = draftOf(structuredClone(refreshed));
-        baseline.value = draftValue(toRaw(draft.value));
-        await nextTick();
-        panel.value?.resetChanges();
-        message.success('款号已保存，款工艺路线尚有未保存修改，已为您保留当前窗口');
-        return;
+      const config = design.actionConfig();
+      const record = original.value;
+      const options = config ? [config] as const : [] as const;
+      let target: Target;
+      if (record) {
+        if (record.approvedFlag) await itemApi.force(input, ...options);
+        else await itemApi.update(input, ...options);
+        target = identity(record);
+      } else {
+        const result = await itemApi.create(input, ...options);
+        target = { id: result?.data };
       }
-      message.success('款号已保存');
-      const origin = fromSet.value;
-      if (origin) {
-        busy.value = false;
-        await showModal({ id: origin.id });
-        if (ready.value && original.value?.id === origin.id && view(origin.section)) tab.value = origin.section;
-        return;
-      }
-      open.value = false;
-      ready.value = false;
+      if (!operation.current() || original.value !== record) return false;
+      emit('reloadList', returnSet.value || target.id);
+      restored = await reread(target, operation.current);
+      if (!restored) return false;
+      message.success(routePanel.value?.hasUnsavedChanges() ? '款号已保存，款工艺路线的修改仍待保存' : '款号已保存');
+      return true;
     } catch (error) {
-      if (!isCurrentSession(session) || isStaleSessionError(error)) return;
-      const { code } = readSaveFailure(error);
-      if (code === 30038 || code === 30004 || !code) {
-        stale.value = true;
-        emit('reloadList');
-      }
-      errorReporter.captureError(error);
+      if (operation.current()) writeFailed(error);
+      return false;
     } finally {
-      busy.value = false;
+      await operation.finish(restored);
     }
   }
   const baseline = ref('');

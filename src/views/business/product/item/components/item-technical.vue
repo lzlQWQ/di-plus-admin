@@ -1,6 +1,6 @@
 <template>
   <div class="technical-sections">
-    <TechnicalGrid v-for="group in groups" :key="group" ref="grids" :group="group" :draft="model" :readonly="readonly" :shared="groups.length > 1" />
+    <TechnicalGrid v-for="group in groups" :key="group" ref="grids" :group="group" :draft="model" :readonly="readonly" :shared="groups.length > 1" :retaining="retaining" />
     <a-card v-if="view('attachments')" size="small" title="技术附件" data-change-field="attachments">
       <FileUpload
         :default-file-list="model.attachmentFiles || []"
@@ -25,7 +25,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import TechnicalGrid from '/@/views/business/product/item/components/technical-grid.vue';
 
-  const props = defineProps<{ readonly: boolean; fields: string[] }>();
+  const props = defineProps<{ readonly: boolean; fields: string[]; retaining?: boolean }>();
   const emit = defineEmits<{ pending: [boolean] }>();
   const model = defineModel<Draft>({ required: true });
   const user = useUserStore();
@@ -36,7 +36,11 @@
   function revealRow(group: string, index: number, field?: string) {
     return grids.value.find((grid) => grid.group === group)?.revealRow(index, field);
   }
-  defineExpose({ revealRow });
+  function capturePosition() {
+    const restore = grids.value.map((grid) => grid.capturePosition());
+    return () => restore.forEach((apply) => apply());
+  }
+  defineExpose({ revealRow, capturePosition });
   function change(files: UploadPreviewFile[]) {
     if (!editAttachments.value) return;
     model.value.attachmentFiles = files;

@@ -72,7 +72,11 @@ vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
         return () =>
           h(
             'grid',
-            { onCheck: props.rowSelection?.onChange, onFirstOnly: () => emit('rowsChange', props.dataSource.slice(0, 1)) },
+            {
+              onCheck: props.rowSelection?.onChange,
+              checked: props.rowSelection?.selectedRowKeys,
+              onFirstOnly: () => emit('rowsChange', props.dataSource.slice(0, 1)),
+            },
             props.dataSource.map((row: BoxRow) =>
               h(
                 'row',
@@ -154,7 +158,14 @@ beforeEach(() => {
   mocks.edit.mockReturnValue(true);
   mocks.view.mockReturnValue(true);
   mocks.read.mockResolvedValue({ data: original });
-  mocks.save.mockResolvedValue({ data: { ...original, version: 4 } });
+  let serial = 800;
+  mocks.save.mockImplementation(async (_id: string, input: BoxSheet) => ({
+    data: {
+      version: input.version + 1,
+      approvedFlag: false,
+      rows: input.rows.map((row) => ({ ...(row.id === first.id ? first : {}), ...row, id: row.id ?? String(++serial) })),
+    },
+  }));
 });
 describe('包装箱规实际页面交互', () => {
   it('跨款带入按目标款版本保存，不回写来源主键，未保存阻止发送', async () => {
@@ -375,8 +386,54 @@ describe('包装箱规实际页面交互', () => {
     expect(mocks.save).not.toHaveBeenCalled();
     app.unmount();
   });
+  it('箱规保存及主档回读保留勾选与分码视图，二次保存使用分组最新版本', async () => {
+    const source = Vue.reactive({ ...item });
+    const { app, root, find, input, panel } = await mount(source);
+    find('grid')[0].props.onCheck(['1']);
+    await input('每箱件数 *', '30');
+    mocks.save.mockResolvedValueOnce({ data: { version: 8, approvedFlag: false, rows: [{ ...first, pieces: 30 }] } });
+    await click(root, '保存箱规');
+    expect(find('grid')[0].props.checked).toEqual(['1']);
+    expect(panel.value?.hasUnsavedChanges()).toBe(false);
+    mocks.read.mockResolvedValueOnce({ data: { version: 10, approvedFlag: false, rows: [{ ...first, pieces: 32 }] } });
+    source.version++;
+    await settle();
+    expect(find('grid')[0].props.checked).toEqual(['1']);
+    await input('每箱件数 *', '36');
+    await click(root, '保存箱规');
+    expect(mocks.save).toHaveBeenLastCalledWith('123', { version: 10, rows: [{ id: '1', pieces: 36 }] }, {});
+    find('a-radio-group')[0].props['onUpdate:value']('sizes');
+    await settle();
+    mocks.read.mockResolvedValueOnce({ data: { version: 11, approvedFlag: false, rows: [{ ...first, pieces: 36 }] } });
+    source.version++;
+    await settle();
+    expect(content(root)).toContain('请在箱规明细中编辑');
+    app.unmount();
+  });
+  it('换款时旧箱规保存回包不得覆盖新款、勾选或版本', async () => {
+    const source = Vue.reactive({ ...item });
+    const { app, root, find, input } = await mount(source);
+    let resolve!: (reply: { data: BoxSheet }) => void;
+    mocks.save.mockReturnValueOnce(new Promise((finish) => { resolve = finish; }));
+    find('grid')[0].props.onCheck(['1']);
+    await input('每箱件数 *', '30');
+    const pending = click(root, '保存箱规');
+    await settle();
+    mocks.read.mockResolvedValueOnce({ data: { version: 16, approvedFlag: false, rows: [{ ...first, id: '62', name: '新款箱型' }] } });
+    source.id = '999';
+    await settle();
+    resolve({ data: { version: 4, approvedFlag: false, rows: [{ ...first, pieces: 30 }] } });
+    await pending;
+    expect(find('grid')[0].props.checked).toEqual([]);
+    await input('每箱件数 *', '44');
+    await click(root, '保存箱规');
+    expect(mocks.save).toHaveBeenLastCalledWith('999', { version: 16, rows: [{ id: '62', pieces: 44 }] }, {});
+    app.unmount();
+  });
   it('整组审核锁定，撤审使用最新版本，主表未保存时禁改', async () => {
     const { root, app, find, blocked } = await mount();
+    find('grid')[0].props.onCheck(['1']);
+    await settle();
     mocks.approve.mockResolvedValueOnce({ data: { ...original, approvedFlag: true, version: 4 } });
     await click(root, '审核');
     expect(mocks.approve).toHaveBeenCalledWith('123', 3, {});
@@ -385,6 +442,7 @@ describe('包装箱规实际页面交互', () => {
     mocks.revoke.mockResolvedValueOnce({ data: { ...original, version: 5 } });
     await click(root, '撤审');
     expect(mocks.revoke).toHaveBeenCalledWith('123', 4, {});
+    expect(find('grid')[0].props.checked).toEqual(['1']);
     blocked.value = true;
     await settle();
     expect(find('a-alert')[0].props.message).toContain('请先保存款号资料');

@@ -128,7 +128,7 @@
       :title="label + '导入'"
       :api="excel"
       :columns="importColumns"
-      @success="load"
+      @success="load(true)"
       :guidance="
         '按当前款号及分组版本校验。保留导出行的主键，新增行留空。空白不改，#清空# 清除可选值，未列行不删除。图片和动态列单独维护。' +
         (group === 'customer'
@@ -136,7 +136,8 @@
           : group === 'fill' ? '' : '已有行不能通过 Excel 更换单位，请在页面「换算单位」后保存并重新导出。')
       "
     />
-    <a-alert v-if="stale" type="warning" show-icon message="保存结果待核对，请刷新本页，确认最新资料后再操作。" />
+    <a-alert v-if="readbackWarning" type="warning" show-icon :message="readbackWarning" />
+    <a-alert v-else-if="stale" type="warning" show-icon message="保存结果待核对，请刷新本页，确认最新资料后再操作。" />
     <a-alert v-else-if="blocked" type="info" show-icon message="请先保存款号资料或放弃主表修改，再维护本页。" />
     <a-alert v-else-if="item.disabledFlag" type="info" show-icon message="已停用款号仅可查看。" />
     <a-alert v-else-if="!original && !loading" type="warning" show-icon message="读取失败，请刷新本页重试。" />
@@ -181,7 +182,7 @@
             <ProductPhoto
               v-if="column.key === 'picture'"
               :file="row.pictureFile"
-              :editable="!posting && !reviewing && !stale && !blocked && !item.disabledFlag && canWrite(row, column.key)"
+              :editable="!loading && !posting && !reviewing && !stale && !blocked && !item.disabledFlag && canWrite(row, column.key)"
               @pending="pending"
               @change="setPicture(row, $event)"
             />
@@ -287,7 +288,7 @@
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
   import ArchiveText from '/@/components/business/archive-text.vue';
   import type { Item } from '/@/api/business/product/item/item-model';
-  import { useRecordList } from '/@/components/framework/record-list';
+  import { useSheetView, watchSheetSource } from '/@/views/business/product/item/components/tech-sheet-view';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TechSourceBrowser, { type SourceChoice, type SourceColumn } from '/@/views/business/product/item/components/tech-source-browser.vue';
@@ -300,7 +301,7 @@
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
-  const props = defineProps<{ item: Item; blocked: boolean }>();
+  const props = defineProps<{ item: Item; blocked: boolean; captureScroll?: () => (() => Promise<void>) | undefined }>();
   const user = useUserStore();
   const design = useDesign();
   const dynamic = useRowColumns();
@@ -410,15 +411,12 @@
     }
   }
   const full = computed(() => rows.value.length >= 200);
-  const keys = new WeakMap<Line, string>();
-  let serial = 0,
-    request = 0;
-  function rowKey(row: Line) {
-    if (row.id) return row.id;
-    if (!keys.has(row)) keys.set(row, 'draft-' + ++serial);
-    return keys.get(row)!;
-  }
-  const list = useRecordList(() => visible.value, { key: rowKey, disabled: () => busy.value });
+  let request = 0;
+  const { list, rowKey, capture, readbackWarning } = useSheetView<Line>(props, {
+    rows, visible, busy, stale, apply,
+    version: () => original.value?.version,
+    fields: (row) => linePatch(group.value, row, undefined, () => true),
+  });
 
   const removable = computed(
     () =>
@@ -445,7 +443,7 @@
   });
   const dirty = computed(
     () =>
-      !!original.value &&
+      !!original.value && !readbackWarning.value &&
       (rows.value.length !== original.value.rows.length ||
         patches.value.some((row, index) => !row.id || row.id !== original.value?.rows[index]?.id || Object.keys(row).length > 1))
   );
@@ -561,7 +559,7 @@
     uploads.value = Math.max(0, uploads.value + (start ? 1 : -1));
   }
   function setPicture(row: Line, file?: UploadPreviewFile) {
-    if (!canWrite(row, 'picture') || !rows.value.includes(row) || stale.value || props.blocked || posting.value) return;
+    if (!canWrite(row, 'picture') || !rows.value.includes(row) || stale.value || props.blocked || posting.value || loading.value || reviewing.value) return;
     row.picture = file?.id ?? null;
     row.pictureFile = file;
   }
@@ -647,29 +645,45 @@
     void design.runHook(hook.value, [props.item.id], { section: section.value, ids: list.targets.map((row) => row.id!) });
   }
 
-  function apply(sheet: Sheet) {
+  function apply(sheet: Sheet, retain = false) {
     original.value = sheet;
     rows.value = sheet.rows.map((row) => compactLine(group.value, JSON.parse(JSON.stringify(row))));
-    list.clear();
-    list.locate(undefined);
-    table.value?.reset();
+    if (!retain) {
+      list.clear();
+      list.locate(undefined);
+      table.value?.reset();
+    }
     stale.value = false;
   }
-  async function load() {
+  async function load(retain = false) {
     closeBrowser();
     const seq = ++request,
       session = captureSession();
-    original.value = undefined;
-    rows.value = [];
-    visible.value = [];
-    stale.value = false;
-    if (!rights.value.visible) return;
+    const keep = retain && !!original.value && rights.value.visible;
+    if (!keep) {
+      readbackWarning.value = '';
+      original.value = undefined;
+      rows.value = [];
+      visible.value = [];
+      stale.value = false;
+    }
+    if (!rights.value.visible) {
+      loading.value = false;
+      return;
+    }
+    const finish = capture(() => seq === request && isCurrentSession(session) && rights.value.visible, keep ? 'refresh' : 'load');
     loading.value = true;
     try {
       const { data } = await measureApi.read(props.item.id, group.value, session);
-      if (seq === request && isCurrentSession(session)) apply(data);
+      await finish(data);
     } catch (error) {
-      if (seq === request && !isStaleSessionError(error)) errorReporter.captureError(error);
+      if (seq === request && isCurrentSession(session) && !isStaleSessionError(error)) {
+        if (keep) {
+          stale.value = true;
+          readbackWarning.value = '当前分组刷新失败，请重新刷新核对后再操作。';
+        }
+        errorReporter.captureError(error);
+      }
     } finally {
       if (seq === request) loading.value = false;
     }
@@ -702,10 +716,9 @@
       onOk: async () => {
         if (seq !== request || !isCurrentSession(session) || !mayReview.value || dirty.value || props.blocked || props.item.disabledFlag) return;
         try {
+          const finish = capture(() => seq === request && isCurrentSession(session) && rights.value.visible);
           const { data } = await submit(props.item.id, current, before.version, session);
-          if (seq !== request || !isCurrentSession(session)) return;
-          apply(data);
-          message.success(label.value + action + '成功');
+          await finish(data, label.value + action + '成功');
         } catch (error) {
           if (seq === request && isCurrentSession(session)) saveError(error);
         }
@@ -750,11 +763,9 @@
         message.warning(issue.message);
         return false;
       }
+      const finish = capture(() => seq === request && isCurrentSession(session) && rights.value.visible);
       const { data } = await measureApi.save(props.item.id, group.value, { version: original.value.version, rows: patches.value }, session);
-      if (seq !== request || !isCurrentSession(session)) return false;
-      apply(data);
-      message.success(label.value + '已保存');
-      return true;
+      return await finish(data, label.value + '已保存');
     } catch (error) {
       if (seq === request && isCurrentSession(session)) saveError(error);
       return false;
@@ -786,7 +797,7 @@
     if (target !== group.value && available.value.includes(target) && (await requestClose())) group.value = target;
   }
   async function reload() {
-    if (!busy.value && (await requestClose())) await load();
+    if (!busy.value && (await requestClose())) await load(true);
   }
   watch([() => props.blocked, () => props.item.disabledFlag, () => user.permissionVersion, canBring, canGrade], () => {
     if (choosing.value) closeBrowser();
@@ -794,7 +805,7 @@
   watch(available, (keys) => {
     if (keys.length && !keys.includes(group.value)) group.value = keys[0];
   });
-  watch([group, () => props.item.id, () => props.item.version, () => user.sessionGeneration], load, { immediate: true });
+  watchSheetSource(props, user, () => group.value, () => rights.value.visible, () => dirty.value || saving.value, load);
   onBeforeUnmount(() => {
     request++;
   });

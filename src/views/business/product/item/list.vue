@@ -73,28 +73,18 @@
         <div class="table-operate-block">
           <a-button v-if="can('add')" type="primary" @click="edit()" :disabled="locked"><PlusOutlined />新建</a-button>
           <a-button v-if="can('add')" :disabled="locked || !list.single" @click="copy">复制新增</a-button>
-          <ItemFlow :targets="list.targets" :disabled="locked || failed" @changed="load" />
+          <ItemFlow :targets="list.targets" :disabled="locked || failed" :refresh-targets="refreshFlow" @changed="load" />
           <QuoteBatch v-if="user.hasPermission('sample:quote:batchCreate')" :targets="list.targets" :disabled="locked" />
-          <a-button
-            v-if="
-              can('update') &&
-              user.hasPermission('product:item:move') &&
-              user.hasPermission('product:category:query') &&
-              user.canEditField('productItem', 'categoryId')
-            "
-            :disabled="locked || !list.targets.length"
-            @click="batch(false)"
-            >批量移动分类</a-button
-          >
+          <a-button v-if="canMove" :disabled="locked || failed || !list.targets.length" @click="openMove">批量移动分类</a-button>
           <a-button
             v-if="
               can('update') && user.hasPermission('support:file:upload') && imageOptions.length
             "
             :disabled="locked || !list.targets.length"
-            @click="batch(true)"
+            @click="openPictures"
             >批量导入图档</a-button
           >
-          <a-button v-if="canWriteVolume" :disabled="locked || !list.targets.length" @click="openVolumes">批量填写体积</a-button>
+          <a-button v-if="canWriteVolume" :disabled="locked || failed || !list.targets.length" @click="openVolumes">批量填写体积</a-button>
           <a-button v-if="user.hasPermission('product:item:export')" :disabled="locked || failed" @click="download">导出</a-button>
           <a-button v-if="user.hasPermission('support:dataChangeLog:query')" :disabled="locked || !list.single" @click="logs">变更记录</a-button>
           <ArchiveImport v-if="user.hasPermission('product:item:import')" target="productItem" :disabled="locked" @success="load" />
@@ -170,27 +160,78 @@
           />
         </div>
       </template>
-      <a-modal v-if="canWriteVolume" :open="!!volumeRows.length" title="批量填写款号体积" ok-text="保存变更"
-        :mask-closable="false" :confirm-loading="busy" :ok-button-props="{ disabled: !volumeChanges.length }"
-        @cancel="closeVolumes" @ok="saveVolumes">
+      <RecordPanel
+        v-if="canWriteVolume"
+        ref="volumePanel"
+        :open="!!volumeRows.length"
+        title="批量填写款号体积"
+        :dialog-width="540"
+        :busy="savingVolumes"
+        :draft="{ volume: volumeRows.map((row) => row.value) }"
+        :change-labels="{ volume: '款号体积' }"
+        :dirty="!volumeWarning && !!volumeChanges.length"
+        :save-changes="volumeWarning ? undefined : saveVolumes"
+        @close="closeVolumes"
+      >
         <p>最多四位小数，零表示已填写。只保存有变化的值，留空不修改。</p>
-        <a-form layout="vertical" style="max-height: 54vh; overflow-y: auto">
-          <a-form-item v-for="row in volumeRows" :key="row.id" :label="row.label">
-            <a-input v-model:value.trim="row.value" inputmode="decimal" :maxlength="19" :disabled="busy" allow-clear
+        <a-alert v-if="volumeWarning" :message="volumeWarning" type="warning" show-icon />
+        <a-form layout="vertical" data-change-field="volume" @submit.prevent>
+          <a-form-item v-for="(row, index) in volumeRows" :key="row.id" :label="row.label || '第 ' + (index + 1) + ' 行'" :help="row.issue">
+            <a-input v-model:value.trim="row.value" inputmode="decimal" :maxlength="19" :disabled="savingVolumes || !!row.issue || !!volumeWarning" allow-clear
               :status="row.value && !validVolume(row.value) ? 'error' : undefined" placeholder="请输入非负体积" />
           </a-form-item>
         </a-form>
-      </a-modal>
+        <template #footer="{ close }">
+          <a-space wrap>
+            <a-button :disabled="savingVolumes" @click="close()">关闭</a-button>
+            <a-button type="primary" :loading="savingVolumes" :disabled="!!volumeWarning || savingVolumes || !volumeChanges.length" @click="saveVolumes">
+              保存变更
+            </a-button>
+            <span v-if="checkingBatch" role="status">正在核对剩余 {{ checkingBatch }} 行</span>
+          </a-space>
+        </template>
+      </RecordPanel>
+      <RecordPanel
+        v-if="canMove"
+        ref="movePanel"
+        :open="!!moveRows.length"
+        title="批量移动分类"
+        :dialog-width="500"
+        :busy="moving"
+        :draft="{ categoryId: destination }"
+        :dirty="!moveWarning && !!moveChanges.length"
+        :change-labels="{ categoryId: '款号分类' }"
+        :save-changes="moveWarning ? undefined : moveItems"
+        @close="clearMove"
+      >
+        <p>已选 {{ moveRows.length }} 个款号。仅移动分类不同的款号，保留原款号。</p>
+        <a-alert v-if="moveWarning" :message="moveWarning" type="warning" show-icon />
+        <div data-change-field="categoryId">
+          <CategoryTreeSelect v-model:value="destination" :disabled="moving || !!moveWarning" placeholder="请选择目标分类" />
+        </div>
+        <template #footer="{ close }">
+          <a-space wrap>
+            <a-button :disabled="moving" @click="close()">关闭</a-button>
+            <a-button type="primary" :loading="moving" :disabled="moving || !!moveWarning || !moveChanges.length" @click="moveItems">
+              确认移动
+            </a-button>
+            <span v-if="checkingBatch" role="status">正在核对剩余 {{ checkingBatch }} 行</span>
+            <span v-else-if="destination && !moveWarning" role="status">
+              {{ moveChanges.length ? '将移动 ' + moveChanges.length + ' 个款号' : '全部款号已在该分类' }}
+            </span>
+          </a-space>
+        </template>
+      </RecordPanel>
       <a-modal
         v-model:open="batchOpen"
-        :title="pictures ? '批量导入款式图、款色图和技术附件' : '批量移动分类'"
-        :width="pictures ? 780 : 500"
+        title="批量导入款式图、款色图和技术附件"
+        :width="780"
         :mask-closable="false"
         :closable="!busy && !pending"
         :keyboard="!busy && !pending"
         destroy-on-close
       >
-        <template v-if="pictures">
+        <template v-if="batchOpen">
           <p>逐项核对目标款号和用途。正面、背面和同一款色图替换原图，技术附件追加到该款，每款最多 20 个。</p>
           <FileUpload
             multiple
@@ -213,22 +254,16 @@
             <a-input v-if="r.type === 4" placeholder="输入款色编码" v-model:value.trim="r.color" />
           </div>
         </template>
-        <template v-else
-          ><p>将选中的 {{ targets.length }} 个款号移入以下分类，保留原款号。</p>
-          <CategoryTreeSelect v-model:value="destination"
-        /></template>
         <template #footer
           ><div style="text-align: left">
             <a-space
               ><a-button :disabled="busy || !!pending" @click="batchOpen = false">取消</a-button>
-              <a-button type="primary" :loading="busy" :disabled="!!pending || (pictures ? !files.length : !destination)" @click="submitBatch">{{
-                pictures ? '确认导入' : '确认移动'
-              }}</a-button></a-space
+              <a-button type="primary" :loading="busy" :disabled="!!pending || !files.length" @click="importPictures">确认导入</a-button></a-space
             >
           </div></template
         >
       </a-modal>
-      <ItemForm ref="form" :navigation="list.navigation" @reload-list="load" />
+      <ItemForm ref="form" :navigation="list.navigation" @reload-list="reloadItem" />
     </a-card>
   </div>
 </template>
@@ -249,15 +284,16 @@
   import FilterSettings from '/@/components/business/design/filter-settings.vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import { provideDesign } from '/@/components/business/design/page-design';
-  import { displayDecimal } from '/@/lib/decimal';
+  import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import PartnerSelect from '/@/components/business/partner/reference-select.vue';
   import { canReference } from '/@/components/business/partner/reference';
   import ArchiveImport from '/@/components/business/product/archive-import.vue';
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import '/@/components/business/product/catalog.less';
   import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
-  import { computed, onMounted, ref, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
   import { PlusOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { identity, type Item, type ItemQuery } from '/@/api/business/product/item/item-model';
@@ -270,7 +306,7 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure, type SessionSnapshot } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import ItemForm from './form.vue';
   import ItemFlow from '/@/views/business/product/item/components/item-flow.vue';
@@ -287,9 +323,7 @@
   const design = provideDesign('productItem');
   const router = useRouter();
   const applied = ref<ItemQuery>();
-  const pictures = ref(false),
-    batchOpen = ref(false),
-    destination = ref<Id>(),
+  const batchOpen = ref(false),
     pending = ref(0),
     targets = ref<Item[]>([]);
   const files = ref<{ fileId: Id; id?: Id; type: number; color?: string; name: string }[]>([]);
@@ -328,37 +362,28 @@
       busy.value = false;
     }
   }
-  async function batch(images: boolean) {
+  async function openPictures() {
     if (locked.value || !(await leave())) return;
     targets.value = [...list.targets];
     if (targets.value.length > 500) return message.warning('一次最多选择 500 个款号');
-    destination.value = undefined;
-    pictures.value = images;
     files.value = [];
     batchOpen.value = true;
   }
-  async function submitBatch() {
-    if (busy.value || pending.value) return;
+  async function importPictures() {
+    if (busy.value || pending.value || !batchOpen.value || !files.value.length) return;
     busy.value = true;
     try {
-      if (pictures.value) {
-        if (files.value.some((f) => !f.id || (f.type === 4 && !f.color))) return message.warning('请选择目标款号，款色图须填写款色编码');
-        await itemApi.pictures(
-          files.value.map((f) => ({
-            ...identity(targets.value.find((t) => t.id === f.id)!),
-            fileId: f.fileId,
-            imageType: f.type === 4 ? 3 : f.type,
-            colorCode: f.type === 4 ? f.color : undefined,
-          }))
-        );
-      } else if (destination.value)
-        await itemApi.move(
-          destination.value,
-          targets.value.map((t) => identity(t))
-        );
-      else return;
+      if (files.value.some((f) => !f.id || (f.type === 4 && !f.color))) return message.warning('请选择目标款号，款色图须填写款色编码');
+      await itemApi.pictures(
+        files.value.map((f) => ({
+          ...identity(targets.value.find((t) => t.id === f.id)!),
+          fileId: f.fileId,
+          imageType: f.type === 4 ? 3 : f.type,
+          colorCode: f.type === 4 ? f.color : undefined,
+        }))
+      );
       batchOpen.value = false;
-      message.success(pictures.value ? '图档已导入' : '分类已更新');
+      message.success('图档已导入');
       await load();
     } catch (e) {
       errorReporter.captureError(e);
@@ -375,44 +400,236 @@
       status: user.hasPermission('product:item:status'),
     })[key];
   const view = (key: string) => user.canViewField('productItem', key);
-  const canWriteVolume = computed(() => can('query') && can('update') && view('volume') &&
-    (view('code') || view('name')) && user.canEditField('productItem', 'volume'));
-  const volumeRows = ref<{ id: Id; version: number; label: string; old: string; value: string }[]>([]);
-  const volumeChanges = computed(() => volumeRows.value.filter((row) => row.value && row.value !== row.old));
-  const validVolume = (value: string) => /^\d{1,14}(?:\.\d{1,4})?$/.test(value);
-  function closeVolumes() {
-    if (!busy.value) volumeRows.value = [];
+  const canMove = computed(() => user.permissionsReady && can('query') && can('update') && user.hasPermission('product:item:move') &&
+    user.hasPermission('product:category:query') && view('categoryId') && user.canEditField('productItem', 'categoryId'));
+  type MoveRow = Pick<Item, 'id' | 'version' | 'categoryId'>;
+  const movePanel = ref<InstanceType<typeof RecordPanel>>();
+  const moveRows = ref<MoveRow[]>([]);
+  const destination = ref<Id>();
+  const moving = ref(false);
+  const moveWarning = ref('');
+  const moveChanges = computed(() => destination.value ? moveRows.value.filter((row) => row.categoryId !== destination.value) : []);
+  let moveSession: SessionSnapshot | undefined;
+  function clearMove() {
+    if (!moveSession) return;
+    moveSession = undefined;
+    moveRows.value = [];
+    destination.value = undefined;
+    moving.value = false;
+    moveWarning.value = '';
+    checkingBatch.value = 0;
   }
-  watch(() => [canWriteVolume.value, view('code'), view('name')], () => { volumeRows.value = []; });
+  watch([canMove, () => user.permissionVersion, () => user.sessionGeneration], clearMove, { flush: 'sync' });
+  onBeforeUnmount(clearMove);
+  async function openMove() {
+    if (locked.value || failed.value || !canMove.value || !list.targets.length) return;
+    const selected = [...list.targets];
+    if (selected.length > 500) return message.warning('一次最多选择 500 个款号');
+    const session = captureSession();
+    if (!(await leave()) || locked.value || failed.value || !canMove.value || !isCurrentSession(session)) return;
+    if (list.targets.length !== selected.length || selected.some((row, index) => list.targets[index] !== row)) return;
+    moveSession = session;
+    moveRows.value = selected.map(({ id, version, categoryId }) => ({ id, version, categoryId }));
+  }
+  async function moveItems() {
+    const session = moveSession;
+    const batch = moveRows.value;
+    const category = destination.value;
+    const current = () => moveRows.value === batch && !!session && isCurrentSession(session) && canMove.value;
+    if (!current() || moving.value || busy.value || moveWarning.value || !category || !moveChanges.value.length) return false;
+    const changes = moveChanges.value.map(identity);
+    const restore = movePanel.value?.captureScroll?.();
+    moving.value = true;
+    let saved = false;
+    try {
+      await itemApi.move(category, changes);
+      if (!current()) return false;
+      saved = true;
+      const result = await readBatch(batch, current);
+      if (!current()) return false;
+      // 服务端按整批事务处理，任何一行无法核对时都不得用旧版本再次移动整个批次。
+      if (!result || batch.some((row) => {
+        const item = result.latest.get(row.id);
+        return !item || item.categoryId !== category || !Number.isSafeInteger(item.version) || item.version < row.version ||
+          (row.categoryId !== category && item.version === row.version);
+      })) {
+        moveWarning.value = '分类已保存，未能核对全部款号的最新分类和版本。请关闭后重新查询，勿重复提交。';
+        return false;
+      }
+      for (const row of batch) {
+        const latest = result.latest.get(row.id)!;
+        row.version = latest.version;
+        row.categoryId = latest.categoryId;
+      }
+      await nextTick();
+      if (!current()) return false;
+      movePanel.value?.resetChanges();
+      await restore?.();
+      if (!current()) return false;
+      message.success('已移动 ' + changes.length + ' 个款号');
+      return true;
+    } catch (error) {
+      if (!current() || isStaleSessionError(error)) return false;
+      const { code } = readSaveFailure(error);
+      if (saved) moveWarning.value = '分类已保存，回读异常。请关闭后重新查询，勿重复提交。';
+      else if (code === 30005) {
+        destination.value = undefined;
+        moveWarning.value = '操作权限已变化，请关闭后重新查询。';
+      } else if (!code || code === 30038 || code === 30004) {
+        moveWarning.value = (code ? '款号资料已变化' : '保存结果未知') + '，请关闭后重新查询，勿重复提交。';
+      }
+      errorReporter.captureError(error);
+      return false;
+    } finally {
+      if (moveRows.value === batch) {
+        if (!current()) clearMove();
+        else moving.value = false;
+      }
+    }
+  }
+  const canWriteVolume = computed(() => user.permissionsReady && can('query') && can('update') && view('volume') &&
+    (view('code') || view('name')) && user.canEditField('productItem', 'volume'));
+  type VolumeRow = { id: Id; version: number; label: string; old: string; value: string; issue?: string; unavailable?: boolean };
+  const volumePanel = ref<InstanceType<typeof RecordPanel>>();
+  const volumeRows = ref<VolumeRow[]>([]);
+  const savingVolumes = ref(false);
+  const checkingBatch = ref(0);
+  const volumeWarning = ref('');
+  let volumeSession: SessionSnapshot | undefined;
+  const validVolume = (value: string) => /^\d{1,14}(?:\.\d{1,4})?$/.test(value);
+  const volumeChanges = computed(() => volumeRows.value.filter((row) =>
+    !row.issue && row.value && (!validVolume(row.value) || compareNumber(row.value, row.old) !== 0)
+  ));
+  function volumeOf(row: Item): VolumeRow {
+    const value = row.volume == null ? '' : displayDecimal(row.volume);
+    const label = [view('code') && row.code, view('name') && row.name].filter(Boolean).join(' · ');
+    const issue = view('quoteSubmittedFlag') && row.quoteSubmittedFlag ? '报价送审中，请先撤回送审'
+      : view('approvedFlag') && row.approvedFlag ? '款号已审核，批量修改前请先撤审' : undefined;
+    return { id: row.id, version: row.version, label, value, old: value, issue };
+  }
+  function clearVolumes() {
+    volumeRows.value = [];
+    volumeSession = undefined;
+    volumeWarning.value = '';
+    savingVolumes.value = false;
+    if (!moving.value) checkingBatch.value = 0;
+  }
+  function closeVolumes() {
+    if (savingVolumes.value) return;
+    clearVolumes();
+  }
+  watch([canWriteVolume, () => view('code'), () => view('name'), () => user.permissionVersion, () => user.sessionGeneration], clearVolumes, { flush: 'sync' });
+  onBeforeUnmount(clearVolumes);
   watch(() => view('volume'), (visible) => {
     if (visible) return;
     delete query.value.hasVolume;
     if (applied.value?.hasVolume != null) search();
   });
   async function openVolumes() {
-    if (locked.value || !(await leave()) || !canWriteVolume.value) return;
-    if (list.targets.length > 500) return message.warning('一次最多选择 500 个款号');
-    volumeRows.value = list.targets.map((row) => {
-      const value = row.volume == null ? '' : String(row.volume);
-      const label = [view('code') && row.code, view('name') && row.name].filter(Boolean).join(' · ');
-      return { id: row.id, version: row.version, label, value, old: value };
-    });
+    if (locked.value || failed.value || !canWriteVolume.value || !list.targets.length) return;
+    const selected = [...list.targets];
+    if (selected.length > 500) return message.warning('一次最多选择 500 个款号');
+    const session = captureSession();
+    if (!(await leave()) || locked.value || failed.value || !canWriteVolume.value || !isCurrentSession(session)) return;
+    if (list.targets.length !== selected.length || selected.some((row, index) => list.targets[index] !== row)) return;
+    volumeSession = session;
+    volumeRows.value = selected.map(volumeOf);
+  }
+
+  // 批量接口不返回新版本。先复用刷新后的列表，仅对因筛选、排序或翻页离开当前页的款号限流补读。
+  async function readBatch(batch: { id: Id; unavailable?: boolean }[], current: () => boolean) {
+    const page = await list.refreshAfterSave(async (): Promise<Item[] | false> => (await loadPage(applied.value ?? query.value)) ?? false);
+    if (!current() || !page) return;
+    const latest = new Map(page.map((item) => [item.id, item]));
+    const missing = batch.filter((row) => !row.unavailable && !latest.has(row.id));
+    const denied = new Set<Id>();
+    checkingBatch.value = missing.length;
+    async function readNext() {
+      while (current() && missing.length) {
+        const row = missing.pop()!;
+        try {
+          const { data } = await itemApi.detail(row.id);
+          if (current() && data?.id === row.id) latest.set(row.id, data);
+        } catch (error) {
+          if (!current() || isStaleSessionError(error)) return;
+          if (readSaveFailure(error).code === 30005) denied.add(row.id);
+          errorReporter.captureError(error);
+        } finally {
+          if (current()) checkingBatch.value--;
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(missing.length, 3) }, readNext));
+    if (current()) return { latest, denied };
+  }
+  async function readVolumes(batch: VolumeRow[], changed: Set<Id>, current: () => boolean) {
+    const result = await readBatch(batch, current);
+    if (!current()) return false;
+    if (!result) {
+      volumeWarning.value = '体积已保存，未能读取最新版本。请关闭后重新查询，勿重复提交。';
+      return false;
+    }
+    let unavailable = 0;
+    for (const row of batch) {
+      if (row.unavailable) continue;
+      const latest = result.latest.get(row.id);
+      const item = latest && volumeOf(latest);
+      if (!item || !Number.isInteger(item.version) || item.version < row.version ||
+          (changed.has(row.id) && (item.version === row.version || !item.value))) {
+        unavailable++;
+        const issue = result.denied.has(row.id) ? '已无查看权限' : '未能核对最新版本，请重新查询';
+        Object.assign(row, { label: '', value: '', old: '', issue, unavailable: true });
+      } else {
+        Object.assign(row, item);
+      }
+    }
+    if (unavailable) message.warning('体积已保存，' + unavailable + ' 行无法回读，已锁定这些行');
+    return !unavailable;
+  }
+  async function refreshFlow(batch: Item[], current: () => boolean) {
+    return (await readBatch(batch, current))?.latest;
   }
   async function saveVolumes() {
-    if (!canWriteVolume.value || busy.value || !volumeChanges.value.length) return;
+    const session = volumeSession;
+    const batch = volumeRows.value;
+    const current = () => volumeRows.value === batch && !!session && isCurrentSession(session) && canWriteVolume.value;
+    if (!current() || savingVolumes.value || busy.value || volumeWarning.value || !volumeChanges.value.length) return false;
     if (volumeChanges.value.some((row) => !validVolume(row.value))) return message.warning('请输入非负体积，最多 14 位整数和 4 位小数');
-    const session = captureSession();
-    busy.value = true;
+    const changes = volumeChanges.value.map(({ id, version, value }) => ({ id, version, volume: value }));
+    const restore = volumePanel.value?.captureScroll?.();
+    savingVolumes.value = true;
+    let saved = false;
     try {
-      await itemApi.volumes(volumeChanges.value.map(({ id, version, value }) => ({ id, version, volume: value })));
-      if (!isCurrentSession(session)) return;
-      volumeRows.value = [];
+      await itemApi.volumes(changes);
+      if (!current()) return false;
+      saved = true;
+      const complete = await readVolumes(batch, new Set(changes.map((row) => row.id)), current);
+      if (!current() || volumeWarning.value) return false;
+      await nextTick();
+      if (!current()) return false;
+      volumePanel.value?.resetChanges();
+      await restore?.();
+      if (!current() || !complete) return false;
       message.success('款号体积已保存');
-      await load();
+      return true;
     } catch (error) {
-      if (isCurrentSession(session)) errorReporter.captureError(error);
+      if (!current() || isStaleSessionError(error)) return false;
+      const { code } = readSaveFailure(error);
+      if (saved) {
+        volumeWarning.value = '体积已保存，回读异常。请关闭后重新查询，勿重复提交。';
+      } else if (code === 30005) {
+        volumeWarning.value = '操作权限已变更，请关闭后重新查询。';
+        for (const row of batch) Object.assign(row, { label: '', old: '', value: '' });
+      } else if (!code || code === 30038 || code === 30004) {
+        volumeWarning.value = (code ? '款号资料已变化' : '保存结果未知') + '，请关闭后重新查询，勿重复提交。';
+      }
+      errorReporter.captureError(error);
+      return false;
     } finally {
-      busy.value = false;
+      if (volumeRows.value === batch) {
+        if (!current()) clearVolumes();
+        else savingVolumes.value = false;
+      }
     }
   }
   const canStatus = () => can('status') && user.canEditField('productItem', 'disabledFlag');
@@ -479,7 +696,7 @@
     saved.value = visible.value;
     if (!design.schema.value) rows.value = [];
   });
-  const locked = computed(() => !!volumeRows.value.length || batchOpen.value || loading.value || busy.value || !!form.value?.locked);
+  const locked = computed(() => !!volumeRows.value.length || !!moveRows.value.length || batchOpen.value || loading.value || busy.value || !!form.value?.locked);
   const leave = () => form.value?.beforeLeave() ?? true;
   import { useUsageLink } from '/@/components/business/product/usage-link';
   useUsageLink('productItem', () => loading.value, async (id) => {
@@ -510,27 +727,42 @@
     query.value = { pageNum: 1, pageSize: query.value.pageSize };
     void load();
   }
-  async function load() {
+  function load() {
+    return loadPage(query.value);
+  }
+  function reloadItem(id?: Id) {
+    if (!id) return loadPage(applied.value ?? query.value);
+    const permission = user.permissionVersion;
+    return list.refreshAfterSave(async () => {
+      const page = await loadPage(applied.value ?? query.value);
+      return !!page && user.permissionVersion === permission;
+    }, id);
+  }
+  async function loadPage(source: ItemQuery): Promise<Item[] | undefined> {
     if (!can('query') || !user.permissionsReady) return;
     const current = ++seq;
     const session = captureSession();
+    const permissionVersion = user.permissionVersion;
+    const active = () => current === seq && isCurrentSession(session) && permissionVersion === user.permissionVersion &&
+      user.permissionsReady && can('query');
     loading.value = true;
     failed.value = false;
     try {
-      const request = JSON.parse(JSON.stringify(query.value));
+      const request = JSON.parse(JSON.stringify(source));
       if (!barcodeVisible.value) delete request.barcode;
       if (!view('volume')) delete request.hasVolume;
       const { data } = await itemApi.page(request);
-      if (current !== seq || !isCurrentSession(session)) return;
+      if (!active()) return;
       applied.value = request;
       rows.value = data.list;
       total.value = data.total;
       if (!rows.value.length && query.value.pageNum > 1 && data.total <= (query.value.pageNum - 1) * query.value.pageSize) {
         query.value.pageNum = Math.max(1, Math.ceil(data.total / query.value.pageSize));
-        await load();
+        return loadPage({ ...request, pageNum: query.value.pageNum });
       }
+      return data.list;
     } catch (e) {
-      if (current === seq && isCurrentSession(session) && !isStaleSessionError(e)) {
+      if (active() && !isStaleSessionError(e)) {
         failed.value = true;
         errorReporter.captureError(e);
       }

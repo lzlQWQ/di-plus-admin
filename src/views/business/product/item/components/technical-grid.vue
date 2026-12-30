@@ -131,6 +131,8 @@
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { useRecordList } from '/@/components/framework/record-list';
+  import { captureRows } from '/@/views/business/product/item/components/saved-position';
+  import { displayDecimal } from '/@/lib/decimal';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -139,7 +141,7 @@
 
   type Group = 'measurements' | 'crafts' | 'operations';
   type Line = Draft[Group][number] & DetailRow;
-  const props = defineProps<{ group: Group; draft: Draft; readonly: boolean; shared: boolean }>();
+  const props = defineProps<{ group: Group; draft: Draft; readonly: boolean; shared: boolean; retaining?: boolean }>();
   const descriptions = {
     measurements: { title: '尺寸表（厘米）', add: '新增尺寸', empty: '暂无尺寸' },
     crafts: { title: '工艺说明', add: '新增说明', empty: '暂无工艺说明' },
@@ -278,7 +280,7 @@
   }
   watch(rows, () => {
     expanded.clear();
-    reset();
+    if (!props.retaining) reset();
   });
   watch(editable, clearSelection);
   function requestRemove(open: boolean) {
@@ -322,7 +324,25 @@
     if (field) cell?.scrollIntoView({ block: 'nearest', inline: 'center' });
     cell?.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true });
   }
-  defineExpose({ group: props.group, revealRow });
+  function capturePosition() {
+    const opened = rows.value.filter((row) => expanded.has(rowKey(row)));
+    const restore = captureRows(list, rows.value, rowKey, (row) => {
+      const keys = props.group === 'measurements' ? ['position', 'sizeCode', 'length', 'tolerance', 'remark']
+        : props.group === 'operations' ? ['name', 'position', 'quantity', 'remark'] : ['position', 'instruction'];
+      return JSON.stringify(keys.map((key) => {
+        const value = Reflect.get(row, key);
+        return ['length', 'quantity', 'tolerance'].includes(key) ? displayDecimal(value) : value?.trim() || '';
+      }));
+    });
+    return () => {
+      const lookup = restore(rows.value);
+      for (const reference of opened) {
+        const row = lookup(reference);
+        if (row) expanded.add(rowKey(row));
+      }
+    };
+  }
+  defineExpose({ group: props.group, revealRow, capturePosition });
 </script>
 <style scoped>
   .technical-grid {
