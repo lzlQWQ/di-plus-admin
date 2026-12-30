@@ -1,23 +1,21 @@
 <!--  * 帮助文档详情  *   * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-card size="small" :bordered="false">
-    <div v-if="helpDocDetail">
+  <a-card v-if="helpDocDetail && canRead()" size="small" :bordered="false">
+    <article class="help-doc-paper">
       <div class="content-header">
-        <!--startprint-->
         <div class="content-header-title">{{ helpDocDetail.title }}</div>
         <div class="content-header-info">
-          <span>阅读量：{{ helpDocDetail.pageViewCount }}</span> <span v-show="helpDocDetail.author">作者：{{ helpDocDetail.author }}</span>
+          <span>阅读量：{{ helpDocDetail.pageViewCount }}</span> <span v-if="helpDocDetail.author">作者：{{ helpDocDetail.author }}</span>
           <span>发布于：{{ helpDocDetail.createTime }}</span> <span v-if="helpDocDetail.updateTime">修改于：{{ helpDocDetail.updateTime }}</span>
-          <span @click="print">【打印本页】</span>
+          <a-button type="link" size="small" class="help-doc-print" @click="print">打印本页</a-button>
         </div>
       </div>
       <div class="content-html" v-html="helpDocDetail.contentHtml"></div>
-      <!--endprint-->
-    </div>
+    </article>
     <a-divider v-if="helpDocDetail.attachment && helpDocDetail.attachment.length > 0" />
     <div v-if="helpDocDetail.attachment && helpDocDetail.attachment.length > 0">附件：<FilePreview :fileList="helpDocDetail.attachment" /></div>
   </a-card>
-  <a-card title="阅读记录" size="small" class="margin-top10" :bordered="false">
+  <a-card v-if="helpDocDetail && canRead()" title="阅读记录" size="small" class="margin-top10" :bordered="false">
     <HelpDocViewRecordList ref="helpDocViewRecordListRef" :helpDocId="docId" />
   </a-card>
   <!-- 预览附件 -->
@@ -26,8 +24,9 @@
 <script setup lang="ts">
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import { message } from 'ant-design-vue';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { onMounted, ref } from 'vue';
+  import { nextTick, onMounted, ref } from 'vue';
   import { useRoute } from 'vue-router';
   import HelpDocViewRecordList from './components/help-doc-view-record-list.vue';
   import { helpDocApi } from '/@/api/support/help-doc-api';
@@ -35,9 +34,12 @@
   import FilePreview from '/@/components/support/file-preview/index.vue';
   import { errorReporter } from '/@/lib/error-reporter';
   const route = useRoute();
-
+  const user = useUserStore();
+  const session = captureSession();
   const docId = typeof route.query.id === 'string' ? route.query.id : undefined;
+  const canRead = () => route.query.id === docId && user.hasPermission('support:helpDoc:query') && isCurrentSession(session);
   const helpDocDetail = ref<{
+    id: string;
     title?: string;
     author?: string;
     contentHtml?: string;
@@ -45,15 +47,21 @@
     createTime?: string;
     updateTime?: string;
     attachment?: UploadPreviewFile[];
-  }>({});
+  }>();
   const helpDocViewRecordListRef = ref<InstanceType<typeof HelpDocViewRecordList>>();
   onMounted(async () => {
-    if (!docId || !useUserStore().hasPermission('support:helpDoc:query')) return;
+    if (!docId || !canRead()) return;
     try {
       Loading.show();
       const result = await helpDocApi.queryUserDetail(docId);
-      helpDocDetail.value = result.data ?? {};
-      helpDocViewRecordListRef.value?.onSearch();
+      if (!canRead()) return;
+      if (result.data?.id !== docId) {
+        message.warning('文档已变更，请重新选择');
+        return;
+      }
+      helpDocDetail.value = result.data;
+      await nextTick();
+      if (canRead()) helpDocViewRecordListRef.value?.onSearch();
     } catch (err) {
       errorReporter.captureError(err);
     } finally {
@@ -61,23 +69,10 @@
     }
   });
   const filePreviewRef = ref();
-  // 打印
+  // 复用已授权的正文节点，避免按 HTML 注释截取整页或再次解析富文本。
   function print() {
-    let bdhtml = window.document.body.innerHTML;
-    let sprnstr = '<!--startprint-->'; //必须在页面添加<!--startprint-->和<!--endprint-->而且需要打印的内容必须在它们之间
-    let eprnstr = '<!--endprint-->';
-    let prnhtml = bdhtml.substr(bdhtml.indexOf(sprnstr));
-    prnhtml = prnhtml.substring(0, prnhtml.indexOf(eprnstr));
-    const newWin = window.open('');
-    if (!newWin) {
-      message.warning('浏览器阻止了打印窗口，请允许弹窗后重试');
-      return;
-    }
-    newWin.document.body.innerHTML = prnhtml;
-    newWin.document.close(); //在IE浏览器中使用必须添加这一句
-    newWin.focus(); //在IE浏览器中使用必须添加这一句
-    newWin.print(); //打印
-    newWin.close(); //关闭窗口
+    if (!docId || !canRead() || helpDocDetail.value?.id !== docId) return;
+    window.print();
   }
 </script>
 <style lang="less" scoped>
@@ -119,9 +114,6 @@
       flex-wrap: wrap;
       justify-content: center;
       gap: 6px 16px;
-      span {
-        cursor: pointer;
-      }
     }
   } /*样式深入*/
   :deep(.content-html) {
@@ -289,6 +281,34 @@
     table tr th :last-child,
     table tr td :last-child {
       margin-bottom: 0;
+    }
+  }
+  @media print {
+    /* 展开滚动容器，正文跨页排版，排除导航、附件和阅读记录。 */
+    :global(html:has(.help-doc-paper)),
+    :global(body:has(.help-doc-paper)) {
+      height: auto !important;
+      overflow: visible !important;
+    }
+    :global(body :has(.help-doc-paper)) {
+      display: contents !important;
+    }
+    :global(body:has(.help-doc-paper) :not(:has(.help-doc-paper), .help-doc-paper, .help-doc-paper *)),
+    .help-doc-print {
+      display: none !important;
+    }
+    .help-doc-paper :deep(.content-html) {
+      overflow: visible;
+    }
+    .help-doc-paper :deep(pre code) {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      color: black;
+      background: white;
+    }
+    .help-doc-paper :deep(tr),
+    .help-doc-paper :deep(img) {
+      break-inside: avoid;
     }
   }
 </style>

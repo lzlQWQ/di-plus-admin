@@ -79,7 +79,7 @@
       />
     </div>
   </a-card>
-  <HelpDocFormDrawer ref="helpDocFormDrawerRef" :navigation="list.navigation" @reloadList="queryHelpDocList" />
+  <HelpDocFormDrawer ref="helpDocFormDrawerRef" :navigation="list.navigation" @reload-list="reloadSaved" />
 </template>
 <script setup lang="ts">
   import { useRouter } from 'vue-router';
@@ -87,7 +87,7 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { message, Modal } from 'ant-design-vue';
-  import { reactive, ref, watch } from 'vue';
+  import { reactive, ref, watch, nextTick } from 'vue';
   import HelpDocFormDrawer from './help-doc-form-drawer.vue';
   import { helpDocApi } from '/@/api/support/help-doc-api';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
@@ -207,10 +207,26 @@
       if (useUserStore().hasPermission('support:helpDoc:query')) return addOrUpdate(row);
     },
   });
+  // 保存可能使当前行离开筛选范围。仅调整定位，避免列表的空选中回调关掉已保存的详情。
+  let savedRefresh = 0;
+  async function reloadSaved(id?: string) {
+    savedRefresh++;
+    const ticket = requestSeq + 1;
+    try {
+      await list.refreshAfterSave(async () => {
+        await queryHelpDocList();
+        const form = helpDocFormDrawerRef.value;
+        return ticket === requestSeq && !!form?.visible && form.recordId === id;
+      }, id);
+    } finally {
+      await nextTick();
+      savedRefresh--;
+    }
+  }
   watch(
     () => list.current,
     (row, previous) => {
-      if (!row && previous && helpDocFormDrawerRef.value?.editing) void (helpDocFormDrawerRef.value?.requestClose() ?? true);
+      if (!savedRefresh && !row && previous && helpDocFormDrawerRef.value?.editing) void (helpDocFormDrawerRef.value?.requestClose() ?? true);
     }
   );
   const router = useRouter();

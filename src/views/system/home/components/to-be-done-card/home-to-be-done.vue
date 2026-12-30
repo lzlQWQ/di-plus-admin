@@ -76,10 +76,15 @@ let toBeDoneModalRef = ref();
 function showAddToBeDone() {
     toBeDoneModalRef.value.showModal();
   } // 添加待办工作
-  function addToBeDone(data: Task) {
-    toBeDoneList.value.push(data);
+  function addToBeDone(data: Task, previous: Task | undefined, done: () => void) {
+    const entries = toBeDoneList.value;
+    const index = previous ? entries.indexOf(previous) : entries.length;
+    if (index < 0) return;
+    if (previous) Object.assign(data, { doneFlag: previous.doneFlag, starFlag: previous.starFlag });
+    entries.splice(index, previous ? 1 : 0, data);
     localSave(localKey.TO_BE_DONE, JSON.stringify(toBeDoneList.value));
     useUserStore().toBeDoneCount = toDoList.value.length;
+    done();
   }
 function toDelete(data: Task) {
     if (!data.doneFlag) {

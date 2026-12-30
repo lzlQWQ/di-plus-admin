@@ -9,18 +9,20 @@
     ref="panel"
     save-label="发送消息"
     :draft="form"
-    :save-changes="userStore.hasPermission('system:message:send') ? onSubmit : undefined"
+    :save-changes="!result && userStore.hasPermission('system:message:send') ? onSubmit : undefined"
     title="发送消息"
     :open="visibleFlag"
     @cancel="onClose"
     :busy="submitting || !!receiverModalRef?.visible"
   >
-    <a-form ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }" :wrapper-col="{ span: 16 }">
+    <a-alert v-if="result === 'sent'" type="success" show-icon message="站内信已发送。可在此核对内容，关闭后可发送新消息。" />
+    <a-alert v-else-if="result === 'unknown'" type="warning" show-icon message="发送结果未确认，请先核对消息列表，避免重复发送。" />
+    <a-form ref="formRef" :disabled="submitting || !!result" :model="form" :rules="rules" :label-col="{ span: 5 }" :wrapper-col="{ span: 16 }">
       <a-form-item label="标题" name="title">
         <a-input style="width: 100%" v-model:value="form.title" placeholder="标题" />
       </a-form-item>
       <a-form-item label="接收人" name="receiverUserIdList">
-        <a-button v-if="userStore.hasPermission('system:user:query')" v-privilege="'system:user:query'" @click="selectReceiver" type="primary">
+        <a-button v-if="!result && userStore.hasPermission('system:user:query')" v-privilege="'system:user:query'" @click="selectReceiver" type="primary">
           选择接收人
         </a-button>
         <div>{{ nameListString }}</div>
@@ -33,16 +35,16 @@
     </a-form>
     <template #footer="{ close: requestClose }">
       <a-space>
-        <a-button @click="requestClose">取消</a-button>
+        <a-button :disabled="submitting" @click="requestClose">{{ result ? '关闭' : '取消' }}</a-button>
         <a-button
-          v-if="userStore.hasPermission('system:message:send')"
+          v-if="!result && userStore.hasPermission('system:message:send')"
           v-privilege="'system:message:send'"
           type="primary"
           :loading="submitting"
           :disabled="submitting"
           @click="onSubmit"
         >
-          保存
+          发送消息
         </a-button>
       </a-space>
     </template>
@@ -52,7 +54,7 @@
 <script setup lang="ts">
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { message } from 'ant-design-vue';
-  import { computed, nextTick, reactive, ref } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { messageApi } from '/@/api/support/message-api';
   import { Loading } from '/@/components/framework/loading';
   import { USER_TYPE_ENUM } from '/@/constants/common-const';
@@ -73,6 +75,8 @@
 
   const visibleFlag = ref(false);
   const submitting = ref(false);
+  const result = ref<'sent' | 'unknown'>();
+  let sequence = 0;
   const formRef = ref();
   const receiverModalRef = ref<InstanceType<typeof MessageReceiverModal>>();
   const selectedReceivers = ref<SelectedReceiver[]>([]);
@@ -108,9 +112,12 @@
   );
 
   async function show() {
+    if (submitting.value || !userStore.hasPermission('system:message:send')) return;
     if (visibleFlag.value && !(await panel.value?.requestClose())) return;
     Object.assign(form, createFormDefault());
     selectedReceivers.value = [];
+    result.value = undefined;
+    sequence++;
     visibleFlag.value = true;
     void nextTick(() => {
       formRef.value?.clearValidate();
@@ -120,10 +127,17 @@
   function onClose() {
     Object.assign(form, createFormDefault());
     selectedReceivers.value = [];
+    sequence++;
+    result.value = undefined;
     visibleFlag.value = false;
   }
 
+  onBeforeUnmount(() => { sequence++; });
+  watch([() => userStore.getToken, () => userStore.hasPermission('system:message:send')], () => {
+    if (visibleFlag.value) onClose();
+  });
   function addReceiverIdList(idList: Id[], nameList: string[]) {
+    if (!visibleFlag.value || submitting.value || result.value || !userStore.hasPermission('system:user:query')) return;
     const ids = [...(idList || [])];
     const allowLabel = canViewReceiverLabel();
     form.receiverUserIdList = ids;
@@ -134,26 +148,29 @@
   }
 
   function selectReceiver() {
-    if (!userStore.hasPermission('system:user:query')) return;
+    if (submitting.value || result.value || !userStore.hasPermission('system:user:query')) return;
     const labels = selectedReceivers.value.map((item) => (canViewReceiverLabel() && item.label ? item.label : '—'));
     receiverModalRef.value?.showModal([...form.receiverUserIdList], labels);
   }
 
   async function onSubmit() {
-    if (!visibleFlag.value || receiverModalRef.value?.visible || submitting.value || !userStore.hasPermission('system:message:send')) return;
+    if (result.value || !visibleFlag.value || receiverModalRef.value?.visible || submitting.value || !userStore.hasPermission('system:message:send')) return;
     const snapshot = captureSession(userStore.getToken);
+    const ticket = sequence;
+    const current = () => ticket === sequence && visibleFlag.value && isCurrentSession(snapshot, userStore.getToken)
+      && userStore.hasPermission('system:message:send');
     submitting.value = true;
     let loadingShown = false;
     try {
       try {
         await formRef.value?.validateFields();
       } catch {
-        if (isCurrentSession(snapshot, userStore.getToken)) {
+        if (current()) {
           message.error('参数验证错误，请仔细填写表单数据!');
         }
         return;
       }
-      if (!isCurrentSession(snapshot, userStore.getToken) || !userStore.hasPermission('system:message:send')) return;
+      if (!current()) return;
       Loading.show();
       loadingShown = true;
       const messageList = form.receiverUserIdList.map((userId) => ({
@@ -165,19 +182,22 @@
         receiverUserType: USER_TYPE_ENUM.ADMIN_USER.value,
       }));
       await messageApi.send(messageList);
-      if (!isCurrentSession(snapshot, userStore.getToken)) return;
-      message.success('操作成功');
+      if (!current()) return false;
+      result.value = 'sent';
+      message.success('站内信已发送');
       emits('reloadList');
-      onClose();
+      await nextTick();
+      if (current()) panel.value?.resetChanges?.();
     } catch (err) {
-      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      if (!current()) return false;
       const failure = readSaveFailure(err);
       if (failure.code === 30004 || failure.code === undefined) {
         message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+        result.value = 'unknown';
         emits('reloadList');
-        onClose();
       }
       errorReporter.captureError(err);
+      return false;
     } finally {
       submitting.value = false;
       if (loadingShown) {

@@ -4,7 +4,7 @@
     :draft="form"
     :save-changes="onSubmit"
     :open="visible"
-    title="新建快捷入口"
+    :title="savedRow ? '快捷入口详情' : '新建快捷入口'"
     :busy="submitting"
     :dirty="dirty"
     @close="onClose"
@@ -34,7 +34,7 @@
 <script setup lang="ts">
   import { usePanelDraft } from '/@/views/system/use-panel-draft';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
-  import { reactive, ref } from 'vue';
+  import { nextTick, reactive, ref, shallowRef } from 'vue';
   import { message } from 'ant-design-vue';
   import IconSelect from '/@/components/framework/icon-select/index.vue';
 
@@ -67,7 +67,9 @@
   function selectIcon(icon: string) {
     form.icon = icon;
   }
+  const savedRow = shallowRef<typeof form>();
   function onClose() {
+    savedRow.value = undefined;
     Object.assign(form, formDefault);
     visible.value = false;
   }
@@ -76,9 +78,20 @@
     submitting.value = true;
     return formRef.value
       .validate()
-      .then(() => {
-        emit('addQuickEntry', { ...form });
-        onClose();
+      .then(async () => {
+        if (!visible.value) return false;
+        const row = { ...form };
+        let accepted = false;
+        emit('addQuickEntry', row, savedRow.value, () => { accepted = true; });
+        if (!accepted) {
+          message.warning('原记录已移除或保存失败，请关闭后重试');
+          return false;
+        }
+        savedRow.value = row;
+        await nextTick();
+        markSaved();
+        message.success('保存成功');
+        return true;
       })
       .catch(() => {
         message.error('参数验证错误，请仔细填写表单数据!');

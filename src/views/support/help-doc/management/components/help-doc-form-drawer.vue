@@ -2,13 +2,14 @@
 <template>
   <RecordPanel
     ref="panel"
+    :dirty="saved ? false : undefined"
     :tracking-ready="!loading"
     :change-labels="{ relateHomeFlag: '首页显示', relationIdList: '关联菜单', attachment: '附件', contentHtml: '文档内容' }"
-    :navigation="formData.id ? navigation : undefined"
+    :navigation="formData.id && navigation?.recordKey === formData.id ? navigation : undefined"
     :draft="draft"
     :save-changes="writable ? submitOnce : undefined"
-    :busy="submitting || loading"
-    :title="formData.id ? '帮助文档详情' : '新建帮助文档'"
+    :busy="submitting || loading || uploading"
+    :title="saved ? '帮助文档已保存' : formData.id ? '帮助文档详情' : '新建帮助文档'"
     :open="visibleFlag"
     @close="onClose"
   >
@@ -17,6 +18,7 @@
       <a-descriptions-item label="用户浏览量">{{ metadata.userViewCount }}</a-descriptions-item>
       <a-descriptions-item label="创建时间">{{ metadata.createTime }}</a-descriptions-item>
     </a-descriptions>
+    <a-alert v-if="notice" type="warning" show-icon :message="notice" />
     <a-form
       v-if="!loading"
       :disabled="!writable || submitting"
@@ -58,13 +60,14 @@
             listType="text"
             extraMsg="最多上传10个附件"
             @change="changeAttachment"
+            @pending="uploading = $event"
           />
         </a-form-item> </template
     ></a-form>
     <template #footer="{ close: requestClose }">
       <a-space>
         <a-button @click="requestClose">{{ writable ? '取消' : '关闭' }}</a-button>
-        <a-button v-if="writable" :disabled="!!formData.id && panel?.dirty === false" type="primary" :loading="submitting" @click="submitOnce"
+        <a-button v-if="writable" :disabled="uploading || (!!formData.id && panel?.dirty === false)" type="primary" :loading="submitting" @click="submitOnce"
           >保存</a-button
         >
       </a-space>
@@ -73,10 +76,12 @@
 </template>
 <script setup lang="ts">
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import { useRetainedSave } from '/@/views/support/retained-save';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { computed, nextTick, reactive, ref } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { message } from 'ant-design-vue';
   import _ from 'lodash';
   import { Loading } from '/@/components/framework/loading';
@@ -94,14 +99,15 @@
   const metadata = ref<Record<string, any>>();
   const fullDetail = ref(false);
   const loading = ref(false);
+  const uploading = ref(false);
+  let detailSequence = 0;
+  onBeforeUnmount(() => { detailSequence++; });
   const originalMenus = new Map<Id, string>();
   async function showModal(row?: Record<string, any>) {
+    if (submitting.value || loading.value || uploading.value) return;
     if (visibleFlag.value && !(await requestClose())) return;
     if (!user.hasPermission(row?.id ? 'support:helpDoc:query' : 'support:helpDoc:add')) return;
-    relateHomeFlag.value = false;
-    originalMenus.clear();
-    Object.assign(formData, defaultFormData);
-    defaultFileList.value = [];
+    clearDetail();
     metadata.value = row;
     fullDetail.value = !row?.id;
     if (row?.id) Object.assign(formData, { id: row.id, title: row.title, author: row.author, sort: row.sort });
@@ -112,12 +118,13 @@
   } // 关闭
   function onClose() {
     visibleFlag.value = false;
+    clearDetail();
   } // ------------------ 表单 ------------------
   const formRef = ref();
   const contentRef = ref();
   const relateHomeFlag = ref(false);
   const defaultFormData = {
-    id: undefined,
+    id: undefined as Id | undefined,
     helpDocCatalogId: undefined,
     title: undefined, // 标题
     author: undefined, // 作者
@@ -136,120 +143,130 @@
     sort: [{ required: true, message: '请输入排序' }],
     contentHtml: [{ required: true, message: '请输入内容' }],
   }; // 查询详情
-  async function getDetail(helpDocId: string) {
+  function clearDetail() {
+    detailSequence++;
+    metadata.value = undefined;
+    fullDetail.value = false;
+    originalMenus.clear();
+    relateHomeFlag.value = false;
+    defaultFileList.value = [];
+    Object.assign(formData, defaultFormData, { relationIdList: [], attachment: [] });
+  }
+
+  type HelpDetail = Record<string, any> & { id: Id };
+  function applyDetail(row: HelpDetail) {
+    const files: UploadPreviewFile[] = Array.isArray(row.attachment) ? row.attachment : [];
+    const relations: { relationId: Id; relationName: string }[] = row.relationList ?? [];
+    // 旧版详情未带排序，保留原行或刚提交的排序。
+    const sort = row.sort ?? formData.sort;
+    metadata.value = row;
+    defaultFileList.value = files;
+    Object.assign(formData, Object.fromEntries(Object.keys(defaultFormData).map((key) => [key, row[key]])), {
+      sort, attachment: files, contentHtml: row.contentHtml ?? '', contentText: row.contentText ?? '',
+      helpDocCatalogId: row.helpDocCatalogId ?? ROOT_ID,
+    });
+    fullDetail.value = true;
+    relateHomeFlag.value = relations.length === 1 && relations[0].relationId === ROOT_ID;
+    originalMenus.clear();
+    for (const { relationId, relationName } of relations) {
+      if (relationId !== ROOT_ID) originalMenus.set(relationId, relationName);
+    }
+    formData.relationIdList = [...originalMenus.keys()];
+    formRef.value?.clearValidate();
+  }
+
+  function canReadDetail() {
+    return user.hasPermission('support:helpDoc:query') && user.hasPermission('support:helpDoc:update');
+  }
+
+  async function getDetail(helpDocId: Id) {
+    const session = captureSession();
+    const ticket = ++detailSequence;
     loading.value = true;
     try {
       Loading.show();
       const result = await helpDocApi.queryDetail(helpDocId);
-      if (result.data?.id !== helpDocId || !useUserStore().hasPermission('support:helpDoc:update')) {
+      if (!isCurrentSession(session) || ticket !== detailSequence || !visibleFlag.value || formData.id !== helpDocId) return;
+      if (result.data?.id !== helpDocId || !canReadDetail()) {
         onClose();
         return;
       }
-      const attachment = result.data.attachment;
-      if (!_.isEmpty(attachment)) {
-        defaultFileList.value = attachment;
-      } else {
-        defaultFileList.value = [];
-      }
-      Object.assign(formData, Object.fromEntries(Object.keys(defaultFormData).map((key) => [key, result.data[key]])));
-      fullDetail.value = true;
-      formData.id = result.data.id;
-      formData.helpDocCatalogId = result.data.helpDocCatalogId ?? ROOT_ID;
-      const relations = result.data.relationList ?? [];
-      relateHomeFlag.value = relations.length === 1 && relations[0].relationId === ROOT_ID;
-      for (const { relationId, relationName } of relations) {
-        if (relationId !== ROOT_ID) originalMenus.set(relationId, relationName);
-      }
-      formData.relationIdList = [...originalMenus.keys()];
+      applyDetail(result.data);
     } catch (err) {
-      onClose();
-      errorReporter.captureError(err);
+      if (ticket === detailSequence && isCurrentSession(session)) {
+        onClose();
+        errorReporter.captureError(err);
+      }
     } finally {
       loading.value = false;
       Loading.hide();
     }
-  } // 点击确定，验证表单
-  async function onSubmit() {
-    if (!useUserStore().hasPermission(formData.id ? 'support:helpDoc:update' : 'support:helpDoc:add')) return;
-    try {
-      formData.contentHtml = contentRef.value.getHtml();
+  }
 
-      await formRef.value.validateFields();
-      await save();
-    } catch {
-      message.error('参数验证错误，请仔细填写表单数据!');
-    }
-  } // 新建、编辑API
   const menuTreeSelect = ref<InstanceType<typeof MenuTreeSelect>>();
   async function save() {
-    if (!useUserStore().hasPermission(formData.id ? 'support:helpDoc:update' : 'support:helpDoc:add')) return;
-    try {
-      Loading.show();
-      let param = {
-        ..._.cloneDeep(formData),
-        contentText: contentRef.value.getText(),
-        relationList: [] as { relationName: string; relationId: string }[],
-      }; // 首页显示的话，为根节点
-      if (relateHomeFlag.value) {
-        param.relationList = [{ relationName: '首页', relationId: ROOT_ID }];
-      } else {
-        // 更新会整组替换关联。不可见的原菜单沿用详情快照，不能因异步加载或选项变化被删除。
-        const names = new Map(originalMenus);
-        for (const menu of menuTreeSelect.value?.getMenuListByIdList(formData.relationIdList) ?? []) names.set(menu.id, menu.menuName);
-        for (const relationId of formData.relationIdList) {
-          const relationName = names.get(relationId);
-          if (!relationName) {
-            message.warning('关联菜单尚未加载完整，请重新核对后保存');
-            return;
-          }
-          param.relationList.push({ relationId, relationName });
+    const param = {
+      ..._.cloneDeep(formData),
+      contentText: contentRef.value.getText(),
+      relationList: [] as { relationName: string; relationId: string }[],
+    }; // 首页显示的话，为根节点
+    if (relateHomeFlag.value) {
+      param.relationList = [{ relationName: '首页', relationId: ROOT_ID }];
+    } else {
+      // 更新会整组替换关联。不可见的原菜单沿用详情快照，不能因异步加载或选项变化被删除。
+      const names = new Map(originalMenus);
+      for (const menu of menuTreeSelect.value?.getMenuListByIdList(formData.relationIdList) ?? []) names.set(menu.id, menu.menuName);
+      for (const relationId of formData.relationIdList) {
+        const relationName = names.get(relationId);
+        if (!relationName) {
+          message.warning('关联菜单尚未加载完整，请重新核对后保存');
+          return false;
         }
+        param.relationList.push({ relationId, relationName });
       }
-      if (param.id) {
-        await helpDocApi.update(param);
-      } else {
-        await helpDocApi.add(param);
-      }
-      message.success('保存成功');
-      emits('reloadList');
-      onClose();
-    } catch (err) {
-      errorReporter.captureError(err);
-    } finally {
-      Loading.hide();
     }
-  } // ----------------------- 上传附件 ----------------------------
+    if (param.id) {
+      await helpDocApi.update(param);
+      return param.id;
+    }
+    return (await helpDocApi.add(param)).data;
+  }
   // 已上传的附件列表
   const defaultFileList = ref<UploadPreviewFile[]>([]);
   function changeAttachment(fileList: UploadPreviewFile[]) {
+    if (!visibleFlag.value || !writable.value || submitting.value) return;
     defaultFileList.value = fileList;
     formData.attachment = _.isEmpty(fileList) ? [] : fileList;
   } // ----------------------- 以下是暴露的方法内容 ------------------------
   defineProps<{ navigation?: RecordNavigation }>();
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const user = useUserStore();
-  const writable = computed(
-    () =>
-      fullDetail.value &&
-      !loading.value &&
-      (formData.id
-        ? user.hasPermission('support:helpDoc:query') && user.hasPermission('support:helpDoc:update')
-        : user.hasPermission('support:helpDoc:add'))
-  );
+  const { submitting, notice, saved, writable, submitOnce: submitReady } = useRetainedSave({
+    visible: visibleFlag,
+    panel: () => panel.value,
+    id: () => formData.id,
+    setId: (id) => { formData.id = id; },
+    permissions: () => ['query', 'add', 'update'].map((action) => user.hasPermission('support:helpDoc:' + action)).join(),
+    canWrite: () => fullDetail.value && !loading.value &&
+      (formData.id ? canReadDetail() : user.hasPermission('support:helpDoc:add')),
+    canRead: canReadDetail,
+    clear: clearDetail,
+    validate: async () => {
+      formData.contentHtml = contentRef.value.getHtml();
+      await formRef.value.validateFields();
+    },
+    write: save,
+    read: async (id) => (await helpDocApi.queryDetail(id)).data,
+    apply: applyDetail,
+    refresh: (id) => emits('reloadList', id),
+  });
+  function submitOnce() {
+    return uploading.value ? false : submitReady();
+  }
   function requestClose() {
     return !visibleFlag.value || panel.value?.requestClose() || false;
   }
-  defineExpose({ showModal, visible: visibleFlag, requestClose, editing: computed(() => !!formData.id) });
-  const submitting = ref(false);
-  async function submitOnce() {
-    if (submitting.value || !visibleFlag.value || !writable.value || (formData.id && panel.value?.dirty === false)) return;
-    submitting.value = true;
-    try {
-      await onSubmit();
-    } finally {
-      submitting.value = false;
-    }
-  }
+  defineExpose({ showModal, visible: visibleFlag, requestClose, editing: computed(() => !!formData.id), recordId: computed(() => formData.id) });
 </script>
 <style lang="less" scoped>
   .visible-list {

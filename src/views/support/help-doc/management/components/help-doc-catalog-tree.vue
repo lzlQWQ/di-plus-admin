@@ -56,7 +56,8 @@
   import { Loading } from '/@/components/framework/loading';
   import helpDocCatalogEmitter from '../help-doc-mitt';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { ROOT_ID, toId } from '/@/types/id';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { ROOT_ID } from '/@/types/id';
   const HELP_DOC_CATALOG_PARENT_ID = ROOT_ID; // ----------------------- 组件参数 ---------------------
   const props = defineProps({
     // 是否可以选中
@@ -73,25 +74,38 @@
   onMounted(() => {
     queryHelpDocCatalogTree();
   }); // 刷新
-  async function refresh() {
-    await queryHelpDocCatalogTree();
-    if (currentSelectedHelpDocCatalogId.value) {
-      selectTree(currentSelectedHelpDocCatalogId.value);
-    }
-  } // 查询目录列表并构建 目录树
-  async function queryHelpDocCatalogTree() {
+  let querySequence = 0;
+  async function refresh(_id?: string, catalogs?: HelpCatalog[]) {
+    if (!catalogs) return queryHelpDocCatalogTree();
     if (!useUserStore().hasPermission('support:helpDoc:query')) return;
-    let res = await helpDocCatalogApi.queryAll();
-    const data: HelpCatalog[] = res.data.map(normalizeHelpDocCatalog);
+    querySequence++;
+    applyCatalogs(catalogs);
+  }
+  async function queryHelpDocCatalogTree() {
+    const user = useUserStore();
+    if (!user.hasPermission('support:helpDoc:query')) return;
+    const ticket = ++querySequence;
+    const session = captureSession();
+    const res = await helpDocCatalogApi.queryAll().catch((error: unknown) => {
+      if (ticket === querySequence && isCurrentSession(session)) errorReporter.captureError(error);
+      return undefined;
+    });
+    if (!res || ticket !== querySequence || !isCurrentSession(session) || !user.hasPermission('support:helpDoc:query')) return;
+    applyCatalogs(res.data);
+  }
+  function applyCatalogs(catalogs: HelpCatalog[]) {
+    const data = catalogs.map(normalizeHelpDocCatalog);
+    const selected = selectedKeys.value[0];
     helpDocCatalogList.value = data;
     helpDocCatalogTreeData.value = buildHelpDocCatalogTree(data, HELP_DOC_CATALOG_PARENT_ID);
-    idInfoMap.value.clear();
-    data.forEach((e) => {
-      idInfoMap.value.set(e.id, e);
-    }); // 默认显示 最顶级ID为列表中返回的第一条数据的ID
-    if (!_.isEmpty(helpDocCatalogTreeData.value) && helpDocCatalogTreeData.value.length > 0) {
-      topHelpDocCatalogId.value = helpDocCatalogTreeData.value[0].id;
-      selectTree(helpDocCatalogTreeData.value[0].id);
+    idInfoMap.value = new Map(data.map((e) => [e.id, e]));
+    topHelpDocCatalogId.value = helpDocCatalogTreeData.value[0]?.id;
+    if (keywords.value) onSearch();
+    const target = idInfoMap.value.has(selected) ? selected : topHelpDocCatalogId.value;
+    if (target) selectTree(target);
+    else {
+      selectedKeys.value = [];
+      treeSelectChange([]);
     }
   } // 构建目录树
   function buildHelpDocCatalogTree(data: HelpCatalog[], parentId: string) {
@@ -121,7 +135,6 @@
   const selectedKeys = ref<string[]>([]);
   const checkedKeys = ref([]);
   const breadcrumb = ref<string[]>([]);
-  const currentSelectedHelpDocCatalogId = ref();
   const selectedHelpDocCatalogChildren = ref<HelpCatalog[]>([]);
   helpDocCatalogEmitter.on('selectTree', selectTree);
   async function onTreeSelect(ids: string[]) {
@@ -190,7 +203,6 @@
     if (!useUserStore().hasPermission('support:helpDoc:add')) return;
     if (!(await helpDocCatalogFormModal.value.requestClose())) return;
     let data = { id: undefined, name: '', parentId: e.id };
-    currentSelectedHelpDocCatalogId.value = e.id;
     helpDocCatalogFormModal.value.showModal(data);
   } // 添加
   async function addTop() {
@@ -202,7 +214,6 @@
   function showHelpDocCatalog(e?: HelpCatalog) {
     if (!props.showMenu || props.checkable || !e || e.id !== selectedKeys.value[0]) return;
     if (!useUserStore().hasPermission('support:helpDoc:query')) return;
-    currentSelectedHelpDocCatalogId.value = e.id;
     helpDocCatalogFormModal.value.showModal(e);
   } // 删除
   function deleteHelpDocCatalog(id?: string) {
@@ -245,9 +256,10 @@
     });
   }
   function normalizeHelpDocCatalog(catalog: HelpCatalog) {
-    return { ...catalog, id: toId(catalog.id), parentId: catalog.parentId == null ? ROOT_ID : toId(catalog.parentId) };
+    return { ...catalog, parentId: catalog.parentId ?? ROOT_ID };
   }
   onUnmounted(() => {
+    querySequence++;
     helpDocCatalogEmitter.all.clear();
   }); // ----------------------- 以下是暴露的方法内容 ----------------------------
   defineExpose({ queryHelpDocCatalogTree, selectedHelpDocCatalogChildren, breadcrumb, selectedKeys, checkedKeys, keywords });

@@ -2,14 +2,16 @@
 <template>
   <RecordPanel
     ref="panel"
+    :dirty="saved ? false : undefined"
     :navigation="formState.id ? navigation : undefined"
     :draft="formState"
     :save-changes="writable ? submitOnce : undefined"
     :busy="submitting"
     :open="visible"
     @close="closeModal"
-    :title="formState.id ? '帮助目录详情' : '新建帮助目录'"
+    :title="saved ? '帮助目录已保存' : formState.id ? '帮助目录详情' : '新建帮助目录'"
   >
+    <a-alert v-if="notice" type="warning" show-icon :message="notice" />
     <a-form :disabled="!writable || submitting" ref="formRef" :model="formState" :rules="rules" layout="vertical">
       <a-form-item label="上级目录" name="parentId" v-if="formState.parentId !== ROOT_ID">
         <HelpDocCatalogTreeSelect
@@ -37,32 +39,27 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  type CatalogForm = Partial<import('/@/api/support/help-doc-catalog-api').HelpCatalog>;
+  type CatalogForm = Partial<HelpCatalog>;
+  import { useRetainedSave } from '/@/views/support/retained-save';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import message from 'ant-design-vue/lib/message';
   import { computed, reactive, ref } from 'vue';
-  import { helpDocCatalogApi } from '/@/api/support/help-doc-catalog-api';
+  import { helpDocCatalogApi, type HelpCatalog } from '/@/api/support/help-doc-catalog-api';
   import HelpDocCatalogTreeSelect from './help-doc-catalog-tree-select.vue';
-  import { Loading } from '/@/components/framework/loading';
-  import { errorReporter } from '/@/lib/error-reporter'; // ----------------------- 对外暴漏 ---------------------
   import { ROOT_ID } from '/@/types/id';
   defineProps<{ navigation?: RecordNavigation }>();
   const visible = ref(false);
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const user = useUserStore();
-  const writable = computed(() =>
-    formState.id
-      ? user.hasPermission('support:helpDoc:query') && user.hasPermission('support:helpDoc:update')
-      : user.hasPermission('support:helpDoc:add')
-  );
   function requestClose() {
     return !visible.value || panel.value?.requestClose() || false;
   }
   defineExpose({ showModal, visible, requestClose, editing: computed(() => !!formState.id) }); // ----------------------- modal 的显示与隐藏 ---------------------
   const emits = defineEmits(['refresh']);
   async function showModal(data: CatalogForm) {
+    if (submitting.value) return;
     if (visible.value && !(await requestClose())) return;
     if (!user.hasPermission(data?.id ? 'support:helpDoc:query' : 'support:helpDoc:add')) return;
     visible.value = true;
@@ -76,7 +73,7 @@
   const helpDocCatalogTreeSelect = ref();
   const defaultHelpDocCatalogForm = { id: undefined, name: undefined, parentId: undefined, sort: 0 };
 
-  let formState = reactive({ ...defaultHelpDocCatalogForm }); // 表单校验规则
+  const formState = reactive<CatalogForm>({ ...defaultHelpDocCatalogForm }); // 表单校验规则
   const rules = {
     parentId: [{ required: true, message: '上级目录不能为空' }],
     name: [
@@ -99,57 +96,35 @@
   function resetFormData() {
     Object.assign(formState, defaultHelpDocCatalogForm);
   }
-  async function handleOk() {
-    if (!useUserStore().hasPermission(formState.id ? 'support:helpDoc:update' : 'support:helpDoc:add')) return;
-    try {
-      await formRef.value.validate();
-      if (!useUserStore().hasPermission(formState.id ? 'support:helpDoc:update' : 'support:helpDoc:add')) return;
-      if (formState.id) {
-        await updateHelpDocCatalog();
-      } else {
-        await addHelpDocCatalog();
-      }
-    } catch {
-      message.error('参数验证错误，请仔细填写表单数据!');
-    }
-  } // ----------------------- form 表单  ajax 操作 ---------------------
-  //添加目录ajax请求
-  async function addHelpDocCatalog() {
-    Loading.show();
-    try {
-      await helpDocCatalogApi.create(formState);
-      emits('refresh');
-      closeModal();
-    } catch (error) {
-      errorReporter.captureError(error);
-    } finally {
-      Loading.hide();
-    }
-  } //更新目录ajax请求
-  async function updateHelpDocCatalog() {
-    Loading.show();
-    try {
+  const canRead = () => user.hasPermission('support:helpDoc:query');
+  const { submitting, notice, saved, writable, submitOnce } = useRetainedSave<HelpCatalog & { catalogs: HelpCatalog[] }>({
+    visible,
+    panel: () => panel.value,
+    id: () => formState.id,
+    setId: (id) => { formState.id = id; },
+    permissions: () => ['query', 'add', 'update'].map((action) => user.hasPermission('support:helpDoc:' + action)).join(),
+    canWrite: () => formState.id ? canRead() && user.hasPermission('support:helpDoc:update') : user.hasPermission('support:helpDoc:add'),
+    canRead,
+    clear: resetFormData,
+    validate: () => formRef.value.validate(),
+    write: async () => {
+      if (!formState.id) return (await helpDocCatalogApi.create({ ...formState })).data;
       if (formState.parentId === formState.id) {
-        message.warning('上级菜单不能为自己');
-        return;
+        message.warning('上级目录不能为自己');
+        return false;
       }
-      await helpDocCatalogApi.update(formState);
-      emits('refresh');
-      closeModal();
-    } catch (error) {
-      errorReporter.captureError(error);
-    } finally {
-      Loading.hide();
-    }
-  }
-  const submitting = ref(false);
-  async function submitOnce() {
-    if (submitting.value || !visible.value || !writable.value || (formState.id && panel.value?.dirty === false)) return;
-    submitting.value = true;
-    try {
-      await handleOk();
-    } finally {
-      submitting.value = false;
-    }
-  }
+      await helpDocCatalogApi.update({ ...formState });
+      return formState.id;
+    },
+    read: async (id) => {
+      const catalogs: HelpCatalog[] = (await helpDocCatalogApi.queryAll()).data;
+      const row = catalogs.find((item) => item.id === id);
+      return row && { ...row, catalogs };
+    },
+    apply: (row) => {
+      updateFormData(row);
+      formRef.value?.clearValidate();
+    },
+    refresh: (id, row) => emits('refresh', id, row?.catalogs),
+  });
 </script>

@@ -81,9 +81,14 @@ let maxCount = ref(6);
 function addHomeQuickEntry() {
     homeQuickEntryModal.value.showModal();
   }
-function addQuickEntry(row: QuickEntry) {
-    quickEntry.value.push(row);
+function addQuickEntry(row: QuickEntry, previous: QuickEntry | undefined, done: () => void) {
+    const entries = quickEntry.value;
+    const index = previous ? entries.indexOf(previous) : entries.length;
+    if (index < 0) return;
+    if (!previous && entries.length >= maxCount.value) return;
+    entries.splice(index, previous ? 1 : 0, row);
     localSave(localKey.HOME_QUICK_ENTRY, JSON.stringify(quickEntry.value));
+    done();
   }
 const { useToken } = theme;
   const { token } = useToken();
