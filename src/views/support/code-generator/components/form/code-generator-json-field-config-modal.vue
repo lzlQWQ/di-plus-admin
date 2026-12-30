@@ -48,12 +48,13 @@
           <a-form-item label="对象属性" data-change-field="properties">
             <a-row class="table-btn-block"
               ><div class="table-operate-block">
-                <a-button :disabled="!list.current" @click="list.open()">详情</a-button
+                <a-button :disabled="!list.single" @click="list.single && list.open(list.single)">详情</a-button
                 ><a-button type="dashed" @click="addProperty">添加属性</a-button>
                 <a-button danger :disabled="!list.targets.length" @click="removeProperty">删除</a-button>
               </div></a-row
             >
             <RecordTable
+              ref="propertyTable"
               v-bind="list.table"
               @rows-change="displayedRows = $event"
               :columns="propertyColumns"
@@ -106,13 +107,13 @@
 </template>
 
 <script setup lang="ts">
-  import { useRecordList } from '/@/components/framework/record-list';
+  import { useRecordList, type RecordTableHandle } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { message } from 'ant-design-vue';
   import cloneDeep from 'lodash/cloneDeep';
-  import { computed, reactive, ref } from 'vue';
+  import { computed, nextTick, reactive, ref } from 'vue';
   import {
     JSON_FIELD_SHAPE,
     JSON_OBJECT_SOURCE,
@@ -154,6 +155,10 @@
   }
 
   function showModal(jsonConfig?: JsonFieldConfig | null) {
+    list.closePreview();
+    list.clear();
+    list.locate(undefined);
+    propertyTable.value?.reset();
     Object.assign(formData, createDefaultConfig(), cloneDeep(jsonConfig ?? {}));
     ensureConfigShape();
     visibleFlag.value = true;
@@ -163,8 +168,19 @@
     visibleFlag.value = false;
   }
 
-  function addProperty() {
-    formData.generatedType?.properties.push({ fieldName: '', label: '', scalarType: 'String' });
+  const propertyTable = ref<RecordTableHandle>();
+  async function addProperty() {
+    const rows = formData.generatedType.properties;
+    rows.push({ fieldName: '', label: '', scalarType: 'String' });
+    const row = rows[rows.length - 1];
+    list.closePreview();
+    list.clear();
+    propertyTable.value?.reset();
+    await nextTick();
+    if (!visibleFlag.value || !displayedRows.value.includes(row)) return;
+    const key = propertyKey(row);
+    list.locate(key);
+    await propertyTable.value?.focusRow(key);
   }
 
   const propertyKeys = new WeakMap<JsonGeneratedProperty, number>();

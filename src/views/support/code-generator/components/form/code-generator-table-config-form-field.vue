@@ -11,7 +11,7 @@
 
   <a-row class="table-btn-block"
     ><div class="table-operate-block">
-      <a-button :disabled="!list.current" @click="list.open()">详情</a-button><a-button type="primary" @click="refreshDict">刷新字典</a-button>
+      <a-button :disabled="!list.single" @click="list.single && list.open(list.single)">详情</a-button><a-button type="primary" @click="refreshDict">刷新字典</a-button>
       <a-button :disabled="!list.single || !isJsonField(list.single)" @click="list.single && showJsonConfig(list.single)">配置 JSON</a-button>
     </div></a-row
   >

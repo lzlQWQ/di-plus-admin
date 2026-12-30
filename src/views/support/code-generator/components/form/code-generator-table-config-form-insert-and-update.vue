@@ -53,7 +53,7 @@
     </a-col>
   </a-row>
   <a-row v-if="formData.isSupportInsertAndUpdate" class="table-btn-block"
-    ><div class="table-operate-block"><a-button :disabled="!list.current" @click="list.open()">详情</a-button></div></a-row
+    ><div class="table-operate-block"><a-button :disabled="!list.single" @click="list.single && list.open(list.single)">详情</a-button></div></a-row
   >
   <div data-change-field="fieldList">
     <RecordTable

@@ -7,12 +7,13 @@
 <template>
   <a-row class="table-btn-block"
     ><div class="table-operate-block">
-      <a-button :disabled="!list.current" @click="list.open()">详情</a-button><a-button type="primary" @click="addQuery">添加查询条件</a-button>
+      <a-button :disabled="!list.single" @click="list.single && list.open(list.single)">详情</a-button><a-button type="primary" @click="addQuery">添加查询条件</a-button>
       <a-button danger :disabled="!list.targets.length" @click="onDelete">删除</a-button>
     </div></a-row
   >
   <div data-change-field="queryFields">
     <RecordTable
+      ref="queryTable"
       :local-value="queryValue"
       v-bind="list.table"
       @rows-change="displayedRows = $event"
@@ -38,7 +39,7 @@
             v-model:value="record.queryTypeEnum"
             width="100%"
             enum-name="CODE_QUERY_FIELD_QUERY_TYPE_ENUM"
-            @change="(value) => onChangeQueryType(value, record)"
+            @change="onChangeQueryType($event, record)"
           />
         </template>
         <template v-else-if="column.dataIndex === 'columnNameList'">
@@ -65,7 +66,7 @@
 
 <script setup lang="ts">
   import { type GeneratorConfig, type GeneratorColumn, type GeneratorQuery } from '../../generator-model';
-  import { useRecordList } from '/@/components/framework/record-list';
+  import { useRecordList, type RecordTableHandle } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import Sortable from 'sortablejs';
@@ -88,6 +89,10 @@
   let rowKeyCounter = 1;
 
   function setData(tableColumnInfos: GeneratorColumn[], config: GeneratorConfig) {
+    list.closePreview();
+    list.clear();
+    list.locate(undefined);
+    queryTable.value?.reset();
     rowKeyCounter = 1;
     const jsonColumnNames = new Set(tableColumnInfos.filter((column) => isJsonDataType(column.dataType)).map((column) => column.columnName));
     const configFields = config?.queryFields ?? [];
@@ -103,8 +108,18 @@
     return columnNames.some((columnName) => jsonColumnNames.has(columnName));
   }
 
-  function addQuery() {
-    tableData.value.push({ rowKey: `rowKey${rowKeyCounter++}`, label: '', fieldName: '', queryTypeEnum: '', columnNameList: null, width: '200px' });
+  const queryTable = ref<RecordTableHandle & { $el: HTMLElement }>();
+  async function addQuery() {
+    const rowKey = `rowKey${rowKeyCounter++}`;
+    tableData.value.push({ rowKey, label: '', fieldName: '', queryTypeEnum: '', columnNameList: null, width: '200px' });
+    const row = tableData.value[tableData.value.length - 1];
+    list.closePreview();
+    list.clear();
+    queryTable.value?.reset();
+    await nextTick();
+    if (!displayedRows.value.includes(row)) return;
+    list.locate(rowKey);
+    await queryTable.value?.focusRow(rowKey);
   }
 
   function queryValue(row: Record<string, any>, field: string) {
@@ -116,18 +131,21 @@
   }
   let sortable: Sortable | undefined;
   onBeforeUnmount(() => sortable?.destroy());
+  function canReorder() {
+    return !queryTable.value?.hasQuery && displayedRows.value.length === tableData.value.length &&
+      displayedRows.value.every((entry, index) => entry === tableData.value[index]);
+  }
   function initDrag() {
-    const tbody = document.querySelector<HTMLElement>('#codeQueryFieldsTable tbody');
+    const tbody = queryTable.value?.$el.querySelector?.<HTMLElement>('tbody');
     if (!tbody) return;
     sortable?.destroy();
     sortable = Sortable.create(tbody, {
       animation: 300,
       handle: '.handle',
       draggable: 'tr.record-row',
-      onMove: () =>
-        displayedRows.value.length === tableData.value.length && displayedRows.value.every((entry, index) => entry === tableData.value[index]),
+      onMove: canReorder,
       onEnd: ({ oldDraggableIndex: from, newDraggableIndex: to }: { oldDraggableIndex?: number; newDraggableIndex?: number }) => {
-        if (from == null || to == null || from === to) return;
+        if (from == null || to == null || from === to || !canReorder()) return;
         const [moved] = tableData.value.splice(from, 1);
         tableData.value.splice(to, 0, moved);
       },
