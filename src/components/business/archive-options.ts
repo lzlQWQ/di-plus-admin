@@ -8,12 +8,14 @@ import { supplierApi } from '/@/api/business/partner/supplier/supplier-api';
 import { factoryApi } from '/@/api/business/partner/factory/factory-api';
 import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
 import { allocationOptions, type AllocationRequest } from '/@/components/business/stock/allocation-options';
+import { basicOptions, type PartnerRequest } from '/@/components/business/partner-options';
 import type { OrderSource } from '/@/components/business/order/reference-columns';
 import type { Option } from '/@/api/business/cooperation/cooperation-api';
 import { entryNote, entryOptions, entryTable, type CooperationRequest } from '/@/components/business/cooperation/entry-options';
 
 type SampleField = 'styleId' | 'customerId' | 'factoryId' | 'sourceId' | 'color' | 'size';
 export type ArchiveRequest =
+  | PartnerRequest
   | AllocationRequest
   | CooperationRequest
   | { kind: 'sales'; field: 'customerId' | 'skuId' }
@@ -60,6 +62,9 @@ export function sampleRequest(module: SampleKind, field: string, parent?: string
 
 export function describeArchive(request: ArchiveRequest): { tableId: number; source?: OrderSource } {
   switch (request.kind) {
+    case 'partnerBasic':
+      return request.field === 'covenantId' ? { tableId: ids.PARTNER_COVENANT_BROWSER, source: 'basicCovenant' }
+        : { tableId: ids.PARTNER_CURRENCY_BROWSER, source: 'basicCurrency' };
     case 'allocate':
       return request.field === 'customerId' ? { tableId: ids.ALLOCATE_CUSTOMER_BROWSER, source: 'customer' }
         : { tableId: ids.ALLOCATE_WAREHOUSE_BROWSER, source: 'basicWarehouse' };
@@ -120,6 +125,7 @@ function local(rows: ArchiveOption[]): Candidates {
 export async function archiveOptions(request: ArchiveRequest, word: string, pageNum: number, pageSize: number, view: View, exactId?: Id): Promise<Candidates> {
   const keyword = word.trim() || undefined;
   switch (request.kind) {
+    case 'partnerBasic': return local(await basicOptions(request, keyword));
     case 'allocate': return local(await allocationOptions(request, keyword));
     case 'cooperation': return local(await entryOptions(request, keyword));
     case 'sales': {

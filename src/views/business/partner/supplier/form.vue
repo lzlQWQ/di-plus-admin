@@ -554,14 +554,18 @@
               </a-col>
               <a-col v-if="canView('covenantId') && covenantSource" :xs="24" :md="12" :xl="6">
                 <a-form-item label="合同条款" name="covenantId">
-                  <CommonSelect
-                    type="basicCovenant"
-                    :value="draft.covenantId ?? undefined"
-                    :historical-label="original?.covenantName"
-                    :placeholder="isFieldReadonly('covenantId') ? '—' : undefined"
-                    :disabled="formReadonly || !canEdit('covenantId') || saving"
-                    @update:value="draft.covenantId = Array.isArray($event) ? undefined : $event"
-                  />
+                  <ArchiveBrowseField v-slot="{ browsing }" label="合同条款" :context="original ?? draft" :value="draft.covenantId"
+                    :request="browsePartner('covenantId')" :disabled="formReadonly || !canEdit('covenantId') || saving"
+                    @choose="choosePartner('covenantId', $event.id)">
+                    <CommonSelect
+                      type="basicCovenant"
+                      :value="draft.covenantId ?? undefined"
+                      :historical-label="original?.covenantName"
+                      :placeholder="isFieldReadonly('covenantId') ? '—' : undefined"
+                      :disabled="browsing || formReadonly || !canEdit('covenantId') || saving"
+                      @update:value="!browsing && (draft.covenantId = Array.isArray($event) ? undefined : $event)"
+                    />
+                  </ArchiveBrowseField>
                 </a-form-item>
               </a-col>
               <a-col v-if="canView('voucherSubjectId') && subjectSource" :xs="24" :md="12" :xl="6">
@@ -585,15 +589,19 @@
               </a-col>
               <a-col v-if="canView('currencyId') && currencySource" :xs="24" :md="12" :xl="6">
                 <a-form-item label="币种" name="currencyId">
-                  <CommonSelect
-                    type="basicCurrency"
-                    :value="draft.currencyId ?? undefined"
-                    :historical-label="original?.currencyName"
-                    :placeholder="isFieldReadonly('currencyId') ? '—' : undefined"
-                    :disabled="formReadonly || !canEdit('currencyId') || saving"
-                    @update:value="draft.currencyId = Array.isArray($event) ? undefined : $event"
-                    @change="selectMoney"
-                  />
+                  <ArchiveBrowseField v-slot="{ browsing }" label="币种" :context="original ?? draft" :value="draft.currencyId"
+                    :request="browsePartner('currencyId')" :disabled="formReadonly || !canEdit('currencyId') || saving"
+                    @choose="choosePartner('currencyId', $event.id)">
+                    <CommonSelect
+                      type="basicCurrency"
+                      :value="draft.currencyId ?? undefined"
+                      :historical-label="original?.currencyName"
+                      :placeholder="isFieldReadonly('currencyId') ? '—' : undefined"
+                      :disabled="browsing || formReadonly || !canEdit('currencyId') || saving"
+                      @update:value="!browsing && (draft.currencyId = Array.isArray($event) ? undefined : $event)"
+                      @change="!browsing && selectMoney($event)"
+                    />
+                  </ArchiveBrowseField>
                 </a-form-item>
               </a-col>
               <a-col v-if="canView('exchangeRate') && rateSource" :xs="24" :md="12" :xl="6">
@@ -1138,6 +1146,8 @@
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { usePartnerBasic } from '../basic-references';
+  import ArchiveBrowseField from '/@/components/business/archive-browse-field.vue';
+  import { partnerRequest } from '/@/components/business/partner-options';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { decimalInput } from '/@/lib/decimal';
@@ -1575,7 +1585,8 @@
       if (field === 'supplierType' && (admitted.value || original.value.supplierTypeWritable !== true)) return false;
     }
     if (field === 'voucherSubjectId' && (!canView(field) || !subjectSource.value)) return false;
-    const separateCreate = field === 'covenantId' || field === 'voucherSubjectId';
+    if (field === 'covenantId' || field === 'currencyId' || field === 'exchangeRate') return !formReadonly.value && referenceWritable(field);
+    const separateCreate = field === 'voucherSubjectId';
     return !formReadonly.value && userStore.canEditField(separateCreate && !original.value ? 'partnerSupplierCreate' : RESOURCE_CODE, field);
   }
 
@@ -1587,13 +1598,23 @@
   const { opened: categoryOpen, allowed: showCategory, describe: categoryText } = useCategoryOptions(
     () => 'partnerSupplierCategory', () => categoryTreeOptions.value, () => basicReferences.value && canView('categoryIds')
   );
-  const covenantSource = computed(() => userStore.hasPermission('basic:covenant:query') &&
-    ['name', 'covenantType'].every((key) => userStore.canViewField('basicCovenant', key)));
-  const { companySource, currencySource, regionSource, rateSource, selectMoney, seedCurrency, loadingRate } = usePartnerBasic(
+  const { referenceWritable, covenantSource, companySource, currencySource, regionSource, rateSource, selectMoney, seedCurrency, loadingRate } = usePartnerBasic(
     RESOURCE_CODE,
     () => draft,
-    () => !formReadonly.value && open.value
+    () => !formReadonly.value && open.value,
+    () => detailSeq,
+    () => original.value
   );
+  function browsePartner(field: 'currencyId' | 'covenantId') {
+    if (!basicReferences.value || saving.value || refreshingChild.value || formReadonly.value || !canEdit(field) ||
+        detailLoading.value || !canSubmitBasic.value) return;
+    return partnerRequest(RESOURCE_CODE, field, !original.value);
+  }
+  function choosePartner(field: 'currencyId' | 'covenantId', id: Id) {
+    if (!browsePartner(field) || draft[field] === id) return;
+    draft[field] = id;
+    if (field === 'currencyId') void selectMoney(id);
+  }
   // 分组沿用具体字段的可见条件，关联字段还需具备来源查看权。
   const matchingSections = (matches: (field: string) => boolean) => ({
     basic: ['code', 'externalCode', 'supplierType', 'name', 'shortName', 'supplierCategory', 'categoryIds', 'sortOrder'].some(matches) ||
@@ -1991,8 +2012,8 @@
     assignIfEditable('payUnit', toTrimmedOrNull(draft.payUnit));
     if (canEdit('covenantId') && draft.covenantId) payload.covenantId = draft.covenantId;
     if (canEdit('voucherSubjectId') && draft.voucherSubjectId) payload.voucherSubjectId = draft.voucherSubjectId;
-    assignIfEditable('currencyId', draft.currencyId ?? null);
-    assignIfEditable('exchangeRate', draft.exchangeRate ?? null);
+    if (canEdit('currencyId')) assignIfEditable('currencyId', draft.currencyId ?? null);
+    if (canEdit('exchangeRate')) assignIfEditable('exchangeRate', draft.exchangeRate ?? null);
     assignIfEditable('orderCompanyIds', draft.orderCompanyIds ?? null);
     assignIfEditable('countryId', draft.countryId ?? null);
     assignIfEditable('payTypeId', draft.payTypeId ?? null);

@@ -330,6 +330,10 @@ vi.mock('../../../../components/framework/enum-select/index.vue', async () => {
   };
 });
 
+vi.mock('/@/views/business/customer/components/brand-browser.vue', async () => ({
+  default: (await import('/@/test-utils/renderer')).container('brand-browser'),
+}));
+
 vi.mock('../../../../components/system/common-select/index.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
@@ -1141,6 +1145,30 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
     });
 
     app2.unmount();
+  });
+
+  it('客户品牌浏览带回启用项仍保留原有停用品牌，明确移除后才从提交中去掉', async () => {
+    const root = node('root');
+    const app = createTestApp(CustomerForm);
+    const form = app.mount(root) as unknown as CustomerFormExposed;
+    await form.showDetail(SAMPLE_CUSTOMER_1.id);
+    await settle();
+    const button = all(root).find(item => item.props['aria-label'] === '浏览品牌');
+    expect(button).toBeDefined();
+    button!.props.onClick({ stopPropagation: vi.fn() });
+    await settle();
+    const browser = all(root).find(item => item.type === 'brand-browser')!;
+    expect(browser.props.initial).toEqual(['77001']);
+    expect(browser.props.request.excluded).toEqual(['77002']);
+    const next = '9012345678901234567';
+    browser.props.onChoose(['77001', next]);
+    await settle();
+    expect(form.draft.brandIds).toEqual(['77001', '77002', next]);
+    expect(updateMock).not.toHaveBeenCalled();
+    form.handleRemoveDisabledBrand('77002');
+    await form.handleSave();
+    expect(updateMock).toHaveBeenCalledWith({ id: SAMPLE_CUSTOMER_1.id, version: SAMPLE_CUSTOMER_1.version, brandIds: ['77001', next] });
+    app.unmount();
   });
 
   it('表单页：母公司清空并禁用总公司、CommonSelect 透传母公司排除参数、业务员查部门与清空联动', async () => {

@@ -355,6 +355,10 @@ vi.mock('/@/components/support/dict-select/index.vue', async () => {
   };
 });
 
+vi.mock('/@/components/business/order/components/order-archive-browser.vue', async () => ({
+  default: (await import('/@/test-utils/renderer')).container('basic-browser'),
+}));
+
 vi.mock('/@/components/system/common-select/index.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
@@ -1024,6 +1028,41 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     expect(logStub?.props.archiveType).toBe('factory');
     expect(logStub?.props.archiveId).toBe('1933058779095905001');
 
+    app.unmount();
+  });
+
+  it('加工厂往来浏览改合同，原币种复选保留手工汇率，保存只交合同差异', async () => {
+    permState.permissions.add('basic:covenant:query');
+    permState.permissions.add('basic:currency:query');
+    const origin = { ...SAMPLE_FACTORY, covenantId: '310', currencyId: '312', exchangeRate: '1.0000000001' };
+    queryDetailMock.mockResolvedValueOnce(ok(origin));
+    const root = node('root');
+    let form!: FactoryFormExposed;
+    const app = createTestApp(defineComponent({
+      setup: () => () => h(FactoryForm, {
+        configuration: BASE_CONFIG, factoryTypes: [{ id: SAMPLE_FACTORY.typeIds![0], name: '演练加工', sortOrder: 1 }],
+        ref: (el: unknown) => { form = el as FactoryFormExposed; },
+      }),
+    }));
+    app.mount(root);
+    await form.showDetail(origin.id);
+    await settle();
+    const choose = async (label: string, id: Id) => {
+      all(root).find(item => item.props['aria-label'] === '浏览' + label)!.props.onClick({ stopPropagation: vi.fn() });
+      await settle();
+      const picker = all(root).find(item => item.type === 'basic-browser')!;
+      expect(picker.props.request.owner).toBe('partnerFactory');
+      picker.props.onChoose({ id, label: '演练' + label });
+      await settle();
+    };
+    await choose('币种', origin.currencyId);
+    expect(form.draft.exchangeRate).toBe(origin.exchangeRate);
+    await choose('合同条款', '9100000000000000003');
+    expect(form.draft.covenantId).toBe('9100000000000000003');
+    expect(updateMock).not.toHaveBeenCalled();
+    await form.handleSave();
+    expect(updateMock.mock.calls[0][0]).toEqual({ id: origin.id, version: origin.version, extensionVersion: origin.extensionVersion,
+      covenantId: '9100000000000000003' });
     app.unmount();
   });
 

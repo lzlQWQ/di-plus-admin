@@ -336,6 +336,10 @@ vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
   };
 });
 
+vi.mock('/@/components/business/order/components/order-archive-browser.vue', async () => ({
+  default: (await import('/@/test-utils/renderer')).container('basic-browser'),
+}));
+
 vi.mock('/@/components/system/common-select/index.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
@@ -1689,6 +1693,56 @@ describe('供应商档案管理端组件与契约测试', () => {
       approved: false,
     });
     attWrap.unmount();
+  });
+
+  it('供应商往来浏览带回后撤销条款和币种来源权，再次授权仍为原档值，另改字段不夹带', async () => {
+    for (const key of ['basic:currency:query', 'basic:covenant:query', 'supply:subject:query']) permState.grantedPermissions.add(key);
+    for (const key of ['basicCurrency.name', 'basicCurrency.code', 'basicCovenant.name', 'basicCovenant.covenantType',
+      'supplySubject.number', 'supplySubject.name', 'supplySubject.status']) permState.viewFields.add(key);
+    for (const key of ['covenantId', 'currencyId', 'voucherSubjectId']) {
+      permState.viewFields.add('partnerSupplier.' + key);
+      permState.editFields.add('partnerSupplier.' + key);
+    }
+    permState.bump();
+    const detail = makeSupplier({ currencyId: '41', covenantId: '42' });
+    queryDetailMock.mockResolvedValueOnce(okResponse(detail));
+    const { root, vm, unmount } = mountComponent(SupplierForm, { configuration: defaultConfiguration(), categories: [] });
+    await (vm.openDetail as (id: Id) => Promise<void>)(detail.id);
+    await settle();
+    const select = (type: string) => all(root).find(item => item.type === 'common-select' && item.props.type === type);
+    for (const label of ['合同条款', '币种']) {
+      all(root).find(item => item.props['aria-label'] === '浏览' + label)!.props.onClick({ stopPropagation: vi.fn() });
+      await settle();
+      const picker = all(root).find(item => item.type === 'basic-browser')!;
+      expect(picker.props.request.owner).toBe('partnerSupplier');
+      picker.props.onChoose({ id: '9123456789012345678', label: '演练' + label });
+      await settle();
+    }
+    expect(select('basicCurrency')!.props.value).toBe('9123456789012345678');
+    expect(select('basicCovenant')!.props.value).toBe('9123456789012345678');
+    permState.viewFields.delete('basicCovenant.name');
+    permState.viewFields.delete('basicCurrency.code');
+    permState.bump();
+    await settle();
+    expect(select('basicCurrency')).toBeUndefined();
+    expect(select('basicCovenant')).toBeUndefined();
+    permState.viewFields.add('basicCovenant.name');
+    permState.viewFields.add('basicCurrency.code');
+    permState.bump();
+    await settle();
+    expect(select('basicCurrency')!.props.value).toBe('41');
+    expect(select('basicCovenant')!.props.value).toBe('42');
+    select('supplySubject')!.props.onPick('712');
+    await settle();
+    updateMock.mockResolvedValueOnce(okResponse(null));
+    all(root).find(item => item.type === 'a-button' && content(item).trim() === '保存')!.props.onClick();
+    await settle();
+    const submitted = updateMock.mock.calls[0][0];
+    expect(submitted.voucherSubjectId).toBe('712');
+    expect(submitted).not.toHaveProperty('covenantId');
+    expect(submitted).not.toHaveProperty('currencyId');
+    expect(submitted).not.toHaveProperty('exchangeRate');
+    unmount();
   });
 
   it('供应商凭证科目单独判断新增和修改权限，撤回来源权时清理未保存选择', async () => {

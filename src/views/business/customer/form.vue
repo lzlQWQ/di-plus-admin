@@ -309,15 +309,23 @@
               <a-col v-if="canView('brandIds')" :xs="24" :md="8">
                 <a-form-item label="品牌" name="brandIds">
                   <template v-if="canQueryBrands">
-                    <CommonSelect
-                      v-if="!isFieldReadonly('brandIds')"
-                      :value="enabledSelectedBrandIds"
-                      type="productBrand"
-                      :multiple="true"
-                      :disabled="saving"
-                      placeholder="可有序多选启用品牌"
-                      @change="handleBrandsChange"
-                    />
+                    <ArchiveBrowseField v-if="!isFieldReadonly('brandIds')" label="品牌" :request="brandBrowse"
+                      :context="draft" :value="enabledSelectedBrandIds" :disabled="saving" @choose-many="handleBrandsChange">
+                      <template #default="{ browsing }">
+                        <CommonSelect
+                          :value="enabledSelectedBrandIds"
+                          type="productBrand"
+                          :multiple="true"
+                          :disabled="saving || browsing"
+                          placeholder="可有序多选启用品牌"
+                          @change="!browsing && handleBrandsChange($event)"
+                        />
+                      </template>
+                      <template #multiple="{ request, choose, cancel }">
+                        <BrandBrowser :request="request" :initial="enabledSelectedBrandIds" :disabled="!brandBrowse"
+                          @close="cancel" @choose="choose" />
+                      </template>
+                    </ArchiveBrowseField>
                     <a-input v-else :value="brandDisplayText" disabled />
                     <ArchiveValues
                       v-if="isFieldReadonly('brandIds') || activeDisabledBrands.length"
@@ -1335,6 +1343,9 @@
   import { HistoryOutlined, SwapOutlined } from '@ant-design/icons-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
+  import ArchiveBrowseField from '/@/components/business/archive-browse-field.vue';
+  import { brandRequest } from '/@/components/business/partner-options';
+  import BrandBrowser from '/@/views/business/customer/components/brand-browser.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import DepartmentTreeSelect from '/@/components/system/department-tree-select/index.vue';
   import DictSelect from '/@/components/support/dict-select/index.vue';
@@ -1680,7 +1691,8 @@
   const canQueryCustomer = computed(() => userStore.hasPermission('customer:archive:query'));
   const canQueryLogs = computed(() => userStore.hasPermission('customer:archive:logQuery'));
   const canQueryUsers = computed(() => userStore.hasPermission('system:user:query'));
-  const canQueryBrands = computed(() => userStore.hasPermission('product:brand:query'));
+  const canQueryBrands = computed(() => userStore.hasPermission('product:brand:query') &&
+    (userStore.canViewField('productBrand', 'name') || userStore.canViewField('productBrand', 'code')));
   const canQueryFactory = computed(() => userStore.hasPermission('partner:factory:query'));
 
   const creationFields = new Set(['countryId', 'defaultCurrencyId', 'voucherSubjectId', 'mainCategories', 'addresses', 'shippingAddress', 'shippingPreferred']);
@@ -1767,7 +1779,7 @@
   });
 
   const brandDisplayText = computed(() => {
-    if (!canQueryBrands.value) return '—';
+    if (!canQueryBrands.value || !canView('name', 'productBrand')) return '—';
     const names = original.value?.brandNames;
     return Array.isArray(names) && names.length ? names.join('、') : '—';
   });
@@ -1777,14 +1789,14 @@
     const map = new Map<Id, string>();
     if (!canQueryBrands.value || !original.value) return map;
     const ids = original.value.brandIds ?? [];
-    const names = original.value.brandNames ?? [];
+    const names = canView('name', 'productBrand') ? original.value.brandNames ?? [] : [];
     const explicitDisabled = new Set<Id>(original.value.disabledBrandIds ?? []);
     ids.forEach((id, idx) => {
       const rawName = String(names[idx] ?? '').trim();
       const markedDisabled = explicitDisabled.has(id) || /[（(]已停用[）)]/.test(rawName);
       if (markedDisabled) {
-        const cleanLabel = rawName.replace(/\s*[（(]已停用[）)]\s*$/g, '').trim() || rawName || id;
-        map.set(id, cleanLabel);
+        const cleanLabel = rawName.replace(/\s*[（(]已停用[）)]\s*$/g, '').trim() || rawName;
+        map.set(id, cleanLabel && cleanLabel !== id ? cleanLabel : '历史品牌');
       }
     });
     return map;
@@ -1904,7 +1916,7 @@
     if (field === 'countryId' && !canUseCountry.value) return false;
     if (field === 'defaultCurrencyId' && !canUseCurrency.value) return false;
     if (field === 'voucherSubjectId' && !canUseSubject.value) return false;
-    if (field === 'brandIds' && !canQueryBrands.value) return false;
+    if (field === 'brandIds' && (!canView('brandIds') || !canQueryBrands.value)) return false;
     if (field === 'warehouseId') return canReadWarehouse.value;
     if (field === 'createWarehouse') {
       return (
@@ -1969,6 +1981,13 @@
 
   const showBaseReferences = computed(() => open.value && activeTab.value === 'base' && canQueryCustomer.value &&
     !loadingDetail.value && !loadFailed.value);
+  const brandBrowse = computed(() => showBaseReferences.value && !saving.value && !savedLocked.value && isWritableField('brandIds')
+    ? brandRequest(!original.value, [...disabledHistoricalBrandMap.value.keys()]) : undefined);
+  watch(() => !brandsTouched.value || (canQueryBrands.value && canView('brandIds') && canEdit('brandIds')), allowed => {
+    if (allowed || !brandsTouched.value) return;
+    draft.value.brandIds = [...(original.value?.brandIds ?? [])];
+    brandsTouched.value = false;
+  }, { flush: 'sync' });
   const warehouseOpen = ref(false);
   const warehouseText = useReferenceOptions({
     source: 'basicWarehouse', label: '仓库',
@@ -2067,7 +2086,7 @@
   }
 
   function handleBrandsChange(value?: Id | Id[]) {
-    if (!canQueryBrands.value || isFieldReadonly('brandIds')) return;
+    if (saving.value || savedLocked.value || !canView('brandIds') || !canQueryBrands.value || isFieldReadonly('brandIds')) return;
     brandsTouched.value = true;
     const nextEnabledIds = Array.isArray(value) ? value : [];
     const nextEnabledSet = new Set<Id>(nextEnabledIds);

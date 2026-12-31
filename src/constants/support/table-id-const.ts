@@ -372,6 +372,9 @@ export const TABLE_ID_CONST = {
     COOP_STOCK_BROWSER: 32040, // 外协领用库存批次
     ALLOCATE_CUSTOMER_BROWSER: 32041, // 配货单客户
     ALLOCATE_WAREHOUSE_BROWSER: 32042, // 配货单可操作仓库
+    CUSTOMER_BRAND_BROWSER: 32043, // 客户品牌多选
+    PARTNER_COVENANT_BROWSER: 32044, // 往来档案合同条款
+    PARTNER_CURRENCY_BROWSER: 32045, // 往来档案币种
   },
 
   /** 档案使用记录。各目标同名列含义不同，按目标模块独立保存。 */
