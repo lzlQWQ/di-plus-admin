@@ -168,6 +168,13 @@ export function sourceCaption(kind: Kind) {
   return source ? configs[source].title : '生产订单';
 }
 export type Line = { id?: Id; rowExtensions?: Values; [key: string]: unknown };
+/** 通知批量分单只发送原单号对应的真实主键及其版本，不发送浏览名称。 */
+export interface NoticeBatchInput {
+  id: Id;
+  version: number;
+  factoryId: Id;
+  productions: { id: Id; version: number }[];
+}
 export type DocumentRow = Line & { version?: number; number?: string; status?: string; lines?: Line[]; extensions?: Values };
 export type Option = { value: string; label: string; [key: string]: unknown };
 export interface ApprovalRaw {
@@ -409,8 +416,8 @@ export function cooperationApi(kind: Kind) {
     history: (id: Id) => response<{ occurTime: string; operation: string }[]>(getRequest(`/admin/cooperation/${kind}/${id}/history`)),
     options: (field: string, keyword?: string, parent?: Id, warehouseId?: Id, materialId?: Id, processId?: Id, editingId?: Id, mpsId?: Id) =>
       response<Option[]>(getRequest(`/admin/cooperation/${kind}/options/${field}`, { keyword, parent, warehouseId, materialId, processId, editingId, mpsId })),
-    allocate: (drafts: DocumentRow[], config?: Parameters<typeof postRequest>[2]) =>
-      response<Id[]>(postRequest(`/admin/cooperation/${kind}/allocations`, { drafts }, config)),
+    allocate: (drafts: DocumentRow[], config?: Parameters<typeof postRequest>[2], notice?: NoticeBatchInput) =>
+      response<Id[]>(postRequest(`/admin/cooperation/${kind}/allocations`, notice ? { drafts, notice } : { drafts }, config)),
     save: (body: DocumentRow, config?: Parameters<typeof postRequest>[2]) =>
       response<string>(body.id ? putRequest(`/admin/cooperation/${kind}`, body, config) : postRequest(`/admin/cooperation/${kind}`, body, config)),
     approvalPlan: (id: Id) => response<ApprovalPlan>(getRequest(`/admin/cooperation/${kind}/${id}/approval-plan`)),

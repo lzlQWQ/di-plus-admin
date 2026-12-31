@@ -12,6 +12,8 @@ export interface Line {
   lineRemark?: string;
   productionId?: Id;
   productionNo?: string;
+  productionFactoryId?: Id;
+  productionFactoryName?: string;
   itemId?: Id;
   itemCode?: string;
   targetVersion?: number;

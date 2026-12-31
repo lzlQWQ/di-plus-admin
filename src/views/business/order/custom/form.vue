@@ -135,6 +135,15 @@
         </template>
       </div>
       <div v-else ref="lineArea" class="line-area">
+        <div v-if="factoryOptions.length" class="notice-group">
+          <a-select v-model:value="allocationFactory" :options="factoryOptions" aria-label="选择分单加工厂"
+            placeholder="选择分单加工厂" :disabled="busy || dirty" show-search option-filter-prop="label" allow-clear />
+          <a-select v-model:value="allocationKeys" mode="multiple" :options="allocationOrders" aria-label="选择同厂生产单"
+            placeholder="选择同厂生产单" :disabled="busy || dirty || !allocationFactory" :max-tag-count="2" allow-clear
+            show-search option-filter-prop="label" />
+          <a-button :disabled="busy || dirty || !factoryPlan" @click="openFactoryBatch">同厂分单（{{ allocationKeys.length }} 张）</a-button>
+          <span class="group-help">选择该厂 2 至 30 张已审生产单，逐单填写工序、数量和交期，最后统一保存外协草稿。</span>
+        </div>
         <div v-if="groupProduce" class="notice-group">
           <a-select
             :value="styleGroup" :options="styleOptions" aria-label="按款选待转明细" placeholder="按款选待转明细"
@@ -353,6 +362,7 @@
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import CooperationForm from '/@/components/business/cooperation/form.vue';
+  import type { FactoryBatch } from '/@/components/business/cooperation/notice-allocation';
   import { previewProductionTransfer } from '/@/api/business/order/order-api';
   import { resolveSelection, targetAllowed } from '/@/components/business/order/components/cross-transfer';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
@@ -685,6 +695,55 @@
       groups.set(group.value, group);
     }
     return [...groups.values()].map((option) => ({ ...option, label: option.label + '（' + option.count + ' 行）' }));
+  });
+  const allocationFactory = ref<Id>();
+  const allocationKeys = ref<Id[]>([]);
+  const factoryAccess = computed(() => canCooperate.value && user.canViewField('productionOrder', 'factoryId') &&
+    user.hasPermission('partner:factory:query') && ['name', 'code'].every(key => user.canViewField('partnerFactory', key)) &&
+    ['factoryId', 'productionId', 'lines', 'lineType', 'productionLineId', 'quantity', 'processId'].every(key =>
+      user.canViewField('cooperationProcess', key) && user.canEditField('cooperationProcessCreate', key)) &&
+    user.canViewField('cooperationProcess', 'status') && user.hasPermission('process:outsource:query') &&
+    user.canViewField('processOutsource', 'name'));
+  const byFactory = computed(() => {
+    const groups = new Map<Id, { name: string; orders: FactoryBatch['orders'] }>();
+    const doc = original.value;
+    if (!doc || !factoryAccess.value) return groups;
+    for (const option of productionOptions.value) {
+      if (option.disabled) continue;
+      const row = doc.lines?.find(line => line.productionId === option.value);
+      if (!row?.productionFactoryId || !row.productionFactoryName || !row.productionNo) continue;
+      const source = cooperationSource(doc, row);
+      if (!source || source.ids.length !== option.count || doc.lines?.some(line => line.productionId === option.value &&
+          (line.productionFactoryId !== row.productionFactoryId || line.productionFactoryName !== row.productionFactoryName))) continue;
+      const factoryId = row.productionFactoryId;
+      const group = groups.get(factoryId) ?? { name: row.productionFactoryName, orders: [] as FactoryBatch['orders'] };
+      group.orders.push({ id: source.id, version: source.version, number: row.productionNo, lines: source.ids, factoryId });
+      groups.set(factoryId, group);
+    }
+    return groups;
+  });
+  const factoryOptions = computed(() => [...byFactory.value].filter(([, group]) => group.orders.length >= 2)
+    .map(([value, group]) => ({ value, label: group.name + '（' + group.orders.length + ' 张）' })));
+  const allocationOrders = computed(() => (allocationFactory.value && byFactory.value.get(allocationFactory.value)?.orders || [])
+    .map(order => ({ value: order.id, label: order.number + '（' + order.lines.length + ' 行）' })));
+  watch([original, factoryAccess], () => {
+    allocationFactory.value = undefined;
+    allocationKeys.value = [];
+  }, { flush: 'sync' });
+  watch(allocationFactory, () => { allocationKeys.value = []; }, { flush: 'sync' });
+  watch(allocationOrders, options => {
+    // 筛选、撤权或重读使任一目标失效时，清空本次选择，不默默改送剩余单。
+    if (allocationKeys.value.some(id => !options.some(option => option.value === id))) allocationKeys.value = [];
+    if (options.length < 2) allocationFactory.value = undefined;
+  }, { flush: 'sync' });
+  const factoryPlan = computed<FactoryBatch | undefined>(() => {
+    const doc = original.value, factoryId = allocationFactory.value;
+    if (!doc || !factoryId || !factoryAccess.value || allocationKeys.value.length < 2 || allocationKeys.value.length > 30) return;
+    const group = byFactory.value.get(factoryId);
+    if (!group) return;
+    const orders = group.orders.filter(order => allocationKeys.value.includes(order.id));
+    if (orders.length !== allocationKeys.value.length) return;
+    return { id: doc.id, version: doc.version, factoryId, factoryName: group.name, orders };
   });
   const hiddenProduction = computed(() => productionOptions.value.some((option) => option.disabled));
   const productionTarget = computed(() => {
@@ -1028,6 +1087,30 @@
       if (ticket === epoch) busy.value = false;
     }
   }
+  async function openFactoryBatch() {
+    const batch = factoryPlan.value, ticket = epoch;
+    if (!batch || busy.value || dirty.value || !isCurrentSession(session)) return;
+    const snapshot = JSON.stringify(batch);
+    const current = () => ticket === epoch && isCurrentSession(session) && !dirty.value && JSON.stringify(factoryPlan.value) === snapshot;
+    busy.value = true;
+    try {
+      const orders: FactoryBatch['orders'] = [];
+      for (const order of batch.orders) {
+        if (!current()) return;
+        const { data } = await previewProductionTransfer(order.id, order.version, 'cooperation');
+        if (!current()) return;
+        const selected = resolveSelection({ id: order.id, version: order.version }, data, order.lines, 'cooperation');
+        if (!selected || data.id !== order.id || data.version !== order.version || data.lines?.length !== order.lines.length || !data.orderNo) {
+          message.warning('所选生产单状态、版本或明细已变化，请刷新后重新选择');
+          return;
+        }
+        orders.push({ ...order, lines: [...order.lines], number: data.orderNo, dueDate: data.deliveryDate });
+      }
+      if (current()) await cooperationPanel.value?.open({ productionBatch: { ...batch, orders } });
+    } finally {
+      if (ticket === epoch) busy.value = false;
+    }
+  }
   async function openCooperation() {
     const line = productionTarget.value;
     if (!line || !original.value || busy.value || dirty.value || !canCooperate.value || !isCurrentSession(session)) return;
@@ -1043,7 +1126,9 @@
         return message.warning('生产单状态、版本或明细已变化，请核对原生产单');
       }
       await cooperationPanel.value?.open({
-        production: { id: source.id, number: data.orderNo, lines: source.ids, dueDate: data.deliveryDate },
+        production: { id: source.id, number: data.orderNo, lines: source.ids, dueDate: data.deliveryDate,
+          ...(factoryAccess.value && line.productionFactoryId && line.productionFactoryName
+            ? { factoryId: line.productionFactoryId, factoryName: line.productionFactoryName } : {}) },
       });
     } finally {
       if (ticket === epoch) busy.value = false;

@@ -11,7 +11,7 @@
     :change-labels="names"
     :tracking-ready="extra.ready.value"
     :save-changes="editable ? save : undefined"
-    :save-label="queued.length ? '批量保存草稿' : '保存草稿'"
+    :save-label="nextProduction ? '继续核对生产单' : queued.length ? '批量保存草稿' : '保存草稿'"
     @close="reset"
   >
     <a-alert v-if="savedIssue" type="warning" show-icon :message="savedIssue" />
@@ -29,12 +29,15 @@
           </a-button>
         </template>
         <div :hidden="collapsed">
+          <a-alert v-if="activeBatch" type="info" show-icon
+            :message="'同厂分单 · 第 ' + (queued.length + 1) + ' / ' + activeBatch.origins.length + ' 张'"
+            description="逐单核对工序、数量、交期和扩展资料。最后一张统一保存，当前尚未写入。" />
           <a-space v-if="queued.length && canAllocate" wrap style="margin-bottom: 12px">
             <span>待保存 {{ queued.length }} 张，当前单另计</span>
-            <a-tag v-for="(item, i) in queued" :key="item.key" :closable="!busy" @close.prevent="removeQueued(i)">
+            <a-tag v-for="(item, i) in queued" :key="item.key" :closable="!busy && !activeBatch" @close.prevent="removeQueued(i)">
               {{ item.title }}
             </a-tag>
-            <span>下一张已复制明细和扩展值，请核对数量、工价与用料。</span>
+            <span v-if="!activeBatch">下一张已复制明细和扩展值，请核对数量、工价与用料。</span>
           </a-space>
           <a-form :model="draft" class="header-grid" layout="vertical">
             <a-form-item
@@ -139,7 +142,7 @@
           <div class="table-btn-block line-actions" :class="{ 'can-edit-lines': editable }">
             <div class="table-operate-block">
               <a-button
-                v-if="sourced && kind !== 'material' && mayAppend"
+                v-if="sourced && kind !== 'material' && mayAppend && !activeBatch"
                 type="primary"
                 data-design-button="来源带入"
                 data-design-trigger="saved"
@@ -169,7 +172,7 @@
                 v-if="mayAppend"
                 data-design-button="复制明细"
                 data-design-trigger="saved"
-                :disabled="busy || !checkedRows.length"
+                :disabled="busy || !checkedRows.length || (!!activeBatch && tab === 'OUTPUT')"
                 @click="duplicate"
                 >复制明细</a-button
               >
@@ -178,7 +181,7 @@
                 danger
                 data-design-button="移除明细"
                 data-design-trigger="saved"
-                :disabled="busy || !checkedRows.length"
+                :disabled="busy || !checkedRows.length || (!!activeBatch && tab === 'OUTPUT')"
                 @click="remove"
                 >移除所选</a-button
               >
@@ -258,10 +261,13 @@
       <div class="coop-actions">
         <a-space wrap>
           <a-button :disabled="busy" @click="leave">{{ editable && (!original || dirty) ? '取消' : '关闭' }}</a-button>
-          <a-button v-if="editable" type="primary" data-design-button="保存" :loading="busy" :disabled="!!original && !dirty" @click="save"
+          <a-button v-if="nextProduction && canAllocate" type="primary" :disabled="busy" @click="advanceProduction">
+            确认本单并带入下一张
+          </a-button>
+          <a-button v-else-if="editable" type="primary" data-design-button="保存" :loading="busy" :disabled="!!original && !dirty" @click="save"
             >{{ queued.length ? '批量保存草稿（' + (queued.length + 1) + ' 张）' : '保存草稿' }}</a-button
           >
-          <a-button v-if="canAllocate" :disabled="busy || !source || queued.length >= 29" @click="enqueue">
+          <a-button v-if="canAllocate && !activeBatch" :disabled="busy || !source || queued.length >= 29" @click="enqueue">
             加入批次并继续分配
           </a-button>
           <a-button
@@ -355,6 +361,8 @@
   import { mainViolation } from '/@/components/business/design/value-rule';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
+  import { coversProduction, matchesSavedDraft, noticeInput, type FactoryBatch, type PreparedProduction, type ProductionOrigin } from './notice-allocation';
+  import type { NoticeBatchInput } from '/@/api/business/cooperation/cooperation-api';
   import { recommendWarehouse } from '/@/api/business/basic/warehouse-rule/warehouse-rule-api';
   import { useUserStore } from '/@/store/modules/system/user';
   import {
@@ -472,6 +480,13 @@
   const mpsNumber = computed(() => (kind === 'process' && view('mpsId') ? text(draft.value.mpsName) : undefined));
   const lines = computed(() => draft.value.lines ?? []);
   const queued = ref<{ body: DocumentRow; key: string; title: string }[]>([]);
+  const activeBatch = shallowRef<{
+    payload: NoticeBatchInput;
+    origins: FactoryBatch['orders'];
+    factory: Option;
+    prepared: PreparedProduction[];
+  }>();
+  const nextProduction = computed(() => !!activeBatch.value && queued.value.length + 1 < activeBatch.value.origins.length);
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value, allocations: queued.value.map((row) => row.key) }));
   const dirty = computed(() => visible.value && !savedIssue.value && (queued.value.length > 0 || extra.dirty.value || initial.value !== draftValue(draft.value)));
   const editable = computed(
@@ -783,6 +798,7 @@
     }
   });
   function headerLocked(key: string) {
+    if (activeBatch.value && ['productionId', 'factoryId', 'mpsId'].includes(key)) return true;
     if (kind === 'material' && key === 'productionId') return true;
     if (returning && key === 'sourceId' && !write('warehouseId')) return true;
     if (returning && key === 'warehouseId') return true;
@@ -938,6 +954,7 @@
     );
   }
   function reset() {
+    activeBatch.value = undefined;
     savedIssue.value = '';
     priceScope.value = undefined;
     queued.value = [];
@@ -971,8 +988,85 @@
     sourceLineId?: string;
     readOnly?: boolean;
     ids?: string[];
-    production?: { id: string; number: string; lines: string[]; dueDate?: string };
+    production?: ProductionOrigin;
+    productionBatch?: FactoryBatch;
   };
+  async function loadSource(origin: ProductionOrigin, token: number): Promise<PreparedProduction | undefined> {
+    const current = () => token === epoch && isCurrentSession(session) && write('productionId') && can('transfer');
+    if (!current()) return;
+    // 使用加工单自己的来源和可用量，不从生产销售价或原单件数推定可用数。
+    const heads = await api.options('productionId', origin.number);
+    if (!current()) return;
+    const head = heads.data.find(option => option.value === origin.id);
+    if (!head) {
+      message.warning('生产订单已变更或不可用，请重新选择');
+      return;
+    }
+    const { data } = await api.options('productionLineId', '', head.value);
+    if (!current()) return;
+    const keys = new Set(origin.lines);
+    const entries = data.filter(option => keys.has(option.value));
+    if (!keys.size || entries.length !== origin.lines.length || new Set(entries.map(option => option.value)).size !== origin.lines.length) {
+      message.warning(view('mpsId') ? '未能带入全部明细。已拆分的套装请在外协加工单选择子款制单，其他明细请核对款号范围与新增权限。' : '未能带入全部生产明细，请核对款号范围与明细新增权限');
+      return;
+    }
+    const numbered = entries.map(entry => ({ ...entry, take: view('available') ? entry.available : undefined }));
+    if (numbered.some(entry => entry.take != null && !validQuantity(entry.take))) {
+      message.warning('所选明细包含已无可用量的生产行，请重新选择或在外协单按指定工序带入');
+      return;
+    }
+    return { head, entries: numbered, dueDate: origin.dueDate };
+  }
+  function fillProduction(entry: PreparedProduction, factory?: Option) {
+    if (!write('productionId') || !can('transfer') || (factory && !write('factoryId'))) return false;
+    setValue(draft.value, 'productionId', entry.head.value, entry.head);
+    if (factory) setValue(draft.value, 'factoryId', factory.value, factory);
+    if (entry.dueDate && write('dueDate') && entry.dueDate >= dayjs().format('YYYY-MM-DD')) draft.value.dueDate = entry.dueDate;
+    if (!mayAppend.value) {
+      message.warning('请核对外协加工单来源明细的填写权限');
+      return false;
+    }
+    addSources(entry.entries);
+    return lines.value.length === entry.entries.length;
+  }
+  async function prepareProduction(input: Opening, token: number) {
+    const batch = input.productionBatch;
+    const origins = batch?.orders ?? (input.production ? [input.production] : []);
+    if (kind !== 'process' || input.id || input.copy || !origins.length || !write('productionId') || !can('transfer') ||
+        (batch && (input.production || !canAllocate.value || !factoryBatchRights()))) {
+      message.warning('请检查外协加工单的生产来源填写和转单权限');
+      return false;
+    }
+    const payload = batch && noticeInput(batch);
+    if (batch && !payload) {
+      message.warning('通知版本、加工厂或本次选择的生产单不完整，请刷新通知');
+      return false;
+    }
+    const factoryId = batch?.factoryId ?? input.production?.factoryId;
+    const factoryName = batch?.factoryName ?? input.production?.factoryName;
+    let factory: Option | undefined;
+    if (factoryId) {
+      if (!factoryName || !write('factoryId')) return false;
+      const { data } = await api.options('factoryId', factoryName.split(' · ')[0].slice(0, 80));
+      if (token !== epoch || !isCurrentSession(session) || !write('factoryId')) return false;
+      factory = data.find(option => option.value === factoryId);
+      if (!factory) {
+        message.warning('原加工厂已停用或不可见，请刷新生产通知');
+        return false;
+      }
+    }
+    const prepared: PreparedProduction[] = [];
+    for (const origin of origins) {
+      const entry = await loadSource(origin, token);
+      if (!entry || token !== epoch || !isCurrentSession(session)) return false;
+      prepared.push(entry);
+    }
+    if (batch && payload && factory) {
+      if (!canAllocate.value || !factoryBatchRights()) return false;
+      activeBatch.value = { payload, origins: batch.orders, prepared, factory };
+    }
+    return fillProduction(prepared[0], factory);
+  }
   async function open(input: Opening = {}) {
     if (busy.value || !can('query')) return;
     if (visible.value && !(await requestClose())) return;
@@ -1050,37 +1144,11 @@
       }
       tab.value = tabs.value[0]?.key ?? '';
       initial.value = draftValue(draft.value);
-      if (input.production) {
-        const origin = input.production;
-        if (kind !== 'process' || input.id || !origin.lines.length || !write('productionId') || !can('transfer')) {
-          message.warning('请检查外协加工单的生产来源填写和转单权限');
+      if (input.productionBatch || input.production) {
+        if (!await prepareProduction(input, token) || token !== epoch || !isCurrentSession(session)) {
+          if (token === epoch) reset();
           return;
         }
-        // 使用外协自己的选单接口重查来源和余量，不照搬生产单售价及订单总量。
-        const heads = await api.options('productionId', origin.number);
-        if (token !== epoch || !isCurrentSession(session) || !write('productionId')) return;
-        const head = heads.data.find((option) => option.value === origin.id);
-        if (!head) {
-          message.warning('生产订单已变更或不可用，请重新选择');
-          return;
-        }
-        setValue(draft.value, 'productionId', head.value, head);
-        if (origin.dueDate && write('dueDate') && origin.dueDate >= dayjs().format('YYYY-MM-DD')) draft.value.dueDate = origin.dueDate;
-        const { data } = await api.options('productionLineId', '', head.value);
-        if (token !== epoch || !isCurrentSession(session)) return;
-        const selected = new Set(origin.lines);
-        const entries = data.filter((option) => selected.has(option.value));
-        if (!mayAppend.value || entries.length !== origin.lines.length) {
-          message.warning(view('mpsId') ? '未能带入全部明细。已拆分的套装请在外协加工单选择子款制单，其他明细请核对款号范围与新增权限。' : '未能带入全部生产明细，请核对款号范围与明细新增权限');
-          return;
-        }
-        const numbered = entries.map((entry) => ({ ...entry, take: view('available') ? entry.available : undefined }));
-        if (numbered.some((entry) => entry.take != null && !validQuantity(entry.take))) {
-          message.warning('所选明细包含已无可用量的生产行，请重新选择或在外协单按指定工序带入');
-          return;
-        }
-        addSources(numbered);
-        if (lines.value.length !== entries.length) return;
       }
       if (config.outside && input.sourceLineId && source.value && mayAppend.value) {
         // 从在外台账转单时，重查已过账来源行，不采用台账页面之前展示的可用量。
@@ -1227,17 +1295,60 @@
     }
     return true;
   }
-  function enqueue() {
-    if (!canAllocate.value || busy.value || queued.value.length >= 29 || !isCurrentSession(session)) return;
+  function factoryBatchRights() {
+    return kind === 'process' && user.permissionsReady &&
+      ['order:custom:query', 'sales:order:query', 'order:productionorder:query', 'order:productionorder:transfer',
+        'cooperation:process:query', 'cooperation:process:add', 'cooperation:process:transfer'].every(key => user.hasPermission(key)) &&
+      ['kind', 'status', 'salesId', 'salesLineId', 'lines', 'skuId', 'productionId'].every(key => user.canViewField('orderCustom', key)) &&
+      ['orderNo', 'status', 'lines', 'adjustmentStatus', 'factoryId'].every(key => user.canViewField('productionOrder', key)) &&
+      ['factoryId', 'productionId', 'quantity', 'productionLineId', 'processId', 'lineType', 'lines']
+        .every(key => view(key) && user.canEditField('cooperationProcessCreate', key)) && view('status');
+  }
+  function freezeDraft(body: DocumentRow) {
+    const title = ['factoryId', 'productionId', 'mpsId', 'processId']
+      .filter(view).map((key) => text(draft.value[labelKey(key)])).filter(Boolean).join(' · ');
+    return { body: JSON.parse(JSON.stringify(body)), key: groupKey(body), title: title + ' × ' + total(outputs.value, 'quantity') };
+  }
+  function advanceProduction() {
+    const batch = activeBatch.value;
+    if (!batch || !nextProduction.value || busy.value || !canAllocate.value || !factoryBatchRights() || !isCurrentSession(session)) return;
     busy.value = true;
     try {
       if (!extra.validate()) return;
       const body = buildPayload();
       if (!body || !validGroup(body)) return;
-      const title = ['factoryId', 'productionId', 'mpsId', 'processId']
-        .filter(view).map((key) => text(draft.value[labelKey(key)])).filter(Boolean).join(' · ');
-      // 冻结已分配的扩展值，后续修改当前单不会改变前一张草稿。
-      queued.value.push({ body: JSON.parse(JSON.stringify(body)), key: groupKey(body), title: title + ' × ' + total(outputs.value, 'quantity') });
+      const index = queued.value.length;
+      if (!coversProduction(body, batch.origins[index])) {
+        message.warning('请核对当前生产单的原始行，不能更换来源或遗漏明细');
+        return;
+      }
+      const saved = freezeDraft(body);
+      const previous = draft.value, section = tab.value;
+      // 当前草稿只有在下一张成功加载后才冻结，装入新来源时不复制价格、工序或扩展值。
+      draft.value = write('date') ? { date: dayjs().format('YYYY-MM-DD') } : {};
+      tab.value = 'OUTPUT';
+      if (!fillProduction(batch.prepared[index + 1], batch.factory)) {
+        draft.value = previous;
+        tab.value = section;
+        return;
+      }
+      queued.value.push(saved);
+      extra.design.reset({}, true);
+      if (detailTable.value?.hasQuery) detailTable.value.reset();
+      checked.value = [];
+      collapsed.value = false;
+    } finally {
+      busy.value = false;
+    }
+  }
+  function enqueue() {
+    if (activeBatch.value || !canAllocate.value || busy.value || queued.value.length >= 29 || !isCurrentSession(session)) return;
+    busy.value = true;
+    try {
+      if (!extra.validate()) return;
+      const body = buildPayload();
+      if (!body || !validGroup(body)) return;
+      queued.value.push(freezeDraft(body));
       setValue(draft.value, 'factoryId');
       checked.value = [];
       collapsed.value = false;
@@ -1247,6 +1358,7 @@
     }
   }
   function removeQueued(i: number) {
+    if (activeBatch.value) return;
     ask('将第 ' + (i + 1) + ' 张草稿移出本次分配？', () => { queued.value.splice(i, 1); }, true);
   }
   const priceScope = shallowRef<{ factoryId: string; processId: string; targets: PriceTarget[]; rows: Line[] }>();
@@ -1311,6 +1423,7 @@
   }
   function lockSaved(issue: string) {
     // 写入已完成或结果待核对。不能沿用原草稿、旧版本或创建权限继续提交。
+    activeBatch.value = undefined;
     savedIssue.value = issue;
     readOnly.value = true;
     checked.value = [];
@@ -1351,10 +1464,10 @@
       return chosen.has(key) && chosen.get(key) === incoming.get(key) && chosen.get(key) === counts.get(key) ? [line.id] : [];
     });
   }
-  async function refreshSaved(id: string, token: number) {
+  async function refreshSaved(id: string, token: number, verified?: DocumentRow) {
     const previous = original.value;
     if (token !== epoch || !isCurrentSession(session) || !can('query') || (previous && previous.id !== id)) return false;
-    const { data } = await api.detail(id);
+    const data = verified ?? (await api.detail(id)).data;
     if (
       token !== epoch || !isCurrentSession(session) || !can('query') || !data || data.id !== id ||
       data.version == null || !Number.isSafeInteger(data.version) || data.version < 0 ||
@@ -1371,9 +1484,24 @@
     initial.value = draftValue(draft.value);
     return true;
   }
+  // 收到整批回执后逐张核对，任一缺失、串行或中途失权都不能宣告整批成功。
+  async function readFactoryBatch(ids: string[], drafts: DocumentRow[], token: number) {
+    let last: DocumentRow | undefined;
+    for (const [index, id] of ids.entries()) {
+      if (token !== epoch || !isCurrentSession(session) || !factoryBatchRights()) return;
+      const { data } = await api.detail(id);
+      if (token !== epoch || !isCurrentSession(session) || !factoryBatchRights() || !matchesSavedDraft(data, id, drafts[index])) return;
+      last = data;
+    }
+    return last;
+  }
   async function save() {
     if (proofUploading.value) return;
     if (!editable.value || !visible.value || busy.value || !isCurrentSession(session) || (!!original.value && !dirty.value)) return;
+    if (nextProduction.value) {
+      message.warning('请先逐张确认所选生产单，尚未提交任何草稿');
+      return false;
+    }
     const token = epoch;
     busy.value = true;
     try {
@@ -1383,20 +1511,28 @@
       }
       const body = buildPayload();
       if (!body || !editable.value || !isCurrentSession(session)) return;
-      const count = queued.value.length + 1;
+      const drafts = [...queued.value.map(row => row.body), body];
+      const count = drafts.length;
+      const batch = activeBatch.value;
+      if (batch && (!factoryBatchRights() || !canAllocate.value || count !== batch.origins.length ||
+          !drafts.every((draft, i) => coversProduction(draft, batch.origins[i])))) {
+        message.warning('批次来源、选单或权限发生变化，请重新核对');
+        return false;
+      }
       const restore = panel.value?.captureScroll?.();
       let id: string | undefined;
+      let verified: DocumentRow | undefined;
       try {
         if (count > 1) {
           if (!validGroup(body)) return;
-          const result = await api.allocate([...queued.value.map((row) => row.body), body], extra.design.actionConfig());
+          const result = await api.allocate(drafts, extra.design.actionConfig(), batch?.payload);
           if (token !== epoch || !isCurrentSession(session)) return false;
-          // 批量分配接口按请求顺序返回主键。正在编辑的一张排在冻结的分配单之后。
           const ids = result?.data;
           if (Array.isArray(ids) && ids.length === count && new Set(ids).size === count &&
-            ids.every((key) => typeof key === 'string' && /^\d+$/.test(key))) {
+              ids.every(key => typeof key === 'string' && /^[1-9]\d*$/.test(key))) {
             recordIds.value = [...ids];
             id = ids[count - 1];
+            if (batch) verified = await readFactoryBatch(ids, drafts, token).catch(() => undefined);
           }
         } else {
           const result = await api.save(body, extra.design.actionConfig());
@@ -1412,11 +1548,16 @@
       if (token !== epoch || !isCurrentSession(session)) return false;
       const result = count > 1 ? '已保存 ' + count + ' 张外协草稿' : '已保存草稿';
       queued.value = [];
+      activeBatch.value = undefined;
       emit('saved');
-      const refreshed = typeof id === 'string' && /^\d+$/.test(id) && await refreshSaved(id, token).catch(() => false);
+      if (count > 1 && (!id || (batch && !verified))) {
+        lockSaved('批量保存回执或逐单核对未完成，请在列表按生产单核对，勿重复提交。');
+        return false;
+      }
+      const refreshed = typeof id === 'string' && /^\d+$/.test(id) && await refreshSaved(id, token, verified).catch(() => false);
       if (token !== epoch || !isCurrentSession(session)) return false;
       if (!refreshed) {
-        lockSaved(result + '，未能读取最新详情，请从列表重新打开。');
+        lockSaved(count > 1 ? '批量保存后未能读取完整详情，请在列表核对，勿重复提交。' : result + '，未能读取最新详情，请从列表重新打开。');
         return false;
       }
       busy.value = false;
@@ -1465,6 +1606,8 @@
   watch(
     () => [
       user.permissionsReady,
+      user.loginStamp,
+      factoryBatchRights(),
       user.permissionVersion,
       user.fieldPermissionMap,
       can('query'),
@@ -1472,7 +1615,8 @@
       ...config.headers.map(view),
       ...config.columns.map(view),
     ],
-    reset
+    reset,
+    { flush: 'sync' }
   );
   onBeforeUnmount(reset);
   defineExpose({ visible, busy, open, requestClose, close: requestClose });

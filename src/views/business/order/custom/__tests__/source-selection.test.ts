@@ -388,6 +388,62 @@ describe('定制与生产通知明细', () => {
   });
 });
 
+describe('生产通知按厂分外协草稿', () => {
+  const lines = ['7', '8', '9', '10'].map((productionId, index) => ({
+    id: String(index + 90), productionId, productionNo: 'MO' + productionId, productionVersion: 4, productionLineId: String(index + 100),
+    skuLabel: index === 0 ? '红色' : '蓝色', productionFactoryId: index < 2 ? '16' : '17', productionFactoryName: '同名厂',
+  }));
+  const notice = { ...produced, lines };
+  const target = (index: number) => ({ data: { id: lines[index].productionId, status: 'APPROVED', version: 4,
+    orderNo: lines[index].productionNo, lines: [{ id: lines[index].productionLineId, itemId: '20' }] } });
+  it('同名工厂按主键区分，预览只使用已选来源，切换加工厂清空旧选择', async () => {
+    const { root, find } = await mount('PRODUCED', [], notice);
+    expect(find('select').options.map((row: { value: string }) => row.value)).toEqual(['16', '17']);
+    find('select')['onUpdate:value']('16');
+    await settle();
+    expect(find('select', 1).options.map((row: { value: string }) => row.value)).toEqual(['7', '8']);
+    find('select', 1)['onUpdate:value'](['7', '8']);
+    await settle();
+    find('select')['onUpdate:value']('17');
+    await settle();
+    expect(find('select', 1).value).toEqual([]);
+    find('select', 1)['onUpdate:value'](['10', '9']);
+    await settle();
+    api.preview.mockResolvedValueOnce(target(2)).mockResolvedValueOnce(target(3));
+    await click(root, '同厂分单（2 张）');
+    expect(api.preview.mock.calls).toEqual([['9', 4, 'cooperation'], ['10', 4, 'cooperation']]);
+    expect(api.cooperation).toHaveBeenCalledWith({ productionBatch: {
+      id: '500', version: 3, factoryId: '17', factoryName: '同名厂',
+      orders: [expect.objectContaining({ id: '9', factoryId: '17', lines: ['102'] }),
+        expect.objectContaining({ id: '10', factoryId: '17', lines: ['103'] })],
+    } });
+  });
+  it('待转组中某张被筛掉时停止本批预览，清除筛选后不复用旧选择', async () => {
+    const { root, find, header } = await mount('PRODUCED', [], notice);
+    find('select')['onUpdate:value']('16');
+    await settle();
+    find('select', 1)['onUpdate:value'](['7', '8']);
+    await settle();
+    let finish!: (value: object) => void;
+    api.preview.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const work = click(root, '同厂分单（2 张）');
+    await settle();
+    header('skuId').onFilter('蓝色');
+    await settle();
+    finish(target(0));
+    await work;
+    expect(api.cooperation).not.toHaveBeenCalled();
+    expect(api.preview).toHaveBeenCalledOnce();
+    await click(root, '清除筛选与排序');
+    expect(find('select', 1).value).toEqual([]);
+  });
+  it('加工厂字段失权时保留原逐单外协入口，不显示同厂操作', async () => {
+    const { root } = await mount('PRODUCED', ['factoryId'], notice);
+    expect(content(root)).not.toContain('同厂分单');
+    expect(content(root)).toContain('整单转外协');
+  });
+});
+
 describe('生产通知分组转产', () => {
   const draft = {
     ...produced, status: 'FINANCED', productionGroups: true, salesId: sale.id, salesNumber: sale.number, salesVersion: 2,

@@ -19,7 +19,9 @@ import SizeMatrix from '/@/components/business/cooperation/components/size-matri
 import Form from '/@/components/business/cooperation/form.vue';
 import { configs, type Kind } from '/@/api/business/cooperation/cooperation-api';
 
+const permissionRevision = VueRuntime.ref(0);
 const api = vi.hoisted(() => ({
+  success: vi.fn(),
   getRequest: vi.fn(),
   postRequest: vi.fn(),
   putRequest: vi.fn(),
@@ -37,10 +39,11 @@ const api = vi.hoisted(() => ({
 vi.mock('/@/lib/axios', () => api);
 vi.mock('/@/api/business/basic/warehouse-rule/warehouse-rule-api', () => ({ recommendWarehouse: api.suggest }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => api.current }));
-vi.mock('ant-design-vue', () => ({ message: { warning: api.warning, success: vi.fn() }, Modal: { confirm: api.confirm } }));
+vi.mock('ant-design-vue', () => ({ message: { warning: api.warning, success: api.success }, Modal: { confirm: api.confirm } }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
+    get permissionVersion() { return permissionRevision.value; },
     hasPermission: (permission: string) => !api.denied.has(permission),
     canViewField: (resource: string, key: string) => !api.denied.has(resource + '.' + key),
     canEditField: (resource: string, key: string) => !api.denied.has(resource + '.' + key),
@@ -619,6 +622,146 @@ describe('外协单据明细', () => {
     table().onLocalRows([]);
     await settle();
     expect(table()['row-selection'].selectedRowKeys).toEqual([]);
+  });
+
+  const batch = {
+    id: '800', version: 8, factoryId: '16', factoryName: 'F16 · 甲厂',
+    orders: ['80', '81'].map((id, index) => ({ id, version: 2 + index, number: 'MO' + id, factoryId: '16',
+      lines: [String(90 + index)], dueDate: '2099-12-' + (21 + index) })),
+  };
+  async function openBatch() {
+    const context = mount('process');
+    api.getRequest.mockResolvedValueOnce({ data: [{ value: '16', label: batch.factoryName }] });
+    for (const [index, order] of batch.orders.entries()) {
+      api.getRequest.mockResolvedValueOnce({ data: [{ value: order.id, label: order.number }] });
+      api.getRequest.mockResolvedValueOnce({ data: [{ value: order.lines[0], label: order.number + ' · 行1',
+        styleId: String(index + 7), available: String(index + 2), po: 'PO' + order.id }] });
+    }
+    await context.editor.open({ productionBatch: batch });
+    await settle();
+    const field = (key: string) => all(context.root).find(el => el.type === 'field' && el.props.field === key)!.props;
+    return { ...context, field };
+  }
+  async function beforeBatchSave() {
+    const context = await openBatch();
+    const { field, root, panel } = context;
+    expect(panel().draft).toMatchObject({ productionId: '80', factoryId: '16', dueDate: '2099-12-21' });
+    expect(field('factoryId').readonly).toBe(true);
+    expect(field('productionId').readonly).toBe(true);
+    field('processId').onChange('30', { value: '30', label: '绣花' });
+    Object.assign(panel().draft.lines[0], { quantity: '1.050', price: '1.8' });
+    await settle();
+    await click(root, '确认本单并带入下一张');
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(panel().draft).toMatchObject({ productionId: '81', factoryId: '16', dueDate: '2099-12-22' });
+    expect(panel().draft.processId).toBeUndefined();
+    expect(panel().draft.lines[0].price).toBeUndefined();
+    field('processId').onChange('31', { value: '31', label: '印花' });
+    Object.assign(panel().draft.lines[0], { quantity: '2', price: '2.2' });
+    await settle();
+    return context;
+  }
+  const readBatch = (index: number) => ({ data: {
+    id: String(index + 600), version: 0, status: 'DRAFT', factoryId: '16', productionId: String(80 + index), processId: String(30 + index),
+    lines: [{ id: String(index + 400), lineType: 'OUTPUT', productionLineId: String(90 + index),
+      styleId: String(index + 7), quantity: index ? '2.000' : '1.05' }],
+  } });
+  it('单张转外协核对原厂后保留可调整工厂的普通入口', async () => {
+    const { editor, panel, root } = mount('process');
+    api.getRequest.mockResolvedValueOnce({ data: [{ value: '16', label: batch.factoryName }] })
+      .mockResolvedValueOnce({ data: [{ value: '80', label: 'MO80' }] })
+      .mockResolvedValueOnce({ data: [{ value: '90', label: '原行', styleId: '7', available: '2', po: 'PO80' }] });
+    await editor.open({ production: { ...batch.orders[0], factoryName: batch.factoryName } });
+    await settle();
+    expect(panel().draft).toMatchObject({ productionId: '80', factoryId: '16', dueDate: '2099-12-21',
+      lines: [{ productionLineId: '90' }], allocations: [] });
+    const factory = all(root).find(el => el.type === 'field' && el.props.field === 'factoryId')!;
+    expect(factory.props.readonly).toBe(false);
+    expect(content(root)).not.toContain('确认本单并带入下一张');
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+  it('所选生产单的工厂不一致时不加载来源，不允许部分打开', async () => {
+    const { editor, panel } = mount('process');
+    const [first, second] = batch.orders;
+    await editor.open({ productionBatch: { ...batch, orders: [first, { ...second, factoryId: '18' }] } });
+    await settle();
+    expect(panel().open).toBe(false);
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('通知版本'));
+    expect(api.getRequest).not.toHaveBeenCalled();
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+  it('本单来源行被替换时留在原草稿且不冻结错误行', async () => {
+    const { panel, field, root } = await openBatch();
+    field('processId').onChange('30', { value: '30', label: '绣花' });
+    Object.assign(panel().draft.lines[0], { quantity: '1.050', price: '1.8', productionLineId: '91' });
+    await settle();
+    await click(root, '确认本单并带入下一张');
+    expect(panel().draft).toMatchObject({ productionId: '80', allocations: [] });
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('原始行'));
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+  it('通知按厂分单，逐张独立填写后一次提交并逐单核对回执原行', async () => {
+    const { root, panel } = await beforeBatchSave();
+    api.postRequest.mockResolvedValueOnce({ data: ['600', '601'] });
+    api.getRequest.mockResolvedValueOnce(readBatch(0)).mockResolvedValueOnce(readBatch(1));
+    await click(root, '批量保存草稿（2 张）');
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    expect(api.postRequest.mock.calls[0][1]).toMatchObject({
+      notice: { id: '800', version: 8, factoryId: '16', productions: [{ id: '80', version: 2 }, { id: '81', version: 3 }] },
+      drafts: [
+        { productionId: '80', factoryId: '16', processId: '30', lines: [{ productionLineId: '90', quantity: '1.050', price: '1.8' }] },
+        { productionId: '81', factoryId: '16', processId: '31', lines: [{ productionLineId: '91', quantity: '2', price: '2.2' }] },
+      ],
+    });
+    expect(api.getRequest.mock.calls.slice(-2).map(call => call[0])).toEqual(['/admin/cooperation/process/600', '/admin/cooperation/process/601']);
+    expect(api.success).toHaveBeenCalledWith('已保存 2 张外协草稿');
+    expect(panel().draft).toMatchObject({ id: '601', version: 0, allocations: [] });
+    expect(panel().dirty).toBe(false);
+  });
+  it('批量回执缺主键或重复时锁住提交，不显示保存成功', async () => {
+    const { root, panel } = await beforeBatchSave();
+    api.postRequest.mockResolvedValueOnce({ data: ['600', '600'] });
+    await click(root, '批量保存草稿（2 张）');
+    expect(api.success).not.toHaveBeenCalled();
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('勿重复提交'));
+    expect(panel().draft.allocations).toEqual([]);
+    expect(content(root)).not.toContain('批量保存草稿');
+    expect(api.postRequest).toHaveBeenCalledOnce();
+  });
+  it('第二张读回中断时不宣告全成功，也不重投新建请求', async () => {
+    const { root } = await beforeBatchSave();
+    api.postRequest.mockResolvedValueOnce({ data: ['600', '601'] });
+    api.getRequest.mockResolvedValueOnce(readBatch(0)).mockRejectedValueOnce(new Error('模拟中断'));
+    await click(root, '批量保存草稿（2 张）');
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    expect(api.success).not.toHaveBeenCalled();
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('逐单核对未完成'));
+  });
+  it('第一张生产行错配时停止后续读回，不能把另一张单据当作成功回执', async () => {
+    const { root } = await beforeBatchSave();
+    api.postRequest.mockResolvedValueOnce({ data: ['600', '601'] });
+    const wrong = readBatch(0);
+    wrong.data.lines[0].productionLineId = '91';
+    api.getRequest.mockResolvedValueOnce(wrong);
+    await click(root, '批量保存草稿（2 张）');
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    expect(api.getRequest).not.toHaveBeenCalledWith('/admin/cooperation/process/601');
+    expect(api.success).not.toHaveBeenCalled();
+  });
+  it('确认下一张后撤权清空当前与冻结来源，重新开单不带入旧批次', async () => {
+    const { editor, panel } = await beforeBatchSave();
+    api.denied.add('orderCustom.productionId');
+    permissionRevision.value++;
+    await settle();
+    expect(panel().open).toBe(false);
+    expect(panel().draft.allocations).toEqual([]);
+    expect(panel().draft.productionId).toBeUndefined();
+    api.denied.clear();
+    permissionRevision.value++;
+    await editor.open();
+    await settle();
+    expect(panel().draft.factoryId).toBeUndefined();
+    expect(api.postRequest).not.toHaveBeenCalled();
   });
 
   it('两厂按同工序分配只发一笔，第二厂修改工价不覆盖已加入的草稿', async () => {
