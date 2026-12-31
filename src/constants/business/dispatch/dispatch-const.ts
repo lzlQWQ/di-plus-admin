@@ -1,6 +1,8 @@
 import type { Action, Dispatch, Status } from '/@/api/business/dispatch/dispatch-model';
 import { useUserStore } from '/@/store/modules/system/user';
 import Decimal from 'decimal.js';
+import { mpsSourceVisible } from '/@/components/business/design/modules';
+import { canQueryItem, itemStageAccess } from '/@/api/business/product/item/item-stage';
 
 export const resource = 'dispatchJob';
 export const statuses: Record<Status, string> = {
@@ -132,10 +134,11 @@ export function useDispatchAccess() {
   const write = (key: string, create = false) => view(key) && user.canEditField(create ? 'dispatchJobCreate' : resource, key);
   const sources = () =>
     ['cutting:plan:query', 'process:operation:query', 'personnel:employee:query', 'mps:order:query'].every((key) => user.hasPermission(key)) &&
+    mpsSourceVisible(user) && canQueryItem(user) && user.canViewField('productionOrderLine', 'quantity') &&
     user.canViewField('processOperation', 'name') &&
     user.canViewField('personnelEmployee', 'name') &&
     ['ticketNo', 'ticketQty', 'ticketStatus', 'tickets', 'status', 'mpsLineId'].every((key) => user.canViewField('cuttingPlan', key)) &&
-    ['number', 'status', 'productionLineId', 'quantity'].every((key) => user.canViewField('mpsOrder', key));
+    ['number', 'status', 'lines', 'productionLineId', 'quantity'].every((key) => user.canViewField('mpsOrder', key));
   const allowed = (row: Partial<Dispatch>, action: Action) => {
     if (!row.status || !can('query') || !sources() || !can(action) || !view('status') || !transitions[row.status]?.includes(action)) return false;
     if (['online', 'offline'].includes(action) && (!view('ticketId') || !view('number'))) return false;
@@ -146,7 +149,13 @@ export function useDispatchAccess() {
     if (action === 'repair' && !view('reworkQuantity')) return false;
     return (actionKeys[action] ?? []).every((key) => key === 'scanCode' || write(key));
   };
-  return { user, can, view, write, sources, allowed };
+  const planNumber = () => user.canViewField('cuttingPlan', 'number');
+  // 款类收窄时仍可能通过普通查询判断。已加载工票不会携带款类，必须重新按当前范围取数。
+  const sourceKey = () => {
+    const stage = itemStageAccess(user);
+    return [can('query'), sources(), stage.formal, stage.design, planNumber()].join(',');
+  };
+  return { user, can, view, write, sources, sourceKey, planNumber, allowed };
 }
 
 // 按动作限定请求字段，不能回传未授权或未变化的原单属性。

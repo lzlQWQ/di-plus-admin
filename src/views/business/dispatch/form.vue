@@ -45,10 +45,10 @@
                 :maxlength="100"
                 @search="findTickets"
               />
-              <a-radio-group v-if="tickets.length" v-model:value="draft.ticketId" class="tickets" :disabled="busy">
+              <a-radio-group v-if="tickets.length" :key="ticketRevision" :value="draft.ticketId" class="tickets" :disabled="busy" @update:value="pickTicket">
                 <a-radio v-for="ticket in tickets" :key="ticket.id" :value="ticket.id"
                   >{{ ticket.number }} · {{ displayDecimal(ticket.quantity) }} 件
-                  <ReferenceValues inline source="cuttingPlan" label="裁剪计划" view="list" :id="ticket.planId" :enabled="view('ticketId') && sources()" />
+                  <ReferenceValues inline source="cuttingPlan" label="裁剪计划" view="list" :id="ticket.planId" :enabled="view('ticketId') && sources() && planNumber()" />
                   <ReferenceValues inline source="mpsOrder" label="制单" view="list" :id="ticket.mpsId" :enabled="view('ticketId') && sources()" />
                   </a-radio
                 >
@@ -78,8 +78,8 @@
         <a-descriptions v-else size="small" :column="{ xs: 1, sm: 2 }">
           <a-descriptions-item v-for="key in main" :key="key" :label="labels[key]">{{ shownValue(key) }}</a-descriptions-item>
         </a-descriptions>
-        <ReferenceValues v-if="original?.planId" source="cuttingPlan" label="裁剪计划" :id="original.planId" :enabled="main.includes('ticketId') && sources()" />
-        <ReferenceValues v-if="original?.mpsId" source="mpsOrder" label="制单" :id="original.mpsId" :enabled="main.includes('ticketId') && sources()" />
+        <ReferenceValues v-if="original?.planId" source="cuttingPlan" label="裁剪计划" :id="original.planId" :enabled="main.includes('ticketId') && sources() && planNumber()" />
+        <ReferenceValues v-if="original?.mpsId" source="mpsOrder" label="制单" :id="original.mpsId" :enabled="main.includes('ticketId') && sources() && planNumber()" />
         <ReferenceValues v-if="original?.processId && (operation || !writable('processId'))" source="processOperation" label="生产工序" :id="original.processId" :enabled="main.includes('processId') && sources()" />
         <ReferenceValues v-if="original?.employeeId && (operation || !writable('employeeId'))" source="personnelEmployee" label="派工员工" :id="original.employeeId" :enabled="main.includes('employeeId') && sources()" />
         <ReferenceValues v-if="original?.receiverId" source="personnelEmployee" label="接收员工" :id="original.receiverId" :enabled="facts.includes('receiverName') && sources()" />
@@ -166,6 +166,7 @@
 
 <script setup lang="ts">
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { referenceId } from '/@/components/business/workforce/references';
   import { nextTick, computed, ref, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { dispatchApi } from '/@/api/business/dispatch/dispatch-api';
@@ -176,6 +177,7 @@
     actionKeys,
     actions,
     batchProgress,
+    columns,
     createKeys,
     labels,
     payload,
@@ -199,7 +201,7 @@
 
   defineProps<{ navigation: RecordNavigation }>();
   const emit = defineEmits(['reloadList']);
-  const { user, can, sources, view, write, allowed } = useDispatchAccess();
+  const { user, can, sources, sourceKey, planNumber, view, write, allowed } = useDispatchAccess();
   const savedIssue = ref('');
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const extra = useInlineFields(resource);
@@ -211,6 +213,7 @@
   const busy = ref(false);
   const finding = ref(false);
   const ticketSearch = ref('');
+  const ticketRevision = ref(0);
   const tickets = ref<CuttingTicket[]>([]);
   const searched = ref(false);
   const title = computed(() => (operation.value ? actions[operation.value] : original.value ? '派工详情' : '新建工序派工'));
@@ -277,6 +280,7 @@
     original.value = undefined;
     operation.value = undefined;
     draft.value = {};
+    ticketRevision.value++;
     ticketSearch.value = '';
     tickets.value = [];
     finding.value = false;
@@ -331,24 +335,47 @@
       if (token === epoch) busy.value = false;
     }
   }
-  async function findTickets() {
-    const token = epoch;
-    if (finding.value || !valid(token) || !writable('ticketId')) return;
-    const keyword = ticketSearch.value;
-    finding.value = true;
+  function clearTickets() {
+    ticketRevision.value++;
+    finding.value = false;
     searched.value = false;
     tickets.value = [];
     draft.value.ticketId = undefined;
+    draft.value.processId = undefined;
+  }
+  function canPickTicket(token: number) {
+    return visible.value && !busy.value && !original.value && valid(token) && writable('ticketId');
+  }
+  const pickTicket = computed(() => {
+    const revision = ticketRevision.value;
+    const token = epoch;
+    return (id: Id) => {
+      if (revision !== ticketRevision.value || finding.value || !canPickTicket(token)) return;
+      if (tickets.value.some((ticket) => ticket.id === id)) draft.value.ticketId = id;
+    };
+  });
+  async function findTickets() {
+    const token = epoch;
+    if (finding.value || !canPickTicket(token)) return;
+    const keyword = ticketSearch.value;
+    clearTickets();
+    // 同一工票号可以被连续扫码。离开再输回原号也不得沿用旧查询或旧候选点击。
+    const revision = ticketRevision.value;
+    const current = () => revision === ticketRevision.value && canPickTicket(token) && keyword === ticketSearch.value;
+    finding.value = true;
     try {
       const { data } = await cuttingApi.tickets(keyword || undefined);
-      if (!valid(token) || !writable('ticketId') || keyword !== ticketSearch.value) return;
-      tickets.value = data;
+      if (!current()) return;
+      if (!Array.isArray(data) || data.some((row) => !referenceId(row?.id) || !referenceId(row.mpsId) ||
+        typeof row.number !== 'string' || !row.number.trim() || compareNumber(row.quantity, '0') !== 1) ||
+        new Set(data.map((row) => row.id)).size !== data.length) throw new Error('工票资料无效');
+      tickets.value = data.map((row) => ({ ...row, planId: planNumber() ? referenceId(row.planId) : undefined }));
       searched.value = true;
       if (data.length === 1 && data[0].number === keyword) draft.value.ticketId = data[0].id;
     } catch {
-      if (valid(token)) message.warning('工票查询失败，请核对来源权限后重试');
+      if (current()) message.warning('工票查询失败，请核对来源权限后重试');
     } finally {
-      if (token === epoch) finding.value = false;
+      if (revision === ticketRevision.value) finding.value = false;
     }
   }
   async function save() {
@@ -447,12 +474,17 @@
     if (visible.value && !original.value) draft.value.processId = undefined;
   }, { flush: 'sync' });
   watch(ticketSearch, () => {
-    if (original.value || !visible.value) return;
-    tickets.value = [];
-    draft.value.ticketId = undefined;
-    searched.value = false;
-  });
-  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap], close);
+    if (!original.value && visible.value) clearTickets();
+  }, { flush: 'sync' });
+  // 角色在原对象内收回权限时，清空来源、回读详情及待提交的交接或返工数据。
+  const accessKey = () => [
+    ...['steps', 'operationId'].map((key) => user.canViewField('mpsOrder', key)),
+    ...['status', 'checkState'].map((key) => user.canViewField('processOperation', key)),
+    ...columns.map(view), ...createKeys.map((key) => write(key, true)), ...createKeys.map((key) => write(key)),
+    ...['add', 'update', ...Object.keys(actions)].map(can),
+    ...['quantity', 'receiverId', 'reworkQuantity', 'onlineAt', 'offlineAt', 'reason'].map((key) => write(key)),
+  ].join(',');
+  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, sourceKey, accessKey], close, { flush: 'sync' });
   onBeforeUnmount(close);
   defineExpose({ visible, busy, showModal, requestClose });
 </script>

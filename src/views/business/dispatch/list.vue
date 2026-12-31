@@ -155,7 +155,7 @@
   import { provideDesign } from '/@/components/business/design/page-design';
   import DispatchForm from '/@/views/business/dispatch/form.vue';
 
-  const { can, view, sources, allowed, user } = useDispatchAccess();
+  const { can, view, sources, sourceKey, planNumber, allowed, user } = useDispatchAccess();
   const { searchable, activeCount, filters, schema } = provideDesign(resource, true);
   const route = useRoute();
   const router = useRouter();
@@ -168,7 +168,7 @@
   const total = ref(0);
   const failed = ref(false);
   const loading = ref(false);
-  const blocked = computed(() => loading.value || !!editor.value?.busy || !can('query'));
+  const blocked = computed(() => loading.value || !!editor.value?.busy || !can('query') || !sources());
   const numeric = new Set(['planQuantity', 'quantity', 'receivedQuantity', 'reworkQuantity', 'repairedQuantity']);
   const statusName = (value: Status) => statuses[value];
   const baseColumns = computed(() =>
@@ -262,7 +262,7 @@
       const source = productionId.value;
       if (source !== undefined && (typeof source !== 'string' || !/^[1-9]\d*$/.test(source))) throw new Error('生产订单参数无效');
       const { data } = await dispatchApi.page({ ...applied, productionId: source, pageNum: query.pageNum, pageSize: query.pageSize });
-      if (token !== epoch || !isCurrentSession(session) || !can('query')) return;
+      if (token !== epoch || !isCurrentSession(session) || !can('query') || !sources()) return;
       rows.value = data.list;
       total.value = Number(data.total);
       const last = Math.max(1, Math.ceil(total.value / query.pageSize));
@@ -280,16 +280,20 @@
       if (token === epoch) loading.value = false;
     }
   }
+  // 先同步失效，等当前授权刷新完毕后再合并查询，避免撤权及恢复之间的旧请求回填。
+  const accessRevision = ref(0);
   watch(
-    [() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, columnKey, productionId],
+    [() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, sourceKey, columnKey, productionId],
     () => {
+      epoch++;
       columns.value = [...baseColumns.value];
       rows.value = [];
       total.value = 0;
-      reset();
+      accessRevision.value++;
     },
-    { immediate: true }
+    { flush: 'sync' }
   );
+  watch(accessRevision, reset, { immediate: true });
   watch(
     () => schema.value?.revision,
     (current, old) => {
@@ -307,23 +311,23 @@
   const referenceColumns = useProductionReferences(() => rows.value, [
     {
       source: 'cuttingPlan', label: '裁剪计划', slot: 'planId',
-      enabled: () => view('ticketId') && sources() && includesColumn('ticketNumber'), id: row => row.planId,
+      enabled: () => view('ticketId') && sources() && planNumber() && includesColumn('ticketNumber'), id: row => row.planId,
     },
     {
       source: 'mpsOrder', label: '制单', slot: 'mpsId',
-      enabled: () => view('ticketId') && sources() && includesColumn('ticketNumber'), id: row => row.mpsId,
+      enabled: () => view('ticketId') && sources() && planNumber() && includesColumn('ticketNumber'), id: row => row.mpsId,
     },
     {
       source: 'processOperation', label: '生产工序', slot: 'processId',
-      enabled: () => view('processId') && includesColumn('processName'), id: row => row.processId,
+      enabled: () => sources() && view('processId') && includesColumn('processName'), id: row => row.processId,
     },
     {
       source: 'personnelEmployee', label: '派工员工', slot: 'employeeId',
-      enabled: () => view('employeeId') && includesColumn('employeeName'), id: row => row.employeeId,
+      enabled: () => sources() && view('employeeId') && includesColumn('employeeName'), id: row => row.employeeId,
     },
     {
       source: 'personnelEmployee', label: '接收员工', slot: 'receiverId',
-      enabled: () => view('receiverId') && includesColumn('receiverName'), id: row => row.receiverId,
+      enabled: () => sources() && view('receiverId') && includesColumn('receiverName'), id: row => row.receiverId,
     },
   ]);
   const recordColumns = computed(() => [...displayedColumns.value, ...referenceColumns.value]);

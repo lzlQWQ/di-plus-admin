@@ -37,7 +37,7 @@
         type="processOperation"
         :params="{ onlyEnabled: true }"
         :value="value"
-        :disabled="disabled"
+        :disabled="disabled || !independent"
         placeholder="也可从工序档案选择已审核工序"
         @update:value="manual"
       />
@@ -57,12 +57,17 @@
   import { displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import type { Id } from '/@/types/id';
+  import { referenceId } from '/@/components/business/workforce/references';
+  import { useDispatchAccess } from '/@/constants/business/dispatch/dispatch-const';
   import { useMpsAccess } from '/@/views/business/mps/order/access';
 
   const props = defineProps<{ ticketId?: Id; value?: Id; disabled: boolean }>();
   const emit = defineEmits<{ 'update:value': [value?: Id] }>();
   const mps = useMpsAccess();
-  const readable = computed(() => ['lines', 'steps', 'operationId'].every(mps.view));
+  const { user, can, view, sources, sourceKey } = useDispatchAccess();
+  const independent = computed(() => can('query') && view('ticketId') && view('processId') &&
+    user.hasPermission('process:operation:query') && user.canViewField('processOperation', 'name'));
+  const readable = computed(() => independent.value && sources() && ['lines', 'steps', 'operationId'].every(mps.view));
   const rows = ref<TicketProcess[]>([]);
   const selected = ref<Id>();
   const state = ref<'loading' | 'ready' | 'error' | 'denied'>('ready');
@@ -73,8 +78,9 @@
     ...(mps.view('price') ? [{ title: '工价', dataIndex: 'price', width: 116 }] : []),
   ]);
   // 同一工序可以在制单中出现多次，选中行按步骤区分，业务输入仍为工序档案主键。
+  let session = captureSession();
   function choose(row: TicketProcess) {
-    if (props.disabled || !readable.value || !rows.value.includes(row)) return;
+    if (props.disabled || !isCurrentSession(session) || !readable.value || !rows.value.includes(row)) return;
     selected.value = row.stepId;
     emit('update:value', row.processId);
   }
@@ -86,32 +92,42 @@
     columnWidth: 44,
   }));
   const rowEvents = (row: TicketProcess) => ({ onClick: () => choose(row), style: { cursor: props.disabled ? 'default' : 'pointer' } });
-  function manual(value?: Id | Id[]) {
-    if (props.disabled) return;
-    selected.value = undefined;
-    emit('update:value', typeof value === 'string' ? value : undefined);
-  }
-  let sequence = 0;
+  const sequence = ref(0);
+  const manual = computed(() => {
+    const token = sequence.value;
+    return (value?: Id | Id[]) => {
+      if (props.disabled || token !== sequence.value || !independent.value || !isCurrentSession(session) || !referenceId(props.ticketId)) return;
+      if (value != null && !referenceId(value)) return;
+      selected.value = undefined;
+      emit('update:value', referenceId(value));
+    };
+  });
   async function load() {
     const id = props.ticketId;
-    const token = ++sequence;
+    const token = ++sequence.value;
+    session = captureSession();
     selected.value = undefined;
     rows.value = [];
-    if (!id || !readable.value) {
+    if (!id || !referenceId(id) || !readable.value) {
       state.value = 'denied';
       return;
     }
-    const session = captureSession();
-    const current = () => token === sequence && id === props.ticketId && readable.value && isCurrentSession(session);
+    const current = () => token === sequence.value && id === props.ticketId && readable.value && isCurrentSession(session);
     state.value = 'loading';
     try {
       const { data } = await dispatchApi.ticketProcesses(id);
       if (!current()) return;
-      if (!Array.isArray(data)) {
+      if (!Array.isArray(data) || data.some((row) => !referenceId(row?.stepId) || !referenceId(row.processId) ||
+        typeof row.processName !== 'string' || !row.processName.trim()) || new Set(data.map((row) => row.stepId)).size !== data.length) {
         state.value = 'error';
         return;
       }
-      rows.value = data;
+      rows.value = data.map((row) => ({
+        stepId: row.stepId, processId: row.processId, processName: row.processName,
+        processCode: mps.view('operationCode') ? row.processCode : undefined,
+        workHours: mps.view('workHours') ? row.workHours : undefined,
+        price: mps.view('price') ? row.price : undefined,
+      }));
       state.value = 'ready';
     } catch (error) {
       if (!current()) return;
@@ -119,8 +135,9 @@
       state.value = e?.data?.code === 30005 || e?.response?.status === 403 ? 'denied' : 'error';
     }
   }
-  watch([() => props.ticketId, readable], load, { immediate: true });
-  onBeforeUnmount(() => ++sequence);
+  const columnKey = computed(() => columns.value.map((column) => column.dataIndex).join(','));
+  watch([() => props.ticketId, readable, independent, sourceKey, columnKey], load, { immediate: true, flush: 'sync' });
+  onBeforeUnmount(() => ++sequence.value);
 
   const rowAnchors = useReferenceAnchors();
   const sourceReferences = useProductionReferences(() => rows.value, [

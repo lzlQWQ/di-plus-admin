@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { h, ref } from 'vue';
+import { h, reactive, ref } from 'vue';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import Picker from '../ticket-process-picker.vue';
 
@@ -21,7 +21,7 @@ const second = { ...first, stepId: '9007199254740998' };
 let unmount: () => void;
 beforeEach(() => {
   api.read.mockReset().mockResolvedValue({ data: [first, second] });
-  api.hidden.clear();
+  api.hidden = reactive(new Set<string>());
   api.current = true;
 });
 afterEach(() => unmount?.());
@@ -115,4 +115,60 @@ it('切票后丢弃晚到结果和旧行点击，登录失效后不回显', asyn
   expect(find('table')).toBeUndefined();
   old['row-selection'].onSelect(old['data-source'][0]);
   expect(value.value).toBeUndefined();
+});
+
+it('工票切换再切回时拒绝旧档案选择和失效登录后的点击', async () => {
+  const { find, ticket, value } = await mount();
+  const pick = find('selector')!['onUpdate:value'];
+  const id = ticket.value;
+  ticket.value = '22';
+  await settle();
+  ticket.value = id;
+  await settle();
+  pick('88');
+  expect(value.value).toBeUndefined();
+  const table = find('table')!;
+  api.current = false;
+  table['row-selection'].onSelect(table['data-source'][0]);
+  find('selector')!['onUpdate:value']('89');
+  expect(value.value).toBeUndefined();
+});
+
+it('工价撤权即清空并重新取数，恢复后必须拿到新值才展示', async () => {
+  api.read.mockResolvedValue({ data: [{ ...first, price: '11.11' }] });
+  const { find } = await mount();
+  const rows = () => find('table')!['data-source'];
+  expect(rows()[0].price).toBe('11.11');
+  api.hidden.add('processOperation.price');
+  await settle();
+  expect(rows()[0].price).toBeUndefined();
+  api.read.mockResolvedValue({ data: [{ ...first, price: '12.12' }] });
+  api.hidden.delete('processOperation.price');
+  await settle();
+  expect(rows()[0].price).toBe('12.12');
+});
+
+it('工序档案撤权时停止独立改选，恢复后不接受旧步骤或非主键值', async () => {
+  const { find, value } = await mount();
+  const old = find('table')!;
+  api.hidden.add('processOperation.name');
+  await settle();
+  expect(find('selector')!.disabled).toBe(true);
+  expect(find('table')).toBeUndefined();
+  api.hidden.clear();
+  await settle();
+  old['row-selection'].onSelect(old['data-source'][0]);
+  find('selector')!['onUpdate:value']('001');
+  expect(value.value).toBeUndefined();
+  find('selector')!['onUpdate:value']('111');
+  expect(value.value).toBe('111');
+});
+
+it('拒绝重复步骤及无效工序主键', async () => {
+  api.read.mockResolvedValueOnce({ data: [first, first] }).mockResolvedValueOnce({ data: [{ ...first, processId: '0' }] });
+  const { find, root } = await mount();
+  expect(find('table')).toBeUndefined();
+  await click(root, '重试');
+  expect(find('table')).toBeUndefined();
+  expect(find('alert')!.message).toContain('加载失败');
 });
