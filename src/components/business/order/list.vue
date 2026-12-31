@@ -66,7 +66,7 @@
     <a-card :bordered="false" size="small">
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button type="primary" v-if="can('add')" :disabled="blocked || !canCreate" @click="editor?.start()"><PlusOutlined />新单</a-button>
+          <a-button type="primary" v-if="can('add')" :disabled="blocked || !creation.manual" :title="creation.hint || undefined" @click="startNew"><PlusOutlined />新单</a-button>
           <a-button :disabled="!target || blocked" @click="companyTools ? companyTools.detail(target?.id, () => target && list.open(target)) : target && list.open(target)">详情</a-button>
           <slot name="related" :target="target" :targets="list.targets" :blocked="blocked" :reload="load" />
           <a-button
@@ -143,6 +143,7 @@
           />
         </div>
       </div>
+      <a-alert v-if="!failed && creation.hint" class="create-hint" :message="creation.hint" type="info" show-icon />
       <a-alert v-if="failed" message="加载失败，请刷新重试" type="error" show-icon />
       <RecordTable
         v-else
@@ -224,6 +225,9 @@
   <a-result v-else status="403" title="请检查单据查询权限" />
 </template>
 <script setup lang="ts">
+  import { canReadItem } from '/@/api/business/product/item/item-model';
+  import { canReadPairs } from './components/production-item';
+  import { orderCreationAccess } from './components/creation-access';
   import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { useOrderColumns } from '/@/components/business/order/reference-columns';
   import { defineAsyncComponent as companyComponent } from 'vue';
@@ -334,14 +338,17 @@
       .filter(Boolean)
       .join(' / ')
   );
-  const canImport = computed(
-    () =>
-      can('add') &&
-      canReadArchive.value &&
-      (requisition || canSelectParty.value) &&
-      [requisition ? 'requestType' : 'partyId', 'orderDate', 'deliveryDate', 'lines', 'itemId', 'quantity'].every(createField)
-  );
-  const canCreate = computed(() => canImport.value && !!itemHint.value);
+  const creation = computed(() => orderCreationAccess({
+    production, requisition, canAdd: can('add') && user.permissionsReady,
+    archive: canReadArchive.value, party: canSelectParty.value, canListItem: !!itemHint.value, createField,
+    stage: !production || canReadItem(user),
+    pairs: !production || canReadPairs((resource, field) => user.canViewField(resource, field)),
+  }));
+  const canImport = computed(() => creation.value.importable);
+  const canCreate = computed(() => creation.value.copyable);
+  function startNew() {
+    if (!blocked.value && creation.value.manual) editor.value?.start();
+  }
   const importFields = computed(() => orderImportColumns(props.kind).filter((c) => c.field === 'groupKey' || createField(c.field)));
   const statusColor: Record<string, string> = { DRAFT: 'gold', SUBMITTED: 'gold', APPROVED: 'processing', FINANCED: 'success', CLOSED: 'default', CANCELLED: 'error' };
   const rows = ref<Order[]>([]),
@@ -753,6 +760,10 @@
   });
 </script>
 <style scoped>
+  .create-hint {
+    margin-bottom: 8px;
+    overflow-wrap: anywhere;
+  }
   .order-list {
     min-width: 0;
     container-type: inline-size;
