@@ -1,10 +1,11 @@
-import { computed, ref, shallowReactive, shallowRef, type Ref } from 'vue';
+import { computed, ref, shallowReactive, shallowRef, watch, type Ref } from 'vue';
 import { Modal, message } from 'ant-design-vue';
 import { useUserStore } from '/@/store/modules/system/user';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
 import type { CustomerArchiveVO } from '/@/api/business/customer/customer-model';
 import { canReadItem, type Item } from '/@/api/business/product/item/item-model';
 import type { Line, Order } from '/@/api/business/order/order-api';
+import { assignOrderSku, canReadOrderSku, orderSkuOptions } from '/@/api/business/order/production-sku';
 import type { Suggestion } from '/@/components/business/order/components/archive-fill';
 import { defaultVariants, type ArchiveVariant } from '/@/components/business/order/components/po-grid';
 import {
@@ -165,9 +166,35 @@ export function useProductionStyle(options: Options) {
     const style = styles.get(row.itemId || '');
     return !!style && canReadItem(user, style.item) && style.accepts({ color: row.color, colorCode: row.colorCode, sizeName });
   }
+  const showSku = computed(() => production && view('lines') && canReadOrderSku(user));
+  function mayEditSku(line: Line) {
+    return showSku.value && !fixed() && !draft.value.skuSelectionLocked && mayPick() && canReadPairs(read) &&
+      lineWrite('skuId', line) && (!line.id || typeof line.skuRecorded === 'boolean');
+  }
+  function skuChoices(line: Line) {
+    const source = line.itemId && styles.get(line.itemId);
+    if (!mayEditSku(line) || !source || !source.skuRows) return [];
+    return orderSkuOptions(user, source.item, source.skuRows(line), draft.value.brandId);
+  }
+  function chooseSku(line: Line, value?: { value: string }) {
+    if (busy() || !mayEditSku(line) || !draft.value.lines?.includes(line)) return;
+    const selected = value ? skuChoices(line).find(row => row.value === value.value) : undefined;
+    if (value && !selected) return message.warning('规格已不可用，请刷新款号后重新选择');
+    assignOrderSku(line, selected);
+  }
+  // 纵向明细和配码矩阵共用同一行对象。换款色码只撤下该行旧选择，保留其他 PO 和交期。
+  watch(() => production ? new Map((draft.value.lines || []).map(line => [
+    line, JSON.stringify([line.itemId, line.colorCode, line.color, line.sizeName]),
+  ])) : undefined, (next, before) => {
+    if (!before || !next) return;
+    for (const [line, key] of next) {
+      if (line.skuId && before.has(line) && before.get(line) !== key && mayEditSku(line)) assignOrderSku(line);
+    }
+  });
   function changes(initial: Order) {
     return changedVariants(draft.value.lines ?? [], initial.lines ?? []);
   }
   return { browser, show, manual, canChoose, canBrowseCustomer, customerFilter, main, label, mayAdd,
-    matrixRevision, open, reset, choose, chooseCustomer, changeCustomer, newLine, remember, accepts, changes, styles };
+    matrixRevision, open, reset, choose, chooseCustomer, changeCustomer, newLine, remember, accepts, changes, styles,
+    showSku, mayEditSku, skuChoices, chooseSku };
 }

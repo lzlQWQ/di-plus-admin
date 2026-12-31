@@ -502,7 +502,27 @@
                 <a-button type="link" size="small" :disabled="busy || !line.itemId" title="试算供应商价、查询历史采购价" @click="previewPrice(line)">查价</a-button>
               </div>
               <div v-else data-change-field="lines">
-                <template v-if="!lineWrite(column.dataIndex, line) || sourceLocked(line, column.dataIndex)">
+                <template v-if="column.dataIndex === 'skuId'">
+                  <a-select
+                    v-if="!reverseMps && style.mayEditSku(line)"
+                    show-search
+                    allow-clear
+                    label-in-value
+                    option-filter-prop="label"
+                    aria-label="订单规格"
+                    :disabled="busy || !line.itemId || !line.color || !line.sizeName"
+                    :value="line.skuId ? { value: line.skuId, label: line.skuBarcode } : undefined"
+                    :placeholder="line.id && line.skuRecorded === false ? '未记录 SKU' : '选填，按条码选规格'"
+                    :options="style.skuChoices(line)"
+                    :dropdown-match-select-width="320"
+                    not-found-content="暂无匹配的已授权规格，请核对品牌和色码"
+                    style="width: 100%"
+                    @focus="loadDetails(line)"
+                    @change="style.chooseSku(line, $event)"
+                  />
+                  <span v-else class="readonly">{{ lineText(line, 'skuId') }}</span>
+                </template>
+                <template v-else-if="!lineWrite(column.dataIndex, line) || sourceLocked(line, column.dataIndex)">
                   <span class="readonly" :class="{ 'wrap-code': column.dataIndex === 'colorCode' }" :title="lineText(line, column.dataIndex)">{{ lineText(line, column.dataIndex) }}</span>
                 </template>
                 <a-auto-complete
@@ -847,6 +867,7 @@
   import OrderArchiveBrowser from '/@/components/business/order/components/order-archive-browser.vue';
   import { useProductionStyle } from '/@/components/business/order/components/use-production-style';
   import { onlyStyle } from '/@/components/business/order/components/production-item';
+  import { orderSkuPatch, orderSkuText } from '/@/api/business/order/production-sku';
   import { canReadItem, itemStageAccess, type Item } from '/@/api/business/product/item/item-model';
   import { ref, shallowRef, computed, reactive, nextTick, watch, inject, onBeforeUnmount, toRaw } from 'vue';
   import { message, Modal, theme } from 'ant-design-vue';
@@ -1193,7 +1214,9 @@
   const pricingPreview = ref<InstanceType<typeof PricingPreview>>();
   const canAdjust = (row: Line) => !purchase || canChangePrice(row, pricing.can('adjust'));
   const lineWrite = (k: string, row: Line) => write('lines') && lineView(k) && user.canEditField(props.kind + 'Line' + (row.id ? '' : 'Create'), k)
-    && (k !== 'price' || canAdjust(row));
+    && (k !== 'price' || canAdjust(row))
+    && (!production || !row.skuRecorded || !['color', 'colorCode', 'sizeName'].includes(k) ||
+      user.canEditField(props.kind + 'Line' + (row.id ? '' : 'Create'), 'skuId'));
   const matrixWrite = (key: string, line: Line) => lineWrite(key, line) && !(sampleSource.value && sourceLocked(line, key));
   const priceWritable = (line: Line) => lineWrite('price', line) && !sourceLocked(line, 'price');
   const showPrice = computed(() => purchase && view('lines') && ['partyId', 'currencyId', 'orderDate'].every(view) &&
@@ -1486,7 +1509,8 @@
         key: 'base',
         title: '基本资料',
         fields: production
-          ? ['colorCode', 'sizeName', 'unitName', 'quantity', 'price', 'amount', 'dueDate', 'note']
+          ? ['colorCode', 'sizeName', ...(style.showSku.value && !props.reverseMps ? ['skuId'] : []),
+              'unitName', 'quantity', 'price', 'amount', 'dueDate', 'note']
           : [
               'spec',
               'colorCode',
@@ -1881,7 +1905,7 @@
       title: (k === 'itemId' ? (production ? '款号 · 款名' : '编码 · 物料名称') : labels[k]) + (['itemId', 'quantity'].includes(k) ? ' *' : ''),
       dataIndex: k,
       width:
-        k === 'price' && showPrice.value ? 178 : k === 'itemId'
+        k === 'skuId' ? 242 : k === 'price' && showPrice.value ? 178 : k === 'itemId'
           ? 236
           : k.endsWith('Date')
           ? 160
@@ -1927,6 +1951,7 @@
   ]);
   const itemLabel = (l: Line) => [lineView('itemCode') && l.itemCode, lineView('itemName') && l.itemName].filter(Boolean).join(' · ');
   function lineText(line: Line, k: string) {
+    if (k === 'skuId') return style.showSku.value ? orderSkuText(line) : '—';
     if (k === 'itemId') return itemLabel(line) || '—';
     if (k === 'suggestedSupplierId') return line.suggestedSupplierName || '—';
     if (k === 'cuttingPlanId') return line.cuttingPlanNo || '—';
@@ -1944,6 +1969,9 @@
     if (!list || !write('lines')) return;
     const pos = list.indexOf(line);
     if (line.id && !lineWrite('quantity', line)) return;
+    if (production && line.id && line.skuRecorded && !style.mayEditSku(line)) {
+      return message.warning('请核对原行订单规格修改权限');
+    }
     if (pos >= 0) {
       list.splice(pos, 1);
       design.queue('详情·明细·移除');
@@ -3150,6 +3178,13 @@
           entry.cuttingPlanVersion = line.cuttingPlanVersion;
         }
         if (rowColumns.patch('lines',line,before,entry)) changed = true;
+        if (production && !props.reverseMps && style.mayEditSku(line)) {
+          const sku = orderSkuPatch(line, before);
+          if (sku) {
+            Object.assign(entry, sku);
+            changed = true;
+          }
+        }
         if (!before || initial.lines?.[index]?.id !== line.id) changed = true;
         for (const key of lineKeys) {
           if (!lineWrite(key, line) || (before?.[key] ?? null) === (line[key] ?? null)) continue;
@@ -3326,6 +3361,11 @@
         const selected = style.styles.get(id);
         if (!selected || !canReadItem(user, selected.item)) return invalid('无法核对款号与可用规格，请检查档案或权限');
         for (const line of changed) {
+          if (line.skuId && !style.skuChoices(line).some(option => option.value === line.skuId && option.version === line.skuVersion)) {
+            tab.value = 'vertical';
+            lineGroup.value = 'base';
+            return message.warning('第 ' + linePositions.value.get(line) + ' 行订单规格已变化，请核对品牌、色码和权限后重选');
+          }
           if (!line.color || !line.sizeName || !selected.accepts(line)) {
             revealLines();
             return message.warning('第 ' + linePositions.value.get(line) + ' 行需要选择该款可用的颜色和尺码组合');

@@ -595,6 +595,7 @@ export const TABLE_ID_CONST = {
     WORKDAY: 30978, // 年月周工作日历
     ORDER_TRACK: 30979, // 订单进度汇总
     ORDER_TRACK_LINE: 30980, // 订单分色分码进度
+    ORDER_TRACK_SKU: 32065, // 订单原行选定的货品规格
     ORDER_TRACK_DETAIL: 30981, // 单张订单的分色分码明细
     ORDER_TRACK_MATERIAL: 30982, // 齐料明细
     ORDER_TRACK_TASK: 31414, // 生产订单进度 · 订单任务

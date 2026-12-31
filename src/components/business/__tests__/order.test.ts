@@ -24,6 +24,8 @@ import { productStyleApi } from '/@/api/business/product/style/style-api';
 import { productSizeGroupApi } from '/@/api/business/product/size-group/size-group-api';
 import { productCategoryApi } from '/@/api/business/product/category/category-api';
 import type { Item } from '/@/api/business/product/item/item-model';
+import { orderSkuPatch, orderSkuText } from '/@/api/business/order/production-sku';
+import { useProductionStyle } from '/@/components/business/order/components/use-production-style';
 import { changedVariants, onlyStyle, productionItemQuery, productionStyle, styleDefaults } from '/@/components/business/order/components/production-item';
 
 const {
@@ -738,6 +740,92 @@ describe('业务候选浏览与原下拉联动', () => {
     expect(await confirmArchive(request, result.rows[0], 'F', 3, 15, () => true)).toBeUndefined();
     expect(materialItemApi.queryPage).toHaveBeenLastCalledWith({ keyword: 'F', pageNum: 3, pageSize: 15, supplyArchiveId: '700', disabledFlag: false });
     expect(describeArchive(request).tableId).not.toBe(describeArchive({ ...request, fabric: false }).tableId);
+  });
+});
+
+describe('订单规格只按原始货品规格主键绑定', () => {
+  function setup() {
+    permState.permissions.add('product:barcode:query');
+    permState.permissions.add('product:brand:query');
+    const item = demoStyle();
+    const common = { itemId: item.id, itemColorId: 'C1', itemSizeId: 'N1', disabledFlag: false, version: 0, subItemCode: '' };
+    item.skus = [
+      { ...common, id: '9007199254740994', barcode: '0001' },
+      { ...common, id: '9007199254740995', barcode: '0002', subItemCode: '子款甲', version: 3 },
+      { ...common, id: '5', barcode: '0003', disabledFlag: true },
+      { ...common, id: '7', barcode: '0004', itemBrandId: 'B1' },
+      { ...common, id: '8', barcode: '0005', itemId: '其他款号' },
+    ];
+    item.brands = [{ id: 'B1', brandId: '23', primaryFlag: false, brandName: '授权品牌' }];
+    const draft = ref<Order>({ lines: ['A', 'B'].map(po => ({ itemId: item.id, color: '蓝', colorCode: 'BL', sizeName: 'M', po, quantity: '2' })) });
+    const style = useProductionStyle({
+      production: true, draft, busy: () => false, mayPick: () => true, fixed: () => false, view: () => true,
+      lineView: () => true, lineWrite: () => !permState.readonlyFields.has('productionOrderLine.skuId'),
+      canFill: () => true, catalog: () => { throw new Error('不得由色码推算规格'); },
+    });
+    style.remember(item);
+    return { item, draft, style, first: draft.value.lines![0], second: draft.value.lines![1] };
+  }
+
+  it('相同款色码的不同 PO 可选不同规格，保留前导零和大整数主键，未选择不提交', () => {
+    const { first, second, style } = setup();
+    const choices = style.skuChoices(first);
+    expect(choices.map(row => row.label)).toEqual(['0001', '0002 · 子款甲']);
+    expect(orderSkuPatch(first)).toBeUndefined();
+    style.chooseSku(first, choices[0]);
+    style.chooseSku(second, choices[1]);
+    expect(orderSkuText(first)).toBe('0001');
+    expect(orderSkuPatch(first)).toEqual({ skuId: '9007199254740994', skuVersion: 0 });
+    expect(orderSkuPatch(second)).toEqual({ skuId: '9007199254740995', skuVersion: 3 });
+    expect(orderSkuPatch(first, { ...first, quantity: '1' })).toBeUndefined();
+    expect(orderSkuText({})).toBe('—');
+    expect(orderSkuText({ skuRecorded: false })).toBe('未记录 SKU');
+  });
+
+  it('变更单行色码撤下原规格，其他行、数量和 PO 留存，历史原行未显式选择则保持空白', async () => {
+    const { first, second, style } = setup();
+    first.id = '12';
+    first.skuRecorded = false;
+    style.chooseSku(first, style.skuChoices(first)[0]);
+    style.chooseSku(second, style.skuChoices(second)[1]);
+    const before = { ...first };
+    first.sizeName = 'L';
+    await settle();
+    expect(first.skuId).toBeUndefined();
+    expect(first).toMatchObject({ po: 'A', quantity: '2', skuRecorded: false });
+    expect(orderSkuPatch(first, before)).toEqual({ skuId: null, skuVersion: null });
+    expect(orderSkuText(second)).toBe('0002');
+    expect(style.skuChoices(first)).toEqual([]);
+  });
+
+  it('订单品牌必须与款号品牌关系一致，品牌范围、规格只读及来源锁分别生效', () => {
+    const { first, draft, style } = setup();
+    draft.value.brandId = '23';
+    expect(style.skuChoices(first).map(row => row.label)).toContain('0004 · 授权品牌');
+    draft.value.brandId = '24';
+    expect(style.skuChoices(first)).toHaveLength(2);
+    draft.value.brandId = '23';
+    permState.hiddenFields.add('productBrand.name');
+    expect(style.skuChoices(first)).toHaveLength(2);
+    permState.hiddenFields.add('productBarcode.subItemCode');
+    expect(style.skuChoices(first)).toHaveLength(1);
+    permState.readonlyFields.add('productionOrderLine.skuId');
+    expect(style.mayEditSku(first)).toBe(false);
+    permState.readonlyFields.clear();
+    draft.value.skuSelectionLocked = true;
+    expect(style.skuChoices(first)).toHaveLength(0);
+  });
+
+  it('撤权后旧候选不能带入，旧行只改数量不重验规格版本', () => {
+    const { first, style } = setup();
+    const option = style.skuChoices(first)[0];
+    permState.permissions.delete('product:barcode:query');
+    style.chooseSku(first, option);
+    expect(first.skuId).toBeUndefined();
+    expect(style.skuChoices(first)).toEqual([]);
+    const old = { ...first, id: '1', skuId: '99', skuVersion: 1 };
+    expect(changedVariants([{ ...old, quantity: '3' }], [old])).toEqual([]);
+    expect(changedVariants([{ ...old, skuId: '98', skuVersion: 2 }], [old])).toHaveLength(1);
   });
 });
 

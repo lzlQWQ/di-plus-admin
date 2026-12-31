@@ -170,7 +170,7 @@ async function mount() {
   cleanups.push(() => app.unmount());
   await settle();
   const find = (type: string) => all(root).find((el) => el.type === type)!;
-  const mode = async (value: boolean | 'factory') => {
+  const mode = async (value: boolean | 'factory' | 'sku') => {
     const el = find('a-radio-group').props;
     el['onUpdate:value'](value);
     el.onChange();
@@ -178,6 +178,54 @@ async function mount() {
   };
   return { find, root, mode };
 }
+
+it('订单明细-SKU 展示已选条码与未记录行，切回分色分码不保留规格条件', async () => {
+  const { root, mode } = await mount();
+  api.page.mockResolvedValueOnce({ data: { total: 2, list: [
+    { ...first, skuId: '9007199254740994', skuBarcode: '0000123', skuRecorded: true },
+    { ...second, skuRecorded: false },
+  ] } });
+  await mode('sku');
+  expect(api.page.mock.lastCall?.[0]).toMatchObject({ split: true, skuDetail: true });
+  expect(content(root)).toContain('0000123');
+  expect(content(root)).toContain('未记录 SKU');
+  await mode(true);
+  expect(api.page.mock.lastCall?.[0].skuDetail).toBeUndefined();
+  expect(content(root)).not.toContain('0000123');
+});
+
+it('允许 150 字符完整条码查询，切回普通进度不得截断后沿用', async () => {
+  const { mode, find } = await mount();
+  const barcode = '0'.repeat(149) + '8';
+  await mode('sku');
+  expect(find('a-input').props.maxlength).toBe(150);
+  find('a-input').props['onUpdate:value'](barcode);
+  find('a-form').props.onFinish();
+  await settle();
+  expect(api.page.mock.lastCall?.[0].keyword).toBe(barcode);
+  await mode(true);
+  expect(find('a-input').props.maxlength).toBe(120);
+  expect(api.page.mock.lastCall?.[0].keyword).toBeUndefined();
+});
+
+it('订单规格查询及导出使用原单和条码交集，撤权后清除筛选、排序和模式', () => {
+  const view = access(user, () => true).view;
+  const input = { pageNum: 1, pageSize: 20, split: true, skuDetail: true, headerSort: { field: 'skuBarcode', asc: true },
+    headerFilters: [{ field: 'price', value: '10' }, { field: 'skuBarcode', value: '0001' }] };
+  expect(queryFor(input, view)).toMatchObject(input);
+  denied.add('productionOrderLine.price');
+  expect(queryFor(input, view).headerFilters).toHaveLength(1);
+  denied.add('productBarcode.barcode');
+  expect(view('skuBarcode')).toBe(false);
+  const revoked = queryFor({ ...input, keyword: '0001' }, view);
+  expect(revoked.keyword).toBeUndefined();
+  expect(revoked.headerFilters).toEqual([]);
+  expect(revoked.headerSort).toBeUndefined();
+  expect(revoked.skuDetail).toBeUndefined();
+  denied.clear();
+  expect(queryFor({ ...input, byFactory: true }, view).skuDetail).toBeUndefined();
+  expect(queryFor({ ...input, split: false }, view).headerFilters).toEqual([]);
+});
 
 it('独立备注筛选、排序只属于配码行，汇总不带来源备注条件', () => {
   const query = { pageNum: 1, pageSize: 20, split: true, noteFilter: '{"ext_1":["0"]}', noteSort: 'ext_1', noteAsc: false };

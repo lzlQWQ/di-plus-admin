@@ -3,6 +3,7 @@ import type { NoteQuery, NoteRow } from '/@/components/business/report-note/note
 import type { Values } from '/@/components/business/design/page-design';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 import { displayDecimal } from '/@/lib/decimal';
+import { canReadOrderSku } from '/@/api/business/order/production-sku';
 
 export const trackPath = '/business/track/list';
 export const dimensions = { itemCode: '款号', itemName: '款名', po: 'PO', color: '颜色', size: '尺码' };
@@ -18,9 +19,17 @@ export const quantities = {
   reportedQty: '报工合格',
   outsourcedQty: '外协净收',
 };
+const skuTitles = {
+  skuBarcode: '订单规格条码',
+  colorCode: '色号',
+  lineDueDate: '明细交期',
+  cycleDays: '生产周期（天）',
+  price: '单价',
+};
 export const titles = {
   orderNo: '生产单号',
   ...dimensions,
+  ...skuTitles,
   dueDate: '交货日期',
   factoryName: '指定加工厂',
   orderCount: '订单数',
@@ -66,6 +75,9 @@ export type TrackRow = {
   canOperate?: boolean;
   id: Id;
   orderId: Id;
+  skuId?: Id;
+  skuRecorded?: boolean;
+  cycleDays?: number;
   orderCount?: number;
   itemCount?: number;
   readyCount?: number;
@@ -74,13 +86,14 @@ export type TrackRow = {
   materials?: TrackMaterial[];
   extensions?: Values;
 } & NoteRow & Partial<Record<keyof typeof states, boolean>> &
-  Partial<Record<Exclude<keyof typeof titles, keyof typeof states | 'readyCount' | 'materialCount' | 'orderCount' | 'itemCount'>, string>>;
+  Partial<Record<Exclude<keyof typeof titles, keyof typeof states | 'readyCount' | 'materialCount' | 'orderCount' | 'itemCount' | 'cycleDays'>, string>>;
 export interface TrackQuery extends HeaderQuery, NoteQuery {
   pageNum: number;
   pageSize: number;
   orderId?: Id;
   keyword?: string;
   split?: boolean;
+  skuDetail?: boolean;
   byFactory?: boolean;
   factoryId?: Id;
   ready?: boolean;
@@ -133,6 +146,10 @@ export function access(user: Access, split: () => boolean = () => false) {
       return view('orderNo') && source('factoryId') && user.hasPermission('partner:factory:query')
         && ['code', 'name'].every((name) => user.canViewField('partnerFactory', name));
     }
+    if (key === 'skuBarcode') return view('lines') && canReadOrderSku(user);
+    if (key === 'colorCode' || key === 'price') return view('skuBarcode') && line(key);
+    if (key === 'lineDueDate') return view('skuBarcode') && line('dueDate');
+    if (key === 'cycleDays') return view('skuBarcode') && source('cycleDays');
     if (key === 'factoryDueDate') return view('lines') && line('factoryDueDate');
     if (['nodeName', 'nodeState', 'nodeRemark', 'actualDate', 'plannedDate'].includes(key)) {
       const node = (name: string) => user.canViewField('productionOrderMilestone', name);
@@ -201,18 +218,19 @@ export function access(user: Access, split: () => boolean = () => false) {
   };
 }
 export const canTrack = (row?: { id?: Id; status?: string }) => !!row?.id && ['APPROVED', 'FINANCED', 'CLOSED'].includes(row.status || '');
-export function dataKeys(split: boolean, view: (key: string) => boolean) {
-  return orderFields.filter((key) => !['orderCount', 'itemCount'].includes(key) && view(key) && ((split && view('lines')) || !['color', 'size'].includes(key)));
+export function dataKeys(split: boolean, view: (key: string) => boolean, skuDetail = false) {
+  return orderFields.filter((key) => (!Object.hasOwn(skuTitles, key) || (split && skuDetail && view('skuBarcode'))) &&
+    !['orderCount', 'itemCount'].includes(key) && view(key) && ((split && view('lines')) || !['color', 'size'].includes(key)));
 }
 export const isNumeric = (key: string) =>
   Object.hasOwn(quantities, key) ||
-  ['orderCount', 'itemCount', 'readyCount', 'materialCount', 'plannedQty', 'suppliedQty', 'shortageQty', 'singleQty', 'availableSets'].includes(key);
+  ['cycleDays', 'price', 'orderCount', 'itemCount', 'readyCount', 'materialCount', 'plannedQty', 'suppliedQty', 'shortageQty', 'singleQty', 'availableSets'].includes(key);
 export function trackColumn(key: string, material = false, local = false) {
   const labels: Record<string, string> = material ? materialTitles : titles;
   return {
     title: labels[key],
     dataIndex: key,
-    width: ['orderNo', 'externalNo', 'itemCode', 'itemName'].includes(key) ? 192 : key === 'completionRate' ? 144 : 126,
+    width: ['orderNo', 'externalNo', 'itemCode', 'itemName', 'skuBarcode'].includes(key) ? 192 : key === 'completionRate' ? 144 : 126,
     align: isNumeric(key) ? 'right' : undefined,
     headerQuery: !local && Object.hasOwn(states, key) ? 'resize' : true,
   };
@@ -227,7 +245,8 @@ export function formatted(key: string, value: unknown) {
 export function queryFor(input: TrackQuery, view: (key: string) => boolean, sourceKeys: string[] = []): TrackQuery {
   const byFactory = !!input.byFactory && view('factoryName');
   const split = !byFactory && !!input.split && view('lines');
-  const visible = new Set<string>(byFactory ? factoryFields.filter(view) : dataKeys(split, view).filter((key) => !Object.hasOwn(states, key)));
+  const skuDetail = split && !!input.skuDetail && view('skuBarcode');
+  const visible = new Set<string>(byFactory ? factoryFields.filter(view) : dataKeys(split, view, skuDetail).filter((key) => !Object.hasOwn(states, key)));
   // 列头交互和已应用的导出条件使用同一份可见来源目录。
   const source = input.headerSort?.field ?? input.sourceSort;
   const dynamic = !byFactory && source && sourceKeys.includes(source) && !Object.hasOwn(titles, source);
@@ -235,12 +254,14 @@ export function queryFor(input: TrackQuery, view: (key: string) => boolean, sour
     pageNum: input.pageNum,
     pageSize: input.pageSize,
     split,
+    ...(skuDetail ? { skuDetail: true } : {}),
     ...(split && input.noteFilter ? { noteFilter: input.noteFilter } : {}),
     ...(split && !input.headerSort && !dynamic && input.noteSort ? { noteSort: input.noteSort, noteAsc: input.noteAsc } : {}),
     ...(byFactory ? { byFactory: true } : {}),
     ...(input.factoryId && !byFactory && view('factoryName') ? { factoryId: input.factoryId } : {}),
     orderId: input.orderId,
-    keyword: ['orderNo', 'externalNo', 'itemCode', 'itemName', 'po'].some(view) ? input.keyword?.trim() || undefined : undefined,
+    keyword: skuDetail || (!input.skuDetail && ['orderNo', 'externalNo', 'itemCode', 'itemName', 'po'].some(view))
+      ? input.keyword?.trim() || undefined : undefined,
     ready: view('ready') ? input.ready : undefined,
     completed: view('completed') ? input.completed : undefined,
     overdue: view('overdue') ? input.overdue : undefined,

@@ -12,11 +12,12 @@
           <a-radio-group v-model:value="mode" aria-label="统计方式" button-style="solid" @change="changeMode">
             <a-radio-button :value="false">订单汇总</a-radio-button>
             <a-radio-button v-if="view('lines')" :value="true">分色分码</a-radio-button>
+            <a-radio-button v-if="view('skuBarcode')" value="sku">订单明细-SKU</a-radio-button>
             <a-radio-button v-if="view('factoryName')" value="factory">加工厂汇总</a-radio-button>
           </a-radio-group>
         </a-form-item>
         <a-form-item v-if="hint" class="query-form-item">
-          <a-input v-model:value.trim="draft.keyword" :placeholder="hint" :title="hint" :aria-label="hint" :maxlength="120" allow-clear />
+          <a-input v-model:value.trim="draft.keyword" :placeholder="hint" :title="hint" :aria-label="hint" :maxlength="skuDetail ? 150 : 120" allow-clear />
         </a-form-item>
         <a-form-item v-if="view('dueDate')" label="交期" class="query-form-item">
           <a-range-picker v-model:value="dates" value-format="YYYY-MM-DD" @change="changeDate" />
@@ -76,7 +77,7 @@
           <TableOperator
             v-if="base.length"
             :key="columnKey"
-            :table-id="byFactory ? TABLE_ID_CONST.BUSINESS.ORDER_TRACK_FACTORY : split ? TABLE_ID_CONST.BUSINESS.ORDER_TRACK_LINE : TABLE_ID_CONST.BUSINESS.ORDER_TRACK"
+            :table-id="skuDetail ? TABLE_ID_CONST.BUSINESS.ORDER_TRACK_SKU : byFactory ? TABLE_ID_CONST.BUSINESS.ORDER_TRACK_FACTORY : split ? TABLE_ID_CONST.BUSINESS.ORDER_TRACK_LINE : TABLE_ID_CONST.BUSINESS.ORDER_TRACK"
             :model-value="columns"
             :refresh="refresh"
             @update:model-value="setColumns"
@@ -102,6 +103,9 @@
       >
         <template #bodyCell="{ record, column, text }">
           <a v-if="column.dataIndex === (byFactory ? 'factoryName' : 'orderNo') && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
+          <template v-else-if="column.dataIndex === 'skuBarcode'">
+            {{ record.skuRecorded === false ? '未记录 SKU' : record.skuRecorded === true ? text : '—' }}
+          </template>
           <template v-else-if="column.dataIndex === 'status'">{{ text === 'APPROVED' ? '已审核' : statusNames[text] || '—' }}</template>
           <a-tag v-else-if="Object.hasOwn(states, column.dataIndex) && text != null" :color="tagColor(column.dataIndex, text)">
             {{ formatted(column.dataIndex, text) }}
@@ -188,8 +192,9 @@
   const router = useRouter();
   const route = useRoute();
   const user = useUserStore();
-  const mode = ref<boolean | 'factory'>(false);
-  const split = computed(() => mode.value === true);
+  const mode = ref<boolean | 'factory' | 'sku'>(false);
+  const skuDetail = computed(() => mode.value === 'sku');
+  const split = computed(() => mode.value === true || skuDetail.value);
   const byFactory = computed(() => mode.value === 'factory');
   const factory = ref<TrackRow>();
   const rights = access(user, () => split.value);
@@ -200,7 +205,8 @@
   const orderId = ref<string>();
   const extensions = ref<InstanceType<typeof SourceFilter>>();
   const hint = computed(() =>
-    (['orderNo', 'externalNo', 'itemCode', 'itemName', 'po', 'factoryName', 'nodeName', 'nodeRemark'] as const)
+    (['orderNo', 'externalNo', 'itemCode', 'itemName', 'po', 'factoryName', 'nodeName', 'nodeRemark',
+      ...(skuDetail.value ? ['skuBarcode', 'colorCode'] as const : [])] as const)
       .filter(view)
       .map((key) => titles[key])
       .join(' / ')
@@ -243,7 +249,7 @@
     column.headerFilterGroup ? { ...column, headerQuery: true as const } : column));
   const sourceKeys = computed(() => dynamic.value.filter((column) => column.headerFilterGroup).map((column) => column.dataIndex));
   const base = computed<TableColumn[]>(() => byFactory.value ? factoryFields.filter(view).map((key) => trackColumn(key))
-    : [...dataKeys(split.value, view).map((key) => trackColumn(key)), ...dynamic.value, ...reportNotes.columns.value]);
+    : [...dataKeys(split.value, view, skuDetail.value).map((key) => trackColumn(key)), ...dynamic.value, ...reportNotes.columns.value]);
   const columnKey = computed(() => [mode.value, ...base.value.map((c) => c.dataIndex)].join('/'));
   const columns = ref<TableColumn[]>([]);
   function setColumns(next: TableColumn[]) {
@@ -325,6 +331,7 @@
         ...draft.value,
         ...paging,
         split: split.value,
+        skuDetail: skuDetail.value,
         byFactory: byFactory.value,
         factoryId: factory.value?.id,
         orderId: orderId.value,
@@ -363,9 +370,10 @@
     search();
   }
   function changeMode() {
+    if (!skuDetail.value && (draft.value.keyword?.length ?? 0) > 120) draft.value.keyword = undefined;
     if (!split.value) reportNotes.reset();
     if (byFactory.value) factory.value = undefined;
-    const next = queryFor({ ...paging, split: split.value, byFactory: byFactory.value }, view);
+    const next = queryFor({ ...paging, split: split.value, byFactory: byFactory.value, skuDetail: skuDetail.value }, view);
     if (byFactory.value || !paging.headerSort || !sourceKeys.value.includes(paging.headerSort.field)) paging.headerSort = next.headerSort;
     paging.headerFilters = next.headerFilters;
     search();

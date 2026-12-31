@@ -122,6 +122,10 @@ export interface Line {
   spec?: string;
   color?: string;
   sizeName?: string;
+  skuId?: Id;
+  skuVersion?: number;
+  skuBarcode?: string;
+  skuRecorded?: boolean;
   unitName?: string;
   quantity?: string;
   price?: string;
@@ -241,6 +245,7 @@ export interface Order {
   suitChoices?: { setItemId: Id; childItemId: Id; childItemCode: string }[];
   warningLinked?: boolean;
   sampleLinked?: boolean;
+  skuSelectionLocked?: boolean;
   extensions?: Record<string, string[]>;
   requestType?: 'ORDER' | 'SUPPLEMENT' | 'INDEPENDENT';
   autoCloseOddments?: boolean;
@@ -661,6 +666,7 @@ export const labels: Record<string, string> = {
   spec: '规格',
   color: '颜色',
   sizeName: '尺码',
+  skuId: '订单规格',
   unitName: '单位',
   quantity: '数量',
   price: '单价',

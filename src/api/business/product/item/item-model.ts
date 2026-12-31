@@ -209,6 +209,7 @@ export interface Combination {
   barcode?: string;
 }
 export interface Sku extends Combination, Identity, BarcodeDetails {
+  itemId?: Id;
   rowExtensions?: Record<string, string[]>;
   barcodeApprovedFlag?: boolean;
   tagPrice?: string;

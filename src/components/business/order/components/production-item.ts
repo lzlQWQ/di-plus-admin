@@ -1,4 +1,4 @@
-import type { Item, ItemQuery, ItemStage } from '/@/api/business/product/item/item-model';
+import type { Item, ItemQuery, ItemStage, Sku } from '/@/api/business/product/item/item-model';
 import type { CustomerArchiveVO } from '/@/api/business/customer/customer-model';
 import type { Line, Order } from '/@/api/business/order/order-api';
 import type { Id } from '/@/types/id';
@@ -8,6 +8,7 @@ type View = (resource: string, field: string) => boolean;
 type Choice = { id?: Id; code: string; name: string; disabledFlag?: boolean };
 export interface ProductionStyle {
   item: Item;
+  skuRows?: (line: Line) => Sku[];
   accepts: (line: Pick<Line, 'color' | 'colorCode' | 'sizeName'>) => boolean;
 }
 
@@ -83,6 +84,13 @@ export function productionStyle(data: Item, view: View): ProductionStyle {
   const sizeId = resolver(item.sizes);
   return {
     item,
+    skuRows(line) {
+      if (line.itemId !== item.id) return [];
+      const color = colorId(line.color, line.colorCode);
+      const size = sizeId(line.sizeName);
+      if (!color || !size || !pairs.get(color)?.has(size)) return [];
+      return skus.filter(sku => sku.disabledFlag === false && sku.itemColorId === color && sku.itemSizeId === size);
+    },
     accepts(line) {
       const color = colorId(line.color, line.colorCode);
       const size = sizeId(line.sizeName);
@@ -101,7 +109,8 @@ export function changedVariants(lines: Line[], initial: Line[]) {
   const previous = new Map(initial.filter(line => line.id).map(line => [line.id, line]));
   return lines.filter(line => {
     const before = line.id && previous.get(line.id);
-    return !before || (['itemId', 'color', 'colorCode', 'sizeName'] as const)
+    return !before || (!!line.skuId && (line.skuId !== before.skuId || line.skuVersion !== before.skuVersion)) ||
+      (['itemId', 'color', 'colorCode', 'sizeName'] as const)
       .some(key => (before[key] ?? '') !== (line[key] ?? ''));
   });
 }
