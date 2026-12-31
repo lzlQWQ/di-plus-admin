@@ -16,6 +16,7 @@
             :label="titles[key]" :required="write(key) && required(key)">
             <template v-if="!write(key)">
               <span class="readonly">{{ display(key) }}</span>
+              <ReferenceValues v-for="item in detailReferences(key)" :key="item.source" v-bind="item" />
               <span v-if="restricted(key)" class="blocked">无修改权限</span>
             </template>
             <a-date-picker v-else-if="key === 'date'" v-model:value="draft.date" value-format="YYYY-MM-DD"
@@ -42,7 +43,7 @@
         </a-form>
         <template v-if="returning">
           <p class="hint">每张借出单生成一张归还单，共用本页日期、经办人及补充资料。数量留空即还清该单，部分归还请填件数。</p>
-          <RecordTable :data-source="sources" :columns="returnColumns" row-key="id" bordered size="small"
+          <RecordTable :data-source="sources" :columns="returnDisplayColumns" @column-visibility="returnAnchors.changed" row-key="id" bordered size="small"
             :pagination="false" :scroll="{ x: 'max-content' }">
             <template #bodyCell="{ column, text, record }">
               <a-input v-if="column.dataIndex === 'returns'" v-model:value.trim="quantities[record.id]" data-change-field="returns"
@@ -66,7 +67,11 @@
       <RecordSection v-if="sourceKeys.length" title="制单与库存">
         <dl class="facts">
           <div v-for="key in sourceKeys" :key="key" :data-design-field="key">
-            <dt>{{ titles[key] }}</dt><dd>{{ display(key) }}</dd>
+            <dt>{{ titles[key] }}</dt>
+            <dd>
+              {{ display(key) }}
+              <ReferenceValues v-for="item in detailReferences(key)" :key="item.source" v-bind="item" />
+            </dd>
           </div>
         </dl>
       </RecordSection>
@@ -109,6 +114,8 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { useInlineFields } from '/@/components/business/design/inline';
   import { mainViolation } from '/@/components/business/design/value-rule';
   import { mpsSampleApi as api } from '/@/api/business/mps/sample/sample-api';
@@ -117,6 +124,7 @@
   import { above, availableUnits, changes, buildReturn, draftKeys, draftOf, integerText, lotIssue, resource, uncertain,
     useSampleAccess, validId, validQuantity, versioned } from './access';
   import LotBrowser from './components/lot-browser.vue';
+  import { useSampleColumns, useSampleDetails } from './references';
 
   type Receipt = { ids: Id[]; previous?: number; returns?: ReturnBody; op?: Action };
   const props = defineProps<{ navigation?: RecordNavigation; pending?: boolean }>();
@@ -175,6 +183,15 @@
     const item = selected.value && (lotFields.some(k => k === key) || key === 'available') ? selected.value : original.value;
     return displayValue(key, item && Reflect.get(item, labelKey(key)));
   }
+  const details = useSampleDetails(shown);
+  function detailReferences(key: string) {
+    if (!visible.value || busy.value || returning.value || savedIssue.value || !extra.ready.value) return [];
+    if (key === 'styleId' || key === 'binId') {
+      if (selected.value) return details(key, selected.value.value === draft.value.lotId ? selected.value : undefined);
+      if (view('lotId') && original.value?.lotId !== draft.value.lotId) return [];
+    }
+    return details(key, original.value);
+  }
   const returnColumns = computed(() => {
     const visibleKeys = ['number', 'mpsLineId', 'styleId', 'color', 'size', 'lotId', 'remainingQuantity'].filter(shown);
     return [...visibleKeys, 'returns'].map((key) => ({
@@ -182,6 +199,10 @@
       ellipsis: key !== 'returns', headerQuery: key === 'returns' ? 'resize' as const : true,
     }));
   });
+  const returnAnchors = useReferenceAnchors();
+  const returnReferences = useSampleColumns('returns', () => sources.value, shown, key =>
+    visible.value && returning.value && !busy.value && !savedIssue.value && extra.ready.value && returnAnchors.visible(key));
+  const returnDisplayColumns = computed(() => [...returnColumns.value, ...returnReferences.value]);
   const lineName = (row: SampleRecord) => view('number') && row.number || '第 ' + (sources.value.findIndex(item => item.id === row.id) + 1) + ' 张';
   const operations = computed(() => original.value ? (['approve', 'revoke', 'delete'] as Action[]).filter(can) : []);
   const reason = (op: Operation) => locked.value ? '请等待当前操作完成' : dirty.value ? '请先保存或放弃修改' :
@@ -201,6 +222,7 @@
     browsing.value = false;
     original.value = undefined;
     sources.value = [];
+    returnAnchors.changed();
     selected.value = undefined;
     draft.value = {};
     baseline.value = {};

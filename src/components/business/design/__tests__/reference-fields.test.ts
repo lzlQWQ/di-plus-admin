@@ -324,6 +324,12 @@ describe('档案引用动态列', () => {
       app.mount(root);
       try {
         await settle();
+        if (module === 'productBarcode' || module === 'productPrice') {
+          expect(api.get).not.toHaveBeenCalled();
+          expect(content(root)).toBe('');
+          user.operations.add('product:item:queryFormalItem');
+          await settle();
+        }
         expect(api.get).toHaveBeenCalledExactlyOnceWith('/admin/pageFields/' + module + '/references',
           { ids: '9007199254740993', view: 'detail' });
         expect(content(root)).toContain(modules[owner].title + '·测试');

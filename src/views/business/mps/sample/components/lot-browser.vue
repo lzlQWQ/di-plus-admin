@@ -6,7 +6,8 @@
         :maxlength="100" allow-clear :loading="busy" @search="search" />
       <span>只列出当前仓库中可用量至少一件、已关联生产制单和货品规格的成品批次。双击可带入。</span>
       <a-alert v-if="failure" type="warning" show-icon :message="failure" />
-      <RecordTable v-else :table-id="TABLE_ID_CONST.BUSINESS.MPS_SAMPLE_LOT" row-key="value" :columns="columns" :data-source="rows"
+      <RecordTable v-else :table-id="TABLE_ID_CONST.BUSINESS.MPS_SAMPLE_LOT" row-key="value" :columns="displayColumns"
+        @column-visibility="lotAnchors.changed" :data-source="rows"
         :custom-row="list.table.customRow" :record-view="list.table.recordView" :loading="busy" size="small" bordered
         :scroll="{ x: 'max-content', y: 'min(42dvh, 440px)' }" :pagination="false">
         <template #bodyCell="{ text }">{{ text || '—' }}</template>
@@ -29,11 +30,13 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { mpsSampleApi as api } from '/@/api/business/mps/sample/sample-api';
   import type { Lot } from '/@/api/business/mps/sample/sample-model';
   import type { Id } from '/@/types/id';
   import { labelKey, lotFields, titles } from '/@/constants/business/mps/sample/sample-const';
   import { lotIssue, useSampleAccess, validId } from '../access';
+  import { useSampleColumns } from '../references';
 
   const props = defineProps<{ warehouseId: Id; creating: boolean }>();
   const emit = defineEmits<{ cancel: []; select: [lot: Lot] }>();
@@ -46,6 +49,10 @@
   const columns = computed(() => [...lotFields.filter(view), ...(view('quantity') ? ['available'] : [])].map((field) => ({
     title: titles[field], dataIndex: labelKey(field), width: field.endsWith('Id') ? 182 : 112, ellipsis: true,
   })));
+  const lotAnchors = useReferenceAnchors();
+  const references = useSampleColumns('batch', () => rows.value, view, key =>
+    !busy.value && !failure.value && allowed() && lotAnchors.visible(key));
+  const displayColumns = computed(() => [...columns.value, ...references.value]);
   const list = useRecordList<Lot>(() => rows.value, { key: row => row.value, disabled: () => busy.value || !allowed(), open: apply });
   let generation = 0;
   async function search() {

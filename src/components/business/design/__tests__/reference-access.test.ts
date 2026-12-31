@@ -78,6 +78,7 @@ describe('引用来源和字段授权', () => {
 
   it('逐一撤销关联来源操作或必需字段都不能取列', () => {
     const dependencies: Partial<Record<Module, string[]>> = {
+      mpsSample: ['stock:otherout:query', 'stock:finished:query', 'basic:warehouse:query', 'mps:order:query'],
       attendanceRecord: ['personnel:employee:query', 'personnelEmployee.name'],
       workpaySheet: ['personnel:employee:query', 'personnelEmployee.name', 'workpaySheet.employeeId'],
       personnelCapacity: ['personnel:team:query', 'personnelTeam.name', 'personnelCapacity.teamId'],
@@ -153,6 +154,30 @@ afterEach(() => {
 });
 
 describe('授权列与实际来源键分开检查', () => {
+  it.each([
+    'stockOtherout.lines', 'stockOtherout.mpsLineId', 'stockFinished.mpsNo', 'stockFinished.skuId', 'basicWarehouse.code',
+    'product:barcode:query', 'productBarcode.itemColorId', 'productItem.skus', 'productionOrderLine.sizeName', 'mpsOrder.status',
+  ])('原借出单缺少 %s 时只读列，撤权后保留授权标题且旧值立即失效', async (key) => {
+    const state = open('mpsSample', [key]);
+    const url = '/admin/pageFields/mpsSample/references';
+    await settle();
+    expect(api.get).toHaveBeenCalledExactlyOnceWith(url, { view: 'list' });
+    expect(state.columns.value[0].companyDisplay(row)).toBe('—');
+    current.denied.clear();
+    await settle();
+    const column = state.columns.value[0];
+    expect(api.get).toHaveBeenLastCalledWith(url, { view: 'list', ids: row.id });
+    expect(column.companyDisplay(row)).toBe('有效');
+    current.denied.add(key);
+    expect(column.companyDisplay(row)).toBe('—');
+    await settle();
+    expect(api.get).toHaveBeenLastCalledWith(url, { view: 'list' });
+    expect(state.columns.value[0].companyDisplay(row)).toBe('—');
+    current.denied.add('mps:order:query');
+    await settle();
+    expect(state.columns.value).toEqual([]);
+    expect(api.get).toHaveBeenCalledTimes(3);
+  });
   it.each([
     ['partnerSupplierAddress', 'partnerSupplier.name', 'partnerSupplier.code'],
     ['partnerSupplierAddress', 'partnerSupplierAddress.supplierId', 'partnerSupplier.code'],

@@ -46,12 +46,12 @@
         </div>
         <div class="table-setting-block">
           <TableOperator :key="columnKey" :table-id="TABLE_ID_CONST.BUSINESS.MPS_SAMPLE" :model-value="columns"
-            :refresh="refresh" @update:model-value="setColumns" />
+            :refresh="refresh" @update:model-value="setColumns" @columns-state="referenceSettingsChanged" />
         </div>
       </div>
       <a-alert v-if="can('add') && newIssue()" type="warning" show-icon :message="newIssue()" />
       <a-alert v-if="failed" message="样衣账加载失败，请刷新重试" type="error" show-icon />
-      <RecordTable v-else v-bind="list.table" row-key="id" :query="query" :columns="company?.arranged ?? columns" :data-source="rows"
+      <RecordTable v-else v-bind="list.table" row-key="id" :query="query" :columns="personalColumns" :data-source="rows"
         :loading="loading" :pagination="false" size="small" bordered :scroll="{ x: 'max-content' }" @query-change="search">
         <template #bodyCell="{ column, text, record }">
           <a v-if="column.dataIndex === 'number' && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
@@ -85,6 +85,7 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { permittedColumns } from '/@/components/business/design/company-order';
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import FilterPins from '/@/components/business/design/filter-pins.vue';
   import FilterSettings from '/@/components/business/design/filter-settings.vue';
@@ -94,6 +95,7 @@
   import type { Action, Operation, SampleRecord, Query } from '/@/api/business/mps/sample/sample-model';
   import { actions, headers, displayValue, labelKey, sortable, titles } from '/@/constants/business/mps/sample/sample-const';
   import { resource, useSampleAccess, uncertain } from './access';
+  import { useSampleColumns } from './references';
   import SampleForm from './form.vue';
 
   const user = useUserStore();
@@ -121,6 +123,12 @@
   const baseKeys = computed(() => new Set(rawColumns.value.map(column => column.dataIndex)));
   const columnKey = computed(() => [...baseKeys.value].join(','));
   const columns = ref([...rawColumns.value]);
+  const { columns: personalColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => displayColumns.value
+  );
+  const references = useSampleColumns('list', () => rows.value, view,
+    key => !loading.value && !failed.value && referenceVisible(key));
+  const displayColumns = computed(() => [...(company.value?.arranged ?? columns.value), ...references.value]);
   function setColumns(next: typeof columns.value) {
     columns.value = permittedColumns(next, column => baseKeys.value.has(column.dataIndex));
   }

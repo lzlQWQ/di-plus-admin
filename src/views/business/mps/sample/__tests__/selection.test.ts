@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, h, reactive, ref, type App } from 'vue';
+import { computed, defineComponent, h, reactive, ref, type App } from 'vue';
 import { all, click, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
 import type { Action, Lot, SampleRecord } from '/@/api/business/mps/sample/sample-model';
 import { mpsSampleApi } from '/@/api/business/mps/sample/sample-api';
 import { COMMON_SELECT_LOADER_MAP } from '/@/components/system/common-select/loaders';
 import { above, availableUnits, buildReturn, changes, draftOf, lotIssue, useSampleAccess, validQuantity } from '../access';
+import { sampleReference } from '../references';
 import SampleForm from '../form.vue';
 import SampleList from '../list.vue';
 
@@ -25,7 +26,7 @@ vi.mock('@ant-design/icons-vue', () => ({
 vi.mock('/@/constants/common-const', () => ({ PAGE_SIZE: 20, PAGE_SIZE_OPTIONS: [20, 50], showTableTotal: vi.fn() }));
 vi.mock('/@/components/business/design/inline', () => ({
   useInlineFields: () => ({
-    design: { schema: ref(), shown: () => true, values: ref({}), actionConfig: () => undefined },
+    design: { schema: ref(), shown: (key: string) => !formHidden.has(key), values: ref({}), actionConfig: () => undefined },
     ready: ref(true), dirty: fieldsDirty, problem: ref(''), validate: api.validate, load: api.load,
     attach: api.attach, discardLoad: vi.fn(),
   }),
@@ -35,8 +36,9 @@ vi.mock('/@/components/business/design/page-design', () => ({
 }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({ default: defineComponent({
-  setup(_, { expose }) {
-    expose({ detail: (_: string, open: () => void) => open() });
+  setup(_, { expose, attrs }) {
+    const arranged = computed(() => (attrs.columns as { dataIndex: string }[]).filter(c => !companyHidden.has(c.dataIndex)));
+    expose({ detail: (_: string, open: () => void) => open(), referencesReady: true, arranged });
     return () => h('company');
   },
 }) }));
@@ -84,8 +86,11 @@ const source = (): Lot => ({
   styleId: '21', styleName: '款号甲', skuId: '73', skuName: '规格甲', size: 'M', color: '红',
 });
 const denied = reactive(new Set<string>());
+const companyHidden = reactive(new Set<string>());
+const formHidden = reactive(new Set<string>());
 const user = reactive({
   permissionsReady: true, permissionVersion: 1, loginStamp: 'test', fieldPermissionMap: {},
+  dynamicResources: new Set<string>(),
   hasPermission: (key: string) => !denied.has(key),
   canViewField: (resource: string, key: string) => !denied.has(resource + '.' + key),
   canEditField: (resource: string, key: string) => !denied.has(resource + ':edit.' + key),
@@ -99,7 +104,7 @@ function mount(list = false) {
   root = node('root');
   app = renderer.createApp(list ? SampleList : SampleForm);
   for (const name of ['a-alert', 'a-modal', 'a-form', 'a-row', 'a-form-item', 'a-input', 'a-input-search', 'a-date-picker', 'a-range-picker',
-    'a-textarea', 'a-button', 'a-tag', 'a-checkbox', 'a-space', 'a-card', 'a-pagination']) app.component(name, container(name));
+    'a-textarea', 'a-button', 'a-tag', 'a-checkbox', 'a-space', 'a-card', 'a-pagination', 'a-spin']) app.component(name, container(name));
   detail = app.mount(root) as unknown as Panel;
 }
 const button = (label: string) => all(root).find(item => item.type === 'a-button' && content(item).trim() === label);
@@ -118,6 +123,9 @@ async function confirm() {
 beforeEach(() => {
   records = [loan(), loan(second)];
   denied.clear();
+  formHidden.clear();
+  companyHidden.clear();
+  user.dynamicResources.clear();
   fieldsDirty.value = false;
   user.permissionVersion++;
   api.user.mockReturnValue(user);
@@ -126,7 +134,12 @@ beforeEach(() => {
   api.load.mockImplementation(() => { fieldsDirty.value = false; });
   api.attach.mockImplementation((body: object) => fieldsDirty.value ? { ...body, extensions: { test: ['0'] } } : body);
   api.modal.mockReturnValue({ destroy: vi.fn() });
-  api.get.mockImplementation(async (url: string) => {
+  api.get.mockImplementation(async (url: string, query?: { ids?: string }) => {
+    const module = /^\/admin\/pageFields\/(\w+)\/references$/.exec(url)?.[1];
+    if (module) return { data: {
+      columns: [{ code: 'ext_1', label: '补充' }],
+      rows: (query?.ids?.split(',') ?? []).map(key => ({ id: key, values: { ext_1: module + '·' + key } })),
+    } };
     if (url === base + '/lots') return { data: [source()] };
     if (url === base + '/page') return { data: { list: records, total: records.length } };
     return { data: records.find(row => url === base + '/' + row.id) };
@@ -227,8 +240,108 @@ describe('制单样衣账的接口与字段', () => {
   });
 });
 
+describe('样衣账引用与目标字段联动', () => {
+  const refs = (module: string) => '/admin/pageFields/' + module + '/references';
+  const table = () => all(root).find(item => item.type === 'table')!;
+  const columns = () => table().props.columns as { title: string; reference?: boolean; companyDisplay: (row: SampleRecord) => string }[];
+  const column = (title: string) => columns().find(col => col.title === title + '·补充');
+  const returned = (): SampleRecord => ({
+    ...loan(second), kind: 'RETURN', number: 'DEMO-还乙', sourceId: id, sourceName: 'DEMO-借甲', stockId: '77', stockName: 'DEMO-入乙',
+  });
+
+  it('无关联标签、行键冒充主键、原单指向自身或方向不符时不生成读取键', () => {
+    const item = returned();
+    expect(sampleReference('loan', item)).toBe(id);
+    expect(sampleReference('loan', { ...item, sourceId: second })).toBeUndefined();
+    expect(sampleReference('loan', { ...item, id: undefined })).toBeUndefined();
+    expect(sampleReference('loan', { ...item, sourceName: '—' })).toBeUndefined();
+    expect(sampleReference('loan', { ...item, kind: 'LOAN' })).toBeUndefined();
+    expect(sampleReference('style', { ...item, styleId: undefined })).toBeUndefined();
+    expect(sampleReference('bin', { ...item, binId: '32', binName: '32' })).toBeUndefined();
+    expect(sampleReference('inbound', item)).toBe('77');
+    expect(sampleReference('outbound', item)).toBeUndefined();
+    expect(sampleReference('outbound', { ...item, kind: undefined })).toBeUndefined();
+    expect(sampleReference('returning', item)).toBeUndefined();
+  });
+  it('主列表按公司及个人显示原列取值，借出和归还的同键库存不串行，隐藏后旧回调失效', async () => {
+    user.dynamicResources = new Set(['mpsSample', 'productItem', 'basicLocation', 'basicWarehouse', 'stockOtherout', 'stockOtherin']);
+    records = [{ ...loan(), binId: '25', binName: '库位甲', stockId: '77', stockName: 'DEMO-出甲' }, returned()];
+    companyHidden.add('styleName');
+    mount(true);
+    await settle();
+    const settings = all(root).find(item => item.type === 'columns')!;
+    expect(api.get).toHaveBeenCalledTimes(1);
+    settings.props.onColumnsState([{ columnKey: 'sourceName', showFlag: false }]);
+    await settle();
+    expect(column('原借出单')).toBeUndefined();
+    expect(column('款号')).toBeUndefined();
+    expect(column('库位')?.companyDisplay(records[0])).toBe('basicLocation·25');
+    expect(column('仓库')?.companyDisplay(records[0])).toBe('basicWarehouse·31');
+    expect(column('其他出库单')?.companyDisplay(records[0])).toBe('stockOtherout·77');
+    expect(column('其他入库单')?.companyDisplay(records[0])).toBe('—');
+    expect(column('其他出库单')?.companyDisplay(records[1])).toBe('—');
+    expect(column('其他入库单')?.companyDisplay(records[1])).toBe('stockOtherin·77');
+    settings.props.onColumnsState([]);
+    companyHidden.clear();
+    await settle();
+    expect(api.get).toHaveBeenCalledWith(refs('mpsSample'), { ids: id, view: 'list' });
+    expect(api.get).toHaveBeenCalledWith(refs('productItem'), { ids: '21', view: 'list' });
+    const old = column('原借出单')!;
+    expect(old.companyDisplay(records[0])).toBe('—');
+    expect(old.companyDisplay(records[1])).toBe('mpsSample·' + id);
+    companyHidden.add('sourceName');
+    expect(old.companyDisplay(records[1])).toBe('—');
+    await settle();
+    expect(column('原借出单')).toBeUndefined();
+    denied.add('mpsSample.kind');
+    await settle();
+    expect(column('其他入库单')).toBeUndefined();
+    expect(column('其他出库单')).toBeUndefined();
+    expect(records.some(row => Object.keys(row).some(k => k.startsWith('reference.')))).toBe(false);
+  });
+  it('归还详情只读原借出单及其他入库单，隐藏或撤权后立即收回', async () => {
+    user.dynamicResources = new Set(['mpsSample', 'stockOtherout', 'stockOtherin', 'basicWarehouse']);
+    records = [returned()];
+    mount();
+    await detail.showModal(second);
+    await settle();
+    expect(api.get).toHaveBeenCalledWith(refs('mpsSample'), { ids: id, view: 'detail' });
+    expect(content(root)).toContain('原借出单·补充');
+    expect(content(root)).toContain('mpsSample·' + id);
+    expect(content(root)).toContain('stockOtherin·77');
+    expect(content(root)).toContain('basicWarehouse·31');
+    expect(content(root)).not.toContain('stockOtherout');
+    formHidden.add('sourceId');
+    denied.add('stockOtherin.number');
+    await settle();
+    expect(content(root)).not.toContain('mpsSample·');
+    expect(content(root)).not.toContain('stockOtherin·');
+    expect(api.post).not.toHaveBeenCalled();
+    expect(api.put).not.toHaveBeenCalled();
+  });
+  it('归还草稿依两张借出单分别显示，隐藏编号后撤回', async () => {
+    user.dynamicResources.add('mpsSample');
+    mount();
+    await detail.showModal(undefined, records);
+    await settle();
+    expect(column('原借出单')).toBeUndefined();
+    table().props.onColumnVisibility(['number', 'styleName']);
+    await settle();
+    expect(api.get).toHaveBeenCalledWith(refs('mpsSample'), { ids: id + ',' + second, view: 'detail' });
+    const old = column('原借出单')!;
+    expect(old.companyDisplay(records[0])).toBe('mpsSample·' + id);
+    expect(old.companyDisplay(records[1])).toBe('mpsSample·' + second);
+    table().props.onColumnVisibility(['styleName']);
+    await settle();
+    expect(old.companyDisplay(records[1])).toBe('—');
+    expect(column('原借出单')).toBeUndefined();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+});
+
 describe('样衣账页面办理', () => {
   it('先选仓库后选择批次，更换仓库清空真实来源并按所选可用量校验', async () => {
+    user.dynamicResources.add('productItem');
     mount();
     await detail.showModal();
     await settle();
@@ -241,18 +354,23 @@ describe('样衣账页面办理', () => {
     await click(root, '浏览批次');
     expect(api.get).toHaveBeenCalledWith(base + '/lots', { warehouseId: '31', keyword: undefined });
     const table = all(root).find(item => item.type === 'table')!;
+    table.props.onColumnVisibility(['styleName']);
+    await settle();
+    expect(api.get).toHaveBeenCalledWith('/admin/pageFields/productItem/references', { ids: '21', view: 'list' });
     const choose = table.props['custom-row'](table.props['data-source'][0], 0);
     choose.onClick({ detail: 1 });
     await settle();
     await click(root, '带入所选');
     expect(api.get).toHaveBeenCalledWith(base + '/lots', { warehouseId: '31', selectedId: '52' });
     expect(content(root)).toContain('款号甲');
+    expect(content(root)).toContain('productItem·21');
     await fill('数量', '8');
     await click(root, '保存草稿');
     expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('可用量'));
     expect(api.post).not.toHaveBeenCalled();
     await fill('仓库', '32');
     expect(content(root)).not.toContain('款号甲');
+    expect(content(root)).not.toContain('productItem·21');
     await click(root, '保存草稿');
     expect(api.post).not.toHaveBeenCalled();
     await fill('用途', 'PHOTO');
@@ -344,9 +462,15 @@ describe('样衣账页面办理', () => {
     expect(content(root)).not.toContain('不会重放');
   });
   it('整单和部分归还同批提交，不勾选默认不入库，并逐一回读核对', async () => {
+    user.dynamicResources.add('mpsSample');
     mount();
     await detail.showModal(undefined, records);
     await settle();
+    const currentTable = all(root).find(item => item.type === 'table')!;
+    currentTable.props.onColumnVisibility(['number']);
+    await settle();
+    expect(api.get).toHaveBeenCalledWith('/admin/pageFields/mpsSample/references', { ids: id + ',' + second, view: 'detail' });
+    expect(currentTable.props.columns.some((col: { reference?: boolean }) => col.reference)).toBe(true);
     await fill('经办人', employee);
     await fill('业务日期', '2026-12-31');
     await fill('本次归还数量 DEMO-借乙', '9');

@@ -66,6 +66,9 @@ export function canReferenceSource(input: string | undefined, user: ReferenceAcc
   const warehouse = () => can('basic:warehouse:query') && view('basicWarehouse', 'code', 'name');
   if (stockDocuments.has(input)) return warehouse();
   switch (input) {
+    case 'mpsSample':
+      // 样衣借还的原业务服务在空键读取列定义时也核验库存和制单入口。
+      return can('stock:otherout:query') && can('stock:finished:query') && can('basic:warehouse:query') && can('mps:order:query');
     case 'productLabel':
       return canQueryItem(user) && can('product:barcode:query');
     case 'productPattern':
@@ -117,6 +120,16 @@ export function canReferenceSource(input: string | undefined, user: ReferenceAcc
 /** 已获来源列权后，按原业务取值条件决定能否传主键。仅有列权时保留表头，单元格留空。 */
 function canReferenceRows(source: Module, user: ReferenceAccess) {
   if (source === 'mpsOrder') return user.canViewField(source, 'lines') && mpsSourceVisible(user);
+  if (source === 'mpsSample') {
+    // 复核成品批次与制单历史行。只提交授权原借出单主键，仓库、款号及记录归属仍由服务端求交。
+    const view = (resource: string, ...keys: string[]) => keys.every(key => user.canViewField(resource, key));
+    return mpsSourceVisible(user) && canQueryItem(user) && user.hasPermission('product:barcode:query') &&
+      view('stockOtherout', 'lines', 'warehouseId', 'lotId', 'mpsLineId', 'skuId', 'styleId', 'color', 'size') &&
+      view('stockFinished', 'warehouseName', 'itemCode', 'itemName', 'batch', 'mpsNo', 'skuId', 'color', 'size') &&
+      view('basicWarehouse', 'code', 'name') && view('productItem', 'name', 'colors', 'sizes', 'skus') &&
+      view('productBarcode', 'itemId', 'itemColorId', 'itemSizeId') && view('productionOrderLine', 'color', 'sizeName') &&
+      view('mpsOrder', 'lines', 'number', 'status', 'productionLineId', 'itemId', 'color', 'sizeName');
+  }
   // 检验服务会对已启用的制单分支求可见范围。只有样单权限时不需要生产订单权。
   if (source === 'finishedInspection') return !inspectionIncludesMps(user) || mpsSourceVisible(user);
   if (source === 'materialPricing') {
