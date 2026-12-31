@@ -161,7 +161,7 @@
     <a-modal :open="!!sampleSource" title="回拷已审样单用料" :confirm-loading="busy"
       :ok-button-props="{ disabled: !canSaveSample }" :cancel-button-props="{ disabled: busy }"
       :closable="!busy" :keyboard="!busy" :mask-closable="false" :cancel-text="sampleCopied.size || stale ? '关闭' : '取消'"
-      ok-text="回拷并保存款号" @cancel="closeSample" @ok="copySample">
+      :ok-text="sampleFormalize ? '回拷并转正式款' : '回拷并保存款号'" @cancel="closeSample" @ok="copySample">
       <a-space direction="vertical" class="source-list">
         <a-alert v-if="stale" type="warning" show-icon :message="readbackNotice || '记录已变化或保存结果未知，请关闭后核对。'" />
         <span v-else-if="sampleCopied.size">已处理 {{ sampleCopied.size }} 行，剩余 {{ sampleOptions.length }} 行。</span>
@@ -181,6 +181,25 @@
         </a-checkbox-group>
         <a-checkbox v-model:checked="replaceExisting" :disabled="sampleLocked || !sampleOptions.length">覆盖同物料、同规格、同部位行的单耗、损耗和备注</a-checkbox>
         <a-checkbox v-model:checked="clearLoss" :disabled="sampleLocked || !sampleOptions.length">清空本次回拷的损耗率</a-checkbox>
+        <template v-if="sampleTransfer && !stale && sampleOptions.length">
+          <a-checkbox v-model:checked="sampleFormalize" aria-label="回拷时转正式款"
+            :disabled="sampleLocked || !!sampleTransfer.blocked">同时转正式款（沿用原款号）</a-checkbox>
+          <div v-if="sampleTransfer.blocked">{{ sampleTransfer.blocked }}</div>
+          <template v-else-if="sampleFormalize">
+            <div>回拷和转正一起保存，任一项失败都不会生效。已有设计号和条码保留。</div>
+            <a-alert v-if="sampleLines.length < sampleOptions.length && !itemStageAccess(user).editFormal" show-icon type="warning"
+              message="转正后您没有正式款编辑权，请先核对剩余用料，或在最后一批回拷时转正。" />
+            <a-checkbox v-if="sampleTransfer.generate" v-model:checked="sampleGenerate" aria-label="回拷时补齐货品规格"
+              :disabled="sampleLocked">同时补齐货品规格</a-checkbox>
+            <div v-if="sampleGenerate && sampleTransfer.issues.length" role="alert">
+              <div v-for="issue in sampleTransfer.issues" :key="issue.field">{{ issue.message }}</div>
+              可取消补规格，或关闭此窗口后在款号档案补充资料。
+            </div>
+          </template>
+        </template>
+        <div v-if="sampleCopied.size && !canCopySample && sampleOptions.length && !stale">
+          本次已保存，当前权限无法继续回拷，请关闭并核对剩余用料。
+        </div>
       </a-space>
     </a-modal>
     <a-modal v-if="pendingReview?.files && filePanel && pendingFileAction" open :title="'确认' + pendingFileAction.label" :width="440"
@@ -271,7 +290,7 @@
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import ItemOverview from './components/item-overview.vue';
-  import type { Requirement } from './components/formalization';
+  import { linkedFormalization, verifiedLinkedFormalization, type Requirement } from './components/formalization';
   import ItemStateFlow, { itemStateVisible, type ItemStateCheck } from '/@/views/business/product/item/components/item-state-flow.vue';
   import ItemSkus from './detail.vue';
   import { itemGroups, extraSections, technicalSections, sectionOf } from './components/item-sections';
@@ -417,12 +436,21 @@
     if (sampleMaterials.failed.value) void sampleMaterials.reload();
     if (sampleAccessories.failed.value) void sampleAccessories.reload();
   }
+  const sampleFormalize = ref(false);
+  const sampleGenerate = ref(false);
+  const sampleTransfer = computed(() => sampleSource.value && linkedFormalization(original.value, user));
+  watch(sampleFormalize, (enabled) => { if (!enabled) sampleGenerate.value = false; }, { flush: 'sync' });
+  const invalidTransfer = computed(() => {
+    const plan = sampleTransfer.value;
+    if (!sampleFormalize.value) return sampleGenerate.value;
+    return !plan || !!plan.blocked || (sampleGenerate.value && (!plan.generate || !!plan.issues.length));
+  });
   const sampleLines = ref<string[]>([]);
   const sampleCopied = shallowRef(new Set<string>());
   const sampleOptions = computed(() => sampleSource.value?.options.filter((option) => !sampleCopied.value.has(option.value)) ?? []);
   const sampleLocked = computed(() => locked.value || dirty.value || stale.value || !canCopySample.value || sampleSource.value?.target !== original.value);
   const canSaveSample = computed(() => {
-    if (sampleLocked.value || !sampleLines.value.length || sampleLines.value.length > 200) return false;
+    if (sampleLocked.value || invalidTransfer.value || !sampleLines.value.length || sampleLines.value.length > 200) return false;
     const remaining = new Set(sampleOptions.value.map((row) => row.value));
     return sampleLines.value.every((id) => remaining.delete(id));
   });
@@ -463,6 +491,7 @@
       sampleLines.value = [];
       replaceExisting.value = false;
       clearLoss.value = false;
+      sampleFormalize.value = false;
     } catch (error) {
       if (requestId === seq && isCurrentSession(request) && !isStaleSessionError(error)) errorReporter.captureError(error);
     } finally {
@@ -473,9 +502,18 @@
     const selected = sampleSource.value;
     if (!selected || !canSaveSample.value) return;
     const lineIds = [...sampleLines.value];
-    const restored = await changeState((row) => itemApi.copySample({ id: row.id, version: row.version, sampleId: selected.id, sampleVersion: selected.version,
-      lineIds, replaceExisting: replaceExisting.value, clearLoss: clearLoss.value }), '样单用料已回拷');
+    const turning = sampleFormalize.value;
+    const generate = turning && sampleGenerate.value;
+    const restored = await changeState((row) => itemApi.copySample({
+      id: row.id, version: row.version, sampleId: selected.id, sampleVersion: selected.version,
+      lineIds, replaceExisting: replaceExisting.value, clearLoss: clearLoss.value,
+      ...(turning ? { designToItem: true } : {}), ...(generate ? { generateSkus: true } : {}),
+    }), turning ? '样单用料已回拷，款号已转正式款' : '样单用料已回拷', turning ? {
+      before: selected.target, sample: true, nextDesignFlag: false,
+      verify: row => verifiedLinkedFormalization(selected.target, row, generate, user),
+    } : undefined);
     if (!restored || sampleSource.value !== selected || original.value?.id !== selected.target.id) return;
+    sampleFormalize.value = false;
     sampleSource.value = { ...selected, target: original.value };
     sampleCopied.value = new Set([...sampleCopied.value, ...lineIds]);
     sampleLines.value = [];
@@ -849,20 +887,22 @@
     errorReporter.captureError(error);
   }
   const flowVisible = computed(() => itemStateVisible(user));
-  const actionBlocked = computed(() => {
+  function blockAction(sample = false) {
     if (stale.value) return '请先核对最新款号资料';
-    if (!ready.value || loading.value || processing.value || sampleSource.value || routePanel.value?.saving) return '请等待当前操作完成';
+    if (!ready.value || loading.value || processing.value || (!sample && sampleSource.value) || routePanel.value?.saving) return '请等待当前操作完成';
     if (dirty.value) return '请先保存款号修改或放弃修改';
     if (hasTechChanges.value) return '请先处理尺寸、箱规或用料与包装的修改';
     if (routePanel.value?.hasUnsavedChanges()) return '请先处理款工艺路线的修改';
     return '';
-  });
+  }
+  const actionBlocked = computed(() => blockAction());
   const flowBlocked = computed(() => pendingReview.value ? '请先完成当前审核确认' : actionBlocked.value);
-  async function changeState(action: (row: Item) => Promise<unknown>, success: string, check?: ItemStateCheck & { section?: boolean }) {
+  async function changeState(action: (row: Item) => Promise<unknown>, success: string, check?: ItemStateCheck & { section?: boolean; sample?: boolean }) {
     const current = original.value;
     if (!current || !canReadItem(user, current) || current.disabledFlag || dirty.value || processing.value || stale.value || !isCurrentSession(session)) return;
     if (pendingReview.value && !check?.section) return;
-    if (check && (actionBlocked.value || (current.ownerSetId && !check.section) || (check.before.ownerSetId ?? null) !== (current.ownerSetId ?? null) ||
+    if (check?.sample && !canSaveSample.value) return;
+    if (check && (blockAction(check.sample) || (current.ownerSetId && !check.section) || (check.before.ownerSetId ?? null) !== (current.ownerSetId ?? null) ||
       check.before.id !== current.id || check.before.version !== current.version)) return;
     const operation = beginAction();
     let restored = false;

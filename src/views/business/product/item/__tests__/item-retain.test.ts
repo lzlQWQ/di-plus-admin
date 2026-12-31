@@ -1428,8 +1428,8 @@ describe('款号保存与回填', () => {
 });
 
 describe('回拷并保存款号', () => {
-  async function browse() {
-    const { root, draft, selectTab, tab } = await start(record());
+  async function browse(more: Partial<Item> = {}) {
+    const { root, draft, selectTab, tab } = await start(record(more));
     await selectTab('order');
     api.sampleDetail.mockResolvedValueOnce({
       data: {
@@ -1454,6 +1454,98 @@ describe('回拷并保存款号', () => {
     await settle();
     return { modal, group, tab, draft, submit };
   }
+  const source: Partial<Item> = {
+    designFlag: true, approvedFlag: false, disabledFlag: false, splitBrandFlag: false,
+    sizes: [{ id: '12', code: 'S', name: '小', sortOrder: 1, disabledFlag: false }],
+    colors: [{ id: '11', code: 'H', name: '红', sortOrder: 1, disabledFlag: false }],
+  };
+  const saved = { ...source, version: 8, designFlag: false, formalTime: '2026-12-31 09:20:00' };
+  const input = { id: longId, version: 7, sampleId: '74', sampleVersion: 4, lineIds: ['31'], clearLoss: false, replaceExisting: false };
+  const option = (modal: TestNode, label: string) => all(modal).find(node => node.props['aria-label'] === label);
+  async function choose(modal: TestNode, label: string, value = true) {
+    option(modal, label)!.props['onUpdate:checked'](value);
+    await settle();
+  }
+  it('设计款回拷默认不转正，取消转正同步清空补规格，两种参数都不发送', async () => {
+    const { modal, submit } = await browse(source);
+    expect(option(modal, '回拷时转正式款')?.props.checked).toBe(false);
+    expect(option(modal, '回拷时补齐货品规格')).toBeUndefined();
+    await choose(modal, '回拷时转正式款');
+    expect(option(modal, '回拷时补齐货品规格')?.props.checked).toBe(false);
+    await choose(modal, '回拷时补齐货品规格');
+    await choose(modal, '回拷时转正式款', false);
+    api.detail.mockResolvedValueOnce(result({ ...source, version: 8 }));
+    await submit();
+    expect(api.copySample).toHaveBeenCalledWith(input);
+    expect(api.formalize).not.toHaveBeenCalled();
+  });
+  it('转正及补规格与回拷共一次请求，业务失败保留勾选，成功后按新阶段和版本继续回拷', async () => {
+    const { modal, group, submit, tab } = await browse(source);
+    await choose(modal, '回拷时转正式款');
+    await choose(modal, '回拷时补齐货品规格');
+    api.copySample.mockRejectedValueOnce({ code: 30001, msg: '请核对品牌' });
+    await submit();
+    expect(option(modal, '回拷时补齐货品规格')?.props.checked).toBe(true);
+    expect(group.props.value).toEqual(['31']);
+    const skus = [{ id: '10', version: 1, itemColorId: '11', itemSizeId: '12' }];
+    api.detail.mockResolvedValueOnce(result({ ...saved, skus }));
+    await submit();
+    expect(api.copySample).toHaveBeenLastCalledWith({ ...input, designToItem: true, generateSkus: true });
+    expect(api.reload).toHaveBeenLastCalledWith(longId, false);
+    expect(tab()).toBe('order');
+    expect(group.props.value).toEqual([]);
+    expect(content(modal)).toContain('已处理 1 行');
+    expect(option(modal, '回拷时转正式款')).toBeUndefined();
+    group.props['onUpdate:value'](['32']);
+    await settle();
+    api.detail.mockResolvedValueOnce(result({ ...saved, version: 9, skus }));
+    await submit();
+    expect(api.copySample).toHaveBeenLastCalledWith({ ...input, version: 8, lineIds: ['32'] });
+    expect(api.formalize).not.toHaveBeenCalled();
+    expect(api.generate).not.toHaveBeenCalled();
+  });
+  it('缺款色缺款码阻止补规格，撤销勾选后仍可仅转正，提醒剩余用料受正式编辑权影响', async () => {
+    staff.denied.add('product:item:editFormalItem');
+    const { modal, group, submit } = await browse({ ...source, colors: [], sizes: [] });
+    await choose(modal, '回拷时转正式款');
+    await choose(modal, '回拷时补齐货品规格');
+    expect(content(modal)).toContain('启用至少一个款色');
+    expect(content(modal)).toContain('启用至少一个款码');
+    expect(first(modal, 'alert').props.message).toContain('剩余用料');
+    await submit();
+    expect(api.copySample).not.toHaveBeenCalled();
+    await choose(modal, '回拷时补齐货品规格', false);
+    api.detail.mockResolvedValueOnce(result({ ...saved, colors: [], sizes: [] }));
+    await submit();
+    expect(api.copySample).toHaveBeenCalledWith({ ...input, designToItem: true });
+    expect(group.props.disabled).toBe(true);
+    expect(content(modal)).toContain('当前权限无法继续回拷');
+    await submit();
+    expect(api.copySample).toHaveBeenCalledOnce();
+  });
+  it.each(['formalize', 'queryFormalItem'])('移除 %s 不提供转正选项，原回拷仍可用', async (key) => {
+    staff.denied.add('product:item:' + key);
+    const { modal, submit } = await browse(source);
+    expect(option(modal, '回拷时转正式款')).toBeUndefined();
+    api.detail.mockResolvedValueOnce(result({ ...source, version: 8 }));
+    await submit();
+    expect(api.copySample).toHaveBeenCalledWith(input);
+  });
+  it('勾选后撤权不能静默降级普通回拷，回读仍为设计款时禁止重发', async () => {
+    const { modal, submit } = await browse(source);
+    await choose(modal, '回拷时转正式款');
+    staff.denied.add('product:item:formalize');
+    await settle();
+    await submit();
+    expect(api.copySample).not.toHaveBeenCalled();
+    staff.denied.delete('product:item:formalize');
+    await settle();
+    api.detail.mockResolvedValueOnce(result({ ...source, version: 8 }));
+    await submit();
+    expect(first(modal, 'alert').props.message).toContain('已保存');
+    await submit();
+    expect(api.copySample).toHaveBeenCalledOnce();
+  });
   it('保存失败保留选择，成功后留在原弹窗，连续回拷使用最新款号版本并排除已处理行', async () => {
     const { modal, group, tab, draft, submit } = await browse();
     expect(content(group)).toContain('面料 #21');

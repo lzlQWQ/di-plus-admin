@@ -65,7 +65,8 @@ export const itemApi = {
     putRequest('/admin/product/item/material/revoke', { id, version, ownerSetId, lineIds }) as unknown as Result,
   confirmMaterial: ({ id, version, ownerSetId }: Identity, lineIds: Id[]) =>
     putRequest('/admin/product/item/material/confirm', { id, version, ownerSetId, lineIds }) as unknown as Result,
-  copySample: (input: { id: Id; version: number; sampleId: Id; sampleVersion: number; lineIds: Id[]; replaceExisting: boolean; clearLoss: boolean }) =>
+  copySample: (input: { id: Id; version: number; sampleId: Id; sampleVersion: number; lineIds: Id[]; replaceExisting: boolean; clearLoss: boolean;
+      designToItem?: boolean; generateSkus?: boolean }) =>
     putRequest('/admin/product/item/material/sample', input) as unknown as Result,
   unconfirmMaterial: ({ id, version, ownerSetId }: Identity, lineIds: Id[]) =>
     putRequest('/admin/product/item/material/unconfirm', { id, version, ownerSetId, lineIds }) as unknown as Result,

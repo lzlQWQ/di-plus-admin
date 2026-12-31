@@ -15,9 +15,8 @@
           :disabled="disabled || locked || !!source?.locked"
           @reload-list="source?.refresh()"
         />
-        <a-button v-if="canProduce" :disabled="disabled || locked || productionBusy || production?.open" @click="selected && makeProduction(selected)">
-          按样单建生产单
-        </a-button>
+        <ProductionTransfer v-if="canProduce" :row="selected" :start="production?.start"
+          :disabled="disabled || locked || !!source?.locked || !!production?.open" />
         <template v-for="target in targets" :key="target">
           <a-button
             v-if="panels[target]?.canReference"
@@ -47,39 +46,12 @@
   import SampleList from './list.vue';
   import SampleStock from '/@/components/business/sample/sample-stock.vue';
   import OrderForm from '../order/form.vue';
-  import { sampleApi, type DocumentRow } from '/@/api/business/sample/sample-api';
+  import ProductionTransfer from '/@/components/business/sample/production/transfer.vue';
   import { canTransferSample } from '/@/api/business/order/order-api';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { message } from 'ant-design-vue';
   const props = defineProps<{ kind: 'order' | 'schedule' }>();
   const user = useUserStore();
   const production = ref<InstanceType<typeof OrderForm>>();
-  const productionBusy = ref(false);
   const canProduce = computed(() => props.kind === 'order' && canTransferSample(user));
-  async function makeProduction(row: DocumentRow) {
-    if (!row.id || !canProduce.value || productionBusy.value || production.value?.open) return;
-    const session = captureSession();
-    productionBusy.value = true;
-    try {
-      const { data } = await sampleApi('order').detail(row.id, true);
-      if (!isCurrentSession(session) || !canProduce.value || !production.value) return;
-      if (data.productionBlocked) return message.warning('该样单已转产或由生产订单转入，请核对原生产订单。');
-      if (data.id !== row.id || data.status !== 'APPROVED' || data.version == null || data.version !== row.version ||
-          typeof data.styleId !== 'string' || typeof data.customerId !== 'string' || !data.customerName || !data.lines?.length)
-        return message.warning('请核对已审核的样品订单、客户、款号、配码及生产单新增权限');
-      const itemId = data.styleId;
-      await production.value.start(undefined, false, {
-        sample: { sampleOrderId: row.id, sampleOrderVersion: data.version },
-        source: { partyId: data.customerId as string | undefined, partyName: data.customerName as string | undefined, deliveryDate: data.dueDate as string | undefined },
-        lines: data.lines.map((line) => ({
-          itemId, itemCode: line.itemCode as string | undefined, itemName: line.itemName as string | undefined,
-          color: String(line.color), sizeName: String(line.size), quantity: String(line.quantity),
-        })),
-      });
-    } finally {
-      productionBusy.value = false;
-    }
-  }
   const labels = { review: '新建评审', schedule: '安排打样', loan: '登记借样', quote: '按款报价', progress: '填报进度', capacity: '登记产能' };
   type Target = keyof typeof labels;
   type Panel = InstanceType<typeof SampleList>;

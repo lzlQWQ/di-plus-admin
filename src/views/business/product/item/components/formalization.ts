@@ -1,4 +1,4 @@
-import { flowInput, type FormalizationInput, type Item } from '/@/api/business/product/item/item-model';
+import { canReadItem, flowInput, itemStageAccess, type FormalizationInput, type Item } from '/@/api/business/product/item/item-model';
 import { skuAccess } from '/@/components/business/product/sku/access';
 import type { useUserStore } from '/@/store/modules/system/user';
 
@@ -109,6 +109,32 @@ export function verifiedFormalization(before: Item, after: Item, input: Formaliz
     }
   }
   return true;
+}
+
+/** 样单回拷和转产只允许原号转正，改号须回到款号档案明确选择。 */
+export function canOfferFormalization(user: Rights) {
+  const { formal, design } = itemStageAccess(user);
+  return formal && design && canReadItem(user) && user.hasPermission('product:item:formalize') &&
+    ['designFlag', 'approvedFlag', 'code'].every(key => user.canViewField('productItem', key));
+}
+
+export function linkedFormalization(row: Item | undefined, user: Rights) {
+  if (!row || !canOfferFormalization(user) || row.designFlag !== true) return;
+  const view = (key: string) => user.canViewField('productItem', key);
+  let blocked = '';
+  if (!row.id || !row.code?.trim() || !Number.isSafeInteger(row.version) || row.version < 0) blocked = '款号资料不完整，请重新读取。';
+  else if (row.ownerSetId) blocked = '套装内建款不能单独转正。';
+  else if (view('disabledFlag') && row.disabledFlag) blocked = '请先在款号档案启用该款。';
+  else if (view('quoteSubmittedFlag') && row.quoteSubmittedFlag) blocked = '请先撤回报价送审。';
+  else if (row.approvedFlag !== false) blocked = row.approvedFlag ? '请先在款号档案反审核。' : '未取得款号审核状态，请重新读取。';
+  const generate = !blocked && formalizationRights([row], user).generate;
+  return { blocked, generate, issues: generate ? prerequisites([row]) : [] };
+}
+
+export function verifiedLinkedFormalization(before: Item, after: Item, generate: boolean, user: Rights) {
+  if (!after || !canOfferFormalization(user) || before.designFlag !== true || after.designFlag !== false ||
+      before.id !== after.id || after.ownerSetId || after.version !== before.version + 1) return false;
+  return verifiedFormalization(before, after, { rows: flowInput([before]).rows, generateSkus: generate }, user, true);
 }
 
 export function generationPreference(user: Pick<ReturnType<typeof useUserStore>, 'id'>, save?: boolean) {
