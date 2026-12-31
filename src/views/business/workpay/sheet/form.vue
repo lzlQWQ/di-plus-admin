@@ -162,7 +162,8 @@
 </template>
 <script setup lang="ts">
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
-  import { useOptionNotes, useSourceColumns } from '/@/components/business/workforce/references';
+  import { canReferenceSource } from '/@/components/business/design/reference-fields';
+  import { referenceId, useOptionNotes, useSourceColumns } from '/@/components/business/workforce/references';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
@@ -235,14 +236,18 @@
   );
   const initial = ref('');
   const dirty = computed(() => open.value && !blocked.value && !opening.value && (extra.dirty.value || JSON.stringify(draft.value) !== initial.value));
+  // 工票候选和父计划资料分别核权。缺少计划编号权时仍可按原工票权限选择。
+  const canSeeSource = () => ['items', 'kind', 'sourceId'].every(view);
+  const canTicket = () => user.permissionsReady && canSeeSource() && user.hasPermission('cutting:plan:query') &&
+    user.hasPermission('mps:order:query') && ['mpsLineId', 'tickets', 'ticketNo', 'ticketQty', 'ticketStatus', 'status']
+      .every((key) => user.canViewField('cuttingPlan', key));
+  const canPlan = () => canTicket() && user.canViewField('cuttingPlan', 'number') && canReferenceSource('cuttingPlan', user);
+  const canLookup = (kind?: Kind) => linked(kind) && write('sourceId') && (
+    kind === 'CUT' ? canTicket() : user.hasPermission(kind === 'QUALITY' ? 'quality:workshop:query' : 'dispatch:job:query')
+  );
   const kindOptions = computed(() =>
     (Object.keys(kinds) as Kind[])
-      .filter(
-        (k) =>
-          !linked(k) ||
-          (write('sourceId') &&
-            user.hasPermission(k === 'CUT' ? 'cutting:plan:query' : k === 'QUALITY' ? 'quality:workshop:query' : 'dispatch:job:query'))
-      )
+      .filter((kind) => !linked(kind) || canLookup(kind))
       .map((value) => ({ value, label: kinds[value] }))
   );
   const widths: Record<string, number> = { kind: 126, sourceId: 206, processName: 152, quantity: 126, price: 116, itemAmount: 112 };
@@ -273,27 +278,43 @@
     draft.value.employeeId = value;
   };
   function remove(row: Item) {
+    if (active.value === row) resetChoices();
     draft.value.items = draft.value.items?.filter((i) => i !== row);
   }
-  type Choice = { label: string; value: string; quantity?: string; processName?: string };
+  type Choice = { label: string; value: string; quantity?: string; processName?: string; cuttingPlanId?: string; revision?: number };
   const searching = ref(false);
   const choices = ref<Choice[]>([]);
   const active = ref<Item>();
   const optionsFor = (row: Item) => (row === active.value ? choices.value : row.sourceId ? [{ label: row.sourceNumber, value: row.sourceId }] : []);
-  function chooseKind(row: Item, value: Kind) {
+  function resetChoices() {
     ++epoch;
     active.value = undefined;
     choices.value = [];
-    Object.assign(row, { kind: value, sourceId: undefined, sourceNumber: undefined, quantity: undefined, processName: undefined });
+    searching.value = false;
+  }
+  function chooseKind(row: Item, value: Kind) {
+    resetChoices();
+    Object.assign(row, { kind: value, sourceId: undefined, sourceNumber: undefined, cuttingPlanId: undefined,
+      quantity: undefined, processName: undefined });
   }
   function choose(row: Item, value: string, option: Choice) {
+    if (busy.value || searching.value || !activeRecord(sequence) || active.value !== row ||
+        !draft.value.items?.includes(row) || !canLookup(row.kind) || option?.revision !== epoch || option.value !== value) return;
+    // 同一号码可能出现在不同来源和不同批次，只接受本行最近一次可见候选。
+    const matches = choices.value.filter((entry) => entry.value === value && entry.revision === epoch);
+    if (matches.length !== 1) return;
+    const selected = matches[0];
     row.sourceId = value;
-    row.sourceNumber = option.label;
-    row.quantity = option.quantity;
-    row.processName = option.processName;
+    row.sourceNumber = selected.label;
+    row.quantity = selected.quantity;
+    row.processName = selected.processName;
+    row.cuttingPlanId = row.kind === 'CUT' && canPlan() ? selected.cuttingPlanId : undefined;
+    resetChoices();
   }
   async function lookup(row: Item, keyword?: string) {
-    if (busy.value || !linked(row.kind) || !write('sourceId')) return;
+    if (busy.value || !activeRecord(sequence) || !rowAnchors.visible('sourceId') ||
+        !draft.value.items?.includes(row) || !canLookup(row.kind)) return;
+    const kind = row.kind;
     const token = ++epoch,
       session = captureSession();
     active.value = row;
@@ -305,6 +326,7 @@
         result = (await cuttingApi.tickets(keyword)).data.map((item) => ({
           value: item.id,
           label: item.number,
+          cuttingPlanId: canPlan() ? referenceId(item.planId) : undefined,
           quantity: view('quantity') && user.canViewField('cuttingPlan', 'ticketQty') ? item.quantity : undefined,
           processName: view('processName') ? '裁床计件' : undefined,
         }));
@@ -322,7 +344,10 @@
           typeof item.value === 'string' ? [{ value: item.value, label: item.label }] : []
         );
       }
-      if (token === epoch && isCurrentSession(session)) choices.value = result;
+      if (token === epoch && isCurrentSession(session) && active.value === row && draft.value.items?.includes(row) &&
+          row.kind === kind && canLookup(kind)) {
+        choices.value = result.filter((entry) => referenceId(entry.value)).map((entry) => ({ ...entry, revision: token }));
+      }
     } catch (error) {
       if (token === epoch && isCurrentSession(session)) errorReporter.captureError(error);
     } finally {
@@ -334,23 +359,30 @@
   }
   function close() {
     ++sequence;
-    ++epoch;
+    resetChoices();
     blocked.value = initial.value = '';
-    open.value = opening.value = busy.value = searching.value = false;
+    open.value = opening.value = busy.value = false;
     draft.value = {};
     original.value = undefined;
     adjustment.value = undefined;
-    choices.value = [];
-    active.value = undefined;
   }
   watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query')], close, { flush: 'sync' });
+  watch([canTicket, canPlan], ([tickets, plans], [hadTickets, hadPlans]) => {
+    if (open.value && (opening.value || draft.value.items?.some((row) => row.kind === 'CUT')) &&
+        ((hadTickets && !tickets) || (hadPlans && !plans))) close();
+  }, { flush: 'sync' });
   onBeforeUnmount(close);
   const activeRecord = (token: number) => token === sequence && open.value && can('query') && isCurrentSession(session);
   async function fill(row?: Saved, retain = false) {
-    ++epoch;
-    active.value = undefined;
-    choices.value = [];
-    searching.value = false;
+    resetChoices();
+    // 回读时同样裁剪只读父键，不能把失效响应留在草稿里等下次授权复活。
+    if (row?.items?.some((item) => item.cuttingPlanId !== undefined)) {
+      const allowed = canPlan() && row.status !== 'VOID';
+      row = { ...row, items: row.items.map((item) => ({
+        ...item,
+        cuttingPlanId: allowed && item.kind === 'CUT' && referenceId(item.sourceId) ? referenceId(item.cuttingPlanId) : undefined,
+      })) };
+    }
     original.value = row;
     draft.value = row ? JSON.parse(JSON.stringify(row)) : { items: [{}] };
     initial.value = JSON.stringify(draft.value);
@@ -499,24 +531,36 @@
   defineExpose({ showModal, requestClose, dirty, open });
 
   const showSource = () => open.value && !blocked.value && !opening.value && can('query') && draft.value.status !== 'VOID' &&
-    ['items', 'kind', 'sourceId'].every(view);
-  // 裁床来源是裁剪工票行，不可拿工票行键读取裁剪计划主档。
+    canSeeSource();
+  // 工票号和行键都不能代替真实父计划键。候选按计划键去重，明细按各自行的计划键回显。
+  const planKey = (row: Item) => row.kind === 'CUT' && referenceId(row.sourceId) ? referenceId(row.cuttingPlanId) : undefined;
   const canDispatch = () => user.hasPermission('dispatch:job:query') && user.canViewField('dispatchJob', 'number');
   const canQuality = () => user.hasPermission('quality:workshop:query') && user.canViewField('qualityWorkshop', 'number');
   const rowAnchors = useReferenceAnchors();
+  watch(() => rowAnchors.visible('sourceId'), (shown) => {
+    if (!shown && active.value) resetChoices();
+  }, { flush: 'sync' });
   const sourceFields = useSourceColumns<Item>(() => draft.value.items ?? [], () => showSource() && rowAnchors.visible('sourceId'), [
+    { source: 'cuttingPlan', slot: 'cut', label: '裁剪计划', id: planKey,
+      enabled: () => canPlan() && !!draft.value.items?.some((row) => planKey(row)) },
     { source: 'dispatchJob', slot: 'job', label: '派工单', id: (row) => row.kind === 'DISPATCH' ? row.sourceId : undefined,
       enabled: () => canDispatch() && !!draft.value.items?.some((row) => row.kind === 'DISPATCH') },
     { source: 'qualityWorkshop', slot: 'quality', label: '质检任务', id: (row) => row.kind === 'QUALITY' ? row.sourceId : undefined,
       enabled: () => canQuality() && !!draft.value.items?.some((row) => row.kind === 'QUALITY') },
   ], 'detail');
-  const sourceNote = useOptionNotes(() => choices.value, () => showSource() && write('sourceId') &&
+  const optionNote = useOptionNotes(() => choices.value, () => showSource() && rowAnchors.visible('sourceId') && write('sourceId') &&
     !!active.value && !!draft.value.items?.includes(active.value) && !searching.value, [
+    { source: 'cuttingPlan', slot: 'cutChoice', label: '裁剪计划', id: (row) => row.cuttingPlanId,
+      enabled: () => active.value?.kind === 'CUT' && canPlan() },
     { source: 'dispatchJob', slot: 'jobChoice', label: '派工单', id: (row) => row.value,
       enabled: () => active.value?.kind === 'DISPATCH' && canDispatch() },
     { source: 'qualityWorkshop', slot: 'qualityChoice', label: '质检任务', id: (row) => row.value,
       enabled: () => active.value?.kind === 'QUALITY' && canQuality() },
   ]);
+  function sourceNote(value: unknown) {
+    const choice = choices.value.find((entry) => entry.value === value);
+    if (choice) return optionNote(active.value?.kind === 'CUT' ? choice.cuttingPlanId : choice.value);
+  }
 </script>
 <style scoped>
   .loading {

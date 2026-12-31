@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ssrContextKey } from 'vue';
+import { nextTick, reactive, ssrContextKey } from 'vue';
 import { node, renderer } from '/@/test-utils/renderer';
 import Form from '../form.vue';
 import type { Item, Saved, Sheet } from '/@/api/business/workpay/sheet/sheet-model';
@@ -7,18 +7,18 @@ import type { Item, Saved, Sheet } from '/@/api/business/workpay/sheet/sheet-mod
 const api = vi.hoisted(() => ({
   save: vi.fn(), detail: vi.fn(), load: vi.fn(), success: vi.fn(), warning: vi.fn(), reload: vi.fn(),
   reset: vi.fn(), restore: vi.fn(), active: true, denied: new Set<string>(),
-  adjust: vi.fn(),
+  adjust: vi.fn(), tickets: vi.fn(), reference: vi.fn(),
 }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
-    permissionsReady: true,
+    permissionsReady: true, dynamicResources: new Set(['cuttingPlan']),
     hasPermission: (key: string) => !api.denied.has(key),
-    canViewField: () => true,
+    canViewField: (resource: string, key: string) => !api.denied.has(resource + '.' + key),
     canEditField: () => true,
   }),
 }));
 vi.mock('ant-design-vue', () => ({ message: { info: vi.fn(), warning: api.warning, success: api.success }, Modal: {} }));
-vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
+vi.mock('/@/lib/axios', async () => ({ ...await import('/@/test-utils/no-http'), getRequest: api.reference }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => api.active, readSaveFailure: (error: unknown) => error }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({ default: 'panel' }));
@@ -32,7 +32,7 @@ vi.mock('/@/components/business/design/inline', () => ({
   }),
 }));
 vi.mock('/@/api/business/workpay/sheet/sheet-api', () => ({ workpayApi: api }));
-vi.mock('/@/api/business/cutting/plan/plan-api', () => ({ cuttingApi: {} }));
+vi.mock('/@/api/business/cutting/plan/plan-api', () => ({ cuttingApi: { tickets: api.tickets } }));
 vi.mock('/@/api/business/quality/workshop/workshop-api', () => ({ workshopApi: {} }));
 vi.mock('/@/api/business/dispatch/dispatch-api', () => ({ dispatchApi: {} }));
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: 'select' }));
@@ -46,7 +46,17 @@ vi.mock('/@/components/business/design/row-columns', () => ({
 }));
 
 const id = '9007199254740993113';
+type Choice = { value: string; label: string; revision: number; cuttingPlanId?: string };
 interface State {
+  rowAnchors: { changed: (keys: string[]) => void };
+  sourceFields: { companyDisplay: (row: Item) => string }[];
+  sourceNote: (id: string) => string | undefined;
+  lookup: (row: Item, keyword?: string) => Promise<void>;
+  choose: (row: Item, id: string, option: Choice) => void;
+  chooseKind: (row: Item, kind: Item['kind']) => void;
+  remove: (row: Item) => void;
+  choices: Choice[];
+  searching: boolean;
   panel: { captureScroll: () => () => Promise<void>; resetChanges: () => void };
   dirty: boolean;
   editable: boolean;
@@ -67,12 +77,17 @@ function mount() {
   app.provide(ssrContextKey, { modules: new Set() });
   const form = Reflect.get(app.mount(node('root')).$, 'setupState') as State;
   form.panel = { captureScroll: () => api.restore, resetChanges: api.reset };
+  form.rowAnchors.changed(['sourceId']);
   dispose = () => app.unmount();
   return form;
 }
 beforeEach(() => {
   api.active = true;
-  api.denied.clear();
+  api.denied = reactive(new Set<string>());
+  api.reference.mockImplementation((_path, { ids = '' }) => ({ data: {
+    columns: [{ code: 'ext_demo', label: '演示标记' }],
+    rows: ids.split(',').filter(Boolean).map((id: string) => ({ id, values: { ext_demo: 'DEMO-' + id } })),
+  } }));
   api.save.mockResolvedValue({ data: id });
 });
 afterEach(() => {
@@ -157,4 +172,170 @@ it('工资调用确认成功但返回错误单号时留窗锁定，不重复提�
   expect(form.draft.id).toBe(id);
   await form.save();
   expect(api.save).toHaveBeenCalledOnce();
+});
+
+const tickets = [
+  { id: '9007199254740993011', number: 'DEMO-A', quantity: '5', planId: '9007199254740993999' },
+  { id: '9007199254740993012', number: 'DEMO-A', quantity: '7', planId: '9007199254740993998' },
+];
+const cutting = { ...item, kind: 'CUT' as const, sourceId: tickets[1].id, sourceNumber: tickets[1].number, cuttingPlanId: tickets[1].planId };
+const payroll = { ...saved, items: [cutting] };
+async function settle() {
+  await nextTick();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await nextTick();
+}
+async function beginCut() {
+  const form = mount();
+  await form.showModal();
+  const row = form.draft.items![0];
+  form.chooseKind(row, 'CUT');
+  return { form, row };
+}
+function defer<T>() {
+  let resolve!: (data: T) => void;
+  const promise = new Promise<T>((accept) => { resolve = accept; });
+  return { resolve, promise };
+}
+
+it('同号工票按各自父计划读取候选和明细，提交只带工票主键', async () => {
+  const { form, row } = await beginCut();
+  api.tickets.mockResolvedValueOnce({ data: tickets });
+  await form.lookup(row, 'DEMO-A');
+  await settle();
+  expect(form.choices.map((c) => c.value)).toEqual(tickets.map((t) => t.id));
+  for (const ticket of tickets) expect(form.sourceNote(ticket.id)).toContain('DEMO-' + ticket.planId);
+  form.choose(row, tickets[1].id, { ...form.choices[1], cuttingPlanId: tickets[0].planId });
+  await settle();
+  expect(row).toMatchObject({ sourceId: tickets[1].id, cuttingPlanId: tickets[1].planId, quantity: '7' });
+  expect(form.sourceFields[0].companyDisplay(row)).toBe('DEMO-' + tickets[1].planId);
+  expect(api.reference).toHaveBeenLastCalledWith('/admin/pageFields/cuttingPlan/references', { ids: tickets[1].planId, view: 'detail' });
+  for (const [, request] of api.reference.mock.calls) {
+    expect(request.ids.split(',').every((id: string) => tickets.some((ticket) => ticket.planId === id))).toBe(true);
+  }
+  Object.assign(form.draft, { employeeId: saved.employeeId, month: saved.month });
+  row.price = '1.25';
+  api.detail.mockResolvedValueOnce({ data: payroll });
+  expect(await form.save()).toBe(true);
+  expect(api.save.mock.calls[0][0].items).toEqual([{ kind: 'CUT', sourceId: tickets[1].id, price: row.price }]);
+  await settle();
+  expect(form.sourceFields[0].companyDisplay(form.draft.items![0])).toBe('DEMO-' + tickets[1].planId);
+});
+
+it('切换来源再切回时拒绝旧候选、迟到的查询和已删除行的请求', async () => {
+  const { form, row } = await beginCut();
+  api.tickets.mockResolvedValueOnce({ data: tickets });
+  await form.lookup(row);
+  const prior = form.choices[0];
+  form.choose(row, prior.value, prior);
+  expect(row.cuttingPlanId).toBe(tickets[0].planId);
+  const late = defer<{ data: typeof tickets }>();
+  api.tickets.mockReturnValueOnce(late.promise);
+  const waiting = form.lookup(row);
+  form.chooseKind(row, 'DISPATCH');
+  expect(row.cuttingPlanId).toBeUndefined();
+  expect(row.sourceId).toBeUndefined();
+  form.chooseKind(row, 'CUT');
+  api.tickets.mockResolvedValueOnce({ data: [{ ...tickets[0], planId: tickets[1].planId }] });
+  await form.lookup(row);
+  late.resolve({ data: tickets });
+  await waiting;
+  form.choose(row, prior.value, prior);
+  expect(row.sourceId).toBeUndefined();
+  expect(form.choices).toHaveLength(1);
+  expect(form.choices[0].cuttingPlanId).toBe(tickets[1].planId);
+  const removed = defer<{ data: typeof tickets }>();
+  api.tickets.mockReturnValueOnce(removed.promise);
+  const pending = form.lookup(row);
+  form.remove(row);
+  removed.resolve({ data: tickets });
+  await pending;
+  expect(form.searching).toBe(false);
+  expect(form.choices).toEqual([]);
+  expect(form.draft.items).toEqual([]);
+});
+
+it.each(['cuttingPlan.number', 'cuttingPlan.ticketNo', 'cutting:plan:query', 'mps:order:query',
+  'productionOrderLine.itemId', 'workpaySheet.sourceId'])('撤销 %s 时清空工资草稿和迟到的候选，恢复后只能重新读取', async (permission) => {
+  const { form, row } = await beginCut();
+  const late = defer<{ data: typeof tickets }>();
+  api.tickets.mockReturnValueOnce(late.promise);
+  const pending = form.lookup(row);
+  api.denied.add(permission);
+  expect(form.open).toBe(false);
+  expect(form.draft).toEqual({});
+  expect(form.sourceFields).toEqual([]);
+  api.denied.delete(permission);
+  late.resolve({ data: tickets });
+  await pending;
+  expect(form.choices).toEqual([]);
+  expect(api.reference).not.toHaveBeenCalled();
+  api.detail.mockResolvedValueOnce({ data: payroll });
+  await form.showModal(id);
+  await settle();
+  expect(form.sourceFields[0].companyDisplay(form.draft.items![0])).toBe('DEMO-' + cutting.cuttingPlanId);
+});
+
+it('无计划号权仍可选工票，缺失或失效的计划主键不能借工票号补读', async () => {
+  api.denied.add('cuttingPlan.number');
+  const { form, row } = await beginCut();
+  api.tickets.mockResolvedValueOnce({ data: tickets });
+  await form.lookup(row);
+  expect(form.choices[0].cuttingPlanId).toBeUndefined();
+  form.choose(row, tickets[0].id, form.choices[0]);
+  expect(row.sourceId).toBe(tickets[0].id);
+  expect(row.cuttingPlanId).toBeUndefined();
+  api.denied.clear();
+  api.tickets.mockResolvedValueOnce({ data: [{ ...tickets[0], planId: '0' }] });
+  await form.lookup(row);
+  form.choose(row, tickets[0].id, form.choices[0]);
+  await settle();
+  expect(form.sourceFields).toEqual([]);
+  expect(api.reference).not.toHaveBeenCalled();
+});
+
+it('个人隐藏原单列时丢弃未完成的选票，重显需重新查询，已填写工价不受影响', async () => {
+  const { form, row } = await beginCut();
+  row.price = '1.60';
+  const late = defer<{ data: typeof tickets }>();
+  api.tickets.mockReturnValueOnce(late.promise);
+  const pending = form.lookup(row);
+  form.rowAnchors.changed(['kind']);
+  await form.lookup(row);
+  expect(api.tickets).toHaveBeenCalledOnce();
+  late.resolve({ data: tickets });
+  await pending;
+  form.rowAnchors.changed(['sourceId']);
+  await settle();
+  expect(form.choices).toEqual([]);
+  expect(api.reference).not.toHaveBeenCalled();
+  expect(row.price).toBe('1.60');
+  api.tickets.mockResolvedValueOnce({ data: tickets });
+  await form.lookup(row);
+  await settle();
+  expect(form.sourceNote(tickets[0].id)).toContain('DEMO-' + tickets[0].planId);
+  form.rowAnchors.changed([]);
+  expect(form.choices).toEqual([]);
+  expect(form.sourceNote(tickets[0].id)).toBeUndefined();
+});
+
+it('读取工资详情期间撤掉计划字段，旧响应不能保留父键，恢复授权也不复活', async () => {
+  const form = mount();
+  const late = defer<{ data: Saved }>();
+  api.detail.mockReturnValueOnce(late.promise);
+  const pending = form.showModal(id);
+  api.denied.add('cuttingPlan.number');
+  api.denied.clear();
+  late.resolve({ data: payroll });
+  await pending;
+  expect(form.open).toBe(false);
+  expect(form.draft).toEqual({});
+  api.denied.add('cuttingPlan.number');
+  api.detail.mockResolvedValueOnce({ data: payroll });
+  await form.showModal(id);
+  expect(form.draft.items![0].cuttingPlanId).toBeUndefined();
+  api.denied.clear();
+  await settle();
+  expect(form.sourceFields).toEqual([]);
+  expect(api.reference).not.toHaveBeenCalled();
 });

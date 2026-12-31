@@ -8,6 +8,8 @@ export interface Item {
   id?: string;
   kind?: Kind;
   sourceId?: string;
+  // 仅供裁床计件读取父计划资料，提交仍只使用工票 sourceId。
+  cuttingPlanId?: string;
   sourceNumber?: string;
   processName?: string;
   quantity?: string;
