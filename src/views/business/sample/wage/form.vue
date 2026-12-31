@@ -80,7 +80,8 @@
   </a-modal>
 </template>
 <script setup lang="ts">
-  import { useOptionNotes } from '/@/components/business/workforce/references';
+  import { canQueryItem, itemStageAccess } from '/@/api/business/product/item/item-stage';
+  import { referenceId, useOptionNotes } from '/@/components/business/workforce/references';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, ref, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
@@ -105,16 +106,19 @@
   const kind = ref<Production['kind']>('progress');
   type Entry = Production & { label: string; patternLabel?: string };
   const rows = ref<Entry[]>([]);
+  const canBatch = () => user.permissionsReady !== false && ['query', 'add', 'batch', 'transfer', 'amount'].every((op) => user.hasPermission('sample:wage:' + op));
+  const workAllowed = (source: Production['kind']) =>
+    canBatch() && user.hasPermission('sample:' + source + ':query') && user.hasPermission('sample:order:query') &&
+    user.hasPermission('system:user:query') && user.canViewField('systemUser', 'realName') &&
+    ['number', 'status'].every((key) => user.canViewField('sampleOrder', key)) &&
+    ['number', 'status', 'lines', 'sourceId', 'employeeId', 'quantity'].every((key) =>
+      user.canViewField(source === 'progress' ? 'sampleProgress' : 'sampleCapacity', key)) &&
+    (source === 'capacity' || (user.hasPermission('support:dict:query') && user.canViewField('sampleProgress', 'nodeId')));
   const canPrice = computed(
     () =>
       user.hasPermission('sample:wage:pattern') &&
       user.hasPermission('product:pattern:query') &&
-      user.hasPermission('product:item:query') &&
-      user.hasPermission('sample:order:query') &&
-      user.hasPermission('support:dict:query') &&
-      user.canViewField('sampleProgress', 'nodeId') &&
-      user.canViewField('sampleOrder', 'number') &&
-      user.canViewField('sampleOrder', 'status') &&
+      workAllowed('progress') && canQueryItem(user) &&
       user.canViewField('sampleOrder', 'styleId') &&
       user.canViewField('productItem', 'name') &&
       user.canViewField('productItem', 'code') &&
@@ -130,12 +134,30 @@
     page = ref(1),
     total = ref(0);
   let pickSeq = 0;
+  let panelSession = captureSession();
+  const validVersion = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  const active = () => open.value && isCurrentSession(panelSession) && canBatch();
+  const pricing = (item?: Entry): item is Entry => !!item && active() && !locked.value && canPrice.value &&
+    item.kind === 'progress' && rows.value.includes(item) && !!referenceId(item.id) && validVersion(item.version);
+  const matches = (row: PatternVO) => !!referenceId(row?.id) && validVersion(row.version) && row.itemId === styleId.value &&
+    row.approved === true && typeof row.patternCode === 'string' && !!row.patternCode.trim() &&
+    typeof row.revision === 'string' && !!row.revision.trim();
+  watch(patternCode, () => {
+    if (!styleId.value) return;
+    ++pickSeq;
+    patterns.value = [];
+    loading.value = false;
+    page.value = 1;
+    total.value = 0;
+  }, { flush: 'sync' });
   const patternLabel = (row: PatternVO) => '版号 ' + row.patternCode + ' · 版次 ' + row.revision;
   function cancelChoice() {
     ++pickSeq;
     choosing.value = undefined;
     patterns.value = [];
     styleId.value = undefined;
+    patternCode.value = '';
+    page.value = 1;
     loading.value = false;
     total.value = 0;
   }
@@ -147,7 +169,7 @@
   }
   function setPattern(row: PatternVO) {
     const item = choosing.value;
-    if (locked.value || !item || !canPrice.value || loading.value || !row.approved || !row.ieApproved || row.itemId !== styleId.value) return;
+    if (!pricing(item) || loading.value || !patterns.value.includes(row) || !matches(row) || row.ieApproved !== true) return;
     item.patternId = row.id;
     item.patternVersion = row.version;
     item.patternLabel = patternLabel(row);
@@ -155,30 +177,30 @@
     cancelChoice();
   }
   async function openPatterns(item: Entry) {
-    if (locked.value) return;
-    if (busy.value || !canPrice.value || item.kind !== 'progress') return;
+    if (!pricing(item)) return;
     cancelChoice();
     choosing.value = item;
-    patternCode.value = '';
     loading.value = true;
     const token = ++pickSeq,
       session = captureSession();
     try {
       const { data: source } = await sampleApi('progress').detail(item.id);
-      if (token !== pickSeq || !isCurrentSession(session)) return;
-      if (source.status !== 'APPROVED' || source.version !== item.version || typeof source.sourceId !== 'string') {
+      if (token !== pickSeq || !isCurrentSession(session) || !pricing(choosing.value)) return;
+      const orderId = referenceId(source?.sourceId);
+      if (source?.id !== item.id || source.number !== item.label || source.status !== 'APPROVED' || source.version !== item.version || !orderId) {
         message.warning('请重新选择已审核且可查看来源的生产进度');
         cancelChoice();
         return;
       }
-      const { data: order } = await sampleApi('order').detail(source.sourceId);
-      if (token !== pickSeq || !isCurrentSession(session)) return;
-      if (order.status !== 'APPROVED' || typeof order.styleId !== 'string') {
+      const { data: order } = await sampleApi('order').detail(orderId);
+      if (token !== pickSeq || !isCurrentSession(session) || !pricing(choosing.value)) return;
+      const style = referenceId(order?.styleId);
+      if (order?.id !== orderId || order.status !== 'APPROVED' || !style) {
         message.warning('请检查样品订单审核状态和款号权限');
         cancelChoice();
         return;
       }
-      styleId.value = order.styleId;
+      styleId.value = style;
       await findPatterns(1);
     } catch (error) {
       if (token === pickSeq && isCurrentSession(session)) {
@@ -188,7 +210,7 @@
     }
   }
   async function findPatterns(current: number) {
-    if (!styleId.value || !canPrice.value) return;
+    if (!styleId.value || !pricing(choosing.value)) return;
     const token = ++pickSeq,
       session = captureSession();
     patterns.value = [];
@@ -201,8 +223,10 @@
         pageNum: current,
         pageSize: PAGE_SIZE,
       });
-      if (token !== pickSeq || !isCurrentSession(session)) return;
-      patterns.value = data.list;
+      if (token !== pickSeq || !isCurrentSession(session) || !pricing(choosing.value)) return;
+      const entries = data.list.filter(matches);
+      if (new Set(entries.map((row) => row.id)).size !== entries.length) throw new Error('重复版单');
+      patterns.value = entries.map((row) => ({ ...row }));
       page.value = current;
       total.value = Number(data.total);
     } catch (error) {
@@ -211,88 +235,99 @@
       if (token === pickSeq) loading.value = false;
     }
   }
-  watch(
-    () => [user.permissionVersion, user.loginStamp],
-    () => {
-      ++seq;
-      cancelChoice();
-      rows.value = [];
-      options.value = [];
-      open.value = false;
-    }
-  );
   const options = ref<{ value: string; version: number; label: string }[]>([]);
-  const available = computed(() =>
-    [
-      { value: 'progress' as const, label: '样板生产进度' },
-      { value: 'capacity' as const, label: '样衣产能登记' },
-    ].filter(
-      (o) =>
-        user.hasPermission('sample:' + o.value + ':query') &&
-        ['number', 'status', 'lines', 'sourceId', 'employeeId', 'quantity'].every((k) =>
-          user.canViewField(o.value === 'progress' ? 'sampleProgress' : 'sampleCapacity', k)
-        )
-    )
-  );
+  const available = computed(() => [
+    { value: 'progress' as const, label: '样板生产进度' },
+    { value: 'capacity' as const, label: '样衣产能登记' },
+  ].filter((entry) => workAllowed(entry.value)));
   let seq = 0;
-  onBeforeUnmount(() => { ++seq; ++pickSeq; });
+  function reset() {
+    ++seq;
+    cancelChoice();
+    options.value = [];
+    rows.value = [];
+    date.value = undefined;
+    completed.value = '';
+    unconfirmed.value = false;
+  }
+  const scope = () => {
+    const stage = itemStageAccess(user);
+    return [workAllowed('progress'), workAllowed('capacity'), canPrice.value, stage.formal, stage.design].join(',');
+  };
+  watch([() => user.loginStamp, () => user.permissionVersion, scope], () => { open.value = false; }, { flush: 'sync' });
+  watch(open, (value) => { if (!value) reset(); }, { flush: 'sync' });
+  watch(kind, () => {
+    ++seq;
+    options.value = [];
+    cancelChoice();
+  }, { flush: 'sync' });
+  onBeforeUnmount(() => { open.value = false; });
   function remove(id: string) {
-    if (locked.value) return;
+    if (locked.value || !active()) return;
+    if (choosing.value?.id === id) cancelChoice();
     rows.value = rows.value.filter((r) => r.id !== id);
   }
   function showModal() {
     if (busy.value || open.value) return;
-    completed.value = '';
-    unconfirmed.value = false;
-    // 同一会话内关闭后立即重开时，上一轮生产记录查询也必须失效。
-    ++seq;
-    cancelChoice();
+    reset();
+    panelSession = captureSession();
     if (!available.value.length) {
-      message.warning('请核对生产记录和员工的查看权限');
+      message.warning('请核对生产记录、样品订单和员工的查看权限');
       return;
     }
-    date.value = undefined;
-    rows.value = [];
-    options.value = [];
     kind.value = available.value[0].value;
     open.value = true;
   }
   async function search(keyword?: string) {
-    if (locked.value || !open.value) return;
-    const token = ++seq,
-      session = captureSession();
+    const source = kind.value;
+    if (locked.value || !active() || !workAllowed(source)) return;
+    const token = ++seq;
+    const current = () => token === seq && active() && !locked.value && kind.value === source && workAllowed(source);
     options.value = [];
-    const { data } = await sampleApi(kind.value).page({ pageNum: 1, pageSize: PAGE_SIZE, status: 'APPROVED', keyword });
-    if (token !== seq || !isCurrentSession(session) || !open.value) return;
-    options.value = data.list.flatMap((r) =>
-      r.id && typeof r.number === 'string' && r.version != null && !rows.value.some((v) => v.id === r.id)
-        ? [{ value: r.id, label: r.number, version: r.version }]
-        : []
-    );
-  }
-  function pick(id: string) {
-    if (locked.value || !open.value) return;
-    const source = options.value.find((o) => o.value === id);
-    if (!source || rows.value.some((r) => r.id === id)) return;
-    if (rows.value.length >= 50) {
-      message.warning('每批最多 50 张生产记录');
-      return;
+    try {
+      const { data } = await sampleApi(source).page({ pageNum: 1, pageSize: PAGE_SIZE, status: 'APPROVED', keyword });
+      if (!current()) return;
+      const choices = data.list.flatMap((r) => {
+        const value = referenceId(r?.id);
+        return value && r.status === 'APPROVED' && typeof r.number === 'string' && r.number.trim() &&
+          validVersion(r.version) && !rows.value.some((row) => row.id === value) ? [{ value, label: r.number, version: r.version }] : [];
+      });
+      if (new Set(choices.map((row) => row.value)).size !== choices.length) throw new Error('重复生产记录');
+      options.value = choices;
+    } catch (error) {
+      if (current()) errorReporter.captureError(error);
     }
-    rows.value.push({ id, version: source.version, kind: kind.value, label: source.label, price: '' });
   }
+  const pick = computed(() => {
+    const source = kind.value;
+    const choices = options.value;
+    return (id: string) => {
+      if (locked.value || !active() || !workAllowed(source) || source !== kind.value || choices !== options.value) return;
+      const record = choices.find((option) => option.value === id);
+      if (!record || rows.value.some((r) => r.id === id)) return;
+      if (rows.value.length >= 50) {
+        message.warning('每批最多 50 张生产记录');
+        return;
+      }
+      rows.value.push({ id, version: record.version, kind: source, label: record.label, price: '' });
+      options.value = choices.filter((option) => option.value !== id);
+    };
+  });
   async function save() {
-    if (!open.value || locked.value || !rows.value.length || choosing.value || rows.value.some((row) => !available.value.some((o) => o.value === row.kind))) return;
+    if (!active() || locked.value || !rows.value.length || choosing.value || rows.value.some((row) => !workAllowed(row.kind))) return;
     const token = ++seq;
     const session = captureSession();
     busy.value = true;
     try {
-      if (!date.value || rows.value.some((r) => (r.patternId ? !canPrice.value || r.kind !== 'progress' || r.patternVersion == null : !r.price))) {
+      if (!date.value || rows.value.some((row) => !referenceId(row.id) || !validVersion(row.version) || (row.patternId
+        ? !canPrice.value || row.kind !== 'progress' || !referenceId(row.patternId) || !validVersion(row.patternVersion)
+        : !row.price || !/^\d{1,10}(?:\.\d{1,8})?$/.test(row.price) || !/[1-9]/.test(row.price)))) {
         message.warning('请选择日期并逐单核准工价');
         return;
       }
       const { data } = await wageApi.batch(date.value, rows.value.map(wageSource));
       if (!open.value || token !== seq || !isCurrentSession(session)) return;
-      unconfirmed.value = !Array.isArray(data) || !data.length || data.some((id) => typeof id !== 'string' || !id);
+      unconfirmed.value = !Array.isArray(data) || !data.length || data.some((id) => !referenceId(id)) || new Set(data).size !== data.length;
       completed.value = unconfirmed.value ? '已保存，请到工资列表核对生成结果' : '已生成 ' + data.length + ' 张工资草稿，请到工资列表核对';
       if (unconfirmed.value) message.warning(completed.value);
       else message.success(completed.value);
