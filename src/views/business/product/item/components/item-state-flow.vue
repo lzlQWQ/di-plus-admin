@@ -36,12 +36,15 @@
     batchRevoke: { label: '款号反审核', field: 'approvedFlag', value: false, hint: '撤销款号主档审核，款图、技术附件和套装组成的审核状态不变。' },
     design: { label: '转设计款', field: 'designFlag', value: true, hint: '保留原款号编码。已有规格、套装组成、工序分类、工艺路线或下游业务引用时不能转回设计款。' },
     formalize: { label: '转正式款', field: 'designFlag', value: false, hint: '保留原款号编码和关联资料。如需货品规格，请转正后另行生成。' },
+    allowOrder: { label: '允许下单', field: 'orderAllowedFlag', value: true, hint: '允许所选款号下单。普通修改前须先取消下单。本次操作不会创建订单。' },
+    cancelOrder: { label: '取消下单', field: 'orderAllowedFlag', value: false, hint: '取消所选款号的下单许可，已有订单不受影响。' },
   } as const;
   type Action = keyof typeof commands;
   const actions = Object.keys(commands) as Action[];
   function allowed(user: ReturnType<typeof useUserStore>, key: Action) {
-    return user.permissionsReady && user.hasPermission('product:item:query') && user.hasPermission('product:item:' + key) &&
-      user.canViewField('productItem', 'approvedFlag') && (commands[key].field === 'approvedFlag' || user.canViewField('productItem', 'designFlag'));
+    if (!user.permissionsReady || !user.hasPermission('product:item:query') || !user.hasPermission('product:item:' + key)) return false;
+    const field = commands[key].field;
+    return user.canViewField('productItem', field) && (field !== 'designFlag' || user.canViewField('productItem', 'approvedFlag'));
   }
   export function itemStateVisible(user: ReturnType<typeof useUserStore>) {
     return actions.some((key) => allowed(user, key));
@@ -88,6 +91,11 @@
     if (rows.some((row) => row.ownerSetId)) return '套装内建款不能单独流转';
     if (view('disabledFlag') && rows.some((row) => row.disabledFlag)) return '包含停用款号，请先启用';
     if (view('quoteSubmittedFlag') && rows.some((row) => row.quoteSubmittedFlag)) return '报价送审中，请先撤回送审';
+    if (key === 'allowOrder' || key === 'cancelOrder') {
+      if (rows.some((row) => typeof row.orderAllowedFlag !== 'boolean')) return '未取得允许下单状态，请重新查询';
+      if (key === 'allowOrder') return rows.some((row) => row.orderAllowedFlag) ? '已允许下单的款号不能重复允许' : '';
+      return rows.some((row) => !row.orderAllowedFlag) ? '只能取消已允许下单的款号' : '';
+    }
     if (rows.some((row) => typeof row.approvedFlag !== 'boolean')) return '未取得款号审核状态，请重新查询';
     if (key === 'batchApprove') return rows.some((row) => row.approvedFlag) ? '只能审核未审核的款号' : '';
     if (key === 'batchRevoke') return rows.some((row) => !row.approvedFlag) ? '只能对已审核款号反审核' : '';
@@ -138,7 +146,8 @@
     const targets = props.targets;
     const { label, field, value } = commands[key];
     const matches = (row: Item | undefined, previous: Item) => !!row && row.id === previous.id && !row.ownerSetId &&
-      Number.isSafeInteger(row.version) && row.version > previous.version && row[field] === value;
+      Number.isSafeInteger(row.version) && row.version > previous.version && row[field] === value &&
+      (field !== 'orderAllowedFlag' || !view('orderAllowedTime') || !!row.orderAllowedTime?.trim() === value);
     let saved = false;
     let done = false;
     busy.value = true;
@@ -188,9 +197,15 @@
   }
 </script>
 <style scoped>
-  .state-button { display: inline-flex; }
+  .state-button { display: inline-flex; flex-shrink: 0; max-width: 100%; }
   .state-button:has(> button:is(.company-hidden, .design-concealed)) { display: none; }
   .state-button[tabindex] { cursor: not-allowed; }
   .state-button[tabindex] > button { pointer-events: none; }
   .state-targets { overflow: auto; max-height: 35vh; padding-inline-start: 1.5em; overflow-wrap: anywhere; }
+  @container (max-width: 520px) {
+    .state-button > button { padding-inline: 8px; }
+  }
+  @media (max-width: 520px) {
+    .state-button > button { padding-inline: 8px; }
+  }
 </style>

@@ -13,6 +13,8 @@ const api = vi.hoisted(() => ({
   force: vi.fn(),
   batchApprove: vi.fn(),
   batchRevoke: vi.fn(),
+  allowOrder: vi.fn(),
+  cancelOrder: vi.fn(),
   formalize: vi.fn(),
   toDesign: vi.fn(),
   generate: vi.fn(),
@@ -242,6 +244,100 @@ describe('款号详情主档审核和阶段切换', () => {
   const item = (more: Partial<Item> = {}) => record({ designFlag: false, approvedFlag: false, ...more });
   const button = (root: TestNode, label: string) => all(root).find((el) => el.type === 'button' && content(el).trim() === label);
   const reason = (root: TestNode, label: string) => button(root, label)?.parent?.props['aria-label'];
+
+  it('未授审核和修改权时仍能独立允许、取消下单，原页签回读标记和时间', async () => {
+    staff.hidden.add('approvedFlag');
+    staff.hidden.add('designFlag');
+    staff.denied.add('product:item:update');
+    const { root, props, draft, tab, selectTab } = await start(record({ orderAllowedFlag: false }));
+    await selectTab('materials');
+    expect(button(root, '款号审核')).toBeUndefined();
+    expect(reason(root, '取消下单')).toContain('只能取消');
+    await click(root, '允许下单');
+    expect(content(root)).toContain('不会创建订单');
+    api.detail.mockResolvedValueOnce(result({ version: 8, orderAllowedFlag: true, orderAllowedTime: '2026-12-31 09:15:00' }));
+    await click(root, '确认允许下单');
+    expect(api.allowOrder).toHaveBeenCalledWith({ rows: [{ id: longId, version: 7 }] });
+    expect(tab()).toBe('materials');
+    expect(content(root)).toContain('已允许下单');
+    expect(first(root, 'summary').props.fields).toEqual([
+      { key: 'orderAllowedFlag', title: '允许下单', text: '是' },
+      { key: 'orderAllowedTime', title: '允许下单时间', text: '2026-12-31 09:15:00' },
+    ]);
+    expect(button(root, '允许下单')?.props.disabled).toBe(true);
+    await click(root, '取消下单');
+    expect(content(root)).toContain('已有订单不受影响');
+    api.detail.mockResolvedValueOnce(result({ version: 9, orderAllowedFlag: false, orderAllowedTime: null }));
+    await click(root, '确认取消下单');
+    expect(api.cancelOrder).toHaveBeenCalledWith({ rows: [{ id: longId, version: 8 }] });
+    expect(first(root, 'summary').props.fields.map((entry: { text: string }) => entry.text)).toEqual(['否', '—']);
+    expect(draft().version).toBe(9);
+    expect(props().open).toBe(true);
+    expect(props().dirty).toBe(false);
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.force).not.toHaveBeenCalled();
+  });
+  it('下单许可锁定普通保存与动态字段单改，撤销后可以用新版本编辑', async () => {
+    staff.hidden.add('orderAllowedTime');
+    const { root, props, draft, save } = await start(item({ orderAllowedFlag: false }));
+    const originalSave = props()['save-changes'] ?? props().saveChanges;
+    await click(root, '允许下单');
+    api.detail.mockResolvedValueOnce({ data: item({ version: 8, orderAllowedFlag: true }) });
+    await click(root, '确认允许下单');
+    expect(first(root, 'alert').props.message).toContain('请先取消下单');
+    expect(first(root, 'summary').props.fields).toHaveLength(1);
+    expect(props()['save-changes'] ?? props().saveChanges).toBeUndefined();
+    design.patch.value = { ext_part: ['不能绕过锁定'] };
+    await originalSave();
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.force).not.toHaveBeenCalled();
+    design.patch.value = {};
+    await click(root, '取消下单');
+    api.detail.mockResolvedValueOnce({ data: item({ version: 9, orderAllowedFlag: false }) });
+    await click(root, '确认取消下单');
+    draft().name = '夹克改版';
+    api.detail.mockResolvedValueOnce({ data: item({ name: '夹克改版', version: 10, orderAllowedFlag: false }) });
+    expect(await save()).toBe(true);
+    expect(api.update).toHaveBeenCalledWith({ id: longId, version: 9, name: '夹克改版' });
+  });
+  it('已审且允许下单的独立启用款，原强改入口仍可仅改动态字段', async () => {
+    const { root, save } = await start(item({ approvedFlag: true, orderAllowedFlag: true }));
+    expect(button(root, '强制修改已审款号')).toBeDefined();
+    design.patch.value = { ext_part: ['只改备注'] };
+    api.detail.mockResolvedValueOnce({ data: item({ version: 8, approvedFlag: true, orderAllowedFlag: true }) });
+    expect(await save()).toBe(true);
+    expect(api.force).toHaveBeenCalledWith({ id: longId, version: 7, extensions: { ext_part: ['只改备注'] } });
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.cancelOrder).not.toHaveBeenCalled();
+  });
+  it('时间查看权不授予标记查看或操作权，单项撤权会中止确认', async () => {
+    staff.denied.add('product:item:cancelOrder');
+    const { root } = await start(item({ orderAllowedFlag: false }));
+    expect(button(root, '取消下单')).toBeUndefined();
+    await click(root, '允许下单');
+    const confirm = button(root, '确认允许下单')!;
+    staff.hidden.add('orderAllowedFlag');
+    await settle();
+    expect(button(root, '允许下单')).toBeUndefined();
+    expect(button(root, '确认允许下单')).toBeUndefined();
+    expect(first(root, 'summary').props.fields).toEqual([]);
+    expect(content(root)).not.toContain('未允许下单');
+    await confirm.props.onClick();
+    expect(api.allowOrder).not.toHaveBeenCalled();
+  });
+  it('取消后授权可见的时间未清空，保持窗口并拦截旧版本重发', async () => {
+    const { root, draft } = await start(item({ orderAllowedFlag: true, orderAllowedTime: '2026-12-31 09:15:00' }));
+    await click(root, '取消下单');
+    api.detail.mockResolvedValueOnce({ data: item({ version: 8, orderAllowedFlag: false, orderAllowedTime: '2026-12-31 09:15:00' }) });
+    await click(root, '确认取消下单');
+    expect(api.success).not.toHaveBeenCalled();
+    expect(reason(root, '取消下单')).toContain('先核对');
+    expect(draft().version).toBe(7);
+    api.detail.mockResolvedValueOnce({ data: item({ version: 8, orderAllowedFlag: false }) });
+    await click(root, '重新读取');
+    expect(api.cancelOrder).toHaveBeenCalledOnce();
+    expect(draft().version).toBe(8);
+  });
 
   it('独立授权可在只读详情连续审核和反审核，回填新版本、停留页签，不会调用普通保存', async () => {
     staff.denied.add('product:item:update');

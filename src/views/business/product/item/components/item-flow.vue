@@ -11,6 +11,7 @@
     :dirty="!warning && (action === 'syncPeers' ? !!pendingFields.length : !!pendingColors.length)"
     :save-changes="warning ? undefined : submit" @close="cancel">
     <a-alert v-if="warning" type="warning" :message="warning" show-icon />
+    <a-alert v-else-if="orderLocked" type="warning" message="目标款号已允许下单，请先取消下单或重新选择目标。" show-icon />
     <p>已选 {{ selected.length }} 款，任一款不符合条件时整批取消。</p>
     <template v-if="action === 'syncPeers'">
       <p>选择来源款和要同步的资料。仅覆盖本次勾选的同分类未审核款，空值不能覆盖。</p>
@@ -118,6 +119,10 @@
   const available = computed(() => peerFields.filter(field => view(field) && user.canEditField('productItem', field)));
   const chosen = ref<PeerField[]>([]);
   const source = computed(() => selected.value.find(row => row.id === sourceId.value));
+  // 同步来源只读，仅检查本次实际修改的目标。
+  const orderLocked = computed(() => view('orderAllowedFlag') &&
+    (action.value === 'generateColors' || (action.value === 'syncPeers' && !!source.value)) &&
+    selected.value.some((row) => row.id !== sourceId.value && row.orderAllowedFlag));
   const pendingFields = computed(() => chosen.value.filter((field) => selected.value.some((row) => row[field] !== source.value?.[field])));
   watch(sourceId, () => {
     const row = source.value;
@@ -173,7 +178,7 @@
     return note ? label + '\u3000' + note : label;
   }
   const ready = computed(() => {
-    if (locked.value || !action.value || !actions.value.includes(action.value) || props.disabled) return false;
+    if (locked.value || orderLocked.value || !action.value || !actions.value.includes(action.value) || props.disabled) return false;
     if (action.value === 'syncPeers') return selected.value.length > 1 && !!source.value && pendingFields.value.length > 0
       && pendingFields.value.every(field => available.value.includes(field) && !!source.value?.[field]?.trim());
     if (action.value === 'generateColors') return !!pendingColors.value.length && !tooMany.value;

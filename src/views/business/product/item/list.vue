@@ -21,6 +21,9 @@
         <a-form-item class="query-form-item" label="状态"
           ><BooleanSelect v-model:value="query.disabledFlag" true-label="停用" false-label="启用" placeholder="全部"
         /></a-form-item>
+        <a-form-item v-if="view('orderAllowedFlag')" class="query-form-item" label="允许下单">
+          <BooleanSelect v-model:value="query.orderAllowedFlag" true-label="是" false-label="否" placeholder="全部" />
+        </a-form-item>
         <a-form-item v-if="expanded" class="query-form-item" label="类型"
           ><BooleanSelect v-model:value="query.setFlag" true-label="套装" false-label="普通款" placeholder="全部"
         /></a-form-item>
@@ -142,6 +145,8 @@
             <template v-else-if="column.dataIndex === 'splitBrandFlag' && typeof text === 'boolean'">{{ text ? '分品牌' : '不分品牌' }}</template>
             <template v-else-if="column.dataIndex === 'designFlag'">{{ typeof text === 'boolean' ? (text ? '设计款' : '正式款') : '—' }}</template>
             <template v-else-if="column.dataIndex === 'approvedFlag'">{{ typeof text === 'boolean' ? (text ? '已审核' : '未审核') : '—' }}</template>
+            <template v-else-if="column.dataIndex === 'orderAllowedFlag'">{{ view('orderAllowedFlag') && typeof text === 'boolean' ? (text ? '是' : '否') : '—' }}</template>
+            <template v-else-if="column.dataIndex === 'orderAllowedTime'">{{ orderTimeVisible && record.orderAllowedFlag && text || '—' }}</template>
             <template v-else-if="column.dataIndex === 'quoteSubmittedFlag'">{{ typeof text === 'boolean' ? (text ? '已送审' : '未送审') : '—' }}</template>
             <template v-else-if="column.dataIndex === 'disabledFlag' && typeof text === 'boolean'">
               <a-tag :color="text ? 'default' : 'green'">{{ text ? '停用' : '启用' }}</a-tag>
@@ -208,13 +213,14 @@
       >
         <p>已选 {{ moveRows.length }} 个款号。仅移动分类不同的款号，保留原款号。</p>
         <a-alert v-if="moveWarning" :message="moveWarning" type="warning" show-icon />
+        <a-alert v-else-if="moveLocked" type="warning" message="待移动款号中有已允许下单的款号，请先取消下单。" show-icon />
         <div data-change-field="categoryId">
           <CategoryTreeSelect v-model:value="destination" :disabled="moving || !!moveWarning" placeholder="请选择目标分类" />
         </div>
         <template #footer="{ close }">
           <a-space wrap>
             <a-button :disabled="moving" @click="close()">关闭</a-button>
-            <a-button type="primary" :loading="moving" :disabled="moving || !!moveWarning || !moveChanges.length" @click="moveItems">
+            <a-button type="primary" :loading="moving" :disabled="moving || !!moveWarning || moveLocked || !moveChanges.length" @click="moveItems">
               确认移动
             </a-button>
             <span v-if="checkingBatch" role="status">正在核对剩余 {{ checkingBatch }} 行</span>
@@ -235,6 +241,7 @@
       >
         <template v-if="batchOpen">
           <p>逐项核对目标款号和用途。正面、背面和同一款色图替换原图，技术附件追加到该款，每款最多 20 个。</p>
+          <a-alert v-if="picturesLocked" type="warning" message="目标款号已允许下单，请先取消下单或更换目标款号。" show-icon />
           <FileUpload
             multiple
             :accept="canAttachments ? '' : '.jpg,.jpeg,.png,.webp'"
@@ -260,7 +267,7 @@
           ><div style="text-align: left">
             <a-space
               ><a-button :disabled="busy || !!pending" @click="batchOpen = false">取消</a-button>
-              <a-button type="primary" :loading="busy" :disabled="!!pending || !files.length" @click="importPictures">确认导入</a-button></a-space
+              <a-button type="primary" :loading="busy" :disabled="!!pending || picturesLocked || !files.length" @click="importPictures">确认导入</a-button></a-space
             >
           </div></template
         >
@@ -357,7 +364,7 @@
     if (list.single) void router.push({ path: '/support/data-change-log/list', query: { businessType: '101', targetDataId: list.single.id } });
   }
   async function download() {
-    if (!applied.value || locked.value || (applied.value.barcode && !barcodeVisible.value)) return;
+    if (!applied.value || locked.value || (applied.value.barcode && !barcodeVisible.value) || hasHiddenOrderFilter(applied.value)) return;
     busy.value = true;
     try {
       await itemApi.exportExcel(applied.value);
@@ -374,8 +381,10 @@
     files.value = [];
     batchOpen.value = true;
   }
+  const picturesLocked = computed(() => view('orderAllowedFlag') &&
+    files.value.some((file) => targets.value.some((row) => row.id === file.id && row.orderAllowedFlag)));
   async function importPictures() {
-    if (busy.value || pending.value || !batchOpen.value || !files.value.length) return;
+    if (busy.value || pending.value || !batchOpen.value || picturesLocked.value || !files.value.length) return;
     busy.value = true;
     try {
       if (files.value.some((f) => !f.id || (f.type === 4 && !f.color))) return message.warning('请选择目标款号，款色图须填写款色编码');
@@ -405,15 +414,17 @@
       status: user.hasPermission('product:item:status'),
     })[key];
   const view = (key: string) => user.canViewField('productItem', key);
+  const orderTimeVisible = computed(() => view('orderAllowedFlag') && view('orderAllowedTime'));
   const canMove = computed(() => user.permissionsReady && can('query') && can('update') && user.hasPermission('product:item:move') &&
     user.hasPermission('product:category:query') && view('categoryId') && user.canEditField('productItem', 'categoryId'));
-  type MoveRow = Pick<Item, 'id' | 'version' | 'categoryId'>;
+  type MoveRow = Pick<Item, 'id' | 'version' | 'categoryId'> & { orderAllowedFlag?: boolean };
   const movePanel = ref<InstanceType<typeof RecordPanel>>();
   const moveRows = ref<MoveRow[]>([]);
   const destination = ref<Id>();
   const moving = ref(false);
   const moveWarning = ref('');
   const moveChanges = computed(() => destination.value ? moveRows.value.filter((row) => row.categoryId !== destination.value) : []);
+  const moveLocked = computed(() => view('orderAllowedFlag') && moveChanges.value.some((row) => row.orderAllowedFlag));
   let moveSession: SessionSnapshot | undefined;
   function clearMove() {
     if (!moveSession) return;
@@ -434,14 +445,14 @@
     if (!(await leave()) || locked.value || failed.value || !canMove.value || !isCurrentSession(session)) return;
     if (list.targets.length !== selected.length || selected.some((row, index) => list.targets[index] !== row)) return;
     moveSession = session;
-    moveRows.value = selected.map(({ id, version, categoryId }) => ({ id, version, categoryId }));
+    moveRows.value = selected.map(({ id, version, categoryId, orderAllowedFlag }) => ({ id, version, categoryId, orderAllowedFlag }));
   }
   async function moveItems() {
     const session = moveSession;
     const batch = moveRows.value;
     const category = destination.value;
     const current = () => moveRows.value === batch && !!session && isCurrentSession(session) && canMove.value;
-    if (!current() || moving.value || busy.value || moveWarning.value || !category || !moveChanges.value.length) return false;
+    if (!current() || moving.value || busy.value || moveWarning.value || moveLocked.value || !category || !moveChanges.value.length) return false;
     const changes = moveChanges.value.map(identity);
     const restore = movePanel.value?.captureScroll?.();
     moving.value = true;
@@ -465,6 +476,7 @@
         const latest = result.latest.get(row.id)!;
         row.version = latest.version;
         row.categoryId = latest.categoryId;
+        row.orderAllowedFlag = latest.orderAllowedFlag;
       }
       await nextTick();
       if (!current()) return false;
@@ -509,6 +521,7 @@
     const value = row.volume == null ? '' : displayDecimal(row.volume);
     const label = [view('code') && row.code, view('name') && row.name].filter(Boolean).join(' · ');
     const issue = view('quoteSubmittedFlag') && row.quoteSubmittedFlag ? '报价送审中，请先撤回送审'
+      : view('orderAllowedFlag') && row.orderAllowedFlag ? '款号已允许下单，请先取消下单'
       : view('approvedFlag') && row.approvedFlag ? '款号已审核，批量修改前请先撤审' : undefined;
     return { id: row.id, version: row.version, label, value, old: value, issue };
   }
@@ -640,6 +653,23 @@
   const canStatus = () => can('status') && user.canEditField('productItem', 'disabledFlag');
   const form = ref<InstanceType<typeof ItemForm>>();
   const query = ref<ItemQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
+  function hiddenOrderField(field: string) {
+    return (field === 'orderAllowedFlag' && !view('orderAllowedFlag')) || (field === 'orderAllowedTime' && !orderTimeVisible.value);
+  }
+  function hasHiddenOrderFilter(source: ItemQuery) {
+    return (source.orderAllowedFlag != null && !view('orderAllowedFlag')) ||
+      source.headerFilters?.some(({ field }) => hiddenOrderField(field)) ||
+      (source.headerSort && hiddenOrderField(source.headerSort.field));
+  }
+  function removeHiddenOrderFilters(source: ItemQuery) {
+    if (!view('orderAllowedFlag')) delete source.orderAllowedFlag;
+    if (source.headerFilters) source.headerFilters = source.headerFilters.filter(({ field }) => !hiddenOrderField(field));
+    if (source.headerSort && hiddenOrderField(source.headerSort.field)) delete source.headerSort;
+  }
+  watch([() => view('orderAllowedFlag'), orderTimeVisible], () => {
+    removeHiddenOrderFilters(query.value);
+    if (applied.value && hasHiddenOrderFilter(applied.value)) search();
+  });
   const barcodeVisible = computed(() => view('skus') && user.hasPermission('product:barcode:query') && user.canViewField('productBarcode', 'barcode'));
   watch(barcodeVisible, (visible) => {
     if (visible) return;
@@ -676,6 +706,8 @@
       ...(canReference('factory') ? [{ title: '指定加工厂 / 工厂款号', dataIndex: 'factories', width: 230, headerQuery: false }] : []),
       { title: '款号阶段', dataIndex: 'designFlag', width: 105, headerQuery: false },
       { title: '款号审核', dataIndex: 'approvedFlag', width: 105, headerQuery: false },
+      { title: '允许下单', dataIndex: 'orderAllowedFlag', width: 122 },
+      ...(orderTimeVisible.value ? [{ title: '允许下单时间', dataIndex: 'orderAllowedTime', width: 176 }] : []),
       { title: '报价送审', dataIndex: 'quoteSubmittedFlag', width: 105, headerQuery: false },
       { title: '设计款号', dataIndex: 'designNo', width: 108 },
       { title: '年份', dataIndex: 'productYear', width: 64 },
@@ -769,6 +801,7 @@
     failed.value = false;
     try {
       const request = JSON.parse(JSON.stringify(source));
+      removeHiddenOrderFilters(request);
       if (!barcodeVisible.value) delete request.barcode;
       if (!view('volume')) delete request.hasVolume;
       const { data } = await itemApi.page(request);

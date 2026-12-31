@@ -5,6 +5,8 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import * as VueRuntime from 'vue';
 import { defineComponent, h, ref, ssrContextKey } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { itemApi } from '/@/api/business/product/item/item-api';
+import { putRequest } from '/@/lib/axios';
 import { buildItemInput, copyDraft, draftOf, identity, matchingChildSku, replacePhoto, skuLabel, usageTotals, materialProblem, type Draft, type Item } from '/@/api/business/product/item/item-model';
 import { useRowColumns } from '/@/components/business/design/row-columns';
 import type { provideDesign, Visible } from '/@/components/business/design/page-design';
@@ -42,6 +44,7 @@ const { permState } = vi.hoisted(() => ({
 }));
 
 vi.mock('/@/components/business/design/reference-fields', () => import('./variant-reference-fixture'));
+vi.mock('/@/lib/axios', async () => ({ ...(await import('/@/test-utils/no-http')), putRequest: vi.fn() }));
 
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
@@ -99,6 +102,24 @@ const item: Item = {
 };
 
 describe('款号编辑契约', () => {
+  it('允许下单与取消下单调用独立 PUT 接口，仅携带目标主键和版本', async () => {
+    const rows = [{ id: item.id, version: item.version }];
+    const input = { rows, source: { id: '9', version: 1 }, customerId: '11' };
+    await itemApi.allowOrder(input);
+    await itemApi.cancelOrder(input);
+    expect(putRequest).toHaveBeenNthCalledWith(1, '/admin/product/item/order-allowances', { rows });
+    expect(putRequest).toHaveBeenNthCalledWith(2, '/admin/product/item/order-cancellations', { rows });
+  });
+  it('复制清除下单许可、时间和流转状态，普通表单不能改写只读标记', () => {
+    const source = { ...item, orderAllowedFlag: true, orderAllowedTime: '2026-12-31 09:15:00', approvedFlag: true, designFlag: true, quoteSubmittedFlag: true };
+    const copy = copyDraft(source, allow);
+    for (const key of ['orderAllowedFlag', 'orderAllowedTime', 'approvedFlag', 'designFlag', 'quoteSubmittedFlag']) {
+      expect(copy).not.toHaveProperty(key);
+    }
+    const changed = { ...draftOf(source), name: '新款名', orderAllowedFlag: false, orderAllowedTime: null };
+    expect(buildItemInput(changed, source, allow, true)).toEqual({ ...identity(source), name: '新款名' });
+    expect(source.orderAllowedFlag).toBe(true);
+  });
   it('复制款号的业务草稿不保留原单整份扩展，原单不受影响', () => {
     const source = { ...item, extensions: { ext_10: ['7'], ext_11: ['9'] } };
     const copy = copyDraft(source, allow);

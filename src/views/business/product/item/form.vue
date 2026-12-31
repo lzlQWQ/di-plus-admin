@@ -24,6 +24,9 @@
       <a-tag v-if="view('approvedFlag') && typeof original.approvedFlag === 'boolean'" :color="original.approvedFlag ? 'green' : undefined">
         {{ original.approvedFlag ? '款号已审核' : '款号未审核' }}
       </a-tag>
+      <a-tag v-if="view('orderAllowedFlag') && typeof original.orderAllowedFlag === 'boolean'" :color="original.orderAllowedFlag ? 'green' : undefined">
+        {{ original.orderAllowedFlag ? '已允许下单' : '未允许下单' }}
+      </a-tag>
       <a-button v-if="returnSet" :disabled="locked" @click="backToSet">返回套装</a-button>
     </template>
     <a-spin :spinning="loading">
@@ -256,7 +259,18 @@
   const extensionLabels = computed(() => design.fields.value
     .filter(({ field }) => field.active && design.shown(field.code) && Object.hasOwn(design.patch.value, field.code))
     .map(({ field }) => field.name));
-  const summary = computed(() => original.value ? archiveSummaryFields(original.value, view, user.administratorFlag) : []);
+  const summary = computed(() => {
+    const row = original.value;
+    if (!row) return [];
+    const audit = archiveSummaryFields(row, view, user.administratorFlag);
+    if (!view('orderAllowedFlag')) return audit;
+    const flag = typeof row.orderAllowedFlag === 'boolean' ? (row.orderAllowedFlag ? '是' : '否') : '—';
+    const order = [{ key: 'orderAllowedFlag', title: '允许下单', text: flag }];
+    if (view('orderAllowedTime')) order.push({
+      key: 'orderAllowedTime', title: '允许下单时间', text: row.orderAllowedFlag && row.orderAllowedTime || '—',
+    });
+    return [...order, ...audit];
+  });
   const draft = ref<Draft>(draftOf());
   const open = ref(false);
   const ready = ref(false);
@@ -308,7 +322,7 @@
       user.hasPermission('sample:' + kind + ':query') && user.canViewField(kind === 'quote' ? 'sampleQuote' : 'sampleOrder', 'styleId'));
   });
   const canCopySample = computed(() => original.value && !original.value.ownerSetId && !original.value.disabledFlag &&
-    !original.value.approvedFlag && !original.value.quoteSubmittedFlag &&
+    !original.value.approvedFlag && !original.value.quoteSubmittedFlag && !original.value.orderAllowedFlag &&
     view('materials') && edit('materials') && user.hasPermission('product:item:query') && user.hasPermission('product:item:importSample') && user.hasPermission('product:item:update') &&
     user.hasPermission('sample:order:query') && ['styleId', 'materials', 'status', 'materialId', 'spec', 'quantity', 'usageName', 'lossRate', 'lineRemark']
       .every((key) => user.canViewField('sampleOrder', key)));
@@ -715,18 +729,20 @@
     if (row.approvedFlag) {
       if (row.ownerSetId || row.disabledFlag) return '已审核的内建款或停用款不能强制修改。';
       if (!user.hasPermission('product:item:force')) return '款号已审核，请先撤审再修改。';
+    } else if (row.orderAllowedFlag) {
+      return view('orderAllowedFlag') ? '款号已允许下单，请先取消下单再修改。' : '款号当前不可编辑。';
     }
     return view('code') && edit('code') && view('skus') && row.skus?.length
       ? '已生成规格，类型、品牌规则和尺码组已锁定。更正款号保留原条码和历史单据快照。默认价格保存后可更新未审核规格。'
       : '';
   });
   function allowed() {
-    return original.value
-      ? user.hasPermission('product:item:query') && user.hasPermission('product:item:update')
-          && !original.value.quoteSubmittedFlag && (!original.value.approvedFlag || (
-            !original.value.ownerSetId && !original.value.disabledFlag && user.hasPermission('product:item:force')
-          ))
-      : user.hasPermission('product:item:add');
+    const row = original.value;
+    if (!row) return user.hasPermission('product:item:add');
+    if (!user.hasPermission('product:item:query') || !user.hasPermission('product:item:update') || row.quoteSubmittedFlag) return false;
+    // 普通保存和只改动态字段共用此入口。已审强改仍由原条件单独授权。
+    if (!row.approvedFlag) return !row.orderAllowedFlag;
+    return view('approvedFlag') && !row.ownerSetId && !row.disabledFlag && user.hasPermission('product:item:force');
   }
   function clearRecord() {
     ++seq;

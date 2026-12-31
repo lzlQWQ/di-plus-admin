@@ -8,6 +8,9 @@ const api = vi.hoisted(() => ({
   move: vi.fn(),
   batchApprove: vi.fn(),
   batchRevoke: vi.fn(),
+  allowOrder: vi.fn(),
+  cancelOrder: vi.fn(),
+  exportExcel: vi.fn(),
   design: vi.fn(),
   formalize: vi.fn(),
   syncPeers: vi.fn(),
@@ -97,7 +100,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', async () => {
 const first = '9223372036854775806';
 const second = '9223372036854775807';
 const row = (id: string, version: number, volume?: string) => ({ id, code: id === first ? 'A' : 'B', version, volume });
-type ListRow = ReturnType<typeof row> & { categoryId?: string; designDescription?: string; theme?: string };
+type ListRow = ReturnType<typeof row> & { categoryId?: string; designDescription?: string; theme?: string; orderAllowedFlag?: boolean; orderAllowedTime?: string };
 const page = (...list: ListRow[]) => ({ data: { list, total: list.length } });
 const initial = page(row(first, 3), row(second, 7, '2.1000'));
 const staff = reactive({
@@ -105,11 +108,15 @@ const staff = reactive({
   sessionGeneration: 1,
   permissionVersion: 'a',
   writable: true,
+  hidden: new Set<string>(),
   hasPermission: (action: string) =>
     [
       'product:item:query',
       'product:item:batchApprove',
       'product:item:batchRevoke',
+      'product:item:allowOrder',
+      'product:item:cancelOrder',
+      'product:item:export',
       'product:item:design',
       'product:item:formalize',
       'product:item:update',
@@ -119,8 +126,10 @@ const staff = reactive({
       'product:item:generateColors',
       'product:color:query',
     ].includes(action),
-  canViewField: (_: string, field: string) =>
-    ['code', 'volume', 'approvedFlag', 'designFlag', 'disabledFlag', 'quoteSubmittedFlag', 'categoryId', 'name', 'designDescription', 'theme', 'colors'].includes(field),
+  canViewField(_: string, field: string) {
+    return !this.hidden.has(field) && ['code', 'volume', 'approvedFlag', 'designFlag', 'disabledFlag', 'quoteSubmittedFlag',
+      'orderAllowedFlag', 'orderAllowedTime', 'categoryId', 'name', 'designDescription', 'theme', 'colors'].includes(field);
+  },
   canEditField(_: string, field: string) {
     return ['categoryId', 'volume', 'designDescription', 'theme', 'colors'].includes(field) && this.writable;
   },
@@ -128,6 +137,7 @@ const staff = reactive({
 let app: App<TestNode>;
 beforeEach(() => {
   staff.writable = true;
+  staff.hidden.clear();
   api.user.mockReturnValue(staff);
   api.current.mockReturnValue(true);
   api.move.mockResolvedValue({});
@@ -295,6 +305,103 @@ describe('款号列表主档审核与阶段切换', () => {
     const reason = (label: string) => button(label)?.parent?.props['aria-label'];
     return { ...screen, select, button, reason };
   }
+  it('无审核查看权也能跨阶段批量允许下单和取消，保留勾选，并按新版本继续', async () => {
+    staff.hidden.add('approvedFlag');
+    const firstRow = { ...item(first, 3), orderAllowedFlag: false };
+    const secondRow = { ...item(second, 7, true, true), orderAllowedFlag: false };
+    const { root, button, select, grid } = await browse(firstRow, secondRow);
+    expect(button('款号审核')).toBeUndefined();
+    await select(first, second);
+    await click(root, '允许下单');
+    expect(content(root)).toContain('本次操作 2 款');
+    const allowed = { orderAllowedFlag: true, orderAllowedTime: '2026-12-31 09:15:00' };
+    api.page.mockResolvedValueOnce(page({ ...firstRow, ...allowed, version: 4 }, { ...secondRow, ...allowed, version: 8 }));
+    await click(root, '确认允许下单');
+    expect(api.allowOrder).toHaveBeenCalledWith({ rows: [{ id: first, version: 3 }, { id: second, version: 7 }] });
+    expect(grid().rowSelection.selectedRowKeys).toEqual([first, second]);
+    expect(button('允许下单')?.props.disabled).toBe(true);
+    await click(root, '取消下单');
+    api.page.mockResolvedValueOnce(page({ ...firstRow, version: 5 }, { ...secondRow, version: 9 }));
+    await click(root, '确认取消下单');
+    expect(api.cancelOrder).toHaveBeenCalledWith({ rows: [{ id: first, version: 4 }, { id: second, version: 8 }] });
+    expect(button('允许下单')?.props.disabled).toBe(false);
+  });
+  it('混选、缺失标记、停用、送审和内建款都不能提交下单许可', async () => {
+    const allowed = { ...item(first, 3), orderAllowedFlag: true };
+    const denied = { ...item(second, 7), orderAllowedFlag: false };
+    const disabled = { ...denied, id: '3', disabledFlag: true };
+    const quoted = { ...denied, id: '4', quoteSubmittedFlag: true };
+    const internal = { ...denied, id: '5', ownerSetId: first };
+    const { select, button, reason } = await browse(allowed, denied, disabled, quoted, internal, row('6', 1));
+    await select(first, second);
+    expect(reason('允许下单')).toContain('不能重复');
+    expect(reason('取消下单')).toContain('只能取消');
+    for (const [id, text] of [['3', '停用'], ['4', '送审'], ['5', '内建款'], ['6', '未取得允许下单状态']]) {
+      await select(id);
+      expect(reason('允许下单')).toContain(text);
+      expect(button('取消下单')?.props.disabled).toBe(true);
+    }
+  });
+  it('布尔否、时间筛排和导出共用查询条件，个人列偏好不得恢复撤权列', async () => {
+    const { root, find, grid, button } = await browse(item(first, 3));
+    const columns = () => grid().columns.map((column: { dataIndex: string }) => column.dataIndex);
+    const filter = () => find('form-item').find((entry) => entry.props.label === '允许下单');
+    expect(columns()).toEqual(expect.arrayContaining(['orderAllowedFlag', 'orderAllowedTime']));
+    find('bool', filter()!)[0].props['onUpdate:value'](false);
+    const header = { headerFilters: [{ field: 'orderAllowedTime', value: '2026-12' }], headerSort: { field: 'orderAllowedFlag', asc: true } };
+    Object.assign(grid().query, header, { pageNum: 3 });
+    grid().onQueryChange();
+    await settle();
+    const expected = expect.objectContaining({ ...header, orderAllowedFlag: false, pageNum: 1 });
+    expect(api.page).toHaveBeenLastCalledWith(expected);
+    await click(root, '导出');
+    expect(api.exportExcel).toHaveBeenCalledWith(expected);
+    const preferences = find('operator')[0].props;
+    const saved = preferences.modelValue;
+    preferences['onUpdate:modelValue'](saved.filter((column: { dataIndex: string }) => column.dataIndex !== 'orderAllowedTime'));
+    await settle();
+    expect(columns()).not.toContain('orderAllowedTime');
+    expect(columns()).toContain('orderAllowedFlag');
+    staff.hidden.add('orderAllowedTime');
+    await settle();
+    find('operator')[0].props['onUpdate:modelValue'](saved);
+    await settle();
+    expect(columns()).not.toContain('orderAllowedTime');
+    expect(api.page).toHaveBeenLastCalledWith(expect.objectContaining({ headerFilters: [], orderAllowedFlag: false }));
+    staff.hidden.delete('orderAllowedTime');
+    staff.hidden.add('orderAllowedFlag');
+    await settle();
+    expect(filter()).toBeUndefined();
+    expect(button('允许下单')).toBeUndefined();
+    expect(button('取消下单')).toBeUndefined();
+    expect(columns()).not.toContain('orderAllowedTime');
+    expect(columns()).not.toContain('orderAllowedFlag');
+    expect(api.page.mock.calls.at(-1)?.[0]).not.toHaveProperty('orderAllowedFlag');
+    expect(api.page.mock.calls.at(-1)?.[0]).not.toHaveProperty('headerSort');
+  });
+  it('允许下单的款号锁定批量体积和生成款色，仍可作为只读同步来源', async () => {
+    const source = { ...item(first, 3), orderAllowedFlag: true, designDescription: '翻领' };
+    const target = { ...item(second, 7), orderAllowedFlag: false, designDescription: '圆领' };
+    const { root, select, panel, find, inputs } = await browse(source, target);
+    await select(first, second);
+    await click(root, '批量填写体积');
+    expect(inputs()[0].disabled).toBe(true);
+    expect(inputs()[1].disabled).toBe(false);
+    expect(find('form-item', panel())[0].props.help).toContain('取消下单');
+    await click(panel(), '关闭');
+    await click(root, '生成款色');
+    find('select', panel())[0].props['onUpdate:value'](['911']);
+    await settle();
+    expect(find('button', panel())[1].props.disabled).toBe(true);
+    await click(panel(), '关闭');
+    await click(root, '同步同类款');
+    find('select', panel())[0].props['onUpdate:value'](second);
+    await settle();
+    expect(find('button', panel())[1].props.disabled).toBe(true);
+    find('select', panel())[0].props['onUpdate:value'](first);
+    await settle();
+    expect(find('button', panel())[1].props.disabled).toBe(false);
+  });
   it('当前行可单独操作，批量勾选优先，审核后核对版本及离开筛选的记录并保留可见勾选', async () => {
     const a = item(first, 3), b = item(second, 7, false, true);
     const { root, select, button, grid, reason } = await browse(a, b);
