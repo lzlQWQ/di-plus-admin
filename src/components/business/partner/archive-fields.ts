@@ -56,10 +56,13 @@ export function formatReferences(values: string[]) {
 }
 
 // “列表设置”按钮权限只控制齿轮入口，未挂载 TableOperator 时按公司默认列读取引用列，不冻结或沿用旧个人隐藏。
+// 撤权时子组件 onBeforeUnmount 的 undefined 晚于 pre-watch 到达，由返回的包装函数统一按当前 canSettings 归一。
 export function useArchiveSettingsFallback(canSettings: Readonly<Ref<boolean>>, changed: (settings?: readonly SavedColumn[]) => void) {
+  const apply = (settings?: readonly SavedColumn[]) => changed(canSettings.value ? settings : []);
   watch(canSettings, (ok) => {
-    if (!ok) changed([]);
+    if (!ok) apply([]);
   }, { immediate: true });
+  return apply;
 }
 
 export function useArchiveTable<Row extends object, Column extends TableColumn>(

@@ -81,4 +81,27 @@ describe('往来档案无列表设置权限时的引用列回退', () => {
     expect(state.visible('countryName')).toBe(true);
     expect(state.columns.value.some(c => c.title === '国家地区·测试')).toBe(true);
   });
+
+  it('撤 settings 权限时子组件卸载晚到的 undefined 不覆盖回退，有 settings 时 undefined 仍表示加载中', async () => {
+    const canSettings = ref(true);
+    let onColumnsState: (settings?: readonly SavedColumn[]) => void = () => {};
+    const state = scopeRun(() => {
+      const table = useArchiveTable('customer', () => rows, () => baseCols, () => baseCols, () => true);
+      onColumnsState = useArchiveSettingsFallback(canSettings, table.changed);
+      return table;
+    });
+    onColumnsState(allSaved(false));
+    expect(state.visible('countryName')).toBe(false);
+
+    canSettings.value = false;
+    await nextTick();
+    onColumnsState(undefined);
+    expect(state.visible('countryName')).toBe(true);
+    expect(state.columns.value.some(c => c.title === '国家地区·测试')).toBe(true);
+
+    canSettings.value = true;
+    await nextTick();
+    onColumnsState(undefined);
+    expect(state.visible('countryName')).toBe(false);
+  });
 });

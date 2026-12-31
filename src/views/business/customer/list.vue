@@ -634,11 +634,11 @@
     })
   );
   const columns = ref<CustomerColumnDef[]>([]);
-  const { columns: displayColumns, settings: referenceSettings, changed: referenceSettingsChanged } = useArchiveTable(
+  const { columns: displayColumns, settings: referenceSettings, changed: referenceTableChanged } = useArchiveTable(
     RESOURCE_CODE, () => rows.value, () => columns.value, () => companyTools.value?.arranged ?? columns.value,
     () => !loading.value && !failed.value && companyTools.value?.referencesReady === true
   );
-  useArchiveSettingsFallback(canSettings, referenceSettingsChanged);
+  const referenceSettingsChanged = useArchiveSettingsFallback(canSettings, referenceTableChanged);
   const columnSignature = computed(() => allowedColumns.value.map((col) => col.dataIndex).join(','));
 
   const list = useRecordList<CustomerArchiveVO>(() => rows.value, {
