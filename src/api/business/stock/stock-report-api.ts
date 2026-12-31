@@ -88,6 +88,8 @@ export interface StockEvent {
   id: Id;
   eventTime?: string;
   actionName?: string;
+  /** 仅管理端工具或易耗品专账按原单授权返回的辅助文字。 */
+  movementSource?: string;
   delta?: string;
   runningBalance?: string;
 }

@@ -3,7 +3,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { defineComponent, h, reactive, ref } from 'vue';
 import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
 import StockReport from '../../report-list.vue';
-import { reportConfig, filterConditions, columnsFor, reportFields } from '../../report-fields';
+import { reportConfig, filterConditions, columnsFor, movementLabel, reportFields } from '../../report-fields';
 import { stockReportApi, type ReportKind, type ReportFilters } from '/@/api/business/stock/stock-report-api';
 import { warningPurchaseApi, type WarningPurchase } from '/@/api/business/stock/warning-purchase-api';
 import { canCreateWarning, warningLine } from '../../warning-purchase';
@@ -788,6 +788,38 @@ describe('库存报表按仓库和字段授权', () => {
     expect(mocks.get.mock.lastCall?.[1]).not.toHaveProperty('endTime');
     expect(filterConditions('report', filter, (key) => key !== 'eventTime')).toEqual({});
     expect(filterConditions('summary', filter, enabled)).toEqual({});
+  });
+  it.each(['tool', 'consume'] as const)('%s 专账批次保留获准的原单文字，不增加独立列或导出参数', async (kind) => {
+    const { root, find, detail } = await mount(kind);
+    await detail(0);
+    const title = kind === 'tool' ? '工具' : '易耗品';
+    const actionName = title + '调出冲销';
+    const movementSource = title + '调拨单 · 00012';
+    const row = { id: '9007199254740993666', actionName, delta: '0.00000001', movementSource };
+    mocks.get.mockResolvedValueOnce({ data: { list: [row, { ...row, id: '9007199254740993667', movementSource: ' ' }], total: 2 } });
+    await detail(1);
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/' + kind + '/events', expect.objectContaining({ lotId }));
+    const table = find('table', 2);
+    expect(table['data-source'][0]).toMatchObject(row);
+    expect(table['data-source'][1]).not.toHaveProperty('movementSource');
+    expect(table.columns.map((column: { dataIndex: string }) => column.dataIndex)).not.toContain('movementSource');
+    await click(root, '导出流水');
+    expect(mocks.download).toHaveBeenLastCalledWith('/admin/stock/' + kind + '/exports', expect.objectContaining({ lotId }));
+    expect(mocks.download.mock.lastCall?.[1]).not.toHaveProperty('movementSource');
+  });
+  it('专账原单必须随本页授权与实际流水出现，不能由普通台账、失权列或无原单记录恢复', () => {
+    const row = { id: lotId, actionName: '工具入库', delta: '1', movementSource: '工具入库单 · 00009' };
+    expect(movementLabel('tool', 'events', enabled, row)).toBe(row.movementSource);
+    for (const kind of ['summary', 'report', 'warning', 'finished'] as const) {
+      expect(movementLabel(kind, 'events', enabled, row)).toBeUndefined();
+    }
+    for (const field of ['warehouseName', 'batch', 'itemCode', 'itemName', 'delta', 'actionName']) {
+      expect(movementLabel('tool', 'events', (key) => key !== field, row)).toBeUndefined();
+    }
+    expect(movementLabel('tool', 'lots', enabled, row)).toBeUndefined();
+    expect(movementLabel('tool', 'events', enabled, { ...row, actionName: undefined })).toBeUndefined();
+    expect(movementLabel('tool', 'events', enabled, { ...row, delta: undefined })).toBeUndefined();
+    expect(movementLabel('tool', 'events', enabled, { ...row, movementSource: undefined })).toBeUndefined();
   });
   it('流水页签按当前勾选批次打开，切换目标不复用旧批次，多选不发请求', async () => {
     const { root, find, detail } = await mount('summary');

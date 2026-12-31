@@ -45,7 +45,7 @@ export const titles = {
   lastInboundTime: '最后入库时间',
   lastOutboundTime: '最后出库时间',
   ageDays: '库龄（天）',
-} satisfies Record<Exclude<keyof StockRow | keyof StockEvent, 'id' | 'skuId' | keyof StockLinks>, string>;
+} satisfies Record<Exclude<keyof StockRow | keyof StockEvent, 'id' | 'skuId' | 'movementSource' | keyof StockLinks>, string>;
 
 export type ReportField = keyof typeof titles;
 export type ReportLevel = 'main' | 'lots' | 'events';
@@ -102,6 +102,14 @@ export function reportFields(kind: ReportKind, level: ReportLevel): ReportField[
   if (level === 'main' && kind !== 'finished') fields.push('category');
   if (lots && (kind === 'summary' || kind === 'finished')) fields.push(...age);
   return fields;
+}
+
+/** 原单仅作专账动作的补充文字。授权和原行匹配由服务端完成，不接受其他台账或无批次权限的残留值。 */
+export function movementLabel(kind: ReportKind, level: ReportLevel, view: Visible, row: StockEvent) {
+  if (level !== 'events' || (kind !== 'tool' && kind !== 'consume') || !row.actionName || row.delta == null) return;
+  if (typeof row.movementSource !== 'string' || !row.movementSource.trim()) return;
+  const keys = ['warehouseName', 'itemCode', 'itemName', 'batch', 'actionName', 'delta'] as const;
+  if (keys.every(view)) return row.movementSource.trim();
 }
 
 export function columnsFor(kind: ReportKind, level: ReportLevel, view: Visible) {

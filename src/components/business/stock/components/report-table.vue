@@ -55,6 +55,10 @@
     >
       <template #bodyCell="{ column, text, record }">
         <a v-if="column.dataIndex === link && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
+        <span v-else-if="column.dataIndex === 'actionName' && text && record.movementSource" class="movement">
+          {{ text }}
+          <span class="movement-source">{{ record.movementSource }}</span>
+        </span>
         <a-tag v-else-if="column.dataIndex === 'warningStatus' && text" :color="warningColor(text)">{{ text }}</a-tag>
         <span
           v-else-if="column.align === 'right'"
@@ -112,7 +116,7 @@
   import { archiveColumns, archiveSource, archiveValues } from '../archive-columns';
   import ReportNote from '/@/components/business/report-note/index.vue';
   import { useReportNote, type NoteChange, type NoteRow, type NoteValue } from '/@/components/business/report-note/notes';
-  import { reportConfig, columnsFor, filterConditions, reportFields, type ReportLevel } from '../report-fields';
+  import { reportConfig, columnsFor, filterConditions, movementLabel, reportFields, type ReportLevel } from '../report-fields';
   import { useReportAccess, useStockLocations, safetyLinks } from '../report-permissions';
   import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import WarningPurchasePanel from './warning-purchase-panel.vue';
@@ -337,10 +341,16 @@
         return;
       }
       archives.value = level === 'events' ? [] : data.extensionColumns || [];
-      rows.value = data.list.map(({ extensions, ...row }) => ({
-        ...row,
-        ...archiveValues(sourceColumns.value, { extensions, category: (row as StockRow).category }),
-      }));
+      rows.value = data.list.map(({ extensions, ...row }) => {
+        // 按本次入口及可见维度取标签，拆出原始值后仅保留获准文字。既有动作和数值不变。
+        const { movementSource, ...fields } = row as StockEvent & StockRow;
+        const label = movementLabel(kind, level, (key) => sourceView(key, props.category), { ...fields, movementSource });
+        return {
+          ...fields,
+          ...(label ? { movementSource: label } : {}),
+          ...archiveValues(sourceColumns.value, { extensions, category: fields.category }),
+        };
+      });
     } catch {
       if (!current()) return;
       failed.value = true;
@@ -397,6 +407,16 @@
 <style scoped>
   .report-grid {
     min-width: 0;
+  }
+  .movement {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .movement-source {
+    display: block;
+    color: var(--di-secondary);
+    font-variant-numeric: tabular-nums;
   }
   .quantity {
     font-variant-numeric: tabular-nums;
