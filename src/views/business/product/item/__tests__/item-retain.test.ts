@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, reactive, ref, watch } from 'vue';
 import { all, click, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
 import type { Draft, Item } from '/@/api/business/product/item/item-model';
+import type { Visible } from '/@/components/business/design/page-design';
 import { savedRows } from '../components/saved-position';
 import ItemForm from '../form.vue';
 
@@ -139,14 +140,14 @@ const staff = reactive({
 });
 const design = {
   writable: ref(true),
-  fields: ref([]),
+  fields: ref<Visible[]>([]),
   values: ref({}),
   initial: ref({}),
   creating: ref(true),
   patch: ref<Record<string, string[]>>({}),
   schema: ref(),
   callable: () => false,
-  shown: () => true,
+  shown: (key: string) => key !== 'ext_hidden',
   actionConfig: () => undefined,
   reset: vi.fn((row?: Item, creating?: boolean) => {
     design.creating.value = !!creating;
@@ -209,6 +210,7 @@ beforeEach(() => {
   api.itemUser.mockReturnValue(staff);
   api.session.mockReturnValue(true);
   api.routeDirty.mockReturnValue(false);
+  design.fields.value = [];
   api.design.mockReturnValue(design);
   api.update.mockResolvedValue({ data: undefined });
   api.create.mockResolvedValue({ data: longId });
@@ -220,6 +222,7 @@ afterEach(() => unmount?.());
 describe('款号保存与回填', () => {
   it.each([false, true])('新建或复制后直接编辑新记录，使用服务端发号和子行版本，复制=%s', async (copying) => {
     const { root, panel, props, draft, selectTab, tab, save } = await start(copying ? record({ id: '10', code: '源款' }) : undefined, copying);
+    expect(props()['save-label'] ?? props().saveLabel).toBe('保存');
     draft().name = '童装';
     draft().colors.push({ code: 'R', name: '红', sortOrder: 1 });
     await selectTab('variants');
@@ -247,8 +250,25 @@ describe('款号保存与回填', () => {
     expect(api.resync).toHaveBeenCalledTimes(2);
     expect(api.reload).toHaveBeenCalledTimes(2);
   });
+  it('只改动态值时确认框仅列出有改动且可见的本档字段，恢复后清空', async () => {
+    const { props } = await start(record());
+    const field = (code: string, name: string, active = true): Visible => ({
+      field: { code, name, active, kind: 'TEXT', anchor: 'name', searchable: false, inList: false },
+      create: true, edit: true, options: [],
+    });
+    design.fields.value = [field('ext_part', '部位'), field('ext_other', '其他'), field('ext_off', '已停用', false), field('ext_hidden', '隐藏列')];
+    design.patch.value = { ext_part: [], ext_off: ['旧值'], ext_hidden: ['隐藏值'], ext_unknown: ['无权值'] };
+    await settle();
+    expect(props().dirty).toBe(true);
+    expect(props()['extra-change-labels'] ?? props().extraChangeLabels).toEqual(['部位']);
+    design.patch.value = {};
+    await settle();
+    expect(props().dirty).toBe(false);
+    expect(props()['extra-change-labels'] ?? props().extraChangeLabels).toEqual([]);
+  });
   it('已审款强改只提交扩展差异，保留工艺路线草稿与页签实例', async () => {
     const { root, props, save, selectTab, tab } = await start(record({ approvedFlag: true }));
+    expect(props()['save-label'] ?? props().saveLabel).toBe('强制修改已审款号');
     await selectTab('route');
     const route = first(root, 'route');
     api.routeDirty.mockReturnValue(true);

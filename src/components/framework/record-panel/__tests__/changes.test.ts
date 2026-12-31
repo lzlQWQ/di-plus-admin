@@ -163,6 +163,7 @@ function mountRecordPanel(initial: {
   layout?: { clientWidth: number };
   dialogWidth?: number;
   changeLabels?: Record<string, string>;
+  extraChangeLabels?: string[];
   saveChanges?: () => unknown;
   onOk?: () => void;
 }) {
@@ -243,6 +244,7 @@ function mountRecordPanel(initial: {
             showOk: !!initial.onOk,
             onOk: initial.onOk,
             changeLabels: initial.changeLabels,
+            extraChangeLabels: initial.extraChangeLabels,
             saveChanges: initial.saveChanges,
             'onUpdate:open': (val: boolean) => {
               open.value = val;
@@ -613,6 +615,22 @@ describe('未保存变更', () => {
     expect(open.value).toBe(false);
     expect(closed).toHaveBeenCalledOnce();
     expect(saveChanges).not.toHaveBeenCalled();
+  });
+
+  it('离开时合并主表与独立扩展字段名称，去重且不显示草稿值', async () => {
+    const form = mountRecordPanel({
+      draft: { name: '旧名称' },
+      changeLabels: { name: '款名' },
+      extraChangeLabels: ['款名', '适用季节'],
+    });
+    await nextTick();
+    form.draft.name = '新名称';
+    await nextTick();
+    const leaving = form.panelRef.value!.requestClose();
+    const dialog = modal.confirm.mock.lastCall![0];
+    expect(dialog.content.children[1].children.map((node: { children: string }) => node.children)).toEqual(['款名', '适用季节']);
+    dialog.afterClose();
+    expect(await leaving).toBe(false);
   });
 
   it('普通保存确认回填后留在原窗，明确选择保存并关闭才触发一次关闭', async () => {

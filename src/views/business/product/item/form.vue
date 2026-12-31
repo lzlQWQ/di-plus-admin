@@ -9,6 +9,8 @@
     :dirty="dirty"
     :draft="draft"
     :change-labels="labels"
+    :extra-change-labels="extensionLabels"
+    :save-label="saveLabel"
     :tracking-ready="ready"
     :before-close="beforeClosePanel"
     :save-changes="!ready || readonly || stale || !allowed() ? undefined : save"
@@ -176,7 +178,7 @@
           :disabled="locked || stale || (!!original && !dirty)"
           data-design-button="保存"
           @click="save"
-          >{{ original?.approvedFlag ? '强制修改已审款号' : '保存' }}</a-button
+          >{{ saveLabel }}</a-button
         >
         <DesignTools :snapshot="() => JSON.stringify(draft)" v-if="ready" :anchors="anchors" :id="original?.id" :disabled="dirty || stale || locked || hasTechChanges" />
       </a-space>
@@ -241,6 +243,11 @@
   const writable = (key: string, resource = 'productItem') =>
     resource === 'productItem' && key === 'customers' ? canEditCustomers.value : edit(key, resource);
   const original = shallowRef<Item>();
+  const saveLabel = computed(() => original.value?.approvedFlag ? '强制修改已审款号' : '保存');
+  // 动态值单独保存，只把本档可见、已改的字段名交给离开提示。
+  const extensionLabels = computed(() => design.fields.value
+    .filter(({ field }) => field.active && design.shown(field.code) && Object.hasOwn(design.patch.value, field.code))
+    .map(({ field }) => field.name));
   const summary = computed(() => original.value ? archiveSummaryFields(original.value, view, user.administratorFlag) : []);
   const draft = ref<Draft>(draftOf());
   const open = ref(false);

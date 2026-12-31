@@ -133,6 +133,7 @@
       dirty?: boolean;
       draft?: object;
       changeLabels?: Record<string, string>;
+      extraChangeLabels?: string[];
       saveChanges?: () => unknown;
       beforeClose?: (destination: string) => boolean | Promise<boolean>;
       saveLabel?: string;
@@ -216,9 +217,9 @@
   const hasChanges = computed(() => visible.value && props.trackingReady && (props.dirty ?? (props.draft ? keys.value.length > 0 : changed.value)));
   function collectChangedLabels() {
     const el = root.value;
-    if (!el || !props.draft || !hasChanges.value) return [];
+    if (!el || !hasChanges.value) return [];
     const fields = markChanges(el, keys.value, props.changeLabels || {});
-    return [...new Set(fields.map((field) => field.name))];
+    return [...new Set([...fields.map((field) => field.name), ...(props.extraChangeLabels ?? [])])];
   }
   function beforeUnload(event: BeforeUnloadEvent) {
     if (!hasChanges.value) return;
