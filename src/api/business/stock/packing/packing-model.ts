@@ -54,6 +54,13 @@ export function packingSourceIssue(selected: DocumentRow, detail: DocumentRow) {
   return '';
 }
 
+/** 来源单号按片段检索。必须复核实际类别和业务键，撤销的计划已释放。 */
+export function activePacking(plans: Plan[], kind: PackingKind, doc: DocumentRow) {
+  if (!doc.id || !doc.number?.trim()) return;
+  return plans.find(row => !!row.id && row.kind === kind && row.documentId === doc.id &&
+    row.documentNumber === doc.number && ['DRAFT', 'HELD', 'POSTED'].includes(row.status ?? ''));
+}
+
 export function bundleEligible(plans: Plan[], action: BundleAction) {
   if (plans.length < 2 || plans.length > 20 || new Set(plans.map((item) => item.id)).size !== plans.length) return false;
   const first = plans[0];

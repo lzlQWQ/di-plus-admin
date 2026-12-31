@@ -8,8 +8,9 @@ import Frames from '/@/components/business/supply/inbound/frame-receipts.vue';
 
 const api = vi.hoisted(() => ({
   detail: vi.fn(), action: vi.fn(), tickets: vi.fn(), options: vi.fn(), warehouses: vi.fn(), frameReceipts: vi.fn(),
-  cutInBatch: vi.fn(), semiInBatch: vi.fn(), update: vi.fn(),
+  cutInBatch: vi.fn(), semiInBatch: vi.fn(), update: vi.fn(), page: vi.fn(),
 }));
+const stock = vi.hoisted(() => ({ page: vi.fn(), detail: vi.fn() }));
 const incoming = vi.hoisted(() => ({ queryDetail: vi.fn(), ship: vi.fn(), update: vi.fn() }));
 vi.mock('/@/api/business/stock/incoming/incoming-api', () => ({ incomingApi: incoming }));
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: () => null }));
@@ -17,7 +18,7 @@ const referenceGet = vi.hoisted(() => vi.fn());
 vi.mock('/@/lib/axios', () => ({ getRequest: referenceGet, postRequest: vi.fn(), putRequest: vi.fn() }));
 vi.mock('/@/api/business/stock/stock-api', async (load) => ({
   ...(await load<typeof import('/@/api/business/stock/stock-api')>()),
-  can: () => true, canView: () => true, stockApi: () => ({}), states: {},
+  can: () => true, canView: () => true, stockApi: () => stock, states: {},
 }));
 vi.mock('/@/api/business/stock/packing/packing-api', () => ({ packingApi: api }));
 vi.mock('/@/api/business/pieces/stock/stock-api', () => ({ pieceApi: api }));
@@ -45,6 +46,63 @@ async function packing(extra = 0) {
 }
 
 describe('成品装箱与稽查', () => {
+  const doc = { id: first, number: 'XS-18', status: 'DRAFT', version: 1 };
+  const next = { ...doc, id: second, number: 'XS-19' };
+  const plan = { id: third, number: 'PK-11', kind: 'sale', status: 'HELD', documentId: first, documentNumber: doc.number };
+  async function chooseSource() {
+    stock.page.mockResolvedValue({ data: { list: [doc, next], total: 2 } });
+    stock.detail.mockImplementation(async (id: string) => ({ data: {
+      ...(id === first ? doc : next), lines: [{ quantity: '3', unit: '件', skuId: third }],
+    } }));
+    const page = mountGrid(Packing);
+    await page.view.open();
+    await settle();
+    page.find('select')[0].props['onUpdate:value']('sale');
+    await settle();
+    await page.find('input-search')[0].props.onSearch();
+    await settle();
+    const choose = async (id: string) => {
+      page.find('radio-group')[0].props['onUpdate:value'](id);
+      await settle();
+    };
+    return { ...page, choose };
+  }
+
+  it('选取销售单后识别已挂起的真实装箱计划，换单不沿用同号线索', async () => {
+    api.page.mockResolvedValue({ data: { list: [plan], total: 1 } });
+    const { choose, button, find } = await chooseSource();
+    await choose(first);
+    expect(api.page).toHaveBeenCalledWith({ documentNumber: 'XS-18', pageNum: 1, pageSize: 50 });
+    expect(button('生成装箱计划')?.disabled).toBe(true);
+    expect(find('alert').some(el => el.props.message?.includes('PK-11（已挂起）'))).toBe(true);
+    await choose(second);
+    expect(button('生成装箱计划')?.disabled).toBe(false);
+    expect(find('alert').some(el => el.props.message?.includes('PK-11'))).toBe(false);
+  });
+
+  it('老选择的迟到计划不能覆盖新选择，来源已撤销可重新分箱', async () => {
+    let finish!: (data: unknown) => void;
+    api.page.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ data: { list: [{ ...plan, documentId: second, documentNumber: next.number, status: 'CANCELLED' }], total: 1 } });
+    const { choose, button, find } = await chooseSource();
+    await choose(first);
+    expect(button('生成装箱计划')?.disabled).toBe(true);
+    await choose(second);
+    finish({ data: { list: [plan], total: 1 } });
+    await settle();
+    expect(button('生成装箱计划')?.disabled).toBe(false);
+    expect(find('alert').some(el => el.props.message?.includes('PK-11'))).toBe(false);
+  });
+
+  it('无装箱状态权时不查询历史计划，不额外阻断已获授权的新建', async () => {
+    access.denied.add('stockPacking.status');
+    const { choose, button } = await chooseSource();
+    await choose(first);
+    expect(stock.detail).toHaveBeenCalledWith(first);
+    expect(api.page).not.toHaveBeenCalled();
+    expect(button('生成装箱计划')?.disabled).toBe(false);
+  });
+
   it('保存唛头后保持稽查页签、箱贴和未提交单件码，二次保存沿用回读版本', async () => {
     const { root, find, boxCode, button } = await packing();
     await click(root, 'BOX-001');

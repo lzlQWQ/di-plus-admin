@@ -52,7 +52,18 @@
                 </a-radio>
               </a-radio-group>
               <p v-if="checking" role="status"><a-spin size="small" /> 正在核对来源明细…</p>
-              <a-alert v-else-if="sourceIssue" type="warning" show-icon :message="sourceIssue" />
+              <a-alert v-else-if="sourceIssue || planHint" :type="sourceIssue ? 'warning' : 'info'" show-icon :message="sourceIssue || planHint">
+                <template #action>
+                  <a-button :disabled="busy" size="small" @click="checkSource(sourceId)">重新核对</a-button>
+                </template>
+              </a-alert>
+              <ReferenceValues
+                v-if="existingPlan && showCandidates() && view('number') && view('status')"
+                source="stockPacking"
+                label="已有装箱计划"
+                :id="existingPlan.id"
+                :enabled="true"
+              />
               <ReferenceValues
                 v-if="sourceId && !checking && !sourceIssue"
                 :source="documentModule(kind)"
@@ -323,6 +334,7 @@
   import { can, canView, stockApi, states, type DocumentRow } from '/@/api/business/stock/stock-api';
   import { packingApi } from '/@/api/business/stock/packing/packing-api';
   import {
+    activePacking,
     packingLabels,
     packingSourceIssue,
     scanList,
@@ -346,6 +358,8 @@
     collapsed = ref(false),
     checking = ref(false),
     sourceIssue = ref(''),
+    planHint = ref(''),
+    existingPlan = ref<Plan>(),
     busy = ref(false),
     uncertain = ref(false),
     finding = ref(false),
@@ -508,17 +522,41 @@
     sourceId.value = undefined;
   }
   watch(keyword, resetSource);
-  watch(sourceId, async (id) => {
+  watch(sourceId, checkSource, { flush: 'sync' });
+  async function checkSource(id?: Id) {
     const token = ++request;
     const doc = options.value.find((row) => row.id === id);
     checking.value = false;
     sourceIssue.value = '';
-    if (!id || !doc || !kind.value || plan.value) return;
+    existingPlan.value = undefined;
+    planHint.value = '';
+    const type = kind.value;
+    if (!id || !doc || !type || plan.value || busy.value || !visible.value) return;
     const session = captureSession();
     checking.value = true;
     try {
-      const { data } = await stockApi(kind.value).detail(id);
-      if (token === request && isCurrentSession(session)) sourceIssue.value = packingSourceIssue(doc, data);
+      const current = () => token === request && sourceId.value === id && type === kind.value && isCurrentSession(session);
+      const { data } = await stockApi(type).detail(id);
+      if (!current()) return;
+      sourceIssue.value = packingSourceIssue(doc, data);
+      // 只核对可见计划，不用同号记录推断另一仓库或其他部门的占用。最终唯一性由保存事务检查。
+      if (sourceIssue.value || !showCandidates() || !view('status') || !doc.number) return;
+      try {
+        const { data: page } = await packingApi.page({ documentNumber: doc.number, pageNum: 1, pageSize: 50 });
+        if (!current() || !showCandidates() || !view('status')) return;
+        const active = activePacking(page.list, type, doc);
+        if (active) {
+          existingPlan.value = active;
+          const number = view('number') && active.number ? ' ' + active.number : '';
+          sourceIssue.value = '本单已有装箱计划' + number + '（' + stages[active.status!] + '），请从装箱列表继续办理，或先撤销原计划。';
+        } else if (page.total > page.list.length) {
+          planHint.value = '仅核对了前 50 条可见计划，保存时将再次检查来源是否已占用。';
+        }
+      } catch (error) {
+        if (!current()) return;
+        planHint.value = '未能核对已有装箱计划，保存时将检查来源是否已占用。';
+        errorReporter.captureError(error);
+      }
     } catch (error) {
       if (token !== request || !isCurrentSession(session)) return;
       sourceIssue.value = '未能核对来源明细，请重新检索并选择单据。';
@@ -526,7 +564,7 @@
     } finally {
       if (token === request) checking.value = false;
     }
-  }, { flush: 'sync' });
+  }
   function clearBoxInputs() {
     boxDefaults.value = {};
     weight.value = undefined;

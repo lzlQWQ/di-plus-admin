@@ -24,6 +24,7 @@ export function linkedKeys(item: Candidate, type: Source): SourceKeys {
       (item.sourceParentKind === 'fabricPurchase' || item.sourceParentKind === 'accessoryPurchase')) {
     return { sourceParentKind: item.sourceParentKind, sourceParentId: item.sourceParentId };
   }
+  if (type === 'PACKING' && item.saleId && item.saleNumber?.trim()) return { saleId: item.saleId, saleNumber: item.saleNumber };
   if (type === 'LOT' && (item.itemId || item.skuId)) return { itemId: item.itemId, skuId: item.skuId };
   return {};
 }
@@ -61,6 +62,16 @@ export function useTransportSources<Row extends ReferenceRow>(options: {
     enabled: () => available(source),
     id: row => type(row) === source ? id(row) : undefined,
   }));
+  // 装箱计划也可能来自成品入库。仅按授权回传的出库单键反查，不能用计划键或单号拼接。
+  const sale = (row: Row) => type(row) === 'PACKING' && id(row) && row.saleNumber?.trim() ? row.saleId : undefined;
+  const canReadSale = computed(() => available('PACKING') && user.hasPermission('stock:packing:query') &&
+    ['kind', 'documentNumber', 'number', 'status', 'quantity'].every(key => user.canViewField('stockPacking', key)) &&
+    user.hasPermission('stock:sale:query') && user.canViewField('stockSale', 'number') && options.rows().some(row => !!sale(row)));
+  const saleLabel = (row: Row) => canReadSale.value && sale(row) ? row.saleNumber ?? '' : '';
+  fields.push(useReferenceFields<Row>({
+    source: 'stockSale', label: '装箱原出库单', slot: 'transport-packing-sale', rows: options.rows, view: options.view,
+    enabled: () => canReadSale.value, id: sale,
+  }));
   // 一张空运单可含两类采购明细，显示权限以对应采购单头为准，不能把采购行号当原单号。
   for (const [source, label] of [['fabricPurchase', '面料采购单'], ['accessoryPurchase', '辅料采购单']] as const) {
     const matches = (row: Row) => type(row) === 'PURCHASE' && row.sourceParentKind === source && !!id(row) && !!row.sourceParentId;
@@ -83,6 +94,10 @@ export function useTransportSources<Row extends ReferenceRow>(options: {
     }));
   }
   return {
+    saleColumns: computed(() => canReadSale.value ? [{
+      title: '装箱原出库单号', dataIndex: 'saleNumber', width: 200, headerValue: saleLabel,
+      customRender: ({ record }: { record: Row }) => saleLabel(record) || '—',
+    }] : []),
     columns: computed(() => fields.flatMap(field => field.columns.value)),
     loading: computed(() => fields.some(field => field.loading.value)),
     failed: computed(() => fields.some(field => field.failed.value)),

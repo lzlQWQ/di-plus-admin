@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bundleEligible, packingLabels, packingSourceIssue, scanList, type Plan } from '/@/api/business/stock/packing/packing-model';
+import { activePacking, bundleEligible, packingLabels, packingSourceIssue, scanList, type Plan } from '/@/api/business/stock/packing/packing-model';
 
 describe('成品装箱与稽查', () => {
   it('选择来源时复核版本、可见规格、同单位和精确的整件数量', () => {
@@ -14,6 +14,21 @@ describe('成品装箱与稽查', () => {
     expect(packingSourceIssue(selected, { ...doc, lines: [line, { ...line, unit: '箱' }] })).toContain('单位相同');
     expect(packingSourceIssue(selected, { ...doc, lines: [{ ...line, quantity: '2.0000000001' }] })).toContain('正整数');
     expect(packingSourceIssue(selected, { ...doc, lines: [...doc.lines, line] })).toContain('5000');
+  });
+
+  it('已占用来源需同类同键同号，挂起仍有效，撤销后不再占用', () => {
+    const doc = { id: '9007199254740998', version: 1, number: 'XS-18' };
+    const active: Plan = { id: '9007199254740999', version: 2, kind: 'sale', documentId: doc.id, documentNumber: doc.number, status: 'HELD' };
+    const others: Plan[] = [
+      { ...active, status: 'CANCELLED' }, { ...active, status: undefined }, { ...active, kind: 'selfin' },
+      { ...active, documentId: undefined }, { ...active, documentId: active.id }, { ...active, documentNumber: 'XS-180' },
+    ];
+    expect(activePacking(others, 'sale', doc)).toBeUndefined();
+    expect(activePacking([...others, active], 'sale', doc)).toBe(active);
+    expect(activePacking([active], 'sale', { ...doc, number: undefined })).toBeUndefined();
+    for (const status of ['DRAFT', 'POSTED']) {
+      expect(activePacking([{ ...active, status }], 'sale', doc)?.status).toBe(status);
+    }
   });
 
   const plan: Plan = {

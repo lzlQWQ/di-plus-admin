@@ -8,11 +8,15 @@ export interface SourceKeys {
   sourceParentKind?: 'fabricPurchase' | 'accessoryPurchase';
   itemId?: Id;
   skuId?: Id;
+  saleId?: Id;
+  saleNumber?: string;
 }
 export interface Candidate extends SourceKeys {
   value: Id;
   label: string;
   available?: string;
+  /** 只用于新增行建议量，已扣减当前可见同类任务，含本单。 */
+  visibleRemaining?: string;
 }
 export interface Line extends SourceKeys {
   id?: Id;

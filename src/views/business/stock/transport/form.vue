@@ -220,7 +220,7 @@
   import { linkedKeys, useTransportSources, warehouseVisible } from './transport-references';
   import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
-  import { available, lineLimit, sourceContext, sourceLine, type SourceContext } from './source-selection';
+  import { available, lineLimit, sourceContext, sourceLine, suggestedQuantity, type SourceContext } from './source-selection';
 
   const props = defineProps<{ ids: Id[] }>();
   const emit = defineEmits(['reloadList']);
@@ -309,6 +309,7 @@
         ...(['quantity', 'capacity', 'boxes'].includes(k) ? detailHeader<Line>(true, (row) => Reflect.get(row, k)) : {}),
       })),
     ...rowFields.columns('lines'),
+    ...lineReferences.saleColumns.value,
     ...lineReferences.columns.value,
   ]);
   provideRowSheet(
@@ -378,20 +379,30 @@
     if (!visible.value || !picking.value || !current || current !== origin || !items.length) return;
     const rows = lines.value;
     if (rows.length + items.length > lineLimit || new Set(items.map((item) => item.value)).size !== items.length ||
-      items.some((item) => !available(item) || sourceLine(rows, current.type, item.value))) {
+      items.some((item) => !available(item, sourceLine(original.value?.lines ?? [], current.type, item.value)) ||
+        sourceLine(rows, current.type, item.value))) {
       message.warning('请核对来源数量，同一来源只可带入一次，每单最多 50 行');
       return;
     }
     const additions = items.map((item): Line => {
       const prior = sourceLine(original.value?.lines ?? [], current.type, item.value);
-      if (prior) return { ...JSON.parse(JSON.stringify(prior)), rowKey: prior.id };
+      if (prior) {
+        const restored: Line = { ...JSON.parse(JSON.stringify(prior)), rowKey: prior.id };
+        if (current.type === 'PACKING') {
+          // 保留原键和用户录入，仅按本次重查结果恢复只读出库引用。
+          delete restored.saleId;
+          delete restored.saleNumber;
+          Object.assign(restored, linkedKeys(item, current.type));
+        }
+        return restored;
+      }
       return {
         rowKey: 'new-' + ++lineKey,
         sourceType: current.type,
         sourceId: item.value,
         sourceLabel: item.label,
         ...linkedKeys(item, current.type),
-        quantity: item.available,
+        quantity: suggestedQuantity(item),
       };
     });
     draft.value.lines = [...rows, ...additions];

@@ -78,6 +78,115 @@ describe('预约与装运来源', () => {
     expect(api.sources).toHaveBeenCalledWith('LOT', '', '123');
   });
 
+  const cabinet = { kind: 'CABINET', type: 'SALE' };
+  const sale = { value: first.value, label: '销售-A', available: '10.000000', visibleRemaining: '6.000001' };
+  const empty = { ...sale, value: second.value, label: '销售-B', visibleRemaining: '0' };
+
+  it('按可见余量建议分批数量，零余量不再新增，恢复本草稿原行除外', async () => {
+    const data = [sale, empty, { ...empty, value: third.value }];
+    api.sources.mockResolvedValue({ data });
+    const original = [{ id: '152', sourceType: 'SALE', sourceId: third.value, quantity: '3' }];
+    const { root, table, check, add } = await browser({ context: cabinet, original });
+    const disabled = (index: number) => table().rowSelection.getCheckboxProps(data[index]).disabled;
+    expect([0, 1, 2].map(disabled)).toEqual([false, true, false]);
+    const quantity = table().columns.find((c: { dataIndex: string }) => c.dataIndex === 'quantity');
+    expect(data.map(quantity.headerValue)).toEqual(['6.000001', '—', '3']);
+    await check(data.map(row => row.value));
+    await click(root, '核对已选（2）');
+    await click(root, '确认带入（2）');
+    expect(api.sources).toHaveBeenCalledTimes(2);
+    expect(add).toHaveBeenCalledExactlyOnceWith(cabinet, [sale, data[2]]);
+  });
+
+  it('不同查询的选择在确认时按原条件各复核一次，余量变化整批暂停且不清除其他有效勾选', async () => {
+    const other = { ...empty, visibleRemaining: '1' };
+    api.sources.mockResolvedValueOnce({ data: [sale] }).mockResolvedValueOnce({ data: [other] })
+      .mockResolvedValueOnce({ data: [sale] }).mockResolvedValueOnce({ data: [{ ...other, visibleRemaining: '0' }] });
+    const { root, check, add, search, table, find } = await browser({ context: cabinet });
+    table().customRow(table().dataSource[0]).onDblclick({ detail: 2 });
+    await settle();
+    await search(' B ');
+    await check([other.value]);
+    find('input-search')[0].props['onUpdate:value']('未检索');
+    await click(root, '核对已选（2）');
+    await click(root, '确认带入（2）');
+    expect(api.sources.mock.calls.map(call => call[1])).toEqual(['', 'B', '', 'B']);
+    expect(add).not.toHaveBeenCalled();
+    expect(table().rowSelection.selectedRowKeys).toEqual([sale.value]);
+    expect(table().dataSource[0].visibleRemaining).toBe('0');
+    expect(access.warning).toHaveBeenCalledWith(expect.stringContaining('余量已变化'));
+  });
+
+  it.each(['失效', '重复', '改属', '撤权'])('装箱计划确认遇到来源%s，不带入旧归属或重复数据', async reason => {
+    const item = { ...sale, saleId: third.value, saleNumber: 'XS-101' };
+    api.sources.mockResolvedValueOnce({ data: [item] });
+    if (reason === '撤权') api.sources.mockRejectedValueOnce(new Error('权限已变化'));
+    else api.sources.mockResolvedValueOnce({ data: reason === '重复' ? [item, item] : reason === '改属' ? [{ ...item, saleId: second.value }] : [] });
+    const { root, check, add, button } = await browser({ context: { ...cabinet, type: 'PACKING' } });
+    await check([item.value]);
+    await click(root, '核对已选（1）');
+    await click(root, '确认带入（1）');
+    expect(add).not.toHaveBeenCalled();
+    expect(api.sources).toHaveBeenCalledTimes(2);
+    expect(button('核对已选（0）')?.disabled).toBe(true);
+  });
+
+  it('发货计划复核中关闭，迟到应答不回填', async () => {
+    let finish!: (data: unknown) => void;
+    api.sources.mockResolvedValueOnce({ data: [sale] }).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const { root, check, add, button, cancel } = await browser({ context: { kind: 'PLAN', type: 'ALLOCATE' } });
+    await check([sale.value]);
+    await click(root, '核对已选（1）');
+    const task = button('确认带入（1）')!.onClick();
+    await settle();
+    await click(root, '取消');
+    finish({ data: [sale] });
+    await task;
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it('预装柜草稿的装运明细只提交本次建议量，原单和余量只读键不回传', async () => {
+    const row = { ...saved, kind: 'CABINET', lines: [] };
+    api.detail.mockResolvedValueOnce({ data: row });
+    api.sources.mockResolvedValue({ data: [sale] });
+    const { root, view, table, check } = mountGrid(TransportForm, { ids: ['8'] });
+    await view.open('8');
+    await settle();
+    await click(root, '选择装运货品');
+    await check([sale.value], 1);
+    await click(root, '核对已选（1）');
+    await click(root, '确认带入（1）');
+    const line = { sourceType: 'SALE', sourceId: first.value, quantity: '6.000001' };
+    expect(table().dataSource[0]).toMatchObject(line);
+    api.save.mockResolvedValueOnce({ data: saved.id });
+    api.detail.mockResolvedValueOnce({ data: { ...row, version: 4, lines: [{ ...line, id: '135', sourceLabel: sale.label }] } });
+    await click(root, '保存草稿');
+    expect(api.save.mock.calls[0][0]).toEqual({ id: '8', version: 3, lines: [line] });
+  });
+
+  it('重新带入已移除的装箱计划，恢复原行和备注但不恢复本次已不可见的销售引用', async () => {
+    const item = { ...prior, sourceType: 'PACKING', sourceLabel: '计划-1', saleId: second.value, saleNumber: 'XS-88' };
+    api.detail.mockResolvedValueOnce({ data: { ...saved, kind: 'CABINET', lines: [item] } });
+    api.sources.mockResolvedValue({ data: [{ value: item.sourceId, label: item.sourceLabel, available: '11', visibleRemaining: '0' }] });
+    const { root, view, table, check, find } = mountGrid(TransportForm, { ids: ['8'] });
+    await view.open('8');
+    await settle();
+    await check([item.id]);
+    await click(root, '移除所选');
+    const type = find('select').find(el => el.props['aria-label'] === '来源类型')!.props;
+    type['onUpdate:value']('PACKING');
+    await settle();
+    await click(root, '选择装运货品');
+    await check([item.sourceId], 1);
+    await click(root, '核对已选（1）');
+    await click(root, '确认带入（1）');
+    const restored = table().dataSource[0];
+    expect(restored).toMatchObject({ id: item.id, quantity: item.quantity, lineRemark: item.lineRemark, rowExtensions: item.rowExtensions });
+    expect(restored).not.toHaveProperty('saleId');
+    expect(restored).not.toHaveProperty('saleNumber');
+  });
+
   it('保留跨页、跨检索勾选和长键精度，核对页移除只影响当前可见勾选', async () => {
     const pageOne = Array.from({ length: 9 }, (_, index) => ({ ...first, value: '30' + index }));
     api.sources.mockResolvedValueOnce({ data: [first, ...pageOne, second] }).mockResolvedValueOnce({ data: [third] });

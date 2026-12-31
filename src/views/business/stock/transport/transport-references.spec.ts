@@ -85,6 +85,37 @@ describe('装运实际来源', () => {
     expect(warehouseVisible(user)).toBe(false);
   });
 
+  it('销售装箱按实际出库单键反查，入库和同号计划无此引用，撤权同步清空表头和旧列', async () => {
+    const chosen = { value: '42', label: '装箱', saleId: '90071992547409923', saleNumber: 'XS-22' };
+    const keys = linkedKeys(chosen, 'PACKING');
+    expect(keys).toEqual({ saleId: chosen.saleId, saleNumber: chosen.saleNumber });
+    expect(linkedKeys(chosen, 'SALE')).toEqual({});
+    expect(linkedKeys({ ...chosen, saleNumber: ' ' }, 'PACKING')).toEqual({});
+    const rows: Line[] = [
+      { sourceType: 'PACKING', sourceId: '42', sourceLabel: '装箱', ...keys },
+      { sourceType: 'PACKING', sourceId: '22', sourceLabel: '装箱' },
+      { sourceType: 'PACKING', sourceId: '22', sourceLabel: '', ...keys },
+      { sourceType: 'SALE', sourceId: '42', sourceLabel: '直接出库', ...keys },
+    ];
+    const fields = detail('CABINET', rows);
+    await settle();
+    expect(get).toHaveBeenCalledWith('/admin/pageFields/stockSale/references', { ids: '42,' + chosen.saleId, view: 'detail' });
+    const original = fields.saleColumns.value[0];
+    expect(rows.map(original.headerValue)).toEqual(['XS-22', '', '', '']);
+    const column = fields.columns.value.find(field => field.companyDisplay(rows[0]) === 'stockSale/' + chosen.saleId)!;
+    expect(rows.map(column.companyDisplay)).toEqual(['stockSale/' + chosen.saleId, '—', '—', '—']);
+    for (const perm of [
+      'stockPacking.documentNumber', 'stockPacking.kind', 'stockPacking.quantity', 'stockPacking.status',
+      'stockSale.number', 'stock:sale:query', 'stock:packing:query',
+    ]) {
+      denied.add(perm);
+      expect(fields.saleColumns.value).toEqual([]);
+      expect(original.headerValue(rows[0])).toBe('');
+      expect(column.headerValue(rows[0])).toBe('');
+      denied.delete(perm);
+    }
+  });
+
   it('空运按所属采购单原键及类别批查，不借用行号或同号另一类采购记录', async () => {
     const rows: Line[] = [
       { sourceType: 'PURCHASE', sourceId: '1', sourceLabel: '标签', sourceParentKind: 'fabricPurchase', sourceParentId: '9' },
