@@ -6,6 +6,10 @@ import ItemList from '../list.vue';
 const api = vi.hoisted(() => ({
   page: vi.fn(),
   move: vi.fn(),
+  batchApprove: vi.fn(),
+  batchRevoke: vi.fn(),
+  design: vi.fn(),
+  formalize: vi.fn(),
   syncPeers: vi.fn(),
   generateColors: vi.fn(),
   volumes: vi.fn(),
@@ -104,6 +108,10 @@ const staff = reactive({
   hasPermission: (action: string) =>
     [
       'product:item:query',
+      'product:item:batchApprove',
+      'product:item:batchRevoke',
+      'product:item:design',
+      'product:item:formalize',
       'product:item:update',
       'product:item:move',
       'product:category:query',
@@ -112,7 +120,7 @@ const staff = reactive({
       'product:color:query',
     ].includes(action),
   canViewField: (_: string, field: string) =>
-    ['code', 'volume', 'approvedFlag', 'categoryId', 'name', 'designDescription', 'theme', 'colors'].includes(field),
+    ['code', 'volume', 'approvedFlag', 'designFlag', 'disabledFlag', 'quoteSubmittedFlag', 'categoryId', 'name', 'designDescription', 'theme', 'colors'].includes(field),
   canEditField(_: string, field: string) {
     return ['categoryId', 'volume', 'designDescription', 'theme', 'colors'].includes(field) && this.writable;
   },
@@ -144,6 +152,7 @@ async function mount() {
   );
   for (const tag of [
     'spin',
+    'tooltip',
     'input',
     'form',
     'form-item',
@@ -266,6 +275,127 @@ describe('批量移动款号分类', () => {
     await settle();
     expect(panel()).toBeUndefined();
     resolve({});
+    await pending;
+    expect(api.page).toHaveBeenCalledOnce();
+    expect(api.success).not.toHaveBeenCalled();
+  });
+});
+
+describe('款号列表主档审核与阶段切换', () => {
+  const item = (id: string, version: number, approvedFlag = false, designFlag = false) =>
+    ({ ...row(id, version), approvedFlag, designFlag, disabledFlag: false, quoteSubmittedFlag: false });
+  async function browse(...list: ListRow[]) {
+    api.page.mockResolvedValueOnce(page(...list));
+    const screen = await mount();
+    const select = async (...keys: string[]) => {
+      screen.grid().rowSelection.onChange(keys);
+      await settle();
+    };
+    const button = (label: string) => screen.find('button').find((entry) => content(entry).trim() === label);
+    const reason = (label: string) => button(label)?.parent?.props['aria-label'];
+    return { ...screen, select, button, reason };
+  }
+  it('当前行可单独操作，批量勾选优先，审核后核对版本及离开筛选的记录并保留可见勾选', async () => {
+    const a = item(first, 3), b = item(second, 7, false, true);
+    const { root, select, button, grid, reason } = await browse(a, b);
+    expect(reason('款号审核')).toContain('先选择');
+    grid().customRow(a).onClick({ detail: 1, target: {} });
+    await settle();
+    expect(button('款号审核')?.props.disabled).toBe(false);
+    expect(button('转设计款')?.props.disabled).toBe(false);
+    await select(second);
+    expect(button('转正式款')?.props.disabled).toBe(false);
+    await select(first, second);
+    expect(reason('转设计款')).toContain('仅正式款');
+    expect(reason('转正式款')).toContain('仅设计款');
+    await click(root, '款号审核');
+    expect(content(root)).toContain('本次操作 2 款');
+    api.page.mockResolvedValueOnce(page(item(first, 4, true)));
+    api.detail.mockResolvedValueOnce({ data: item(second, 8, true, true) });
+    await click(root, '确认款号审核');
+    expect(api.batchApprove).toHaveBeenCalledWith({ rows: [{ id: first, version: 3 }, { id: second, version: 7 }] });
+    expect(api.detail).toHaveBeenCalledWith(second);
+    expect(api.success).toHaveBeenCalledWith('款号审核成功');
+    expect(grid().rowSelection.selectedRowKeys).toEqual([first]);
+    expect(button('确认款号审核')).toBeUndefined();
+    await click(root, '款号反审核');
+    api.page.mockResolvedValueOnce(page(item(first, 5)));
+    await click(root, '确认款号反审核');
+    expect(api.batchRevoke).toHaveBeenCalledWith({ rows: [{ id: first, version: 4 }] });
+  });
+  it('混选审核状态、停用、送审、内建款、缺状态均给出原因且不能提交', async () => {
+    const disabled = { ...item('3', 1), disabledFlag: true };
+    const quoted = { ...item('4', 1), quoteSubmittedFlag: true };
+    const internal = { ...item('5', 1), ownerSetId: first };
+    const { select, reason, button } = await browse(item(first, 3), item(second, 7, true), disabled, quoted, internal, row('6', 1));
+    await select(first, second);
+    expect(reason('款号审核')).toContain('未审核');
+    expect(reason('款号反审核')).toContain('已审核');
+    expect(reason('转设计款')).toContain('先反审核');
+    for (const [id, text] of [['3', '停用'], ['4', '送审'], ['5', '内建款'], ['6', '未取得款号审核状态']]) {
+      await select(first, id);
+      expect(reason('款号审核')).toContain(text);
+      expect(button('款号审核')?.props.disabled).toBe(true);
+      button('款号审核')?.props.onClick();
+      await settle();
+      expect(button('确认款号审核')).toBeUndefined();
+    }
+  });
+  it('确认期间换选不能将原操作发给新目标，业务失败仍保留确认和勾选', async () => {
+    const { root, select, button, grid } = await browse(item(first, 3), item(second, 7));
+    await select(first);
+    await click(root, '转设计款');
+    const confirm = button('确认转设计款')!.props;
+    await select(second);
+    expect(confirm.disabled).toBe(true);
+    await confirm.onClick();
+    expect(api.design).not.toHaveBeenCalled();
+    await select(first);
+    api.design.mockRejectedValueOnce({ code: 30001 });
+    await click(root, '确认转设计款');
+    expect(button('确认转设计款')?.props.disabled).toBe(false);
+    expect(api.page).toHaveBeenCalledOnce();
+    expect(grid().rowSelection.selectedRowKeys).toEqual([first]);
+    expect(api.success).not.toHaveBeenCalled();
+  });
+  it.each(['网络异常', '版本未推进', '阶段不符'])('写入防连点，%s时关闭确认框仍须重新查询', async (issue) => {
+    const { root, select, button, reason, find } = await browse(item(first, 3, false, true));
+    await select(first);
+    await click(root, '转正式款');
+    let finish!: () => void;
+    api.formalize.mockReturnValueOnce(new Promise<void>((resolve, reject) => {
+      finish = issue === '网络异常' ? () => reject(new Error('network')) : resolve;
+    }));
+    const confirm = button('确认转正式款')!.props;
+    const pending = confirm.onClick();
+    await confirm.onClick();
+    expect(api.formalize).toHaveBeenCalledOnce();
+    if (issue !== '网络异常') api.page.mockResolvedValueOnce(page(item(first, issue === '版本未推进' ? 3 : 4, false, issue === '阶段不符')));
+    finish();
+    await pending;
+    await settle();
+    expect(confirm.disabled).toBe(true);
+    expect(find('alert').some((el) => el.props.message?.includes('勿重复提交'))).toBe(true);
+    expect(api.success).not.toHaveBeenCalled();
+    await click(root, '关闭');
+    expect(reason('转正式款')).toContain('重新查询');
+    api.page.mockResolvedValueOnce(page(item(first, 5, false, true)));
+    await find('operator')[0].props.refresh();
+    await settle();
+    await select(first);
+    expect(button('转正式款')?.props.disabled).toBe(false);
+  });
+  it('批量提交后权限变化不回填或显示成功提示', async () => {
+    const { root, select, button } = await browse(item(first, 3));
+    await select(first);
+    await click(root, '款号审核');
+    let finish!: () => void;
+    api.batchApprove.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    const pending = button('确认款号审核')!.props.onClick();
+    staff.permissionVersion += 'x';
+    await settle();
+    expect(button('确认款号审核')).toBeUndefined();
+    finish();
     await pending;
     expect(api.page).toHaveBeenCalledOnce();
     expect(api.success).not.toHaveBeenCalled();

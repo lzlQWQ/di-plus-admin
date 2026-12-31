@@ -11,6 +11,11 @@ const api = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   force: vi.fn(),
+  batchApprove: vi.fn(),
+  batchRevoke: vi.fn(),
+  formalize: vi.fn(),
+  toDesign: vi.fn(),
+  generate: vi.fn(),
   detail: vi.fn(),
   map: vi.fn(),
   sampleDetail: vi.fn(),
@@ -25,9 +30,11 @@ const api = vi.hoisted(() => ({
   error: vi.fn(),
   design: vi.fn(),
   routeDirty: vi.fn(),
+  techDirty: vi.fn(),
+  techVisible: vi.fn(),
 }));
 vi.mock('/@/components/business/design/reference-fields', () => import('./variant-reference-fixture'));
-vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: api }));
+vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: { ...api, design: api.toDesign } }));
 vi.mock('/@/api/business/sample/sample-api', () => ({ sampleApi: () => ({ detail: api.sampleDetail }) }));
 vi.mock('/@/api/business/product/barcode/barcode-api', () => ({ productBarcodeApi: {} }));
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: api.itemUser }));
@@ -79,7 +86,15 @@ vi.mock('../components/item-relations.vue', () => ({ default: 'relations' }));
 vi.mock('../components/item-technical.vue', () => ({ default: 'technical' }));
 vi.mock('../components/item-measure.vue', () => ({ default: 'measure', measureVisible: () => false }));
 vi.mock('../components/item-packing.vue', () => ({ default: 'packing', packingVisible: () => false }));
-vi.mock('../components/item-tech.vue', () => ({ default: 'tech', techVisible: () => false }));
+vi.mock('../components/item-tech.vue', () => ({
+  default: defineComponent({
+    setup(_, { expose }) {
+      expose({ hasUnsavedChanges: api.techDirty, saving: false });
+      return () => h('tech');
+    },
+  }),
+  techVisible: api.techVisible,
+}));
 vi.mock('../components/style-materials.vue', () => ({ default: 'materials' }));
 vi.mock('../components/set-parts.vue', () => ({ default: 'parts' }));
 vi.mock('../components/suit-comparison.vue', () => ({ default: 'suit' }));
@@ -128,11 +143,12 @@ const staff = reactive({
   permissionsReady: true,
   fieldPermissionMap: new Map<string, { canView: boolean; canEdit: boolean }>(),
   denied: new Set<string>(),
+  hidden: new Set<string>(),
   hasPermission(permission: string) {
     return !this.denied.has(permission);
   },
-  canViewField() {
-    return true;
+  canViewField(_resource: string, field: string) {
+    return !this.hidden.has(field);
   },
   canEditField() {
     return true;
@@ -165,6 +181,7 @@ async function start(input?: Item, copying = false) {
   const app = renderer.createApp(ItemForm, { onReloadList: api.reload });
   for (const tag of [
     'alert',
+    'tooltip',
     'button',
     'space',
     'checkbox',
@@ -206,10 +223,12 @@ async function start(input?: Item, copying = false) {
 beforeEach(() => {
   vi.clearAllMocks();
   staff.denied.clear();
+  staff.hidden.clear();
   staff.fieldPermissionMap = new Map([['productItem:name', { canView: true, canEdit: true }]]);
   api.itemUser.mockReturnValue(staff);
   api.session.mockReturnValue(true);
   api.routeDirty.mockReturnValue(false);
+  api.techVisible.mockReturnValue(false);
   design.fields.value = [];
   api.design.mockReturnValue(design);
   api.update.mockResolvedValue({ data: undefined });
@@ -218,6 +237,146 @@ beforeEach(() => {
   api.map.mockResolvedValue({ data: undefined });
 });
 afterEach(() => unmount?.());
+
+describe('款号详情主档审核和阶段切换', () => {
+  const item = (more: Partial<Item> = {}) => record({ designFlag: false, approvedFlag: false, ...more });
+  const button = (root: TestNode, label: string) => all(root).find((el) => el.type === 'button' && content(el).trim() === label);
+  const reason = (root: TestNode, label: string) => button(root, label)?.parent?.props['aria-label'];
+
+  it('独立授权可在只读详情连续审核和反审核，回填新版本、停留页签，不会调用普通保存', async () => {
+    staff.denied.add('product:item:update');
+    const { root, props, draft, selectTab, tab } = await start(item());
+    await selectTab('materials');
+    expect(props()['save-changes'] ?? props().saveChanges).toBeUndefined();
+    expect(content(root)).toContain('款号未审核');
+    expect(reason(root, '款号反审核')).toContain('已审核款号');
+    await click(root, '款号审核');
+    expect(content(root)).toContain('KH01 · 夹克');
+    api.detail.mockResolvedValueOnce({ data: item({ approvedFlag: true, version: 8 }) });
+    await click(root, '确认款号审核');
+    expect(api.batchApprove).toHaveBeenCalledWith({ rows: [{ id: longId, version: 7 }] });
+    expect(api.reload).toHaveBeenCalledWith(longId);
+    expect(tab()).toBe('materials');
+    expect(draft().version).toBe(8);
+    expect(content(root)).toContain('款号已审核');
+    expect(reason(root, '转设计款')).toContain('先反审核');
+    await click(root, '款号反审核');
+    api.detail.mockResolvedValueOnce({ data: item({ version: 9 }) });
+    await click(root, '确认款号反审核');
+    expect(api.batchRevoke).toHaveBeenCalledWith({ rows: [{ id: longId, version: 8 }] });
+    expect(props().open).toBe(true);
+    expect(props().dirty).toBe(false);
+    expect(api.resync).toHaveBeenCalledTimes(2);
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.force).not.toHaveBeenCalled();
+  });
+  it('阶段往返只提交款号版本，保留编码，不自动生成规格', async () => {
+    const { root, draft } = await start(item());
+    expect(reason(root, '转正式款')).toContain('仅设计款');
+    await click(root, '转设计款');
+    api.detail.mockResolvedValueOnce({ data: item({ designFlag: true, version: 8 }) });
+    await click(root, '确认转设计款');
+    expect(api.toDesign).toHaveBeenCalledWith({ rows: [{ id: longId, version: 7 }] });
+    expect(reason(root, '转设计款')).toContain('仅正式款');
+    await click(root, '转正式款');
+    expect(content(root)).toContain('另行生成');
+    api.detail.mockResolvedValueOnce({ data: item({ version: 9 }) });
+    await click(root, '确认转正式款');
+    expect(api.formalize).toHaveBeenCalledWith({ rows: [{ id: longId, version: 8 }] });
+    expect(draft()).toMatchObject({ code: 'KH01', version: 9 });
+    expect(api.generate).not.toHaveBeenCalled();
+  });
+  it('主档、动态字段和路线草稿均阻止流转，确认窗口打开后还要重新判断', async () => {
+    const routeChanged = ref(false);
+    const techChanged = ref(false);
+    api.routeDirty.mockImplementation(() => routeChanged.value);
+    api.techVisible.mockReturnValue(true);
+    api.techDirty.mockImplementation(() => techChanged.value);
+    const { root, draft } = await start(item());
+    draft().name = '待核对';
+    await settle();
+    expect(reason(root, '款号审核')).toContain('先保存');
+    draft().name = '夹克';
+    design.patch.value = { ext_note: ['调整版型'] };
+    await settle();
+    expect(reason(root, '转设计款')).toContain('先保存');
+    design.patch.value = {};
+    routeChanged.value = true;
+    await settle();
+    expect(reason(root, '转设计款')).toContain('款工艺路线');
+    routeChanged.value = false;
+    techChanged.value = true;
+    await settle();
+    expect(reason(root, '款号审核')).toContain('用料与包装');
+    techChanged.value = false;
+    await settle();
+    await click(root, '款号审核');
+    const confirm = button(root, '确认款号审核')!;
+    draft().name = '草稿不能丢';
+    await confirm.props.onClick();
+    await settle();
+    expect(confirm.props.disabled).toBe(true);
+    expect(api.batchApprove).not.toHaveBeenCalled();
+    expect(draft().name).toBe('草稿不能丢');
+  });
+  it('阶段、审核字段和操作权限分别控制，撤权即撤下确认窗口与原有资料', async () => {
+    staff.hidden.add('designFlag');
+    staff.hidden.add('code');
+    staff.hidden.add('name');
+    staff.denied.add('product:item:batchRevoke');
+    const { root } = await start(item());
+    expect(button(root, '款号反审核')).toBeUndefined();
+    expect(button(root, '转设计款')).toBeUndefined();
+    expect(button(root, '转正式款')).toBeUndefined();
+    expect(content(root)).not.toContain('正式款');
+    await click(root, '款号审核');
+    expect(content(root)).not.toContain('KH01');
+    expect(content(root)).not.toContain('夹克');
+    const confirm = button(root, '确认款号审核')!;
+    staff.hidden.add('approvedFlag');
+    await settle();
+    expect(button(root, '款号审核')).toBeUndefined();
+    expect(button(root, '确认款号审核')).toBeUndefined();
+    await confirm.props.onClick();
+    expect(api.batchApprove).not.toHaveBeenCalled();
+  });
+  it('业务拒绝保留详情及确认，已写但回读状态不符只能重新读取', async () => {
+    const { root, draft } = await start(item());
+    api.batchApprove.mockRejectedValueOnce({ code: 30001 });
+    await click(root, '款号审核');
+    await click(root, '确认款号审核');
+    expect(button(root, '确认款号审核')?.props.disabled).toBe(false);
+    expect(api.reload).not.toHaveBeenCalled();
+    api.detail.mockResolvedValueOnce({ data: item({ version: 8 }) });
+    await click(root, '确认款号审核');
+    expect(api.success).not.toHaveBeenCalled();
+    expect(button(root, '确认款号审核')).toBeUndefined();
+    expect(reason(root, '款号审核')).toContain('先核对');
+    expect(draft().version).toBe(7);
+    api.detail.mockResolvedValueOnce({ data: item({ approvedFlag: true, version: 8 }) });
+    await click(root, '重新读取');
+    expect(draft().version).toBe(8);
+    expect(api.batchApprove).toHaveBeenCalledTimes(2);
+  });
+  it('套装组成只阻止转设计款，不影响主档审核，网络结果未明时禁止重发', async () => {
+    const { root, draft } = await start(item({ setFlag: true, parts: [
+      { childItemId: '22', quantity: 1, primaryFlag: true, sortOrder: 1 },
+    ] }));
+    expect(reason(root, '转设计款')).toContain('套装组成');
+    api.batchApprove.mockRejectedValueOnce({ code: 30004 });
+    await click(root, '款号审核');
+    await click(root, '确认款号审核');
+    expect(draft().parts).toHaveLength(1);
+    expect(reason(root, '款号审核')).toContain('先核对');
+    expect(button(root, '确认款号审核')).toBeUndefined();
+    expect(api.batchApprove).toHaveBeenCalledOnce();
+  });
+  it.each([false, true])('未保存的款号不提供主档状态动作，复制=%s', async (copy) => {
+    const { root } = await start(copy ? item() : undefined, copy);
+    expect(button(root, '款号审核')).toBeUndefined();
+    expect(button(root, '转设计款')).toBeUndefined();
+  });
+});
 
 describe('款号保存与回填', () => {
   it.each([false, true])('新建或复制后直接编辑新记录，使用服务端发号和子行版本，复制=%s', async (copying) => {

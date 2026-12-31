@@ -73,6 +73,7 @@
         <div class="table-operate-block">
           <a-button v-if="can('add')" type="primary" @click="edit()" :disabled="locked"><PlusOutlined />新建</a-button>
           <a-button v-if="can('add')" :disabled="locked || !list.single" @click="copy">复制新增</a-button>
+          <ItemStateFlow :targets="list.targets" :blocked="flowBlocked" :refresh-targets="refreshFlow" />
           <ItemFlow :targets="list.targets" :disabled="locked || failed" :refresh-targets="refreshFlow" @changed="load" />
           <QuoteBatch v-if="user.hasPermission('sample:quote:batchCreate')" :targets="list.targets" :disabled="locked" />
           <a-button v-if="canMove" :disabled="locked || failed || !list.targets.length" @click="openMove">批量移动分类</a-button>
@@ -139,9 +140,9 @@
               ><a-tag :color="text ? 'blue' : undefined">{{ text ? '套装' : '普通款' }}</a-tag></template
             >
             <template v-else-if="column.dataIndex === 'splitBrandFlag' && typeof text === 'boolean'">{{ text ? '分品牌' : '不分品牌' }}</template>
-            <template v-else-if="column.dataIndex === 'designFlag'">{{ text ? '设计款' : '正式款' }}</template>
-            <template v-else-if="column.dataIndex === 'approvedFlag'">{{ text ? '已审核' : '未审核' }}</template>
-            <template v-else-if="column.dataIndex === 'quoteSubmittedFlag'">{{ text ? '已送审' : '未送审' }}</template>
+            <template v-else-if="column.dataIndex === 'designFlag'">{{ typeof text === 'boolean' ? (text ? '设计款' : '正式款') : '—' }}</template>
+            <template v-else-if="column.dataIndex === 'approvedFlag'">{{ typeof text === 'boolean' ? (text ? '已审核' : '未审核') : '—' }}</template>
+            <template v-else-if="column.dataIndex === 'quoteSubmittedFlag'">{{ typeof text === 'boolean' ? (text ? '已送审' : '未送审') : '—' }}</template>
             <template v-else-if="column.dataIndex === 'disabledFlag' && typeof text === 'boolean'">
               <a-tag :color="text ? 'default' : 'green'">{{ text ? '停用' : '启用' }}</a-tag>
             </template>
@@ -313,6 +314,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import ItemForm from './form.vue';
   import ItemFlow from '/@/views/business/product/item/components/item-flow.vue';
+  import ItemStateFlow from '/@/views/business/product/item/components/item-state-flow.vue';
   import QuoteBatch from '/@/components/business/sample/quote-batch.vue';
 
   import { message } from 'ant-design-vue';
@@ -713,6 +715,8 @@
     if (!design.schema.value) rows.value = [];
   });
   const locked = computed(() => !!volumeRows.value.length || !!moveRows.value.length || batchOpen.value || loading.value || busy.value || !!form.value?.locked);
+  const flowBlocked = computed(() => failed.value ? '列表加载失败，请重新查询' : form.value?.open
+    ? '请在款号详情中操作，或关闭详情后再批量操作' : locked.value ? '请等待当前操作完成' : '');
   const leave = () => form.value?.beforeLeave() ?? true;
   import { useUsageLink } from '/@/components/business/product/usage-link';
   useUsageLink('productItem', () => loading.value, async (id) => {

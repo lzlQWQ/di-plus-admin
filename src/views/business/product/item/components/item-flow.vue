@@ -66,8 +66,6 @@
       </a-select>
       <ReferenceValues v-if="currentCustomer?.value" source="customer" label="客户" :id="currentCustomer.value" :enabled="canReadCustomer()" />
     </template>
-    <p v-if="action === 'batchApprove'">审核后普通编辑锁定，需先撤审或使用独立的强改权限。</p>
-    <p v-if="action === 'design' || action === 'formalize'">保留原款号编码及关联资料。已有规格或下游引用的款号不能转回设计。</p>
     <template #footer>
       <div style="text-align:left"><a-space>
         <a-button :disabled="busy" @click="cancel">取消</a-button>
@@ -99,7 +97,6 @@
   }>();
   const emit = defineEmits<{ changed: [] }>();
   const labels = {
-    design: '转设计款', formalize: '设计转正', batchApprove: '审核款号', batchRevoke: '撤销审核',
     quote: '送审报价', unquote: '撤回送审报价', generateColors: '生成款色', syncPeers: '同步同类款'
   };
   type Action = keyof typeof labels;
@@ -132,7 +129,6 @@
   }
   const actions = computed(() => (Object.keys(labels) as Action[]).filter(key => {
     if (!user.hasPermission('product:item:query') || !user.hasPermission('product:item:' + key) || !view('approvedFlag')) return false;
-    if (key === 'formalize' || key === 'design') return view('designFlag');
     if (key === 'quote' || key === 'unquote') return view('customers') && view('quoteSubmittedFlag')
       && user.hasPermission('customer:archive:query') && user.canViewField('customer', 'name')
       && user.canViewField('productItemCustomer', 'customerId');

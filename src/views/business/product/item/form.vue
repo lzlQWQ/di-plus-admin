@@ -17,8 +17,14 @@
     @locate-change="locate"
     @close="close"
   >
-    <template v-if="returnSet" #extra>
-      <a-button :disabled="locked" @click="backToSet">返回套装</a-button>
+    <template v-if="ready && original" #extra>
+      <a-tag v-if="view('designFlag') && typeof original.designFlag === 'boolean'" :color="original.designFlag ? 'blue' : undefined">
+        {{ original.designFlag ? '设计款' : '正式款' }}
+      </a-tag>
+      <a-tag v-if="view('approvedFlag') && typeof original.approvedFlag === 'boolean'" :color="original.approvedFlag ? 'green' : undefined">
+        {{ original.approvedFlag ? '款号已审核' : '款号未审核' }}
+      </a-tag>
+      <a-button v-if="returnSet" :disabled="locked" @click="backToSet">返回套装</a-button>
     </template>
     <a-spin :spinning="loading">
       <div v-if="ready" ref="editor" class="item-editor">
@@ -169,7 +175,7 @@
         <a-button v-if="review.permitted" :disabled="locked || stale || dirty || original?.disabledFlag || !review.count"
           :data-design-button="review.label" @click="reviewSection">{{ review.label }}</a-button>
       </a-space>
-      <a-space>
+      <a-space wrap>
         <a-button :disabled="locked" @click="requestClose()">关闭</a-button>
         <a-button
           v-if="ready && !readonly && allowed()"
@@ -182,6 +188,7 @@
         >
         <DesignTools :snapshot="() => JSON.stringify(draft)" v-if="ready" :anchors="anchors" :id="original?.id" :disabled="dirty || stale || locked || hasTechChanges" />
       </a-space>
+      <ItemStateFlow v-if="ready && original && flowVisible" :key="original.id" :targets="[original]" :blocked="flowBlocked" :change-state="changeState" />
     </template>
   </RecordPanel>
 </template>
@@ -209,6 +216,7 @@
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import ItemOverview from './components/item-overview.vue';
+  import ItemStateFlow, { itemStateVisible, type ItemStateCheck } from '/@/views/business/product/item/components/item-state-flow.vue';
   import ItemSkus from './detail.vue';
   import { itemGroups, extraSections, technicalSections, sectionOf } from './components/item-sections';
   import ItemFields from './components/item-fields.vue';
@@ -585,7 +593,7 @@
     message.warning(readbackNotice.value);
     return false;
   }
-  async function reread(target: Target, current: () => boolean, saved = true) {
+  async function reread(target: Target, current: () => boolean, saved = true, verify?: (row: Item) => boolean) {
     if (!current()) return false;
     if (typeof target?.id !== 'string' || !target.id.trim()) return saved ? readbackFailed() : false;
     const failed = () => {
@@ -597,7 +605,7 @@
     try {
       const { data } = await itemApi.detail(target.id, target.ownerSetId);
       if (!current()) return false;
-      if (!canRead() || !responseMatches(data, target)) return failed();
+      if (!canRead() || !responseMatches(data, target) || (verify && !verify(data))) return failed();
       // 不经过 showModal：保留套装返回路径、技术分组、工艺路线草稿和已打开的货品规格弹窗。
       fill(data);
       if (tab.value === 'parts' && !draft.value.setFlag && !draft.value.parts.length) tab.value = 'base';
@@ -627,20 +635,33 @@
     }
     errorReporter.captureError(error);
   }
-  async function changeState(action: (row: Item) => Promise<unknown>, success: string) {
+  const flowVisible = computed(() => itemStateVisible(user));
+  const flowBlocked = computed(() => {
+    if (stale.value) return '请先核对最新款号资料';
+    if (!ready.value || loading.value || locked.value || sampleSource.value || routePanel.value?.saving) return '请等待当前操作完成';
+    if (dirty.value) return '请先保存款号修改或放弃修改';
+    if (hasTechChanges.value) return '请先处理尺寸、箱规或用料与包装的修改';
+    if (routePanel.value?.hasUnsavedChanges()) return '请先处理款工艺路线的修改';
+    return '';
+  });
+  async function changeState(action: (row: Item) => Promise<unknown>, success: string, check?: ItemStateCheck) {
     const current = original.value;
     if (!current || current.disabledFlag || dirty.value || locked.value || stale.value || !isCurrentSession(session)) return;
+    if (check && (flowBlocked.value || current.ownerSetId || check.before.id !== current.id || check.before.version !== current.version)) return;
     const operation = beginAction();
     let restored = false;
     try {
       await action(current);
       if (!operation.current() || current !== original.value) return;
       emit('reloadList', returnSet.value || current.id);
-      restored = await reread(identity(current), operation.current);
+      const target = identity(current);
+      if (check) target.version = current.version + 1;
+      restored = await reread(target, operation.current, true, check?.verify);
       if (restored) message.success(success);
       return restored;
     } catch (error) {
       if (operation.current()) writeFailed(error);
+      if (stale.value) return false;
     } finally {
       await operation.finish(restored);
     }
