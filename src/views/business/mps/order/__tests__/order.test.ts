@@ -712,7 +712,87 @@ describe('生产制单', () => {
     expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('第 1 行'));
     expect(api.putRequest).not.toHaveBeenCalled();
   });
-  it('已审核制单只能反审核，无权不显示按钮', async () => {
+  it('开裁许可只读，只有已审、公司开启且制单正整件数才可允许开裁，取消另验专权', () => {
+    const access = useMpsAccess();
+    const order = { ...record, status: 'APPROVED', totalQuantity: '1000000000000.0', cutAllowanceRequired: true, cutAllowedFlag: false };
+    expect(access.write('cutAllowedFlag', true)).toBe(false);
+    expect(access.write('cutAllowedFlag', false)).toBe(false);
+    expect(access.allowed(order, 'allowCut')).toBe(true);
+    expect(access.allowed(order, 'cancelCut')).toBe(false);
+    for (const status of ['CLOSED', 'DRAFT', 'VOID']) expect(access.allowed({ ...order, status }, 'allowCut')).toBe(false);
+    for (const totalQuantity of [undefined, '', '0', '-2', '1.25', 'NaN']) {
+      expect(access.allowed({ ...order, totalQuantity }, 'allowCut')).toBe(false);
+    }
+    for (const cutAllowanceRequired of [false, undefined]) {
+      expect(access.allowed({ ...order, cutAllowanceRequired }, 'allowCut')).toBe(false);
+    }
+    expect(access.allowed({ ...order, cutAllowedFlag: undefined }, 'allowCut')).toBe(false);
+    const permitted = { ...order, cutAllowedFlag: true, cutAllowanceRequired: false };
+    expect(access.allowed(permitted, 'cancelCut')).toBe(true);
+    expect(access.allowed(permitted, 'unapprove')).toBe(false);
+    for (const key of ['mps:order:allowCut', 'mpsOrder.totalQuantity', 'productionOrderLine.quantity']) {
+      api.denied.add(key);
+      expect(access.allowed(order, 'allowCut')).toBe(false);
+      expect(access.allowed(permitted, 'cancelCut')).toBe(true);
+      api.denied.clear();
+    }
+    api.denied.add('mps:order:cancelCut');
+    expect(access.allowed(order, 'allowCut')).toBe(true);
+    expect(access.allowed(permitted, 'cancelCut')).toBe(false);
+    api.denied.clear();
+    for (const key of ['mpsOrder.cutAllowedFlag', 'mpsOrder.status', 'mpsOrder.productionId', 'product:item:query']) {
+      api.denied.add(key);
+      expect(access.allowed(order, 'allowCut')).toBe(false);
+      expect(access.allowed(permitted, 'cancelCut')).toBe(false);
+      api.denied.clear();
+    }
+  });
+  it('允许开裁与取消按原单最新版本操作，重复确认只写一次，重读失败只重试读取', async () => {
+    const { editor, root, panel } = mount();
+    const approved = { ...record, status: 'APPROVED', totalQuantity: '2', cutAllowanceRequired: true, cutAllowedFlag: false };
+    const allowed = { ...approved, version: 1, cutAllowedFlag: true };
+    api.confirm.mockReturnValue({ destroy: vi.fn() });
+    api.getRequest.mockResolvedValueOnce({ data: approved }).mockRejectedValueOnce(new Error('稍后读取'))
+      .mockResolvedValueOnce({ data: allowed }).mockResolvedValueOnce({ data: { ...approved, version: 2 } });
+    api.postRequest.mockResolvedValue({ data: id });
+    await editor.showModal(id);
+    await settle();
+    await click(root, '允许开裁');
+    const first = api.confirm.mock.calls[0][0];
+    await Promise.all([first.onOk(), first.onOk()]);
+    first.afterClose();
+    await settle();
+    expect(api.postRequest).toHaveBeenCalledTimes(1);
+    expect(api.postRequest).toHaveBeenCalledWith(base + '/transitions/allowCut', { id, version: 0 });
+    expect(editor.visible).toBe(true);
+    await click(root, '重试读取');
+    expect(api.postRequest).toHaveBeenCalledTimes(1);
+    expect(panel().draft).toMatchObject({ version: 1, cutAllowedFlag: true });
+    expect(content(root)).not.toContain('反审核');
+    await click(root, '取消开裁');
+    const second = api.confirm.mock.calls[1][0];
+    await second.onOk();
+    second.afterClose();
+    await settle();
+    expect(api.postRequest).toHaveBeenLastCalledWith(base + '/transitions/cancelCut', { id, version: 1 });
+    expect(panel().draft).toMatchObject({ version: 2, cutAllowedFlag: false });
+    expect(content(root)).toContain('反审核');
+    expect(editor.visible).toBe(true);
+  });
+  it('确认框打开后撤回开裁查看权，不得继续发送动作', async () => {
+    const { editor, root } = mount();
+    api.confirm.mockReturnValue({ destroy: vi.fn() });
+    api.getRequest.mockResolvedValueOnce({ data: {
+      ...record, status: 'APPROVED', totalQuantity: '2', cutAllowanceRequired: true, cutAllowedFlag: false,
+    } });
+    await editor.showModal(id);
+    await settle();
+    await click(root, '允许开裁');
+    api.denied.add('mpsOrder.cutAllowedFlag');
+    await api.confirm.mock.calls[0][0].onOk();
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+  it('已审核制单未返回开裁许可时保留原有反审核，无权不显示按钮', async () => {
     const { editor, root } = mount();
     api.getRequest.mockResolvedValueOnce({ data: { ...record, status: 'APPROVED' } });
     await editor.showModal(id);

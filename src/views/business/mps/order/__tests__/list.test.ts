@@ -134,6 +134,23 @@ describe('生产制单列表', () => {
     }
   });
 
+  it.each([true, false])('开裁字段查看权为 %s 时列与两个专属按钮同步裁剪', async (visible) => {
+    if (!visible) mocks.denied.add('mpsOrder.cutAllowedFlag');
+    mocks.page.mockResolvedValueOnce({ data: { total: 2, list: [false, true].map((cutAllowedFlag, index) => ({
+      ...approved, id: String(index + 1), totalQuantity: '2', cutAllowedFlag, cutAllowanceRequired: true,
+    })) } });
+    const { root, find } = await mount();
+    expect(find('table').columns.some((col: { dataIndex: string }) => col.dataIndex === 'cutAllowedFlag')).toBe(visible);
+    for (const action of ['允许开裁', '取消开裁']) {
+      expect(all(root).some(el => el.type === 'button' && content(el).trim() === action)).toBe(visible);
+    }
+  });
+  it('公司停用开裁许可后只能撤回旧许可，不再展示允许入口', async () => {
+    mocks.page.mockResolvedValueOnce({ data: { total: 1, list: [{ ...approved, cutAllowedFlag: true, cutAllowanceRequired: false }] } });
+    const { root } = await mount();
+    expect(content(root)).toContain('取消开裁');
+    expect(all(root).some(el => el.type === 'button' && content(el).trim() === '允许开裁')).toBe(false);
+  });
   it('公司开启也不能代替独立制单权限', async () => {
     mocks.denied.add('mps:order:reverseOrder');
     mocks.page.mockResolvedValueOnce({ data: { ...data(approved.number).data, reverseOrderEnabled: true } });

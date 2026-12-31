@@ -2,7 +2,7 @@ import type { Id } from '/@/types/id';
 import type { Values } from '/@/components/business/design/page-design';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 
-export type Action = 'approve' | 'unapprove' | 'close' | 'reopen' | 'void' | 'delete';
+export type Action = 'approve' | 'unapprove' | 'allowCut' | 'cancelCut' | 'close' | 'reopen' | 'void' | 'delete';
 export interface Line {
   id?: Id;
   productionLineId?: Id;
@@ -88,6 +88,10 @@ export interface MpsOrder extends Partial<Record<Exclude<Snapshot, 'materials'>,
   version: number;
   number?: string;
   status?: string;
+  /** 只有专门的允许、取消开裁动作可以变更，普通保存不提交。 */
+  readonly cutAllowedFlag?: boolean;
+  /** 管理端的操作提示，缺失时不能发起新的开裁许可。 */
+  readonly cutAllowanceRequired?: boolean;
   date?: string | null;
   productionId?: Id;
   productionVersion?: number;

@@ -19,6 +19,9 @@
       <RecordSection class="sheet-card" title="制单信息">
         <template #meta>
           <a-tag v-if="status" :color="colors[status]">{{ states[status] }}</a-tag>
+          <a-tag v-if="view('cutAllowedFlag') && typeof original?.cutAllowedFlag === 'boolean'" :color="original?.cutAllowedFlag ? 'success' : 'default'">
+            {{ original?.cutAllowedFlag ? '已允许开裁' : '未允许开裁' }}
+          </a-tag>
           <span v-if="collapsed">{{ summary }}</span>
           <a-button type="link" :aria-expanded="!collapsed" @click="collapsed = !collapsed"
             >{{ collapsed ? '展开单头' : '收起单头' }}<DownOutlined v-if="collapsed" /><UpOutlined v-else
@@ -847,6 +850,10 @@
     const hint =
       op === 'delete' || op === 'void'
         ? '当前制单的占用量将释放。'
+        : op === 'allowCut'
+        ? '允许后可根据本制单新建裁剪计划。如需反审核，请先取消开裁。'
+        : op === 'cancelCut'
+        ? '已有未作废裁剪计划时无法取消。'
         : op === 'close'
         ? '保留下达量并停止新增执行。如公司已开启结案归集，将同步保存未确认成本，已确认成本不变。'
         : op === 'reopen'
@@ -855,12 +862,19 @@
     ask(
       '确认' + actions[op] + '「' + title.value + '」？' + hint,
       async () => {
-        if (!allowed(row, op) || dirty.value) return;
+        if (!valid(token) || original.value !== row || !allowed(row, op) || dirty.value || locked.value || savedIssue.value) return;
+        const restore = panel.value?.captureScroll?.();
         busy.value = true;
         try {
           await api.transition(op, row);
           if (token !== epoch || !isCurrentSession(session)) return;
           message.success('已' + actions[op]);
+          if (op === 'allowCut' || op === 'cancelCut') {
+            // 复用保存后的原单重读。刷新失败时只允许重读，不重复提交动作。
+            emit('reloadList', row.id);
+            await readDraft({ id: row.id, version: row.version, token, restore });
+            return;
+          }
           reset();
           emit('reloadList');
         } catch (error) {

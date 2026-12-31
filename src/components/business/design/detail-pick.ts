@@ -65,6 +65,7 @@ const common: Record<string, string> = {
   改派: 'assign', 接收: 'receive', 完成: 'complete', 撤销: 'cancel', 催办: 'remind',
   复检: 'recheck', 发布: 'publish',
   配库: 'allocate', 取消配库: 'release', 转领料: 'transfer',
+  允许开裁: 'allowCut', 取消开裁: 'cancelCut',
   拆分排期: 'split', 锁排: 'lock', 解锁: 'unlock', 顺延: 'shift',
 };
 

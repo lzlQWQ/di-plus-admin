@@ -22,10 +22,14 @@ export const meta = {
 } as const;
 export const states: Record<string, string> = { DRAFT: '草稿', APPROVED: '已审核', CLOSED: '已结案', VOID: '已作废' };
 export const colors: Record<string, string> = { DRAFT: 'gold', APPROVED: 'success', CLOSED: 'blue', VOID: 'default' };
-export const actions: Record<Action, string> = { approve: '审核', unapprove: '反审核', close: '结案', reopen: '撤销结案', void: '作废', delete: '删除' };
+export const actions: Record<Action, string> = {
+  approve: '审核', unapprove: '反审核', allowCut: '允许开裁', cancelCut: '取消开裁', close: '结案', reopen: '撤销结案', void: '作废', delete: '删除',
+};
 export const fromStatus: Record<Action, string> = {
   approve: 'DRAFT',
   unapprove: 'APPROVED',
+  allowCut: 'APPROVED',
+  cancelCut: 'APPROVED',
   close: 'APPROVED',
   reopen: 'CLOSED',
   void: 'DRAFT',
@@ -42,6 +46,7 @@ export const titles: Record<string, string> = {
   boxWeight: '箱重',
   number: '制单号',
   status: '状态',
+  cutAllowedFlag: '允许开裁',
   productionId: '生产订单',
   date: '开单日期',
   dueDate: '交货日期',
@@ -259,9 +264,25 @@ export function useMpsAccess() {
     user.canViewField('productionOrderLine', 'colorCode') &&
     ['parts', 'mappings', 'skus', 'setFlag'].every((k) => user.canViewField('productItem', k)) &&
     user.canViewField('productSku', 'disabledFlag');
-  const authorized = (op: Action) => can(op) && view('status') && hasSource() && (op !== 'approve' || (view('quantity') && view('productionLineId')));
-  const allowed = (record: MpsOrder | undefined, op: Action) =>
-    !!record?.id && record.version != null && record.status === fromStatus[op] && !!record.productionId && authorized(op);
+  const authorized = (op: Action) => {
+    if (!can(op) || !view('status') || !hasSource()) return false;
+    if (op === 'approve') return view('quantity') && view('productionLineId');
+    if (op === 'allowCut') return view('cutAllowedFlag') && view('totalQuantity');
+    if (op === 'cancelCut') return view('cutAllowedFlag');
+    return true;
+  };
+  const allowed = (record: MpsOrder | undefined, op: Action) => {
+    if (!record?.id || record.version == null || record.status !== fromStatus[op] || !record.productionId || !authorized(op)) return false;
+    if (op === 'allowCut') {
+      // 合计件数可能超过单行上限，按原始十进制字符串判断，缺失或零不能放行。
+      const quantity = record.totalQuantity;
+      return record.cutAllowanceRequired === true && record.cutAllowedFlag === false &&
+        typeof quantity === 'string' && /^\d{1,16}(?:\.0{1,8})?$/.test(quantity) && new Units(quantity).gte(1);
+    }
+    // 停用开关后必须仍能撤回原许可。反审核不得隐式代替撤回。
+    if (op === 'cancelCut') return record.cutAllowedFlag === true;
+    return op !== 'unapprove' || !view('cutAllowedFlag') || record.cutAllowedFlag !== true;
+  };
   const canPickExecution = () => ['number', 'status', 'productionId', 'productionLineId', 'quantity'].every(view);
   return { can, view, write, order, transfer, splitSuit, batchIssue, colorIssue, importDocument, reverseOrder, missing, authorized, allowed, hasSource, snapshotView, canPickExecution };
 }

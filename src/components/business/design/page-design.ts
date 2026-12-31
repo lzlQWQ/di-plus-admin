@@ -209,7 +209,11 @@ export function listButtonTrigger(resource: Module, key: string) {
   const document = resource.startsWith('cooperation') || resource.startsWith('stock') || resource.startsWith('finance');
   const reversibleApproval = document || resource === 'salesOrder' || resource === 'mpsOrder' || isNotice(resource);
   const inspection = resource === 'supplyFabricQuality' || resource === 'supplyAccessoryQuality';
-  if (resource === 'mpsOrder' && key === '从生产订单下达') return 'create';
+  if (resource === 'mpsOrder') {
+    if (key === '从生产订单下达') return 'create';
+    if (key === '允许开裁') return 'allowCut';
+    if (key === '取消开裁') return 'cancelCut';
+  }
   if (resource === 'supplySchedule') {
     if (key === '拆分排期') return 'split';
     if (key === '锁排') return 'lock';

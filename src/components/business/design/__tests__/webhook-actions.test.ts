@@ -216,6 +216,12 @@ describe('业务页面 Webhook', () => {
         expect(detailButtonTrigger(key, key)).toBe(action);
       }
     }
+    for (const [key, action] of Object.entries({ 允许开裁: 'allowCut', 取消开裁: 'cancelCut' })) {
+      expect(listButtonTrigger('mpsOrder', key)).toBe(action);
+      expect(detailButtonTrigger(key, key)).toBe(action);
+      expect(listButtonTrigger('noticeFabric', key)).toBeUndefined();
+      expect(listButtonTrigger('salesOrder', key)).toBeUndefined();
+    }
     expect(listButtonTrigger('mpsOrder', '从生产订单下达')).toBe('create');
     expect(listButtonTrigger('mpsOrder', '新建')).toBeUndefined();
     expect(listButtonTrigger('workday', '新建')).toBeUndefined();

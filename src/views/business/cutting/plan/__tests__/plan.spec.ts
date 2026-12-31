@@ -126,6 +126,22 @@ describe('裁剪来源、工票切换与回填', () => {
     };
     return { root, panel, input, choose };
   }
+  it('许可撤回后重查没有可用来源，清除旧件数、日期和选择，不提交旧来源', async () => {
+    const { root, panel, choose, input } = await mount();
+    await choose(0);
+    const pick = all(root).find(el => el.props.class === 'pick')!.props.onClick;
+    api.sources.mockResolvedValueOnce({ data: [] });
+    await input('制单号').onSearch();
+    await settle();
+    const table = all(root).find(el => el.type === 'table' && el.props['empty-hint']);
+    expect(table?.props['empty-hint']).toContain('公司启用开裁许可时');
+    expect(table?.props['data-source']).toEqual([]);
+    pick();
+    expect(panel().draft.quantity).toBeUndefined();
+    expect(panel().draft.cutDate).toBeUndefined();
+    await panel()['save-changes']();
+    expect(api.create).not.toHaveBeenCalled();
+  });
   it.each([false, true])('重新查询即撤回上次自动带入的件数和日期，查询失败 %s', async failed => {
     const { panel, choose, input } = await mount();
     await choose(0);

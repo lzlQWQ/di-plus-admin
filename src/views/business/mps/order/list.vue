@@ -119,6 +119,7 @@
         <template #bodyCell="{ column, text, record }">
           <a v-if="column.dataIndex === 'number' && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
           <a-tag v-else-if="column.dataIndex === 'status' && states[text]" :color="colors[text]">{{ states[text] }}</a-tag>
+          <template v-else-if="column.dataIndex === 'cutAllowedFlag'">{{ text === true ? '是' : text === false ? '否' : '—' }}</template>
           <span v-else-if="numeric.has(column.dataIndex)" class="decimal">{{ displayDecimal(text) }}</span>
           <template v-else-if="auditKeys.includes(column.dataIndex)">{{ auditTime(text) }}</template>
           <template v-else-if="baseKeys.has(column.dataIndex)">{{ text || '—' }}</template>
@@ -330,12 +331,21 @@
     if (blocked.value || !transfer() || !(await leave()) || !isCurrentSession(session) || !transfer()) return;
     await editor.value?.showModal();
   }
-  const operations = computed(() => allOperations.filter((op) => authorized(op)));
+  const operations = computed(() => allOperations.filter((op) => {
+    if (!authorized(op)) return false;
+    // 只根据当前查询明确给出的开关和许可展示操作，兼容未启用的公司。
+    if (op === 'allowCut') return rows.value.some((row) => row.cutAllowanceRequired === true);
+    if (op === 'cancelCut') return rows.value.some((row) => row.cutAllowedFlag === true);
+    return true;
+  }));
   function canExecute(op: Action) {
     return !blocked.value && !editing.value && list.targets.length > 0 && list.targets.every((row) => allowed(row, op));
   }
   function hint(op: Action) {
     if (editing.value) return '请先关闭详情';
+    if (op === 'allowCut' && !canExecute(op)) return '请选择已审核、尚未允许开裁且有正件数的制单';
+    if (op === 'cancelCut') return canExecute(op) ? '存在未作废裁剪计划时不能取消' : '请选择已审核且已允许开裁的制单';
+    if (op === 'unapprove' && view('cutAllowedFlag') && list.targets.some((row) => row.cutAllowedFlag === true)) return '请先取消开裁';
     if (list.targets.some((row) => row.status === fromStatus[op] && !allowed(row, op))) return '请检查来源档案及其查看权限';
     if (!canExecute(op)) return '请选择' + states[fromStatus[op]] + '单据';
   }
@@ -363,8 +373,8 @@
     });
   }
 
-  const order = ['number', 'status', 'productionId', 'date', 'dueDate', 'totalQuantity', 'remark', ...auditKeys];
-  const widths: Record<string, number> = { number: 220, status: 108, date: 132, dueDate: 132, remark: 220 };
+  const order = ['number', 'status', 'cutAllowedFlag', 'productionId', 'date', 'dueDate', 'totalQuantity', 'remark', ...auditKeys];
+  const widths: Record<string, number> = { number: 220, status: 108, cutAllowedFlag: 124, date: 132, dueDate: 132, remark: 220 };
   const baseColumns = computed(() =>
     order
       .filter((key) => view(key))

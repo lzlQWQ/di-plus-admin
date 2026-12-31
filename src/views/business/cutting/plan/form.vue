@@ -40,7 +40,7 @@
                 :row-key="sourceKey"
                 :data-source="sources"
                 :loading="searching"
-                empty-hint="请核对已审核制单和剩余可裁件数"
+                :empty-hint="sourceHint"
                 :pagination="false"
                 :scroll="{ x: 'max-content', y: batchMode ? 278 : 182 }"
                 size="small"
@@ -275,6 +275,10 @@
   const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore();
   const { can, view, write, act } = access(user);
+  // 来源由服务端按公司开关筛选，不能把查不到的制单解释为未许可，也不能根据缺失字段猜测配置。
+  const sourceHint = computed(() => user.canViewField('mpsOrder', 'cutAllowedFlag')
+    ? '请核对已审核制单和剩余可裁件数。公司启用开裁许可时，请先在生产制单允许开裁'
+    : '请核对已审核制单和剩余可裁件数');
   const extra = useInlineFields(resource);
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const original = ref<CuttingPlan>(),
