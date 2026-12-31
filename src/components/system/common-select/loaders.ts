@@ -24,6 +24,7 @@ import { expenseLinks, financeApi, type Kind, type Reference } from '/@/api/busi
 import { stockMonthApi } from '/@/api/business/stock/month-api';
 import { incomingApi } from '/@/api/business/stock/incoming/incoming-api';
 import { stockMaterialMonthApi } from '/@/api/business/stock/material-month-api';
+import { mpsSampleApi } from '/@/api/business/mps/sample/sample-api';
 import { mpsApi } from '/@/api/business/mps/order/order-api';
 import { taskApi } from '/@/api/business/tasks/tasks-api';
 import { noticeApi } from '/@/api/business/notice/notice-api';
@@ -95,6 +96,14 @@ export interface CommonSelectParams extends Pick<NoticeOptionQuery, 'id' | 'sour
   requireMainRow?: boolean;
 }
 
+async function sampleOptions(field: 'employeeId' | 'warehouseId', { keyword, selectedId }: CommonSelectParams = {}) {
+  const { data } = await mpsSampleApi.options(field, { keyword });
+  if (!selectedId || data.some(option => option.value === selectedId)) return data;
+  // 精确复核历史关联只返回一个候选，不能取代可供改选的完整搜索结果。
+  const { data: selected } = await mpsSampleApi.options(field, { selectedId });
+  return data.concat(selected.filter(option => option.value === selectedId));
+}
+
 /** 平铺远程候选的统一加载入口。 */
 export const COMMON_SELECT_LOADER_MAP = {
   schedule: async (params?: CommonSelectParams) => {
@@ -119,6 +128,8 @@ export const COMMON_SELECT_LOADER_MAP = {
     }
     return options;
   },
+  mpsSampleEmployee: (params?: CommonSelectParams) => sampleOptions('employeeId', params),
+  mpsSampleWarehouse: (params?: CommonSelectParams) => sampleOptions('warehouseId', params),
   mpsProduction: async (params?: CommonSelectParams) => {
     const { keyword, selectedId } = params ?? {};
     const { data } = await mpsApi.sources(keyword);

@@ -63,6 +63,7 @@ import srmRelationConst from '/@/constants/business/srm/relation/relation-const'
 import srmRulesConst from '/@/constants/business/srm/rules/rules-const';
 import srmScoreConst from '/@/constants/business/srm/score/score-const';
 import srmReviewConst from '/@/constants/business/srm/review/review-const';
+import mpsSampleConst from '/@/constants/business/mps/sample/sample-const';
 import srmBidConst from '/@/constants/business/srm/bid/bid-const';
 import srmMigrationConst from '/@/constants/business/srm/migration/migration-const';
 import menu from '/@/constants/system/menu-const';
@@ -149,6 +150,7 @@ export default {
   ...srmRulesConst,
   ...srmScoreConst,
   ...srmReviewConst,
+  ...mpsSampleConst,
   ...srmBidConst,
   ...srmMigrationConst,
   ...userConst,

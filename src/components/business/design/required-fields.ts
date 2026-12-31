@@ -90,6 +90,8 @@ export function systemFields(resource: string) {
       return ['materialId', 'unitName', 'minQty', 'validFrom'];
     case 'qualityPlan':
       return ['name', 'kind', 'effectiveDate'];
+    case 'mpsSample':
+      return ['number', 'kind', 'date', 'purpose', 'employeeId', 'warehouseId', 'lotId', 'quantity'];
     case 'mpsOrder':
       return ['number', 'date', 'productionId', 'dueDate', 'lines'];
     case 'noticeFabric':
@@ -198,6 +200,7 @@ export function systemFieldOptions(resource: string, anchors: { value: string; l
     ...(resource === 'orderTask' ? { number: '任务单号', title: '任务名称', assigneeId: '责任人', dueDate: '截止日期' } : {}),
     ...(resource === 'finishedInspection' ? { number: '检验单号', date: '送检日期', batchQty: '送检件数', inspectionQty: '实检件数', badQty: '不良件数', lines: '检验项目' } : {}),
     ...(resource === 'materialPricing' ? { materialId: '物料', unitName: '计价单位', minQty: '起始数量', validFrom: '生效日期' } : {}),
+    ...(resource === 'mpsSample' ? { number: '样衣单号', kind: '借还类型', purpose: '用途', employeeId: '经办人', lotId: '成品批次', quantity: '件数' } : {}),
     ...(resource === 'qualityPlan' ? { kind: '方案类型', effectiveDate: '生效日期' } : {}),
     ...(resource === 'supplySchedule' ? { bizDate: '排产日期', productionId: '生产明细', lineId: '生产线', capacity: '日产能', quantity: '排产数量' } : {}),
     ...(resource === 'costShare' ? { subject: '分摊项目', expense: '费用', projects: '制造项目' } : {}),

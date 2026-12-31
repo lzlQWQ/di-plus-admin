@@ -583,6 +583,8 @@ export const TABLE_ID_CONST = {
     SKU_CUSTOMER_PRICE: 30861, // 客户授权价
     SKU_LEVEL_PRICE: 30862, // 客户价格类型对应的等级价
     MPS_ORDER: 30970, // 生产制单
+    MPS_SAMPLE: 30989, // 制单样衣账
+    MPS_SAMPLE_LOT: 30990, // 制单样衣账 · 成品批次
     NOTICE_FABRIC: 30971, // 面料领料通知单
     NOTICE_ACCESSORY: 30972, // 辅料领料通知单
     FINANCE_PREPAYMENT: 30973, // 预付款单

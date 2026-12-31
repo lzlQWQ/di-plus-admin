@@ -50,6 +50,8 @@ const sources: Record<CommonSelectType, Source> = {
     if (scheduleField === 'productionId') return 'productionOrder';
   },
   taskProduction: 'productionOrder',
+  mpsSampleWarehouse: 'basicWarehouse',
+  mpsSampleEmployee: null,
   mpsProduction: 'productionOrder',
   notice,
   sampleRepair: ({ repairField }) => repairField === 'repairReviewId' ? 'sampleReview' : undefined,

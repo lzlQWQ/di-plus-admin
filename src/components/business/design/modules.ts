@@ -86,6 +86,7 @@ export const modules = {
   finishedInspection: { title: '成品检验单', path: '/business/quality/finished/list', permission: 'quality:finished', source: 'finishedInspection' },
   materialPricing: { title: '阶梯损耗与采购价', path: '/business/material/pricing/list', permission: 'material:pricing', source: 'materialPricing' },
   qualityPlan: { title: '品质参数与抽检方案', path: '/business/quality/plan/list', permission: 'quality:plan', source: 'qualityPlan' },
+  mpsSample: { title: '制单样衣账', path: '/business/mps/sample/list', permission: 'mps:sample', source: 'mpsSample', extensionOnly: true },
   mpsOrder: { title: '生产制单', path: '/business/mps/order/list', permission: 'mps:order', source: 'mpsOrder' },
   noticeFabric: { title: '面料领料通知单', path: '/business/notice/fabric/list', permission: 'notice:fabric', source: 'noticeFabric' },
   noticeAccessory: { title: '辅料领料通知单', path: '/business/notice/accessory/list', permission: 'notice:accessory', source: 'noticeAccessory' },
