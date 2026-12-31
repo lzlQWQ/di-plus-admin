@@ -111,6 +111,7 @@
                   <a-date-picker
                     v-if="key === 'cutDate'"
                     v-model:value="draft.cutDate"
+                    @change="delete suggested.cutDate"
                     value-format="YYYY-MM-DD"
                     :allow-clear="false"
                     :disabled="!writable(key)"
@@ -126,7 +127,15 @@
                     :max="'999999999.999'"
                     :disabled="!writable(key)"
                   />
-                  <a-input-number v-else v-model:value="draft[key]" :precision="0" :min="1" :max="100000000" :disabled="!writable(key)" />
+                  <a-input-number
+                    v-else
+                    v-model:value="draft[key]"
+                    :precision="0"
+                    :min="1"
+                    :max="100000000"
+                    :disabled="!writable(key)"
+                    @change="key === 'quantity' && (delete suggested.quantity)"
+                  />
                 </a-form-item>
               </div>
               <a-alert v-if="summary" :message="summary" type="info" show-icon />
@@ -155,7 +164,7 @@
                       @press-enter.prevent="run('scan')"
                     />
                     <a-button v-if="act('scan')" type="primary" :disabled="busy || !ticketNo" @click="run('scan')">扫码确认</a-button>
-                    <a-popconfirm v-if="act('unscan')" title="确认撤销这张工票的扫码记录？" @confirm="run('unscan')">
+                    <a-popconfirm v-if="act('unscan')" :key="ticketNo" title="确认撤销这张工票的扫码记录？" @confirm="run('unscan')">
                       <a-button :disabled="busy || !ticketNo">撤销扫码</a-button>
                     </a-popconfirm>
                   </a-space>
@@ -173,7 +182,7 @@
                 </section>
               </template>
               <template #bodyCell="{ record, column }">
-                <a v-if="column.dataIndex === 'ticketNo' && record.ticketStatus !== 'VOID'" @click="ticketNo = record.ticketNo">{{
+                <a v-if="column.dataIndex === 'ticketNo' && record.ticketStatus !== 'VOID'" @click="!busy && (ticketNo = record.ticketNo)">{{
                   record.ticketNo
                 }}</a>
                 <a-tag
@@ -210,7 +219,7 @@
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { useProductionReferences } from '/@/components/business/mps/reference-columns';
-  import { computed, ref, nextTick, onBeforeUnmount } from 'vue';
+  import { computed, ref, nextTick, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
@@ -261,6 +270,11 @@
   const ticketNo = ref(''),
     reason = ref(''),
     splitQty = ref<number>();
+  watch(ticketNo, (_next, before) => {
+    if (!before) return;
+    splitQty.value = undefined;
+    reason.value = '';
+  }, { flush: 'sync' });
   const loading = ref(false),
     saving = ref(false),
     searching = ref(false),
@@ -365,6 +379,15 @@
     if (busy.value) return false;
     return panel.value?.requestClose() ?? false;
   }
+  // 仅撤回上一个来源实际带入的值。手工填写的日期、数量保留，保存时仍核对新配码余量。
+  const suggested: Pick<CuttingFields, 'quantity' | 'cutDate'> = {};
+  function clearSource() {
+    if (selected.value && suggested.quantity != null && draft.value.quantity === suggested.quantity) delete draft.value.quantity;
+    if (selected.value && suggested.cutDate && draft.value.cutDate === suggested.cutDate) delete draft.value.cutDate;
+    delete suggested.quantity;
+    delete suggested.cutDate;
+    selected.value = undefined;
+  }
   async function loadSources() {
     if (searching.value || hasBatch.value || !can('add')) return;
     searching.value = true;
@@ -373,7 +396,7 @@
       session = captureSession();
     try {
       sources.value = [];
-      selected.value = undefined;
+      clearSource();
       const { data } = await api.sources(keyword.value || undefined);
       if (token === sequence && isCurrentSession(session)) sources.value = data.filter((s) => !s.scheduleId || write('scheduleId', true));
     } catch (e) {
@@ -385,9 +408,12 @@
     }
   }
   function pick(row: CuttingSource) {
-    if (!can('add') || busy.value || !write('mpsLineId', true) || (row.scheduleId && !write('scheduleId', true))) return;
+    if (busy.value || original.value || batchMode.value || !isOpen.value || !sources.value.includes(row) ||
+      !writable('mpsLineId') || !writable('quantity') || !writable('cutDate') || (row.scheduleId && !writable('scheduleId'))) return;
+    clearSource();
     selected.value = row;
-    draft.value = { ...draft.value, cutDate: row.cutDate, quantity: row.quantity };
+    if (draft.value.quantity == null) suggested.quantity = draft.value.quantity = row.quantity;
+    if (!draft.value.cutDate) suggested.cutDate = draft.value.cutDate = row.cutDate;
   }
   async function load(id?: Id, afterSave = false) {
     loading.value = !afterSave;

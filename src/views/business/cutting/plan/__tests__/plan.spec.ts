@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defineComponent, h, ref } from 'vue';
+import { all, click, container, node, renderer, settle } from '/@/test-utils/renderer';
+import PlanForm from '../form.vue';
 import { access, changes, bundleSummary, batchDraft, reviewBatch } from '/@/constants/business/cutting/plan/plan-const';
 
 it('勾选后按表头筛选会先恢复全部配码，不能在有隐藏行时批量保存', () => {
@@ -64,5 +67,163 @@ describe('裁剪工票', () => {
     expect(bundleSummary(row)).toBe('');
     expect(bundleSummary({ ...row, actualQty: 24 })).toBe('共 3 扎，末扎 4 件');
     expect(bundleSummary({ ...row, actualQty: 23 })).toContain('不一致');
+  });
+});
+
+const api = vi.hoisted(() => ({
+  sources: vi.fn(), detail: vi.fn(), create: vi.fn(), act: vi.fn(), warn: vi.fn(), report: vi.fn(),
+}));
+vi.mock('/@/api/business/cutting/plan/plan-api', () => ({ cuttingApi: api }));
+vi.mock('ant-design-vue', () => ({ message: { warning: api.warn, success: vi.fn() } }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: api.report } }));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({ permissionsReady: true, hasPermission: () => true, canViewField: () => true, canEditField: () => true }),
+}));
+vi.mock('/@/components/business/design/reference-values.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/reference-table', () => ({ useReferenceAnchors: () => ({ visible: () => false, changed: vi.fn() }) }));
+vi.mock('/@/components/business/mps/reference-columns', () => ({ useProductionReferences: () => ref([]) }));
+vi.mock('/@/components/business/design/inline', () => ({ useInlineFields: () => ({
+  ready: ref(true), problem: ref(''), dirty: ref(false), load: vi.fn(), validate: () => true,
+  design: { actionConfig: vi.fn() }, attach: (body: unknown) => body,
+}) }));
+vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
+vi.mock('/@/components/framework/record-panel/index.vue', () => ({ default: container('panel') }));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: defineComponent({
+  setup: (_, { attrs, slots }) => () => h('table', {}, [
+    slots.action?.(),
+    ...(attrs['data-source'] as object[]).map(record => slots.bodyCell?.({
+      record, column: { key: 'pick', dataIndex: 'ticketNo' },
+    })),
+  ]),
+}) }));
+
+describe('裁剪来源、工票切换与回填', () => {
+  const first = { mpsLineId: '9007199254740995', mpsNumber: 'CT-A', cutDate: '2027-01-01', quantity: 16, sourceVersion: 1 };
+  const other = { mpsLineId: '9007199254740997', mpsNumber: 'CT-B', cutDate: '2027-01-03', quantity: 9, sourceVersion: 7, scheduleId: '800' };
+  let unmount: () => void;
+  beforeEach(() => {
+    vi.resetAllMocks();
+    api.sources.mockResolvedValue({ data: [first, other] });
+  });
+  afterEach(() => unmount?.());
+  async function mount(id?: string) {
+    const app = renderer.createApp(PlanForm);
+    for (const tag of ['a-space', 'a-spin', 'a-tag', 'a-tabs', 'a-tab-pane', 'a-input-search', 'a-input', 'a-textarea', 'a-button',
+      'a-form', 'a-form-item', 'a-input-number', 'a-date-picker', 'a-alert', 'a-popconfirm', 'a-checkbox']) app.component(tag, container(tag));
+    const root = node('root');
+    const vm = app.mount(root) as unknown as InstanceType<typeof PlanForm>;
+    unmount = () => app.unmount();
+    await vm.showModal(id);
+    await settle();
+    expect(api.report).not.toHaveBeenCalled();
+    const panel = () => all(root).find(el => el.type === 'panel')!.props;
+    const input = (name: string) => all(root).find(el => el.props.placeholder === name)!.props;
+    const choose = async (index: number) => {
+      await all(root).filter(el => el.props.class === 'pick')[index].props.onClick();
+      await settle();
+    };
+    return { root, panel, input, choose };
+  }
+  it.each([false, true])('重新查询即撤回上次自动带入的件数和日期，查询失败 %s', async failed => {
+    const { panel, choose, input } = await mount();
+    await choose(0);
+    expect(panel().draft).toMatchObject({ cutDate: first.cutDate, quantity: first.quantity });
+    if (failed) api.sources.mockRejectedValueOnce(new Error('不可读'));
+    await input('制单号').onSearch();
+    await settle();
+    expect(panel().draft.quantity).toBeUndefined();
+    expect(panel().draft.cutDate).toBeUndefined();
+    expect(panel().dirty).toBe(false);
+    expect(api.create).not.toHaveBeenCalled();
+  });
+  it('更换配码时保留独立填入的件数、日期、备注，按新余量复核', async () => {
+    const { panel, choose } = await mount();
+    await choose(0);
+    Object.assign(panel().draft, { quantity: 13, cutDate: '2027-01-10', remark: '手填' });
+    await choose(1);
+    expect(panel().draft).toMatchObject({ quantity: 13, cutDate: '2027-01-10', remark: '手填' });
+    await panel()['save-changes']();
+    expect(api.warn).toHaveBeenCalledWith(expect.stringContaining('超过可裁余量'));
+    expect(api.create).not.toHaveBeenCalled();
+  });
+  it('换配码时只更新自动值，新建提交当前排产的版次与余量', async () => {
+    const { panel, choose } = await mount();
+    await choose(0);
+    await choose(1);
+    expect(panel().draft).toMatchObject({ quantity: 9, cutDate: other.cutDate });
+    api.create.mockResolvedValue({ data: '20' });
+    api.detail.mockResolvedValue({ data: { id: '20', status: 'DRAFT', version: 0, quantity: 9, cutDate: other.cutDate } });
+    await panel()['save-changes']();
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+      mpsLineId: other.mpsLineId, scheduleId: '800', sourceVersion: 7, remaining: 9, quantity: 9,
+    }), undefined);
+  });
+  it.each([false, true])('切换工票应清掉前一张的拆扎件数和异常原因，扫码输入 %s', async scanner => {
+    api.detail.mockResolvedValue({ data: { id: '20', status: 'APPROVED', version: 1, tickets: [
+      { id: '1', ticketNo: 'A', ticketStatus: 'READY' }, { id: '2', ticketNo: 'B', ticketStatus: 'READY' },
+    ] } });
+    const { root, input } = await mount('20');
+    await click(root, 'A');
+    input('拆出件数')['onUpdate:value'](3);
+    input('异常原因')['onUpdate:value']('仅 A');
+    await settle();
+    if (scanner) input('扫码或选择工票')['onUpdate:value']('B');
+    else await click(root, 'B');
+    await settle();
+    expect(input('扫码或选择工票').value).toBe('B');
+    expect(input('拆出件数').value).toBeUndefined();
+    expect(input('异常原因').value).toBe('');
+    expect(api.act).not.toHaveBeenCalled();
+  });
+  it('手填值即便与旧配码相同也不随更换来源重置', async () => {
+    const { panel, choose } = await mount();
+    Object.assign(panel().draft, { quantity: first.quantity, cutDate: first.cutDate });
+    await choose(0);
+    await choose(1);
+    expect(panel().draft).toMatchObject({ quantity: first.quantity, cutDate: first.cutDate });
+  });
+  it('只手改其中一项时另一项仍由下一来源带入', async () => {
+    const { panel, choose } = await mount();
+    await choose(0);
+    panel().draft.quantity = 4;
+    await choose(1);
+    expect(panel().draft).toMatchObject({ quantity: 4, cutDate: other.cutDate });
+  });
+  it('新的来源列表不接受先前按钮迟到的点选', async () => {
+    const { panel, input, root } = await mount();
+    const old = all(root).find(el => el.props.class === 'pick')!.props.onClick;
+    api.sources.mockResolvedValueOnce({ data: [other] });
+    await input('制单号').onSearch();
+    await settle();
+    old();
+    expect(panel().draft.quantity).toBeUndefined();
+  });
+  it('撤审依当前版本执行，成功后回读草稿和新版本，清除工票操作', async () => {
+    api.detail.mockResolvedValueOnce({ data: { id: '20', version: 3, status: 'APPROVED' } })
+      .mockResolvedValueOnce({ data: { id: '20', version: 4, status: 'DRAFT', cutDate: first.cutDate, quantity: first.quantity } });
+    const { root, panel, input } = await mount('20');
+    input('扫码或选择工票')['onUpdate:value']('A');
+    await settle();
+    await all(root).find(el => el.props.title === '确认撤审？')!.props.onConfirm();
+    await settle();
+    expect(api.act).toHaveBeenCalledWith('unapprove', { id: '20', version: 3 });
+    expect(api.detail).toHaveBeenCalledTimes(2);
+    expect(panel().draft.quantity).toBe(first.quantity);
+    expect(all(root).some(el => el.props.placeholder === '扫码或选择工票')).toBe(false);
+    expect(all(root).some(el => el.props.title === '确认审核并扎包？')).toBe(true);
+  });
+  it('撤审遇下游占用不假定草稿，保留原工票供经办人核对', async () => {
+    api.detail.mockResolvedValue({ data: { id: '20', version: 3, status: 'APPROVED' } });
+    api.act.mockRejectedValue({ data: { code: 30001 } });
+    const { root, input } = await mount('20');
+    input('扫码或选择工票')['onUpdate:value']('A');
+    await settle();
+    await all(root).find(el => el.props.title === '确认撤审？')!.props.onConfirm();
+    await settle();
+    expect(input('扫码或选择工票').value).toBe('A');
+    expect(api.act).toHaveBeenCalledOnce();
+    expect(api.detail).toHaveBeenCalledOnce();
+    expect(all(root).some(el => el.props.title === '确认审核并扎包？')).toBe(false);
   });
 });
