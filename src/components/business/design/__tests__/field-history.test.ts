@@ -82,6 +82,50 @@ beforeEach(() => {
 });
 afterEach(() => unmount?.());
 
+it('专用款号目录在双无时不加载，新增单权可读，不授历史，撤权清理迟到内容，回授后重新读取', async () => {
+  const formal = 'product:item:queryFormalItem';
+  const design = 'product:item:queryDesignItem';
+  denied.add(formal);
+  denied.add(design);
+  const root = node('root');
+  const app = renderer.createApp({
+    setup() {
+      const state = provideDesign('productItem');
+      return () => Vue.h('div', String(state.schema.value?.revision ?? '空'));
+    },
+  });
+  let finish!: (res: unknown) => void;
+  mock.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValue({ data: { revision: 5, fields: [] } });
+  app.mount(root);
+  unmount = () => app.unmount();
+  await settle();
+  expect(mock.read).not.toHaveBeenCalled();
+  denied.add('product:item:query');
+  denied.delete(design);
+  await settle();
+  expect(mock.read.mock.calls[0]?.[0]).toBe('/admin/product/item/extensions');
+  expect(canReadFieldHistory('productItem', user)).toBe(false);
+  denied.add(design);
+  await settle();
+  finish({ data: { revision: 4, fields: [] } });
+  await settle();
+  expect(content(root)).toBe('空');
+  denied.add('product:item:add');
+  denied.delete('product:item:query');
+  await settle();
+  expect(mock.read).toHaveBeenCalledTimes(1);
+  denied.delete(formal);
+  await settle();
+  expect(mock.read).toHaveBeenCalledTimes(2);
+  expect(content(root)).toBe('5');
+  expect(canReadFieldHistory('productItem', user)).toBe(true);
+  denied.add(formal);
+  await settle();
+  expect(content(root)).toBe('空');
+  expect(canReadFieldHistory('productItem', user)).toBe(false);
+});
+
 it('动态工作簿按原主键回读并保留展开的变更记录，下一次保存使用最新版本，回读串单则锁定', async () => {
   const root = node('root');
   const saved = vi.fn();

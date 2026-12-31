@@ -1,3 +1,4 @@
+import { canCreateItem, canReadItem } from '/@/api/business/product/item/item-stage';
 import { violation, type FieldRule } from './value-rule';
 import { companyRuleAvailable } from './required-fields';
 import { invalidatePublished, published } from './published';
@@ -408,8 +409,12 @@ export function provideDesign(resource: Resource, workspace = false) {
   // 跨部门责任人可在本人任务中读取授权扩展值，工作簿仍需来源权限。
   const mayLoadSchema = computed(() => access.value.query ||
     (resource === 'orderTask' && user.permissionsReady && user.hasPermission(modules.orderTask.permission + ':query')));
-  const canLoad = computed(() => workspace ? mayLoadSchema.value
-    : ['query', 'add'].some((op) => user.hasPermission(modules[resource].permission + ':' + op)));
+  const canLoad = computed(() => {
+    if (workspace) return mayLoadSchema.value;
+    // 款号的专用目录也受阶段权限限制，仅新增时不借用查询或历史权限。
+    if (resource === 'productItem') return canReadItem(user) || canCreateItem(user);
+    return ['query', 'add'].some((op) => user.hasPermission(modules[resource].permission + ':' + op));
+  });
   const owner = modules[resource].source;
   // 仅约束本实例尚未完成的读取，不能把上个登录会话的版本强加给新页面。
   const minimum = ref<number>();

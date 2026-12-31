@@ -1,3 +1,4 @@
+import { itemStageAccess } from '/@/api/business/product/item/item-stage';
 import { deliverySourceWritable } from '/@/api/business/supply/delivery-source';
 
 export const modules = {
@@ -415,11 +416,19 @@ function projectionVisible(resource: Module, user: FieldAccess) {
   }
 }
 
+/** 同步 PageRecords 的款类范围。BOM 和工艺路线仍按各自原有业务授权进入。 */
+function stageVisible(resource: Module, user: FieldAccess) {
+  if (modules[resource].source !== 'productItem' && resource !== 'productItemRoute' &&
+      resource !== 'supplyBom' && resource !== 'supplySubstitute') return true;
+  const { formal, design } = itemStageAccess(user);
+  return formal || design;
+}
+
 export function workspaceRights(resource: Module, user: FieldAccess) {
   const meta = modules[resource];
   const source = modules[meta.source];
   const can = (op: string) => user.hasPermission(meta.permission + ':' + op);
-  const query = user.permissionsReady && user.hasPermission(source.permission + ':query') &&
+  const query = user.permissionsReady && user.hasPermission(source.permission + ':query') && stageVisible(resource, user) &&
     (resource !== 'orderTask' || user.canViewField(resource, 'productionId') && user.hasPermission('order:productionorder:query') &&
       ['orderNo', 'status', 'adjustmentStatus'].every((field) => user.canViewField('productionOrder', field))) &&
     (resource !== 'finishedInspection' || inspectionSourceVisible(user)) &&

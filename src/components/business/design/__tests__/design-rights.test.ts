@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { canCreateRecord, designRights, modules, workspaceRights, type Module } from '../modules';
+import { canCreateRecord, canReadFieldHistory, designRights, modules, workspaceRights, type Module } from '../modules';
 import { listButtonTrigger, rowLabel, webhookPath, webhookPermission } from '../page-design';
 import { systemFieldOptions, systemFields } from '../required-fields';
 
@@ -10,6 +10,29 @@ vi.mock('ant-design-vue', () => ({ message: { info: vi.fn(), warning: vi.fn(), s
 
 describe('公司设计操作', () => {
   const user = (...points: string[]) => ({ permissionsReady: true, hasPermission: (code: string) => points.includes(code) });
+  it('撤销最后一项款类查询权时同时隐藏目录、历史与工作簿，原业务授权和字段条件始终有效', () => {
+    const base = {
+      permissionsReady: true,
+      canViewField: () => true,
+      hasPermission: (code: string) => !['product:item:queryFormalItem', 'product:item:queryDesignItem'].includes(code),
+    };
+    for (const resource of ['productItem', 'productBarcode', 'productPrice', 'productItemRoute', 'supplyBom', 'supplySubstitute'] as const) {
+      expect(workspaceRights(resource, base)).toEqual({ query: false, update: false, import: false, export: false });
+      expect(canReadFieldHistory(resource, base)).toBe(false);
+      for (const key of ['queryFormalItem', 'queryDesignItem']) {
+        const allowed = { ...base, hasPermission: (code: string) => base.hasPermission(code) || code === 'product:item:' + key };
+        expect(workspaceRights(resource, allowed).query).toBe(true);
+        expect(workspaceRights(resource, { ...allowed, permissionsReady: false }).query).toBe(false);
+        const noBusiness = { ...allowed, hasPermission: (code: string) =>
+          code !== modules[resource].permission + ':query' && allowed.hasPermission(code) };
+        expect(workspaceRights(resource, noBusiness).query).toBe(false);
+      }
+    }
+    const onlyRoute = { ...user('product:route:query', 'product:item:queryDesignItem'), canViewField: () => true };
+    expect(workspaceRights('productItemRoute', onlyRoute).query).toBe(true);
+    expect(workspaceRights('customer', base).query).toBe(true);
+  });
+
   it('设置工作周、路线保存和普通新建走各自授权，不借用修改权或只读来源', () => {
     expect(canCreateRecord('workday', user('basic:workday:generate'))).toBe(true);
     expect(canCreateRecord('workday', user('basic:workday:add', 'basic:workday:update'))).toBe(false);
