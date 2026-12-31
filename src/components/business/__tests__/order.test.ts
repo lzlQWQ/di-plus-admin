@@ -1283,6 +1283,145 @@ describe('生产主款与档案浏览', () => {
     } finally { unmount(); }
   });
 });
+describe('样单转产的用量、数量与标准尺寸', () => {
+  const bom = { itemId: 'I1', materialId: '81', materialLabel: 'M001 · 织带', usageName: '前片', quantity: '1.25', lossRate: '2' };
+  const measure = { itemId: 'I1', position: '胸围', sizeCode: 'XL', value: '42.50', tolerance: '1', remark: '按标准值' };
+  async function prepare(withQuantity = true, modify: Partial<Order> = {}) {
+    permState.permissions.add('sample:order:query');
+    permState.permissions.add('sample:order:transferProduction');
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    const panel = () => all(host).find(node => node.type === 'record-panel');
+    const source: Order = {
+      partyId: '3001', partyName: '客户甲', deliveryDate: '2099-12-20', sizeUnit: '英寸',
+      productionBom: [{ ...bom, id: '101', styleColor: '不带' }], measurements: [{ ...measure, measured: '不带' }], ...modify,
+    };
+    const sample: SampleOrigin = { sampleOrderId: '7001', sampleOrderVersion: 2, sampleSections: 'productionBom,measurements' };
+    const lines = [{ itemId: 'I1', itemCode: 'S01', itemName: '衬衫', color: '蓝', sizeName: 'XL', quantity: withQuantity ? '50' : undefined }];
+    getRequestMock.mockResolvedValue({ data: source });
+    await formRef.value!.start(undefined, false, { lines, source, sample });
+    await settle();
+    const draft = () => panel()!.props.draft as Order;
+    const save = () => panel()!.props.saveChanges();
+    const respond = (change: Partial<Order> = {}) => {
+      postRequestMock.mockResolvedValue({ code: 0, data: '9999' });
+      getRequestMock.mockResolvedValue({ data: {
+        ...source, sampleLinked: true, id: '9999', version: 1, status: 'DRAFT', orderNo: 'DEMO-SAMPLE-002',
+        lines: [{ ...lines[0], id: '21', quantity: '13' }],
+        measurements: [{ ...measure, id: '22' }], productionBom: [{ ...bom, id: '23' }], ...change,
+      } });
+    };
+    return { host, panel, draft, unmount, respond, save, sample };
+  }
+  it('不带数量保留配码，件数必填。尺寸不套用 cm；单耗保持原值，只提交两组固定及目标可改列', async () => {
+    const { draft, save, respond, unmount, sample } = await prepare(false);
+    try {
+      expect(draft().lines![0]).toMatchObject({ itemId: 'I1', color: '蓝', sizeName: 'XL' });
+      expect(draft().lines![0].quantity).toBeUndefined();
+      expect(draft().sizeUnit).toBe('英寸');
+      expect(draft().productionBom).toEqual([bom]);
+      expect(draft().measurements).toEqual([measure]);
+      await save();
+      expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('正整数件数'));
+      expect(postRequestMock).not.toHaveBeenCalled();
+      draft().lines![0].quantity = '13';
+      Object.assign(draft().productionBom![0], { unitName: '米', price: '2', spareFlag: false, rowExtensions: { ext_1: ['本单填写'] } });
+      draft().measurements![0].method = '平量';
+      respond();
+      expect(await save()).toBe(true);
+      expect(postRequestMock).toHaveBeenCalledOnce();
+      const [url, body, config] = postRequestMock.mock.calls[0];
+      expect(url).toBe('/admin/order/production-order/sample-transfers');
+      expect(config.params).toEqual(sample);
+      expect(body).not.toHaveProperty('sampleSections');
+      expect(body.sizeUnit).toBe('英寸');
+      expect(body.productionBom).toEqual([{
+        itemId: 'I1', materialId: '81', usageName: '前片', quantity: '1.25', lossRate: '2',
+        unitName: '米', price: '2', spareFlag: false, rowExtensions: { ext_1: ['本单填写'] },
+      }]);
+      expect(body.measurements).toEqual([{ ...measure, method: '平量' }]);
+      expect(draft()).toMatchObject({ id: '9999', sampleLinked: true });
+    } finally {
+      unmount();
+    }
+  });
+  it.each(['更换物料', '修改单耗', '指定子款', '限定 PO', '切换尺码', '撤回尺寸单位新增权', '失去来源字段', '失去新增权'])(
+    '原始资料或授权变化时不发送转产请求 %s', async key => {
+      const { draft, save, unmount } = await prepare();
+      try {
+        const first = draft().productionBom![0];
+        if (key === '更换物料') first.materialId = '83';
+        if (key === '修改单耗') first.quantity = '650';
+        if (key === '指定子款') first.childItemId = 'I2';
+        if (key === '限定 PO') first.po = 'PO-1';
+        if (key === '切换尺码') draft().measurements![0].sizeCode = 'XXL';
+        if (key === '撤回尺寸单位新增权') permState.readonlyFields.add('productionOrderCreate.sizeUnit');
+        if (key === '失去来源字段') permState.hiddenFields.add('sampleOrder.standardValue');
+        if (key === '失去新增权') permState.readonlyFields.add('productionOrderBomCreate.usageName');
+        await save();
+        expect(postRequestMock).not.toHaveBeenCalled();
+        expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('重新核对'));
+      } finally {
+        unmount();
+      }
+    });
+  it.each([{ sizeUnit: '' }, { measurements: [] }, { productionBom: [{ ...bom, itemId: 'I2' }] }])(
+    '选组来源缺失时不自动退回普通生产单或补默认单位 %o', async change => {
+      const { panel, unmount } = await prepare(true, change);
+      try {
+        expect(panel()).toBeUndefined();
+        expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('技术资料'));
+        expect(postRequestMock).not.toHaveBeenCalled();
+      } finally {
+        unmount();
+      }
+    });
+  it.each([
+    { from: '2', to: '3.4000', change: '样单 2% → 生效 3.4%' },
+    { from: undefined, to: '0.0000', change: '样单 未填 → 生效 0%' },
+    { from: '2', to: '2.0000', change: '' },
+  ])('保存回读逐行核对阶梯损耗 $from 至 $to，未填和零分开处理', async ({ from, to, change }) => {
+    const { host, save, respond, draft, unmount } = await prepare(true, { productionBom: [{ ...bom, lossRate: from }] });
+    try {
+      respond({ productionBom: [{ ...bom, id: '23', quantity: '1.2500', lossRate: to }] });
+      expect(await save()).toBe(true);
+      await settle();
+      expect(draft().productionBom![0].lossRate).toBe(to);
+      if (change) {
+        expect(content(host)).toContain('第 1 行 · M001 · 织带');
+        expect(content(host)).toContain(change);
+        expect(content(host)).toContain('查看订单 BOM');
+      } else expect(content(host)).not.toContain('损耗率与样单初值不同');
+      expect(postRequestMock).toHaveBeenCalledOnce();
+    } finally {
+      unmount();
+    }
+  });
+  it('物料主键已变不按同名物料套用损耗，要求核对保存结果', async () => {
+    const { host, save, respond, unmount } = await prepare();
+    try {
+      respond({ productionBom: [{ ...bom, id: '23', materialId: '82', lossRate: '3' }] });
+      expect(await save()).toBe(false);
+      expect(content(host)).not.toContain('生效 3%');
+      expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('生效损耗率'));
+      expect(postRequestMock).toHaveBeenCalledOnce();
+    } finally {
+      unmount();
+    }
+  });
+  it('保存后缺已选资料时锁定，禁止重发转单', async () => {
+    const { save, unmount, respond } = await prepare();
+    try {
+      respond({ measurements: [] });
+      expect(await save()).toBe(false);
+      expect(postRequestMock).toHaveBeenCalledOnce();
+      expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('未能读取'));
+      expect(messageSuccessMock).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+    }
+  });
+});
+
 describe('生产订单排产方案选择、竞态防覆盖、复制与保存载荷', () => {
   it.each(['stay', 'leave', 'mismatch'])('生产订单新增回读后按保存入口反馈，错误不报成功 %s', async (mode) => {
     const source: Order = {

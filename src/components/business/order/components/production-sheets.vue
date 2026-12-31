@@ -3,7 +3,7 @@
     <header>
       <RowSettings :group="group" />
       <strong>{{ def.title }} · {{ rows.length }} 行</strong>
-      <a-space wrap v-if="editable">
+      <a-space wrap v-if="editable && !sampleFixed">
         <ArchiveSelect
           v-if="group !== 'milestones' && canItem"
           source="productItem" source-label="款号"
@@ -48,6 +48,9 @@
         <a-button type="primary" v-if="canAdd" :disabled="busy || (group !== 'milestones' && !styleId)" data-design-trigger="saved" :data-design-button="def.title + '·新增行'" @click="add()">新增行</a-button>
       </a-space>
     </header>
+    <a-alert v-if="sampleFixed" type="info" show-icon
+      :message="group === 'productionBom' ? '样单用料按全单单耗带入。来源列和行序已锁定，可补物料来源、备料、颜色、单位、单价和本单动态字段。'
+        : '带入样单标准尺寸，未换算单位。来源列和行序已锁定，可补测量方法和本单动态字段。'" />
     <a-alert v-if="group !== 'milestones' && !styles.length" show-icon message="请先在订单数据中选择款号，并确认有权查看款号。" />
     <a-alert v-if="sizeWarning && canPull" show-icon type="warning" :message="sizeWarning" />
     <template v-if="group === 'milestones'">
@@ -286,6 +289,9 @@
           :aria-label="column.title"
           :maxlength="column.dataIndex === 'remark' ? 500 : 160"
         />
+        <span v-if="column.dataIndex === 'lossRate' && record.id && sampleLosses?.has(record.id)" class="loss-difference">
+          {{ sampleLosses.get(record.id) }}
+        </span>
       </template>
     </RecordTable>
     <div v-if="group !== 'milestones' && hasPages" class="query-table-page">
@@ -302,10 +308,11 @@
       />
     </div>
     <PricingPreview v-if="group === 'productionBom'" ref="pricingPreview" />
-    <span v-if="group === 'productionBom' && visible('childItemId')" class="hint">
+    <span v-if="group === 'productionBom' && !sampleFixed && visible('childItemId')" class="hint">
       拆单时，领料子款留空由主件按套数领料。指定子款后，只有该子款制单带入此行用料。
     </span>
-    <span v-if="group === 'productionBom'" class="hint">款色、款码或 PO 留空时适用于全部。新增行保存时按适用件数匹配阶梯损耗，已保存行不自动重算。</span>
+    <span v-if="group === 'productionBom' && sampleFixed" class="hint">损耗率带入样单初值。保存时按生产订单适用件数匹配阶梯，命中后以阶梯为准，请核对保存结果。</span>
+    <span v-if="group === 'productionBom' && !sampleFixed" class="hint">款色、款码或 PO 留空时适用于全部。新增行保存时按适用件数匹配阶梯损耗，已保存行不自动重算。</span>
     <span v-if="group === 'milestones'" class="hint"
       >可从排产档案选择大货/通用节点或手工录入名称；选择方案只展开候选顺序，不自动插行。点击“按交期排节点”由服务端按订单日期与周期天数试算预览，确认后随整单保存生效；手调日期、手工节点、完成日期、备注及动态列均予保留。</span
     >
@@ -443,6 +450,7 @@
   } from '/@/api/business/order/order-api';
   import { sameStyleOrder } from '/@/api/business/order/production-files';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { sampleEditable } from '/@/api/business/order/sample-transfer';
   import { useDictStore } from '/@/store/modules/system/dict';
   import { MATERIAL_UNIT } from '/@/constants/support/dict-const';
   import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
@@ -460,6 +468,8 @@
       rows: SheetRow[];
       initialRows?: SheetRow[];
       editable: boolean;
+      sampleFixed?: boolean;
+      sampleLosses?: ReadonlyMap<string, string>;
       busy: boolean;
       periodCandidates?: ApsPeriodRowVO[];
       periodCandidateLoading?: boolean;
@@ -503,7 +513,8 @@
   };
   const materialResource = (r: SheetRow) => (r.accessoryFlag ? 'materialAccessory' : 'materialItem');
   const canAddMaterial = (accessoryFlag: boolean) => !frozenMaterial({ accessoryFlag }) && canMaterial({ accessoryFlag });
-  const writable = (key: string, row: SheetRow) => props.editable && !frozenMaterial(row) && allow(def.value.resource + (row.id ? '' : 'Create'), key);
+  const writable = (key: string, row: SheetRow) => props.editable && !frozenMaterial(row) &&
+    (!props.sampleFixed || sampleEditable(props.group, key)) && allow(def.value.resource + (row.id ? '' : 'Create'), key);
   const canItem = computed(() => visible('itemId') && visible('itemCode'));
   const unitVisible = computed(() => user.canViewField('productionOrder', 'sizeUnit'));
   const canSelectApsNode = computed(() => user.hasPermission('aps:node:query') && user.canViewField('apsNode', 'name'));
@@ -655,7 +666,7 @@
         }),
       })),
     ...rowColumns.columns(props.group),
-    ...(props.editable ? [{ title: '操作', dataIndex: 'actions', width: 130, headerQuery: false }] : []),
+    ...(props.editable && !props.sampleFixed ? [{ title: '操作', dataIndex: 'actions', width: 130, headerQuery: false }] : []),
   ]);
   watch(
     styles,
@@ -672,6 +683,7 @@
   }
   const styleText = (r: SheetRow) => (visible('itemCode') ? r.itemCode || styles.value.find((x) => x.value === r.itemId)?.label || '—' : '—');
   const materialText = (r: SheetRow) =>
+    props.sampleFixed ? (visible('materialCode') && visible('materialName') && typeof r.materialLabel === 'string' ? r.materialLabel : '') :
     [visible('materialCode') && r.materialCode, visible('materialName') && r.materialName].filter(Boolean).join(' · ');
   // 优先使用本单冻结的组成。新增款号或旧单未留快照时，同款共用一次档案查询。
   const children = reactive(new Map<string, ReturnType<typeof bomChildren>>());
@@ -726,7 +738,7 @@
   }
   const pricingPreview = ref<InstanceType<typeof PricingPreview>>();
   const pricing = pricingAccess(user);
-  const canMatchLoss = (row: SheetRow) => props.group === 'productionBom' && user.canViewField('productionOrder', 'orderDate') &&
+  const canMatchLoss = (row: SheetRow) => !props.sampleFixed && props.group === 'productionBom' && user.canViewField('productionOrder', 'orderDate') &&
     ['itemId', 'po', 'quantity'].every(lineView) &&
     (!row.styleColor || (canQueryItem(user) && user.canViewField('productItem', 'colors') && lineView('color') && lineView('colorCode'))) &&
     (!row.styleSize || (canQueryItem(user) && user.canViewField('productItem', 'sizes') && lineView('sizeName'))) &&
@@ -906,7 +918,7 @@
   function remove(row: SheetRow) {
     const i = props.rows.indexOf(row);
     const target = props.rows[i];
-    if (props.busy || !props.editable || !target || isRescheduleAdded(target) || (target.id && !writable(def.value.guard, target))) return;
+    if (props.busy || !props.editable || props.sampleFixed || !target || isRescheduleAdded(target) || (target.id && !writable(def.value.guard, target))) return;
     if (props.group === 'milestones') {
       const base = revertMilestonePreview(props.rows, props.rescheduleSnapshot).filter((item) =>
         target.id ? item.id !== target.id : item !== target
@@ -1228,6 +1240,7 @@
   );
 </script>
 <style scoped lang="less">
+  .loss-difference { display: block; color: var(--ant-color-warning-text, #875501); margin-top: 3px; white-space: normal; }
   .sheet {
     display: grid;
     min-width: 0;

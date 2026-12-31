@@ -1,6 +1,7 @@
 import { getDownload, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { Values } from '/@/components/business/design/page-design';
+import type { SampleTechnical } from '/@/api/business/order/sample-transfer';
 
 export const configs = {
   quote: [
@@ -38,7 +39,7 @@ export const configs = {
 } as const;
 export type Kind = keyof typeof configs;
 export type Line = { id?: string; rowExtensions?: Values; [key: string]: unknown };
-export type DocumentRow = Line & { version?: number; status?: string; lines?: Line[]; extensions?: Values };
+export type DocumentRow = Line & { version?: number; status?: string; lines?: Line[]; extensions?: Values; sampleTechnical?: SampleTechnical };
 export type Option = { id: string; label: string };
 export const states: Record<string, string> = { DRAFT: '草稿', APPROVED: '已审核', VOID: '已作废', RETURNED: '已归还' };
 export const captions: Record<string, string> = {

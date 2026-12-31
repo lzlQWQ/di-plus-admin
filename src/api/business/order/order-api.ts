@@ -1,4 +1,5 @@
 import { canQueryItem } from '/@/api/business/product/item/item-stage';
+import type { SampleSections } from './sample-transfer';
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { getDownload, getRequest, postRequest, putRequest, deleteRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
@@ -9,7 +10,7 @@ import type { PageResultModel } from '/@/api/base-model/page-result-model';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 
 export type ProductionTarget = 'quote' | 'order' | 'cooperation' | 'Schedule' | 'Outsource' | 'Extra';
-export type SampleOrigin = { sampleOrderId: Id; sampleOrderVersion: number };
+export type SampleOrigin = { sampleOrderId: Id; sampleOrderVersion: number; sampleSections?: SampleSections };
 
 export function canTransferSample(user: {
   hasPermission: (permission: string) => boolean;
@@ -26,7 +27,10 @@ export function canTransferSample(user: {
 }
 
 export function transferSampleOrder(origin: SampleOrigin, order: object, config?: { params: { pageActions: string } }) {
-  return postRequest('/admin/order/production-order/sample-transfers', order, { params: { ...config?.params, ...origin } });
+  const { sampleOrderId, sampleOrderVersion, sampleSections } = origin;
+  return postRequest('/admin/order/production-order/sample-transfers', order, {
+    params: { ...config?.params, sampleOrderId, sampleOrderVersion, ...(sampleSections ? { sampleSections } : {}) },
+  });
 }
 export const previewProductionTransfer = (id: Id, version: number, target: ProductionTarget) =>
   getRequest(`/admin/order/production-order/${id}/transfer-preview`, { version, target }) as unknown as Promise<ResponseModel<Order>>;

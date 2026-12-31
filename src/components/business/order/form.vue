@@ -41,8 +41,15 @@
       <a-alert v-else-if="processingSource && editable && !processingWritable" show-icon type="warning" message="加工来源或转采购权限不足，单头和明细业务字段只读。" />
       <a-alert v-if="sampleSource" show-icon :type="sampleUncertain ? 'warning' : 'info'"
         :message="sampleUncertain ? '提交结果未确认，请关闭并刷新样品订单，核对生产单后再操作。'
-          : sampleSeed ? '样单转产 · 客户、款号和配码已锁定。请核对生产批量与交期，保存草稿即占用样单。'
+          : sampleSeed ? samplePrompt
             : '样单转产 · 客户、款号和配码已锁定。删除或作废生产草稿后可重新转产。'" />
+      <section v-if="lossChanges.length" class="sample-loss-report" role="status">
+        <strong>本次保存有 {{ lossChanges.length }} 行损耗率与样单初值不同</strong>
+        <a-button v-if="tab !== 'productionBom'" type="link" size="small" @click="tab = 'productionBom'">查看订单 BOM</a-button>
+        <ul>
+          <li v-for="change in lossChanges" :key="change.id">{{ change.label }} · {{ change.adjustment }}</li>
+        </ul>
+      </section>
       <a-alert v-if="warningSource" show-icon :type="warningUncertain ? 'warning' : 'info'"
         :message="warningUncertain ? '提交结果未确认，请关闭并刷新转单历史，核对采购单后再操作。' : '库存预警转采购 · 仓库、物料、颜色、色号、规格、单位和采购数量已锁定。'" />
       <a-alert
@@ -661,6 +668,8 @@
         :rows="draft[activeSheet] || []"
         :initial-rows="initial[activeSheet] || []"
         :editable="write(activeSheet)"
+        :sample-fixed="sampleFixed(activeSheet)"
+        :sample-losses="activeSheet === 'productionBom' ? changedLosses : undefined"
         :busy="busy"
         :period-candidates="activeSheet === 'milestones' ? periodCandidates : []"
         :period-candidate-loading="activeSheet === 'milestones' && periodCandidateLoading"
@@ -953,6 +962,8 @@
   import Settlement from './components/settlement.vue';
   import Adjustment from './components/adjustment.vue';
   import OrderSummary from './components/order-summary.vue';
+  import { canBringSample, sameSavedSection, sampleLossChanges, sampleSelection, sampleSnapshot, validSampleBody, validSampleUnit,
+    type SampleLossChange, type SampleTechnical } from '/@/api/business/order/sample-transfer';
   import ProductionSheets from './components/production-sheets.vue';
   import { planKey, previewPlan, generatePlan } from './components/plan-quantities';
   import { sandboxSource } from '/@/api/business/order/production-files';
@@ -1136,6 +1147,27 @@
   const warningUncertain = ref(false);
   const warningSource = computed(() => purchase && !!(warningSeed.value || draft.value.warningLinked));
   const sampleSeed = ref<SampleOrigin>();
+  const sampleSnapshotRows = shallowRef<SampleTechnical>();
+  const sampleUnit = ref('');
+  const sampleLossReport = shallowRef<SampleLossChange[]>([]);
+  const lossChanges = computed(() => sampleLossReport.value.length && canTransferSample(user) && canBringSample('productionBom', user)
+    ? sampleLossReport.value : []);
+  const changedLosses = computed(() => new Map(lossChanges.value.map(row => [row.id, row.adjustment])));
+  const selectedSections = computed(() => sampleSelection(sampleSeed.value));
+  const sampleFixed = (key: string) => selectedSections.value.some(group => group === key);
+  const samplePrompt = computed(() => {
+    const missing = draft.value.lines?.some(line => !line.quantity);
+    const sections = selectedSections.value.map(key => sheets[key].title).join('、');
+    return '样单转产 · 客户、款号和配码已锁定。' + (missing ? '请补齐各行正整数件数。' : '请核对生产批量与交期。') +
+      (sections ? sections + '按样单整组带入，请核对生产单专用项和必填字段。' : '') + '保存草稿即占用样单。';
+  });
+  function sampleReady(input: Record<string, unknown>) {
+    if (!sampleSeed.value?.sampleSections) return true;
+    if (!selectedSections.value.length || !sampleSnapshotRows.value) return false;
+    if (sampleFixed('measurements') && (!validSampleUnit(input.sizeUnit) || input.sizeUnit !== sampleUnit.value)) return false;
+    return selectedSections.value.every(group => Array.isArray(input[group]) &&
+      validSampleBody(group, sampleSnapshotRows.value?.[group], input[group] as SheetRow[], user));
+  }
   const sampleUncertain = ref(false);
   const sampleSource = computed(() => production && !!(sampleSeed.value || draft.value.sampleLinked));
   const fixedSource = computed(() => warningSource.value || processingSource.value || sampleSource.value);
@@ -2440,6 +2472,7 @@
   }
   async function set(k: string, value: unknown, confirmed = false) {
     if (warningSource.value && k === 'warehouse') return;
+    if (k === 'sizeUnit' && sampleFixed('measurements')) return;
     if (k === 'periodId') {
       if (!production || !write('periodName') || !canSelectPeriod.value) return;
       const row = draft.value;
@@ -2932,7 +2965,15 @@
       if (missing.length) return message.warning('缺少新增权限：' + missing.map((k) => labels[k]).join('、'));
       if (!requisition && !available('partyId')) return message.warning('新单需要' + party + '查询及名称查看权限');
     }
-    sampleSeed.value = seed?.sample;
+    const itemId = seed?.lines[0]?.itemId;
+    const technical = seed?.sample?.sampleSections && itemId ? sampleSnapshot(seed.sample, seed.source, itemId, user) : undefined;
+    if (seed?.sample?.sampleSections && (!technical || seed.lines.some(line => line.itemId !== itemId))) {
+      return message.warning('样单技术资料、尺寸单位或新增权限已变化，请重新核对来源。');
+    }
+    sampleSeed.value = seed?.sample ? { ...seed.sample } : undefined;
+    sampleSnapshotRows.value = technical;
+    sampleLossReport.value = [];
+    sampleUnit.value = technical?.measurements ? seed?.source?.sizeUnit?.trim() || '' : '';
     sampleUncertain.value = false;
     reverseUncertain.value = false;
     reverseRead.value = undefined;
@@ -3034,6 +3075,13 @@
           if (warningSeed.value) draft.value.warehouse = warningSeed.value[0].warehouseName;
           if (seed.source) applySource(seed.source);
           if (seed.sample && !draft.value.partyId) return message.warning('无法带入样品客户，请检查档案与权限。');
+          if (technical) {
+            for (const key of selectedSections.value) {
+              if (!write(key) || !canBringSample(key, user)) return message.warning('技术资料新增权限已变化，请重新选择样单。');
+              draft.value[key] = technical[key]?.map(row => ({ ...row }));
+            }
+            if (technical.measurements) draft.value.sizeUnit = sampleUnit.value;
+          }
           draft.value.lines = seed.lines.map((line) => {
             const copy = duplicate(line);
             if (purchase && line.processingLineId && lineWrite('processingLineId', copy)) {
@@ -3102,6 +3150,9 @@
     warningSeed.value = undefined;
     warningUncertain.value = false;
     sampleSeed.value = undefined;
+    sampleSnapshotRows.value = undefined;
+    sampleUnit.value = '';
+    sampleLossReport.value = [];
     sampleUncertain.value = false;
     attachments.value = [];
   }
@@ -3395,6 +3446,10 @@
         (requireNewVersion && before.version != null && source.version <= before.version)) return false;
     if ((sampleSource.value && !source.sampleLinked) || (warningSource.value && !source.warningLinked) ||
         (processingSource.value && !source.lines?.some(line => line.processingLineId || line.processingNo))) return false;
+    for (const key of selectedSections.value) {
+      if (!canBringSample(key, user) || !sameSavedSection(key, sampleSnapshotRows.value?.[key], source[key])) return false;
+    }
+    if (sampleFixed('measurements') && source.sizeUnit !== sampleUnit.value) return false;
     // 服务端按当前权限回传原生行键。缺键不能当作新行再次提交。
     for (const group of ['lines', 'installments', 'expenses', ...availableSheets.value] as const) {
       const rows = source[group] ?? [];
@@ -3410,7 +3465,11 @@
     const selected = new Set(checkedLines.value);
     const matches = selected.size ? retainedLines(before.lines ?? [], source.lines ?? []) : new Map<Line, Line>();
     priceDefaults.clear();
+    sampleLossReport.value = sampleSnapshotRows.value?.productionBom && source.productionBom
+      ? sampleLossChanges(sampleSnapshotRows.value.productionBom, source.productionBom) : [];
     sampleSeed.value = undefined;
+    sampleSnapshotRows.value = undefined;
+    sampleUnit.value = '';
     warningSeed.value = undefined;
     processingLimits.value.clear();
     removedMilestoneIds.value = [];
@@ -3445,7 +3504,9 @@
       // 读取失败与保存失败分开处理。不能重试原来的写请求。
     }
     if (!current()) return false;
-    if (!ready) lockAfterSave('已保存，未能读取最新单据。请关闭后刷新列表核对，勿重复提交。');
+    if (!ready) lockAfterSave(sampleFixed('productionBom')
+      ? '已保存，未能读取或核对最新订单 BOM。请关闭后核对权限、用料和生效损耗率，勿重复提交。'
+      : '已保存，未能读取最新单据。请关闭后刷新列表核对，勿重复提交。');
     emit('saved');
     return ready;
   }
@@ -3513,6 +3574,7 @@
           result = await props.reverseMps(input, config);
         } else if (sampleSeed.value) {
           if (!production || update || !canTransferSample(user)) return message.warning('样单转产权限已变化，请重新核对');
+          if (!sampleReady(input)) return message.warning('样单技术资料、尺寸单位或权限已变化，请返回样单重新核对。');
           result = await transferSampleOrder(sampleSeed.value, input, config);
         } else if (warningSeed.value) {
           if (update || !warningSeed.value.every((row) => canCreateWarning(user, props.kind, row))) return message.warning('预警转采购权限已变化，请重新测算');
@@ -3583,6 +3645,14 @@
   });
 </script>
 <style scoped lang="less">
+  .sample-loss-report {
+    margin: 6px 0;
+    padding: 8px 12px;
+    border-inline-start: 3px solid #cf8c10;
+    background: var(--ant-color-warning-bg, #fffbe6);
+    overflow-wrap: anywhere;
+    ul { max-height: 96px; overflow: auto; padding-left: 18px; margin: 3px 0 0; }
+  }
   .matrix-size-references {
     display: grid;
     gap: 4px;
