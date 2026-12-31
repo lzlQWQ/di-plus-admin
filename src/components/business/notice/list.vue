@@ -222,6 +222,7 @@
     auditKeys,
     auditText,
     useAccess,
+    independent,
     sources,
     effects,
   } from './access';
@@ -355,6 +356,9 @@
     if (op === 'allocate' && !list.single) return '请单选一张已审核通知';
     if (op === 'autoAllot' && !canExecute(op)) return '请单选生产订单来源的领料通知草稿，并检查仓库和调拨权限';
     if (!canExecute(op)) return '请选择' + fromStatus[op].map((state) => states[state]).join('或') + '通知，并检查来源和目标权限';
+    if (op === 'transfer' && list.targets.some(row => independent(row.sourceType))) {
+      return '库存物料和款号 BOM 通知按配库行生成其他出库草稿，须在其他出库单独立审核、过账。';
+    }
     return effects[op];
   }
   async function execute(op: Action) {
@@ -363,7 +367,8 @@
     const token = generation;
     const session = captureSession();
     await runRecordBatch({
-      action: actions[op],
+      action: op === 'transfer' && list.targets.every(row => independent(row.sourceType))
+        ? '转其他出库' : actions[op],
       rows: list.targets,
       busy,
       label: (row) =>
@@ -571,6 +576,12 @@
     {
       source: 'cooperationMaterial', label: '外发物料', slot: 'materialSource',
       enabled: () => view('sourceId') && availableSources().includes('material') && rows.value.some(row => row.sourceType === 'material') && includesColumn('sourceIdLabel'), id: row => row.sourceType === 'material' ? row.sourceId : undefined,
+    },
+    {
+      source: 'productItem', label: '来源款号', slot: 'styleSource',
+      enabled: () => view('sourceId') && availableSources().includes('style') &&
+        rows.value.some(row => row.sourceType === 'style') && includesColumn('sourceIdLabel'),
+      id: row => row.sourceType === 'style' ? row.sourceId : undefined,
     },
     {
       source: 'mpsOrder', label: '制单', slot: 'mpsId',

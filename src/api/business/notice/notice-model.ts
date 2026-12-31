@@ -3,7 +3,7 @@ import type { Values } from '/@/components/business/design/page-design';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 
 export type Kind = 'fabric' | 'accessory';
-export type Source = 'plan' | 'process' | 'material';
+export type Source = 'plan' | 'process' | 'material' | 'stock' | 'style';
 export type IssueAction = 'split' | 'undoSplit' | 'autoIssue' | 'forceOut' | 'forceReview' | 'undoForce' | 'countResidue';
 export type Action = IssueAction | 'autoAllot' | 'approve' | 'unapprove' | 'allocate' | 'release' | 'transfer' | 'void' | 'delete';
 export interface IssuePlan {

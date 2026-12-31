@@ -55,6 +55,31 @@ beforeEach(() => {
 });
 
 describe('领料通知的来源和可领量', () => {
+  it.each(['style', 'stock'] as const)('独立来源 %s 保留真实长键和版本，只在选批时默认填写库存余量', async (sourceType) => {
+    const value = sourceType + '/' + batch + '/0';
+    const row = { ...first, value };
+    api.options.mockResolvedValue({ data: [row] });
+    const { table, add, find } = await mount({ sourceType, sourceId: sourceType === 'stock' ? '8' : source });
+    expect(find('batch')).toBeUndefined();
+    table()['custom-row'](row).onDblclick();
+    await settle();
+    expect(add.mock.calls[0][0][0]).toMatchObject({ demand: value, materialId: first.materialId });
+    expect(add.mock.calls[0][0][0].quantity).toBe(sourceType === 'stock' ? first.remaining : undefined);
+    expect(api.options).toHaveBeenLastCalledWith(expect.objectContaining({ warehouseId: '8', sourceType }));
+  });
+
+  it('原库存行已改版或被替换为同名款号行时不带回', async () => {
+    const row = { ...first, value: 'stock/' + batch + '/0' };
+    api.options.mockResolvedValueOnce({ data: [row] })
+      .mockResolvedValueOnce({ data: [{ ...row, value: 'stock/' + batch + '/1' }] });
+    const { table, add } = await mount({ sourceType: 'stock', sourceId: '8' });
+    table()['custom-row'](row).onDblclick();
+    await settle();
+    expect(add).not.toHaveBeenCalled();
+    expect(api.warning).toHaveBeenCalled();
+    expect(table()['row-selection'].getCheckboxProps({ ...row, value: 'style/' + batch + '/1' }).disabled).toBe(true);
+  });
+
   it('切换制单清除选择，确认前复核同一生产单、制单和明细，不提前修改原草稿', async () => {
     const { root, table, add, select, draft, find } = await mount();
     await select(first.value);

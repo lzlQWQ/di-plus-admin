@@ -4,7 +4,10 @@ import type { Action, Kind, Notice, Source } from '/@/api/business/notice/notice
 
 export const states: Record<string, string> = { DRAFT: '草稿', APPROVED: '已审核', ALLOCATED: '已配库', TRANSFERRED: '已转领料', VOID: '已作废' };
 export const colors: Record<string, string> = { DRAFT: 'gold', APPROVED: 'processing', ALLOCATED: 'cyan', TRANSFERRED: 'success', VOID: 'default' };
-export const sources: Record<Source, string> = { plan: '生产订单', process: '外协加工', material: '物料加工' };
+export const sources: Record<Source, string> = {
+  plan: '生产订单', process: '外协加工', material: '物料加工', stock: '库存物料', style: '款号 BOM',
+};
+export const independent = (type?: Source): type is 'stock' | 'style' => type === 'stock' || type === 'style';
 export const actions: Record<Action, string> = {
   split: '拆批审核',
   undoSplit: '撤销拆批',
@@ -122,7 +125,12 @@ export function useAccess(kind: Kind) {
   const reference = (permission: string, resource: string, ...keys: string[]) =>
     user.hasPermission(permission + ':query') && keys.every((key) => user.canViewField(resource, key));
   const source = (type?: Source) =>
-    type === 'plan'
+    independent(type)
+      ? reference('basic:warehouse', 'basicWarehouse', 'code', 'name') &&
+        user.canViewField(meta.resource, 'warehouseId') &&
+        reference('stock:otherout', 'stockOtherout', 'warehouseId', 'status') &&
+        (type === 'stock' || reference('product:item', 'productItem', 'code', 'materials', 'designFlag', 'disabledFlag'))
+      : type === 'plan'
       ? reference('order:materialplan', 'materialPlan', 'orderNo') && reference('order:productionorder', 'productionOrder', 'orderNo', 'status')
       : type === 'process' || type === 'material'
       ? reference('cooperation:' + type, type === 'process' ? 'cooperationProcess' : 'cooperationMaterial', 'number', 'status')
@@ -135,7 +143,12 @@ export function useAccess(kind: Kind) {
   const mayUseDemand = (type?: Source) =>
     canChoose(type) &&
     view('remaining') &&
-    (type === 'plan'
+    (independent(type)
+      ? ['allocations', 'lotId', 'spec', 'color', 'unit'].every(view) &&
+        hasFields('stockOtherout', 'lines', 'lotId', 'quantity', 'available', 'materialId', 'spec', 'color', 'unit') &&
+        hasFields('supplyInbound', 'quantity', 'available', 'spec', 'unit', 'color') &&
+        hasFields(archive, 'purchaseUnitId', 'specifications', 'colors')
+      : type === 'plan'
       ? hasFields('materialPlan', 'lines') &&
         hasFields(
           'materialPlanLine',
@@ -153,7 +166,14 @@ export function useAccess(kind: Kind) {
         hasFields('productionOrderBom', 'accessoryFlag', 'materialName', 'specName', 'colorNumber', 'unitName') &&
         hasFields(archive, 'specifications', 'colors', 'processUnitId')
       : hasFields(type === 'process' ? 'cooperationProcess' : 'cooperationMaterial', 'lines', 'lineType', 'quantity', 'materialId', 'spec'));
-  const target = (type: Source) => (type === 'plan' ? 'supply:issue' : 'cooperation:' + kind + (type === 'process' ? 'pick' : 'issue'));
+  const target = (type: Source) => independent(type) ? 'stock:otherout'
+    : type === 'plan' ? 'supply:issue' : 'cooperation:' + kind + (type === 'process' ? 'pick' : 'issue');
+  const canCreateOutbound = () => {
+    const fields = ['date', 'warehouseId', 'lines', 'lotId', 'quantity'];
+    return user.hasPermission('stock:otherout:add') &&
+      reference('stock:otherout', 'stockOtherout', 'status', ...fields) &&
+      fields.every((key) => user.canEditField('stockOtheroutCreate', key));
+  };
   // 通知可追溯两类下游，调拨号只由库存调拨及通知来源权限决定。
   const canViewAllot = () =>
     source('plan') &&
@@ -164,6 +184,7 @@ export function useAccess(kind: Kind) {
     reference('stock:transfer', 'stockTransfer', 'number', 'status', 'warehouseId', 'targetWarehouseId');
   function canViewTarget(type?: Source) {
     if (!type || !view('allocations') || !user.canViewField(meta.resource, 'targetId')) return false;
+    if (independent(type)) return source(type) && reference('stock:otherout', 'stockOtherout', 'number');
     const resource = type === 'plan' ? 'supplyIssue' : 'cooperation' + (fabric ? 'Fabric' : 'Accessory') + (type === 'process' ? 'pick' : 'issue');
     return reference(target(type), resource, 'number');
   }
@@ -262,6 +283,11 @@ export function useAccess(kind: Kind) {
   const hasSources = (row: Notice) =>
     !!row.sourceId && !!row.warehouseId && source(row.sourceType) && (!row.lines || (!!row.lines.length && row.lines.every((line) => !!line.demand)));
   function allowed(row: Notice | undefined, op: Action) {
+    if (row && independent(row.sourceType)) {
+      if (!['approve', 'unapprove', 'allocate', 'release', 'transfer', 'void', 'delete'].includes(op)) return false;
+      if (!releasing(op) && (!mayUseDemand(row.sourceType) || row.mpsId ||
+        (row.sourceType === 'stock' && row.warehouseId !== row.sourceId))) return false;
+    }
     if (row?.status === 'ALLOCATED' && row.forceReason && ['forceOut','release','transfer','void'].includes(op)) return false;
     if (['undoForce','forceReview'].includes(op) && !row?.forceReason) return false;
     if (op === 'undoSplit' && !row?.applicationId) return false;
@@ -279,8 +305,9 @@ export function useAccess(kind: Kind) {
       (releasing(op) ? !!row.warehouseId && !!row.sourceId && source(row.sourceType) : hasSources(row) && canChoose(row.sourceType)) &&
       (!transfer || !row.mpsId ||
         (user.canViewField('supplyIssue', 'mpsId') && user.canEditField('supplyIssueCreate', 'mpsId'))) &&
-      (!transfer ||
-        (!!row.sourceType && ['query', 'add', 'transfer'].every((action) => user.hasPermission(target(row.sourceType!) + ':' + action))))
+      (!transfer || (independent(row.sourceType)
+        ? canCreateOutbound()
+        : !!row.sourceType && ['query', 'add', 'transfer'].every((action) => user.hasPermission(target(row.sourceType!) + ':' + action))))
     );
   }
   return { meta, can, view, write, missing, source, canChoose, mayUseDemand, availableSources, authorized, hasSources, allowed, canViewTarget, canViewAllot };

@@ -234,6 +234,15 @@ describe('领料通知整表选批', () => {
     expect(editor.submit()).toBe(false);
   });
 
+  it('独立领用只跳到对应的其他出库，不把追溯主键送到加工领料', () => {
+    const targetId = '9007199254740993198';
+    const { detail } = mount({
+      ...allocated, sourceType: 'stock', sourceId: allocated.warehouseId, status: 'TRANSFERRED',
+      allocations: [{ ...allocated.allocations![0], targetKind: 'otherout', targetId, targetIdLabel: '其他出库甲' }],
+    });
+    expect(detail()['data-source'][0].targetLink).toEqual({ path: '/business/stock/otherout/list', query: { usageId: targetId } });
+  });
+
   it('历史跨批次合计，按明细查看后可返回全部，不查询可用库存', async () => {
     const { root, overview, detail, select, editor } = mount(allocated);
     expect(overview()['data-source'][0]).toMatchObject({ allocatedQuantity: '5.00000001', difference: '0', state: '已配齐' });

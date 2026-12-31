@@ -558,11 +558,11 @@ export function allowed(kind: Kind, row: DocumentRow | undefined, op: string) {
     case 'approve':
       return kind === 'count' ? row.status === 'SUBMITTED' || (row.status === 'DRAFT' && !row.submitRequired) : row.status === 'DRAFT';
     case 'unapprove':
-      return row.status === 'APPROVED' && (kind === 'adjust' || !row.manualEditLocked);
+      return row.status === 'APPROVED' && (kind === 'adjust' || kind === 'otherout' || !row.manualEditLocked);
     case 'void':
       return row.status === 'DRAFT' || row.status === 'APPROVED';
     case 'delete':
-      if (kind === 'count' && row.manualEditLocked) return false;
+      if ((kind === 'count' || kind === 'otherout') && row.manualEditLocked) return false;
       return !row.receiptLinked && !(kind === 'adjust' && row.manualEditLocked) && (row.status === 'DRAFT' || row.status === 'VOID');
     case 'post':
       return configs[kind].posting && row.status === 'APPROVED';

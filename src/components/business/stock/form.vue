@@ -33,6 +33,7 @@
           <span v-if="kind === 'sale' && status && original?.receiptLinked">入库联动出库，仅可补录售价、备注及扩展字段。人工处理后须先撤销本单才能冲销入库。</span>
           <span v-if="status && original?.manualEditLocked">
             {{ kind === 'count' ? '关联复检或理化的盘点单不能改写和删除，请先处理来源单据。' :
+              kind === 'otherout' ? '通知转出的其他出库单不能改写或删除。已过账时请先冲销，再作废。' :
               kind === 'adjust' ? '合并草稿不能改写。已过账的合并单须先冲销，再作废。' : original.warehouseId && original.warehouseId === original.targetWarehouseId
               ? '同仓预留转拨保留原批次和库位。过账确认目标抵扣，冲销反拨至原需求并终止本单。'
               : '智能调拨单不能改写或反审核，已过账时请先冲销再作废。' }}

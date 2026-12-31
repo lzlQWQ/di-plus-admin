@@ -44,10 +44,15 @@ describe('领料通知权限与单据状态', () => {
     }
   });
   it('通知详情按调拨单字段核对关联单号，不要求同时能查领料单', () => {
-    const { canViewAllot, view } = useAccess('fabric');
+    const { canViewAllot, view, canViewTarget } = useAccess('fabric');
     for (const permission of ['supply:issue:query', 'cooperation:fabricpick:query', 'cooperation:fabricissue:query']) {
       mocks.denied.add(permission);
     }
+    // 其他出库的查询权只允许查看独立领用目标，不能借此获取生产或加工单号。
+    expect(canViewTarget('stock')).toBe(true);
+    expect(canViewTarget('plan')).toBe(false);
+    expect(canViewTarget('process')).toBe(false);
+    mocks.denied.add('stock:otherout:query');
     expect(view('targetId')).toBe(false);
     expect(canViewAllot()).toBe(true);
     for (const permission of ['stock:transfer:query', 'stockTransfer.number', 'stockTransfer.status', 'stockTransfer.targetWarehouseId',

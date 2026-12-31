@@ -41,7 +41,7 @@
               v-for="key in mainFields"
               :key="key"
               :name="key"
-              :label="titles[key]"
+              :label="key === 'sourceId' ? sourceTitle : titles[key]"
               :data-design-field="key"
               :required="write(key) && required(key)"
             >
@@ -53,7 +53,7 @@
                   >{{ label(key) }}</router-link
                 >
                 <span v-else class="readonly">{{ label(key) }}</span>
-                <ReferenceValues v-if="key === 'sourceId' && draft.sourceType" inline :source="noticeDocuments[draft.sourceType]" label="来源单" :id="draft.sourceId" :enabled="!collapsed && shown(key) && source(draft.sourceType)" />
+                <ReferenceValues v-if="key === 'sourceId' && draft.sourceType" inline :source="sourceModules[draft.sourceType]" :label="sourceTitle" :id="draft.sourceId" :enabled="!collapsed && shown(key) && source(draft.sourceType)" />
                 <ReferenceValues v-else-if="key === 'mpsId'" inline source="mpsOrder" label="制单" :id="draft.mpsId" :enabled="!collapsed && shown(key)" />
                 <ReferenceValues v-else-if="key === 'warehouseId'" inline source="basicWarehouse" label="发料仓" :id="draft.warehouseId" :enabled="!collapsed && shown(key)" />
                 <span v-if="editable" class="blocked">无修改权限</span>
@@ -74,8 +74,8 @@
                 remote-search
                 :params="options[key]"
                 :value="draft[key]"
-                :aria-label="titles[key]"
-                :placeholder="'搜索' + titles[key]"
+                :aria-label="key === 'sourceId' ? sourceTitle : titles[key]"
+                :placeholder="'搜索' + (key === 'sourceId' ? sourceTitle : titles[key])"
                 :historical-labels="labels(draft[key], label(key))"
                 :disabled="locked || referenceLocked(key)"
                 @option-change="(id?: Id, text?: string) => setOption(key, id, text)"
@@ -89,6 +89,10 @@
               />
             </a-form-item>
           </a-form>
+          <div v-if="independentSource" class="lock-hint">
+            {{ draft.sourceType === 'stock' ? '来源仓与发料仓一致，只能按选定的库存批次领用。' : '请先选择款号和发料仓，再按款号用料填写本次领用量。' }}
+            配库后按批次生成其他出库草稿，过账后扣减库存。冲销后请先作废出库单。
+          </div>
           <div v-if="editable && sourceLocked" class="lock-hint">
             {{ lines.length ? '来源已锁定。如需更换，请先移除通知明细。' : '当前制单只读，暂不能更换来源。' }}
           </div>
@@ -105,11 +109,11 @@
               <a-button
                 v-if="mayAppend"
                 type="primary"
-                :disabled="locked || !draft.sourceId"
+                :disabled="locked || !draft.sourceId || (independentSource && !draft.warehouseId)"
                 data-design-button="选择来源明细"
                 data-design-trigger="saved"
                 @click="picking = true"
-                ><PlusOutlined />选择来源明细</a-button
+                ><PlusOutlined />{{ draft.sourceType === 'stock' ? '导入库存物料' : draft.sourceType === 'style' ? '导入款 BOM' : '选择来源明细' }}</a-button
               >
               <a-button
                 v-if="write('lines')"
@@ -286,9 +290,9 @@
             :data-design-button="actions[op]"
             :data-design-key="actions[op]"
             :disabled="locked || blocked(op)"
-            :title="blocked(op) ? '请先保存或放弃更改' : effects[op]"
+            :title="blocked(op) ? '请先保存或放弃更改' : actionHint(op)"
             @click="transition(op)"
-            >{{ actions[op] }}</a-button
+            >{{ op === 'transfer' && independentSource ? '转其他出库' : actions[op] }}</a-button
           >
         </a-space>
         <a-space wrap class="summary">
@@ -347,6 +351,7 @@
     auditKeys,
     auditText,
     useAccess,
+    independent,
     mandatory,
     lineKeys,
     lineColumns,
@@ -459,17 +464,28 @@
           .map((k) => ({ key: k, title: titles[k], text: k.endsWith('Time') ? auditText(original.value?.[k]) : original.value?.[k] || '—' }))
       : []
   );
+  function actionHint(op: Action) {
+    if (independentSource.value && op === 'transfer') return '按每个配库行生成其他出库草稿，审核、过账仍在其他出库单办理。';
+    if (independentSource.value && op === 'void') return '已转出时，请先冲销已过账的批次，并作废所有关联其他出库单。';
+    return effects[op];
+  }
+  const sourceModules = { ...noticeDocuments, stock: 'basicWarehouse', style: 'productItem' } as const;
+  const independentSource = computed(() => independent(draft.value.sourceType));
+  const sourceTitle = computed(() => draft.value.sourceType === 'stock' ? '来源仓' : draft.value.sourceType === 'style' ? '来源款号' : titles.sourceId);
   const sourceLocked = computed(() => !!lines.value.length || !!(draft.value.mpsId && !write('mpsId')));
   const sourceLink = computed(() => {
     const { sourceType, sourceId, sourceIdLabel } = draft.value;
+    if (sourceType === 'stock') return;
     if (!sourceId || !sourceType || !sourceIdLabel || !source(sourceType)) return;
     return {
-      path: sourceType === 'plan' ? '/business/order/production-order/list' : '/business/cooperation/' + sourceType + '/list',
+      path: sourceType === 'style' ? '/business/product/item/list'
+        : sourceType === 'plan' ? '/business/order/production-order/list' : '/business/cooperation/' + sourceType + '/list',
       query: { usageId: sourceId },
     };
   });
   const referenceLocked = (key: string) =>
-    key !== 'warehouseId' &&
+    key === 'warehouseId' ? draft.value.sourceType === 'stock' || (independentSource.value && sourceLocked.value) :
+    (key === 'sourceId' && draft.value.sourceType === 'stock' && !write('warehouseId')) ||
     (sourceLocked.value || !canChoose(draft.value.sourceType) || !draft.value.sourceType || (key === 'mpsId' && !draft.value.sourceId));
   const options = computed(() => {
     const { sourceType, sourceId, id } = draft.value;
@@ -486,6 +502,7 @@
       !write('sourceType') ||
       !write('sourceId') ||
       !canChoose(value as Source) ||
+      (value === 'stock' && !write('warehouseId')) ||
       draft.value.sourceType === value
     )
       return;
@@ -494,6 +511,10 @@
   }
   function setOption(key: 'sourceId' | 'mpsId' | 'warehouseId', id?: Id, text?: string) {
     if (locked.value || referenceLocked(key) || !write(key)) return;
+    if (key === 'sourceId' && draft.value.sourceType === 'stock') {
+      draft.value.warehouseId = id;
+      draft.value.warehouseIdLabel = text;
+    }
     if (key === 'sourceId' && draft.value.sourceId !== id) {
       draft.value.mpsId = undefined;
       draft.value.mpsIdLabel = undefined;
@@ -574,6 +595,8 @@
     if (!picking.value) return;
     picking.value = false;
     if (!mayAppend.value || locked.value || !items.length || !draft.value.sourceId || lines.value.length + items.length > 500) return;
+    if (independentSource.value && (!draft.value.warehouseId ||
+      (draft.value.sourceType === 'stock' && draft.value.warehouseId !== draft.value.sourceId))) return;
     // 制单与明细一并带回，取消选择不改变已填写的来源。已有行时只接受原制单。
     if (batch) {
       if (draft.value.sourceType !== 'plan' || sourceLocked.value || !write('mpsId') || (batch.id && !batch.label)) return;
@@ -706,6 +729,10 @@
   }
   function payload() {
     const old = original.value;
+    if (independentSource.value && (!mayUseDemand(draft.value.sourceType) || draft.value.mpsId ||
+      (draft.value.sourceType === 'stock' && draft.value.sourceId !== draft.value.warehouseId))) {
+      return warn('sourceId', '请检查来源、发料仓和库存权限');
+    }
     for (const key of headers.filter(write)) {
       if (key === 'mpsId' && draft.value.sourceType !== 'plan') continue;
       const text = Reflect.get(draft.value, key)?.trim();
@@ -866,9 +893,10 @@
     const inputs = op === 'allocate' ? allocation.value!.submit() : undefined;
     if (inputs === false) return;
     const token = epoch;
-    const name = op === 'allocate' ? (inputs ? '手工配库' : '自动配库') : actions[op];
+    const name = op === 'allocate' ? (inputs ? '手工配库' : '自动配库')
+      : op === 'transfer' && independentSource.value ? '转其他出库' : actions[op];
     ask(
-      '确认' + name + '「' + title.value + '」？' + effects[op],
+      '确认' + name + '「' + title.value + '」？' + actionHint(op),
       async () => {
         if (!allowed(row, op) || blocked(op) || token !== epoch || !isCurrentSession(session)) return;
         busy.value = true;

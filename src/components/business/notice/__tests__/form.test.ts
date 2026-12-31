@@ -217,6 +217,44 @@ const record = {
   lines: [line],
 };
 describe('领料通知操作', () => {
+  it.each(['stock', 'style'] as const)('按独立 %s 来源选料，锁定已选仓并在保存后按原键回读', async (sourceType) => {
+    const { editor, root, panel } = mount();
+    await editor.showModal();
+    await settle();
+    const field = (label: string) => all(root).find(el => el.props['aria-label'] === label)!.props;
+    field('来源类型').onChange(sourceType);
+    await settle();
+    const stock = sourceType === 'stock';
+    const sourceId = stock ? '45' : '12';
+    const sourceIdLabel = stock ? '仓库甲' : '款号甲';
+    field(stock ? '来源仓' : '来源款号').onOptionChange(sourceId, sourceIdLabel);
+    if (!stock) field('发料仓').onOptionChange('45', '仓库甲');
+    await settle();
+    expect(panel().draft.warehouseId).toBe('45');
+    const demand = sourceType + '/9007199254740993198/0';
+    const item = { ...choice, value: demand, label: '用料甲' };
+    api.getRequest.mockResolvedValueOnce({ data: [item] }).mockResolvedValueOnce({ data: [item] });
+    await click(root, stock ? '导入库存物料' : '导入款 BOM');
+    const table = all(root).find(el => el.type === 'table' && el.props['data-source']?.[0]?.value === demand)!;
+    table.props['custom-row'](item).onDblclick();
+    await settle();
+    expect(panel().draft.lines[0].quantity).toBe(stock ? item.remaining : undefined);
+    if (!stock) panel().draft.lines[0].quantity = item.remaining;
+    field('发料仓').onOptionChange('46', '仓库乙');
+    expect(panel().draft.warehouseId).toBe('45');
+    const date = panel().draft.date;
+    api.postRequest.mockResolvedValueOnce({ data: id });
+    api.getRequest.mockResolvedValueOnce({ data: {
+      ...record, date, sourceType, sourceId, sourceIdLabel, version: 2, lines: [{ ...line, demand, quantity: item.remaining }],
+    } });
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledWith(base, {
+      date, sourceType, sourceId, warehouseId: '45', lines: [{ demand, quantity: item.remaining }],
+    }, undefined);
+    expect(panel().draft).toMatchObject({ id, sourceId, sourceType, version: 2, lines: [{ id: line.id, demand }] });
+    expect(panel().dirty).toBe(false);
+  });
+
   it('分批审核保留稳定行键、数量精度和计划日期，完成后读取新单', async () => {
     const { editor, root, panel } = mount();
     api.getRequest.mockResolvedValueOnce({ data: record }).mockResolvedValueOnce({ data: { ...record, id: '109', status: 'APPROVED', applicationId: id } });

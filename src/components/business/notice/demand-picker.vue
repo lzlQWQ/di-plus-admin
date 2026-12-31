@@ -17,6 +17,10 @@
       <span v-else-if="batchId && view('mpsId')">{{ batchLabel }}</span>
       <span>{{ batchId ? '制单需求按订单和本制单剩余量取小值' : '按订单用料和配码列出待领物料' }}</span>
     </div>
+    <div v-if="independent(draft.sourceType)" class="find">
+      {{ draft.sourceType === 'stock' ? '仅列本仓可用的普通物料批次。' : '仅列本仓有匹配库存的款号用料，按实际需要填写数量。' }}
+      已扣除其他单据预占，转出前将重新核对。
+    </div>
     <div class="find">
       <a-input-search
         v-model:value="keyword"
@@ -60,7 +64,7 @@
           <a-button type="primary" :disabled="busy || failed || !keys.length" :loading="confirming" @click="confirm">带入所选</a-button>
           <a-button v-if="keys.length" type="link" :disabled="busy" @click="chosen.clear()">清空选择</a-button>
         </a-space>
-        <span>已选 {{ keys.length }} 行<span v-if="view('remaining')"> · 默认带入可通知数量，可逐行调整</span></span>
+        <span>已选 {{ keys.length }} 行<span v-if="draft.sourceType === 'style'"> · 领用量请逐行填写</span><span v-else-if="view('remaining')"> · 默认带入可通知数量，可逐行调整</span></span>
       </div>
     </template>
   </a-modal>
@@ -82,7 +86,7 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { noticeApi } from '/@/api/business/notice/notice-api';
   import type { Kind, Notice, NoticeOption, Line } from '/@/api/business/notice/notice-model';
-  import { useAccess, titles, labelKey } from './access';
+  import { useAccess, titles, labelKey, independent } from './access';
   import { fromDemand } from './lines';
   const props = defineProps<{ kind: Kind; draft: Partial<Notice> }>();
   const emit = defineEmits<{ close: []; add: [rows: Line[], batch?: { id?: Id; label?: string }] }>();
@@ -121,6 +125,8 @@
   );
   const allowed = computed(() => !!props.draft.sourceId && mayUseDemand(props.draft.sourceType) &&
     (!isPlan.value || canQueryItem(user)) && (!batchId.value || batchVisible.value) &&
+    (!independent(props.draft.sourceType) || (!!props.draft.warehouseId && !props.draft.mpsId &&
+      (props.draft.sourceType !== 'stock' || props.draft.warehouseId === props.draft.sourceId))) &&
     (batchId.value === props.draft.mpsId || canChangeBatch.value) &&
     ['lines', 'demand', 'quantity'].every((key) => write(key, !props.draft.id)));
   const context = computed(() => JSON.stringify([
@@ -163,6 +169,10 @@
     if (used.value.has(row.value) || !row.label || !row.materialId || !row.materialIdLabel ||
       !/^\d+(?:\.\d+)?$/.test(remaining) || !/[1-9]/.test(remaining)) return true;
     const parts = row.value.split('/');
+    if (independent(props.draft.sourceType)) {
+      return parts.length !== 3 || parts[0] !== props.draft.sourceType || !/^[1-9]\d{0,18}$/.test(parts[1]) ||
+        !/^(?:0|[1-9]\d{0,9})$/.test(parts[2]);
+    }
     return parts.length !== (isPlan.value ? 3 : 1) || (isPlan.value && parts[0] !== props.draft.sourceId) ||
       parts.some(part => !/^[1-9]\d{0,18}$/.test(part));
   }
@@ -274,7 +284,12 @@
         message.warning('需求、物料或可领量已变化，请重新核对后勾选');
         return;
       }
-      const rows = keys.value.map(key => fromDemand(fresh.get(key)!, view));
+      const rows = keys.value.map((key) => {
+        const row = fromDemand(fresh.get(key)!, view);
+        // 款号单耗不等于本次领用量，不能把整仓可用库存默认领走。
+        if (props.draft.sourceType === 'style') delete row.quantity;
+        return row;
+      });
       active = false;
       emit('add', rows, changed ? { id: batchId.value, label: batchLabel.value } : undefined);
     } catch {

@@ -160,7 +160,7 @@
   import { noticeApi } from '/@/api/business/notice/notice-api';
   import type { Kind, Notice, NoticeOption, AllocationInput, LotTag } from '/@/api/business/notice/notice-model';
   import { allocationPlan, fillLine, scanLine } from './allocation-plan';
-  import { useAccess, lotTags, titles } from './access';
+  import { useAccess, lotTags, titles, independent } from './access';
 
   const props = defineProps<{ kind: Kind; notice: Notice; busy: boolean; active?: boolean }>();
   const panel = ref<HTMLElement>();
@@ -214,7 +214,9 @@
           row.targetId && fields.has('targetId')
             ? {
                 path:
-                  props.notice.sourceType === 'plan'
+                  independent(props.notice.sourceType)
+                    ? '/business/stock/otherout/list'
+                    : props.notice.sourceType === 'plan'
                     ? '/business/supply/issue/list'
                     : '/business/cooperation/' + props.kind + (props.notice.sourceType === 'process' ? 'pick' : 'issue') + '/list',
                 query: { usageId: row.targetId },
@@ -525,7 +527,8 @@
       enabled: () => showingHistory.value && view('lotId') && historyAnchors.visible('lotIdLabel'), id: row => row.lotId,
     },
     {
-      source: () => props.notice.sourceType === 'plan' ? 'supplyIssue'
+      source: () => independent(props.notice.sourceType) ? 'stockOtherout'
+        : props.notice.sourceType === 'plan' ? 'supplyIssue'
         : props.notice.sourceType === 'process' ? (props.kind === 'fabric' ? 'cooperationFabricpick' : 'cooperationAccessorypick')
         : props.notice.sourceType === 'material' ? (props.kind === 'fabric' ? 'cooperationFabricissue' : 'cooperationAccessoryissue')
         : undefined, label: '领料单', slot: 'targetId',
