@@ -56,11 +56,12 @@
                 class="project-options"
                 :value="draft.projectId"
                 :disabled="locked"
-                @change="chooseProject($event.target.value)"
+                :key="projectRevision"
+                @update:value="chooseProject"
               >
                 <a-space wrap
                   ><a-radio v-for="entry in projects" :key="entry.id" :value="entry.id">
-                    {{ entry.number }} {{ entry.name }}
+                    {{ entry.number }} {{ user.canViewField('bidProject', 'name') ? entry.name : '' }}
                     <ReferenceValues inline source="bidProject" label="中标项目" view="list" :id="entry.id" :enabled="view('projectId') && view('projectNumber')" />
                   </a-radio></a-space
                 >
@@ -68,10 +69,10 @@
               <a-empty v-if="!selecting && !projects.length" description="本页没有可送检的中标项目" />
             </a-form-item>
             <a-form-item v-if="draft.projectId" label="选择报价用料行" required>
-              <a-radio-group v-model:value="draft.projectLineId" :disabled="locked">
+              <a-radio-group :key="draft.projectId" :value="draft.projectLineId" @update:value="selectMaterial" :disabled="locked">
                 <a-space direction="vertical">
                   <a-radio v-for="line in materials" :key="line.id" :value="line.id">
-                    第 {{ line.position }} 行 · {{ line.materialIdLabel }}<template v-if="line.itemName"> · {{ line.itemName }}</template> ·
+                    第 {{ line.position }} 行 · {{ line.materialIdLabel }}<template v-if="line.itemName && user.canViewField('bidProject', 'itemName')"> · {{ line.itemName }}</template> ·
                     {{ line.quantity }} 件
                       <small v-if="describeMaterial(line.materialId)" style="display:block;white-space:normal">{{ describeMaterial(line.materialId) }}</small>
                   </a-radio>
@@ -160,6 +161,7 @@
 </template>
 
 <script setup lang="ts">
+  import { referenceId } from '/@/components/business/workforce/references';
   import { useReferenceOptions } from '/@/components/business/design/reference-options';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { nextTick, computed, onBeforeUnmount, ref, watch } from 'vue';
@@ -196,7 +198,7 @@
   defineProps<{ navigation?: RecordNavigation }>();
   const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore();
-  const { view, write, can } = useWorkshop();
+  const { view, write, can, canAdd, canAct, canMaterial, accessKey } = useWorkshop();
   const savedIssue = ref('');
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const extra = useInlineFields(resource);
@@ -246,38 +248,77 @@
     draft.value[fileKey(stage)] = [...list];
     draft.value[imageKey(stage)] = list.map((file) => file.id).join(',');
   }
+  const projectRevision = ref(0);
+  function clearMaterial() {
+    draft.value.projectId = draft.value.projectLineId = undefined;
+    draft.value.projectVersion = undefined;
+    materials.value = [];
+  }
+  function clearProjects() {
+    ++projectRevision.value;
+    projects.value = [];
+    projectPage.value = 1;
+    projectTotal.value = 0;
+    selecting.value = false;
+    clearMaterial();
+  }
+  watch(projectName, () => {
+    if (visible.value && projectMode.value && !original.value) clearProjects();
+  }, { flush: 'sync' });
+  const choosingProject = () => visible.value && !original.value && projectMode.value && canAdd(true) && isCurrentSession(session);
   async function loadProjects(page: number) {
-    if (selecting.value || !projectMode.value) return;
-    const token = generation;
+    if (selecting.value || !choosingProject()) return;
+    clearProjects();
+    const revision = projectRevision.value;
+    const current = () => revision === projectRevision.value && choosingProject();
     selecting.value = true;
     try {
-      const data = await projectApi('bid').page({ pageNum: page, pageSize: PAGE_SIZE, status: 'ARCHIVED', name: projectName.value || undefined });
-      if (token !== generation || !isCurrentSession(session)) return;
-      projects.value = data.list.filter((entry) => entry.passed === true && entry.number);
+      const name = user.canViewField('bidProject', 'name') ? projectName.value.trim() || undefined : undefined;
+      const data = await projectApi('bid').page({ pageNum: page, pageSize: PAGE_SIZE, status: 'ARCHIVED', name });
+      if (!current()) return;
+      const eligible = data.list.filter((entry) => entry.passed === true && entry.status === 'ARCHIVED' &&
+        referenceId(entry.id) && entry.number?.trim() && Number.isSafeInteger(entry.version) && entry.version >= 0);
+      if (new Set(eligible.map((entry) => entry.id)).size !== eligible.length) throw new Error('重复项目');
+      projects.value = eligible;
       projectPage.value = page;
       projectTotal.value = Number(data.total);
-      draft.value.projectId = draft.value.projectLineId = undefined;
-      draft.value.projectVersion = undefined;
-      materials.value = [];
+    } catch {
+      if (current()) message.warning('项目查询失败，请核对来源权限后重试');
     } finally {
-      if (token === generation) selecting.value = false;
+      if (revision === projectRevision.value) selecting.value = false;
     }
   }
-  async function chooseProject(id: Id) {
-    if (locked.value || !projectMode.value) return;
-    const token = generation;
-    selecting.value = true;
-    try {
-      const entry = await projectApi('bid').detail(id);
-      if (token !== generation || !isCurrentSession(session) || entry.passed !== true || entry.status !== 'ARCHIVED') return;
-      draft.value.projectId = entry.id;
-      draft.value.projectVersion = entry.version;
-      draft.value.projectLineId = undefined;
-      materials.value = inspectionMaterials(entry.lines);
-    } finally {
-      if (token === generation) selecting.value = false;
-    }
-  }
+  const chooseProject = computed(() => {
+    const revision = projectRevision.value;
+    return async (id: Id) => {
+      const selected = projects.value.find((entry) => entry.id === id);
+      if (!selected || locked.value || revision !== projectRevision.value || !choosingProject()) return;
+      clearMaterial();
+      selecting.value = true;
+      try {
+        const entry = await projectApi('bid').detail(id);
+        if (revision !== projectRevision.value || !choosingProject()) return;
+        if (entry.id !== id || entry.version !== selected.version || entry.number !== selected.number ||
+          entry.passed !== true || entry.status !== 'ARCHIVED') throw new Error('项目已变化');
+        const lines = inspectionMaterials(entry.lines);
+        if (lines.some((line) => !referenceId(line.id) || !referenceId(line.materialId)) ||
+          new Set(lines.map((line) => line.id)).size !== lines.length) throw new Error('项目用料无效');
+        draft.value.projectId = entry.id;
+        draft.value.projectVersion = entry.version;
+        materials.value = lines;
+      } catch {
+        if (revision === projectRevision.value && choosingProject()) message.warning('项目或用料已变化，请重新查询');
+      } finally {
+        if (revision === projectRevision.value) selecting.value = false;
+      }
+    };
+  });
+  const selectMaterial = computed(() => {
+    const rows = materials.value;
+    return (id: Id) => {
+      if (rows === materials.value && choosingProject() && !locked.value && rows.some((line) => line.id === id)) draft.value.projectLineId = id;
+    };
+  });
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
   const dirty = computed(() => visible.value && (extra.dirty.value || JSON.stringify(draft.value) !== initial.value));
   const display = (key: string) => {
@@ -295,6 +336,7 @@
   function reset() {
     savedIssue.value = '';
     generation++;
+    projectRevision.value++;
     visible.value = false;
     busy.value = false;
     confirming.value = false;
@@ -307,7 +349,14 @@
     draft.value = {};
     original.value = undefined;
   }
-  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap], reset);
+  const editKey = () => [
+    canAdd(true), canAdd(false), can('update'), can('confirm'), can('result'),
+    user.hasPermission('dispatch:job:rework'), user.canViewField('dispatchJob', 'reworkQuantity'),
+    user.canEditField('dispatchJob', 'reworkQuantity'),
+    ...['inspectorId', 'remark', 'taskImages'].map((key) => write(key, true)),
+    ...['inspectorId', 'remark', 'badQty', 'defect', 'taskImages', 'confirmImages', 'resultImages'].map((key) => write(key)),
+  ].join(',');
+  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, accessKey, editKey], reset, { flush: 'sync' });
   onBeforeUnmount(reset);
   async function requestClose() {
     return !visible.value || !!(await panel.value?.requestClose());
@@ -317,7 +366,7 @@
     const confirm = mode === 'confirm';
     if (!id) {
       const denied = [...(mode === 'project' ? ['projectId', 'projectLineId'] : ['dispatchId']), 'inspectorId'].filter((key) => !write(key, true));
-      if (!can('add') || denied.length) {
+      if (!canAdd(mode === 'project') || denied.length) {
         message.warning('请检查新增及字段权限 ' + denied.map((k) => titles[k]).join('、'));
         return;
       }
@@ -328,8 +377,12 @@
     try {
       const row = id ? (await api.detail(id)).data : undefined;
       if (token !== generation || !isCurrentSession(session)) return;
-      if (mode === 'result' && (!can('result') || !allowed(row, 'result'))) {
-        message.warning('请先确认检验');
+      if (id && (!row || row.id !== id || !Number.isSafeInteger(row.version) || row.version < 0)) {
+        message.warning('请重新核对质检任务及版本');
+        return;
+      }
+      if (mode === 'result' && !canAct(row, 'result')) {
+        message.warning('请核对检验状态、不良件数和派工返工权限');
         return;
       }
       if (confirm && (!allowed(row, 'confirm') || !can('confirm') || row?.inspectorId !== user.id || !write('badQty') || !view('inspectionQty'))) {
@@ -355,14 +408,14 @@
     }
   }
   async function save() {
-    if (savedIssue.value || locked.value || !visible.value || !isCurrentSession(session)) return;
+    if (savedIssue.value || locked.value || !visible.value || !can('query') || !isCurrentSession(session)) return;
     const token = generation;
     const restore = panel.value?.captureScroll?.();
     busy.value = true;
     try {
       const row = original.value;
       if (generating.value && row) {
-        if (needsRepair.value && (!user.hasPermission('dispatch:job:rework') || !user.canEditField('dispatchJob', 'reworkQuantity'))) {
+        if (!canAct(row, 'result')) {
           message.warning('请核对派工返工和返工件数修改权限');
           return;
         }
@@ -385,11 +438,14 @@
         });
       } else {
         if (!editable.value || !extra.validate() || (row && !dirty.value)) return;
-        if (!row && projectMode.value && !draft.value.projectLineId) {
+        if (!row && !canAdd(projectMode.value)) return;
+        if (!row && projectMode.value && (!draft.value.projectLineId ||
+          !materials.value.some((line) => line.id === draft.value.projectLineId) ||
+          !projects.value.some((entry) => entry.id === draft.value.projectId && entry.version === draft.value.projectVersion))) {
           message.warning('请选择已归档的项目及用料行');
           return;
         }
-        if (!row && !projectMode.value && !draft.value.dispatchId) {
+        if (!row && !projectMode.value && !referenceId(draft.value.dispatchId)) {
           message.warning('请选择派工单或工票');
           return;
         }
@@ -460,8 +516,10 @@
     enabled: () => visible.value && projectMode.value && !original.value && !!draft.value.projectId && view('projectLineId')
       && user.canViewField('bidProject', 'lines') && user.canViewField('bidProject', 'materialId'),
   };
-  const fabric = useReferenceOptions({ ...materialOptions, source: 'materialItem', label: '面料' });
-  const accessory = useReferenceOptions({ ...materialOptions, source: 'materialAccessory', label: '辅料' });
+  const fabric = useReferenceOptions({ ...materialOptions, source: 'materialItem', label: '面料',
+    enabled: () => materialOptions.enabled() && canMaterial('item') });
+  const accessory = useReferenceOptions({ ...materialOptions, source: 'materialAccessory', label: '辅料',
+    enabled: () => materialOptions.enabled() && canMaterial('accessory') });
   const describeMaterial = (key?: Id) => fabric(key) ?? accessory(key);
 </script>
 <style scoped>

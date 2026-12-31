@@ -1,6 +1,8 @@
 import type { Action, Workshop, Stage } from '/@/api/business/quality/workshop/workshop-model';
 import type { Row } from '/@/api/business/project/project-model';
 import { useUserStore } from '/@/store/modules/system/user';
+import { useDispatchAccess } from '/@/constants/business/dispatch/dispatch-const';
+import { canQueryItem, itemStageAccess } from '/@/api/business/product/item/item-stage';
 import { useMpsAccess } from '/@/views/business/mps/order/access';
 
 export const resource = 'qualityWorkshop';
@@ -56,7 +58,8 @@ export const quantities = new Set(['inspectionQty', 'acceptedQty', 'badQty', 're
 /** 保留原标段行号，未中标或不可见的行不进入候选。 */
 export function inspectionMaterials(lines: Row[] = []) {
   return lines.flatMap((line, index) =>
-    line.passed === true && line.id && line.materialId && line.materialIdLabel && line.quantity ? [{ ...line, position: index + 1 }] : []
+    line.passed === true && line.id && line.materialId && line.materialIdLabel?.trim() &&
+    line.quantity != null && Number.isSafeInteger(line.quantity) && line.quantity > 0 ? [{ ...line, position: index + 1 }] : []
   );
 }
 export function summaryKeys(row: Partial<Workshop>, confirming: boolean) {
@@ -92,6 +95,16 @@ export function allowed(row: Partial<Workshop> | undefined, action: Action) {
 export function useWorkshop() {
   const user = useUserStore();
   const mps = useMpsAccess();
+  const dispatch = useDispatchAccess();
+  // 中标用料和工票质检为独立入口，共同字段只要求其实际来源获权。
+  const fromDispatch = () => dispatch.can('query') && dispatch.sources() && canQueryItem(user) &&
+    ['number', 'status', 'productionId', 'productionLineId', 'quantity'].every(mps.view) &&
+    ['number', 'quantity', 'employeeId', 'processId', 'ticketId', 'status'].every(dispatch.view);
+  const canMaterial = (kind: 'item' | 'accessory') => user.hasPermission('material:' + kind + ':query') &&
+    ['code', 'name'].every((key) => user.canViewField(kind === 'item' ? 'materialItem' : 'materialAccessory', key));
+  const fromProject = () => user.hasPermission('project:bid:query') &&
+    ['number', 'status', 'lines', 'passed', 'materialId', 'quantity'].every((key) => user.canViewField('bidProject', key)) &&
+    (canMaterial('item') || canMaterial('accessory'));
   const can = (op: string) => user.hasPermission(permission + op);
   const view = (key: string): boolean => {
     if (key === 'inspectorName') return view('inspectorId');
@@ -99,32 +112,25 @@ export function useWorkshop() {
     switch (key) {
       case 'mpsNo':
       case 'mpsId':
-        return mps.view('number');
+        return fromDispatch() && mps.view('number');
       case 'itemCode':
       case 'color':
       case 'sizeName':
-        return mps.view(key);
+        return fromDispatch() && mps.view(key);
       case 'dispatchId':
       case 'dispatchNo':
-        return user.canViewField('dispatchJob', 'number');
+        return fromDispatch();
       case 'inspectorId':
         return user.hasPermission('system:user:query') && user.canViewField('systemUser', 'realName');
       case 'processName':
-        return (
-          user.canViewField('dispatchJob', 'processId') &&
-          user.hasPermission('process:operation:query') &&
-          user.canViewField('processOperation', 'name')
-        );
+        return fromDispatch();
       case 'inspectionQty':
-        return (
-          user.canViewField('dispatchJob', 'quantity') || (user.hasPermission('project:bid:query') && user.canViewField('bidProject', 'quantity'))
-        );
+        return fromDispatch() || fromProject();
       case 'projectNumber':
       case 'projectId':
-        return user.hasPermission('project:bid:query') && user.canViewField('bidProject', 'number');
       case 'materialName':
       case 'projectLineId':
-        return user.hasPermission('project:bid:query') && user.canViewField('bidProject', 'lines') && user.canViewField('bidProject', 'materialId');
+        return fromProject();
       case 'acceptedQty':
       case 'repairedQty':
         return view('inspectionQty') && view('badQty');
@@ -133,5 +139,22 @@ export function useWorkshop() {
     }
   };
   const write = (key: string, create = false) => view(key) && user.canEditField(create ? resource + 'Create' : resource, key);
-  return { view, can, write };
+  const canAdd = (project: boolean) => can('query') && can('add') && write('inspectorId', true) &&
+    (project ? write('projectId', true) && write('projectLineId', true) : write('dispatchId', true));
+  // 仅派工来源的不良件联动返工。反向动作需要独立的冲销权及相同的件数修改权。
+  const canAct = (row: Partial<Workshop> | undefined, action: Action) => {
+    if (!row || !can('query') || !can(action) || !view('status') || !allowed(row, action)) return false;
+    if (action !== 'result' && !(action === 'reverse' && row.status === 'RESULT')) return true;
+    if (!view('badQty') || !view('acceptedQty') || !row.badQty || !/^\d+(?:\.0+)?$/.test(row.badQty)) return false;
+    if (/^0(?:\.0+)?$/.test(row.badQty)) return true;
+    if (row.projectId || row.projectLineId) return !row.dispatchId && fromProject();
+    return !!row.dispatchId && view('dispatchId') && dispatch.can(action === 'result' ? 'rework' : 'reverse') && dispatch.write('reworkQuantity');
+  };
+  const accessKey = () => {
+    const stage = itemStageAccess(user);
+    return [can('query'), can('summary'), can('history'), fromDispatch(), fromProject(), stage.formal, stage.design,
+      canMaterial('item'), canMaterial('accessory'), user.canViewField('bidProject', 'name'), user.canViewField('bidProject', 'itemName'),
+      ...Object.keys(titles).map(view)].join(',');
+  };
+  return { view, can, write, canAdd, canAct, canMaterial, accessKey };
 }

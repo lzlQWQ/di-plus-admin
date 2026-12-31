@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { defineComponent, h, ref } from 'vue';
+import { defineComponent, h, reactive, ref } from 'vue';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import type { Summary } from '/@/api/business/quality/workshop/workshop-model';
@@ -13,11 +13,11 @@ vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
+    permissionsReady: true, canEditField: () => true,
     hasPermission: (key: string) => !api.denied.has(key),
     canViewField: (resource: string, field: string) => !api.denied.has(resource + '.' + field),
   }),
 }));
-vi.mock('/@/views/business/mps/order/access', () => ({ useMpsAccess: () => ({ view: () => true }) }));
 vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn() }, theme: { useToken: () => ({ token: ref({}) }) } }));
 vi.mock('@ant-design/icons-vue', () => ({
   DownOutlined: () => null, UpOutlined: () => null, SearchOutlined: () => null, ReloadOutlined: () => null, PlusOutlined: () => null,
@@ -38,7 +38,7 @@ const second = { mpsId: '90071992547409939', mpsNo: 'ZD02', inspectionQty: '22' 
 const color = { ...second, itemCode: 'K-01', color: '红/白' };
 let unmount: () => void;
 beforeEach(() => {
-  api.denied.clear();
+  api.denied = reactive(new Set<string>());
   api.summary.mockImplementation(async (query) => ({
     data: query.itemCode ? [{ ...color, sizeName: 'XL' }] : query.mpsId ? [color] : [first, second],
   }));
@@ -118,4 +118,26 @@ it('按回车下钻后关闭窗口，迟到结果不会重新弹出', async () =
   await settle();
   expect(modal().open).toBe(false);
   expect(content(root)).not.toContain('查看尺码');
+});
+
+it('汇总下钻拒绝另一制单的结果，工票撤权即收起，恢复后需重新操作', async () => {
+  const { root, custom, table } = await mount();
+  await click(root, '制单汇总');
+  api.summary.mockResolvedValueOnce({ data: [{ ...color, mpsId: first.mpsId }] });
+  custom(second).onDblclick({});
+  await settle();
+  expect(table().dataSource).toEqual([first, second]);
+  const modal = () => all(root).find((item) => item.type === 'modal' && item.props.title === '车间质检汇总')!.props;
+  let finish!: (data: unknown) => void;
+  api.summary.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  custom(second).onDblclick({});
+  await settle();
+  api.denied.add('cuttingPlan.ticketStatus');
+  api.denied.clear();
+  finish({ data: [color] });
+  await settle();
+  expect(modal().open).toBe(false);
+  expect(content(root)).not.toContain('查看尺码');
+  await click(root, '制单汇总');
+  expect(table().dataSource).toEqual([first, second]);
 });

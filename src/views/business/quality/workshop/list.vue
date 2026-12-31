@@ -35,11 +35,11 @@
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-if="can('add') && view('dispatchId')" type="primary" :disabled="blocked" data-design-button="新建" @click="editor?.showModal()"
+          <a-button v-if="canAdd(false)" type="primary" :disabled="blocked" data-design-button="新建" @click="editor?.showModal()"
             ><PlusOutlined />扫码建单</a-button
           >
           <a-button
-            v-if="can('add') && view('projectId') && view('projectLineId')"
+            v-if="canAdd(true)"
             :disabled="blocked"
             data-design-button="项目送检"
             @click="editor?.showModal(undefined, 'project')"
@@ -49,7 +49,7 @@
           <a-button
             v-for="op in available"
             :key="op"
-            :disabled="blocked || editing || !allowed(list.single, op)"
+            :disabled="blocked || editing || !canAct(list.single, op)"
             :danger="op === 'void'"
             @click="execute(op)"
             >{{ actions[op] }}</a-button
@@ -180,6 +180,7 @@
 </template>
 <script setup lang="ts">
   import { useReferenceAnchors, useReferenceTable } from '/@/components/business/design/reference-table';
+  import { referenceId } from '/@/components/business/workforce/references';
   import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { DownOutlined, UpOutlined, SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
@@ -210,7 +211,6 @@
     titles,
     actions,
     operations,
-    allowed,
     quantities,
     useWorkshop,
   } from '/@/constants/business/quality/workshop/workshop-const';
@@ -219,7 +219,7 @@
   const user = useUserStore();
   const meta = { resource, permission, tableId: TABLE_ID_CONST.BUSINESS.QUALITY_WORKSHOP } as const;
   const states: Record<string, string> = statusLabels;
-  const { can, view } = useWorkshop();
+  const { can, view, canAdd, canAct, accessKey } = useWorkshop();
   const { searchable, activeCount, filters, schema } = provideDesign(resource, true);
   const expanded = ref(false);
   const statuses = Object.keys(states);
@@ -274,7 +274,7 @@
   const available = computed(() => operations.filter((op) => can(op) && view('status')));
   async function execute(op: Action) {
     const row = list.single;
-    if (!row || blocked.value || editing.value || !can(op) || !allowed(row, op)) return;
+    if (!row || blocked.value || editing.value || !can(op) || !canAct(row, op)) return;
     if (op === 'confirm' || op === 'result') {
       await editor.value?.showModal(row.id, op);
       return;
@@ -287,7 +287,7 @@
       busy,
       label: (r) => r.number || '车间质检任务',
       execute: (r) => {
-        if (token !== generation || !isCurrentSession(session) || !can(op) || !allowed(r, op)) throw new Error('权限或记录状态已变化');
+        if (token !== generation || !isCurrentSession(session) || !can(op) || !canAct(r, op)) throw new Error('权限或记录状态已变化');
         return api.transition(op, { id: r.id, version: r.version });
       },
       refresh,
@@ -356,9 +356,9 @@
       historyOpen.value = true;
     } catch {
       // 统一请求层展示失败原因，不复用上次的日志。
-      events.value = [];
+      if (token === generation && isCurrentSession(session)) events.value = [];
     } finally {
-      historyLoading.value = false;
+      if (token === generation) historyLoading.value = false;
     }
   }
 
@@ -393,10 +393,10 @@
     return JSON.stringify([row.mpsId, row.itemCode, row.color, row.sizeName]);
   }
   function drillable(row?: Summary) {
-    return canDrill.value && !!row?.mpsId && (level.value === 1 || (row.itemCode != null && row.color != null));
+    return canDrill.value && !!row && !!referenceId(row.mpsId) && (level.value === 1 || (row.itemCode != null && row.color != null));
   }
   function drillDown(row: Summary) {
-    if (!drillable(row)) return;
+    if (!drillable(row) || !totals.value.includes(row)) return;
     return openSummary(level.value === 1 ? { mpsId: row.mpsId } : { mpsId: row.mpsId, itemCode: row.itemCode, color: row.color });
   }
   function groupParams(scope: Drill) {
@@ -418,6 +418,11 @@
     try {
       const { data } = await api.summary(groupParams(scope));
       if (token !== summaryRequest || !isCurrentSession(session) || !canSeeScope(scope)) return;
+      if (!Array.isArray(data) || data.some((row) => !referenceId(row?.mpsId) ||
+        (scope.mpsId && row.mpsId !== scope.mpsId) ||
+        (scope.itemCode != null && (row.itemCode !== scope.itemCode || row.color !== scope.color)))) {
+        throw new Error('汇总与当前制单或款色不一致');
+      }
       summaryList.locate(undefined);
       totals.value = data;
       drill.value = scope;
@@ -429,7 +434,7 @@
     }
   }
   async function exportExcel(grouped = false) {
-    if (!applied.value || !can('export') || exporting.value) return;
+    if (!can('query') || !applied.value || !can('export') || exporting.value) return;
     if (grouped && (!summaryOpen.value || summaryBusy.value || !canSeeScope(drill.value))) return;
     exporting.value = true;
     try {
@@ -470,7 +475,7 @@
     void refresh();
   }
   async function load(params: ReturnType<typeof conditions>) {
-    historyOpen.value = false;
+    historyOpen.value = historyLoading.value = false;
     events.value = [];
     const token = ++generation,
       session = captureSession();
@@ -504,18 +509,23 @@
       if (generation === token) loading.value = false;
     }
   }
+  const accessRevision = ref(0);
   watch(
-    [() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query'), columnKey],
+    [() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, accessKey, columnKey],
     () => {
+      generation++;
       columns.value = [...baseColumns.value];
       applied.value = undefined;
       rows.value = [];
       total.value = 0;
-      generation++;
-      reset();
+      historyOpen.value = historyLoading.value = false;
+      events.value = [];
+      closeSummary();
+      accessRevision.value++;
     },
-    { immediate: true }
+    { flush: 'sync' }
   );
+  watch(accessRevision, reset, { immediate: true });
   watch(
     () => schema.value?.revision,
     (current, previous) => {
