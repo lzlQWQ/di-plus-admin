@@ -3501,6 +3501,27 @@
   .order-tabs :deep(.ant-tabs-extra-content) {
     margin-left: 12px;
   }
+  // 窄屏下页签与更多按钮留在首行，右侧附加操作换到次行，避免页签被挤压到不可见。
+  @container record-window (max-width: 760px) {
+    .order-tabs :deep(.ant-tabs-nav) {
+      flex-wrap: wrap;
+    }
+    .order-tabs :deep(.ant-tabs-nav-wrap) {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    .order-tabs :deep(.ant-tabs-extra-content) {
+      order: 10;
+      flex: 1 1 100%;
+      max-width: 100%;
+      margin-left: 0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+  }
   .line-title,
   .line-title > div,
   .totals {
