@@ -13,6 +13,8 @@ export const cuttingApi = {
   },
   page: (query: CuttingQuery) => response<PageResultModel<CuttingPlan>>(getRequest(`${base}/page`, query)),
   detail: (id: Id) => response<CuttingPlan>(getRequest(`${base}/${id}`)),
+  labels: (id: Id, version: number, ticketIds: Id[]) =>
+    response<CuttingPlan>(getRequest(`${base}/${id}/ticket-labels`, { version, ticketIds }, { headers: { 'Cache-Control': 'no-cache' } })),
   sources: (keyword?: string) => response<CuttingSource[]>(getRequest(`${base}/sources`, { keyword })),
   async tickets(keyword?: string) {
     const result = await response<(Omit<CuttingTicket, 'quantity' | 'number'> & { ticketNo: string; ticketQty: string })[]>(

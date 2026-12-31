@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
-import { all, click, container, node, renderer, settle } from '/@/test-utils/renderer';
+import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import PlanForm from '../form.vue';
 import { access, changes, bundleSummary, batchDraft, reviewBatch } from '/@/constants/business/cutting/plan/plan-const';
 
@@ -71,10 +71,10 @@ describe('裁剪工票', () => {
 });
 
 const api = vi.hoisted(() => ({
-  sources: vi.fn(), detail: vi.fn(), create: vi.fn(), act: vi.fn(), warn: vi.fn(), report: vi.fn(),
+  sources: vi.fn(), detail: vi.fn(), labels: vi.fn(), create: vi.fn(), act: vi.fn(), warn: vi.fn(), report: vi.fn(),
 }));
 vi.mock('/@/api/business/cutting/plan/plan-api', () => ({ cuttingApi: api }));
-vi.mock('ant-design-vue', () => ({ message: { warning: api.warn, success: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({ QRCode: container('qr'), message: { warning: api.warn, success: vi.fn() } }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: api.report } }));
 vi.mock('/@/store/modules/system/user', () => ({
@@ -90,7 +90,8 @@ vi.mock('/@/components/business/design/inline', () => ({ useInlineFields: () => 
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({ default: container('panel') }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: defineComponent({
-  setup: (_, { attrs, slots }) => () => h('table', {}, [
+  inheritAttrs: false,
+  setup: (_, { attrs, slots }) => () => h('table', attrs, [
     slots.action?.(),
     ...(attrs['data-source'] as object[]).map(record => slots.bodyCell?.({
       record, column: { key: 'pick', dataIndex: 'ticketNo' },
@@ -109,7 +110,7 @@ describe('裁剪来源、工票切换与回填', () => {
   afterEach(() => unmount?.());
   async function mount(id?: string) {
     const app = renderer.createApp(PlanForm);
-    for (const tag of ['a-space', 'a-spin', 'a-tag', 'a-tabs', 'a-tab-pane', 'a-input-search', 'a-input', 'a-textarea', 'a-button',
+    for (const tag of ['a-modal', 'a-space', 'a-spin', 'a-tag', 'a-tabs', 'a-tab-pane', 'a-input-search', 'a-input', 'a-textarea', 'a-button',
       'a-form', 'a-form-item', 'a-input-number', 'a-date-picker', 'a-alert', 'a-popconfirm', 'a-checkbox']) app.component(tag, container(tag));
     const root = node('root');
     const vm = app.mount(root) as unknown as InstanceType<typeof PlanForm>;
@@ -158,6 +159,37 @@ describe('裁剪来源、工票切换与回填', () => {
     expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
       mpsLineId: other.mpsLineId, scheduleId: '800', sourceVersion: 7, remaining: 9, quantity: 9,
     }), undefined);
+  });
+  it('工票页可核对全部有效票、勾选补打和筛选顺序，异常及作废票不可勾选', async () => {
+    const tickets = [
+      { id: '1', ticketNo: 'A', ticketStatus: 'READY', ticketQty: 1 },
+      { id: '2', ticketNo: 'B', ticketStatus: 'SCANNED', ticketQty: 2 },
+      { id: '3', ticketNo: 'C', ticketStatus: 'EXCEPTION', ticketQty: 3 },
+      { id: '4', ticketNo: 'D', ticketStatus: 'VOID', ticketQty: 4 },
+    ];
+    const plan = { id: '20', status: 'APPROVED', version: 1, mpsNumber: 'M20', tickets };
+    api.detail.mockResolvedValue({ data: plan });
+    api.labels.mockResolvedValue({ data: { ...plan, tickets: [tickets[1], tickets[0]] } });
+    const { root } = await mount('20');
+    const table = () => all(root).find((el) => el.type === 'table' && el.props['row-selection'])!.props;
+    const selection = () => table()['row-selection'];
+    all(root).find((el) => el.type === 'a-tabs')!.props['onUpdate:activeKey']('cards');
+    table().onLocalRows([...tickets].reverse());
+    await settle();
+    expect(tickets.map((row) => selection().getCheckboxProps(row).disabled)).toEqual([false, false, true, true]);
+    expect(content(root)).toContain('打印全部有效工票（2）');
+    selection().onChange(['1', '2', '3', '4']);
+    await settle();
+    expect(selection().selectedRowKeys).toEqual(['2', '1']);
+    await click(root, '打印勾选工票（2）');
+    expect(api.labels).toHaveBeenCalledWith('20', 1, ['2', '1']);
+    expect(content(root)).toContain('已排除 2 张');
+    table().onLocalRows([tickets[0], tickets[2]]);
+    await settle();
+    expect(selection().selectedRowKeys).toEqual(['1']);
+    expect(content(root)).not.toContain('已排除 2 张');
+    expect(content(root)).toContain('打印勾选工票（1）');
+    expect(api.act).not.toHaveBeenCalled();
   });
   it.each([false, true])('切换工票应清掉前一张的拆扎件数和异常原因，扫码输入 %s', async scanner => {
     api.detail.mockResolvedValue({ data: { id: '20', status: 'APPROVED', version: 1, tickets: [

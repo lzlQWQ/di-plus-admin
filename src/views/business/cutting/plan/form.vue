@@ -144,8 +144,11 @@
           </a-tab-pane>
           <a-tab-pane v-if="original && view('tickets')" key="cards" tab="扎包与扫码">
             <RecordTable
+              ref="ticketTable"
               row-key="id"
               :table-id="TABLE_ID_CONST.BUSINESS.CUTTING_LINES"
+              :row-selection="ticketSelection"
+              @local-rows="ticketRows"
               :columns="cardColumns"
               :data-source="original.tickets || []"
               :pagination="false"
@@ -156,6 +159,15 @@
               <template #action>
                 <section v-if="original.status === 'APPROVED' && cardAccess.every(view)" class="scanner">
                   <a-space wrap>
+                    <TicketLabels
+                      v-if="canPrint"
+                      :plan="original"
+                      :blocked="printBlocked"
+                      :ids="checkedTickets.length ? checkedTickets : validTickets"
+                      :selected="!!checkedTickets.length"
+                      :filtered="!!ticketTable?.hasQuery"
+                      :skipped="visibleTickets.length - validTickets.length"
+                    />
                     <a-input
                       v-model:value.trim="ticketNo"
                       :disabled="busy"
@@ -228,11 +240,14 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import type { RecordNavigation, RecordTableHandle } from '/@/components/framework/record-list';
+  import TicketLabels from './components/ticket-labels.vue';
+  import { canPrintTickets, printable } from './components/ticket-labels';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { cuttingApi as api } from '/@/api/business/cutting/plan/plan-api';
   import type {
+    Bundle,
     CuttingPlan,
     CuttingAction,
     CuttingSource,
@@ -258,7 +273,8 @@
 
   defineProps<{ navigation?: RecordNavigation }>();
   const emit = defineEmits<{ reloadList: [id?: Id] }>();
-  const { can, view, write, act } = access(useUserStore());
+  const user = useUserStore();
+  const { can, view, write, act } = access(user);
   const extra = useInlineFields(resource);
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const original = ref<CuttingPlan>(),
@@ -318,6 +334,30 @@
   const writable = (key: string) => editableDraft.value && write(key, !original.value);
   const patch = computed(() => changes(draft.value, original.value, writable));
   const dirty = computed(() => editableDraft.value && (hasBatch.value || !!Object.keys(patch.value).length || extra.dirty.value));
+  const ticketTable = ref<RecordTableHandle>();
+  const checkedTickets = ref<Id[]>([]);
+  const visibleTickets = ref<Id[]>([]);
+  const validTickets = ref<Id[]>([]);
+  const canPrint = computed(() => original.value?.status === 'APPROVED' && canPrintTickets(user));
+  const printBlocked = computed(() => !isOpen.value || busy.value || dirty.value || failed.value || tab.value !== 'cards' || !!ticketTable.value?.allColumnsHidden);
+  function ticketRows(rows: Bundle[]) {
+    visibleTickets.value = rows.map((row) => row.id);
+    validTickets.value = rows.filter(printable).map((row) => row.id);
+    const selected = new Set(checkedTickets.value);
+    checkedTickets.value = validTickets.value.filter((id) => selected.has(id));
+  }
+  const ticketSelection = computed(() => canPrint.value ? {
+    selectedRowKeys: checkedTickets.value,
+    getCheckboxProps: (row: Bundle) => ({ disabled: printBlocked.value || !printable(row) }),
+    onChange(keys: (string | number)[]) {
+      if (!canPrint.value || printBlocked.value) return;
+      const selected = new Set(keys);
+      checkedTickets.value = validTickets.value.filter((id) => selected.has(id));
+    },
+  } : undefined);
+  watch([original, canPrint, () => user.permissionVersion, () => user.loginStamp], () => {
+    checkedTickets.value = [];
+  }, { flush: 'sync' });
   const visibleFields = computed(() => editable.filter((key) => view(key) && (!batchMode.value || !['quantity', 'cutDate'].includes(key))));
   const summary = computed(() => (['actualQty', 'layers', 'ratio', 'bundleSize'].every(view) ? bundleSummary(draft.value) : ''));
   const sourceLabels = computed(() => (['mpsNumber', 'scheduleNumber', 'itemCode', 'color', 'sizeName'] as const).filter(view));
