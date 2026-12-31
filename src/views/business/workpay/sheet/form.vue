@@ -163,6 +163,8 @@
 <script setup lang="ts">
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { canReferenceSource } from '/@/components/business/design/reference-fields';
+  import { mpsSourceVisible } from '/@/components/business/design/modules';
+  import { canQueryItem, itemStageAccess } from '/@/api/business/product/item/item-stage';
   import { referenceId, useOptionNotes, useSourceColumns } from '/@/components/business/workforce/references';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
@@ -238,9 +240,13 @@
   const dirty = computed(() => open.value && !blocked.value && !opening.value && (extra.dirty.value || JSON.stringify(draft.value) !== initial.value));
   // 工票候选和父计划资料分别核权。缺少计划编号权时仍可按原工票权限选择。
   const canSeeSource = () => ['items', 'kind', 'sourceId'].every(view);
+  // 无可见扩展时也要复核固定的制单、订单配码与款号授权。不能靠动态引用替代工票的上游权限。
+  const stages = computed(() => itemStageAccess(user));
   const canTicket = () => user.permissionsReady && canSeeSource() && user.hasPermission('cutting:plan:query') &&
-    user.hasPermission('mps:order:query') && ['mpsLineId', 'tickets', 'ticketNo', 'ticketQty', 'ticketStatus', 'status']
-      .every((key) => user.canViewField('cuttingPlan', key));
+    user.hasPermission('mps:order:query') && mpsSourceVisible(user) && canQueryItem(user) &&
+    ['number', 'status', 'lines', 'productionLineId', 'quantity'].every((key) => user.canViewField('mpsOrder', key)) &&
+    user.canViewField('productionOrderLine', 'quantity') &&
+    ['mpsLineId', 'tickets', 'ticketNo', 'ticketQty', 'ticketStatus', 'status'].every((key) => user.canViewField('cuttingPlan', key));
   const canPlan = () => canTicket() && user.canViewField('cuttingPlan', 'number') && canReferenceSource('cuttingPlan', user);
   const canLookup = (kind?: Kind) => linked(kind) && write('sourceId') && (
     kind === 'CUT' ? canTicket() : user.hasPermission(kind === 'QUALITY' ? 'quality:workshop:query' : 'dispatch:job:query')
@@ -367,10 +373,12 @@
     adjustment.value = undefined;
   }
   watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query')], close, { flush: 'sync' });
-  watch([canTicket, canPlan], ([tickets, plans], [hadTickets, hadPlans]) => {
-    if (open.value && (opening.value || draft.value.items?.some((row) => row.kind === 'CUT')) &&
-        ((hadTickets && !tickets) || (hadPlans && !plans))) close();
-  }, { flush: 'sync' });
+  watch([canTicket, canPlan, () => stages.value.formal, () => stages.value.design],
+    ([tickets, plans, formal, design], [hadTickets, hadPlans, hadFormal, hadDesign]) => {
+      // 工票回包不附带款号阶段，失去任一原有阶段后须按新范围重选。
+      if (open.value && (opening.value || draft.value.items?.some((row) => row.kind === 'CUT')) &&
+          ((hadTickets && !tickets) || (hadPlans && !plans) || (hadFormal && !formal) || (hadDesign && !design))) close();
+    }, { flush: 'sync' });
   onBeforeUnmount(close);
   const activeRecord = (token: number) => token === sequence && open.value && can('query') && isCurrentSession(session);
   async function fill(row?: Saved, retain = false) {

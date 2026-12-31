@@ -7,11 +7,11 @@ import type { Item, Saved, Sheet } from '/@/api/business/workpay/sheet/sheet-mod
 const api = vi.hoisted(() => ({
   save: vi.fn(), detail: vi.fn(), load: vi.fn(), success: vi.fn(), warning: vi.fn(), reload: vi.fn(),
   reset: vi.fn(), restore: vi.fn(), active: true, denied: new Set<string>(),
-  adjust: vi.fn(), tickets: vi.fn(), reference: vi.fn(),
+  adjust: vi.fn(), tickets: vi.fn(), reference: vi.fn(), resources: new Set<string>(),
 }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
-    permissionsReady: true, dynamicResources: new Set(['cuttingPlan']),
+    permissionsReady: true, dynamicResources: api.resources,
     hasPermission: (key: string) => !api.denied.has(key),
     canViewField: (resource: string, key: string) => !api.denied.has(resource + '.' + key),
     canEditField: () => true,
@@ -57,6 +57,7 @@ interface State {
   remove: (row: Item) => void;
   choices: Choice[];
   searching: boolean;
+  kindOptions: { value: string }[];
   panel: { captureScroll: () => () => Promise<void>; resetChanges: () => void };
   dirty: boolean;
   editable: boolean;
@@ -84,6 +85,7 @@ function mount() {
 beforeEach(() => {
   api.active = true;
   api.denied = reactive(new Set<string>());
+  api.resources = reactive(new Set(['cuttingPlan']));
   api.reference.mockImplementation((_path, { ids = '' }) => ({ data: {
     columns: [{ code: 'ext_demo', label: '演示标记' }],
     rows: ids.split(',').filter(Boolean).map((id: string) => ({ id, values: { ext_demo: 'DEMO-' + id } })),
@@ -338,4 +340,57 @@ it('读取工资详情期间撤掉计划字段，旧响应不能保留父键，�
   await settle();
   expect(form.sourceFields).toEqual([]);
   expect(api.reference).not.toHaveBeenCalled();
+});
+
+it.each([
+  'order:productionorder:query', 'product:item:query', 'product:item:queryFormalItem', 'productItem.code',
+  'mpsOrder.productionId', 'mpsOrder.number', 'mpsOrder.status', 'mpsOrder.lines', 'mpsOrder.productionLineId',
+  'mpsOrder.quantity', 'productionOrder.adjustmentStatus', 'productionOrderLine.itemId', 'productionOrderLine.quantity',
+])('没有计划扩展和编号权时，撤 %s 也须清草稿、禁查票，恢复后可重选', async (permission) => {
+  api.resources.clear();
+  api.denied.add('cuttingPlan.number');
+  api.denied.add('product:item:queryDesignItem');
+  const { form, row } = await beginCut();
+  expect(form.kindOptions.some((k) => k.value === 'CUT')).toBe(true);
+  api.tickets.mockResolvedValueOnce({ data: tickets });
+  await form.lookup(row);
+  form.choose(row, tickets[0].id, form.choices[0]);
+  expect(row.sourceId).toBe(tickets[0].id);
+  expect(row.cuttingPlanId).toBeUndefined();
+  api.denied.add(permission);
+  expect(form.open).toBe(false);
+  expect(form.draft).toEqual({});
+  await form.showModal();
+  expect(form.kindOptions.some((k) => k.value === 'CUT')).toBe(false);
+  const next = form.draft.items![0];
+  form.chooseKind(next, 'CUT');
+  await form.lookup(next);
+  expect(api.tickets).toHaveBeenCalledOnce();
+  api.denied.delete(permission);
+  expect(form.kindOptions.some((k) => k.value === 'CUT')).toBe(true);
+  expect(next.sourceId).toBeUndefined();
+  api.tickets.mockResolvedValueOnce({ data: tickets });
+  await form.lookup(next);
+  expect(api.tickets).toHaveBeenCalledTimes(2);
+  expect(api.reference).not.toHaveBeenCalled();
+});
+
+it('双阶段收窄时旧票不可沿用，不影响独立手填草稿', async () => {
+  api.resources.clear();
+  const { form, row } = await beginCut();
+  const late = defer<{ data: typeof tickets }>();
+  api.tickets.mockReturnValueOnce(late.promise);
+  const pending = form.lookup(row);
+  api.denied.add('product:item:queryFormalItem');
+  expect(form.open).toBe(false);
+  late.resolve({ data: tickets });
+  await pending;
+  expect(form.choices).toEqual([]);
+  await form.showModal();
+  expect(form.kindOptions.some((k) => k.value === 'CUT')).toBe(true);
+  Object.assign(form.draft.items![0], item);
+  api.denied.add('product:item:queryDesignItem');
+  expect(form.open).toBe(true);
+  expect(form.draft.items![0].processName).toBe(item.processName);
+  expect(form.kindOptions.some((k) => k.value === 'CUT')).toBe(false);
 });
