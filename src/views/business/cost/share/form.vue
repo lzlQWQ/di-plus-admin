@@ -63,8 +63,10 @@
             <a-col v-if="creating && canWage" :xs="24" :md="12">
               <a-form-item label="本月已结转工资单">
                 <a-select
-                  v-model:value="sheet.wageId"
-                  :disabled="busy || stale || !sheet.date"
+                  :value="sheet.wageId"
+                  :loading="loadingWages"
+                  @change="chooseWage"
+                  :disabled="busy || !choosingWage"
                   allow-clear
                   show-search
                   :filter-option="false"
@@ -155,7 +157,10 @@
               </a-form-item>
               <a-form-item v-if="fromMps" required label="制单">
                 <a-select
-                  v-model:value="item.mpsId"
+                  :value="item.mpsId"
+                :disabled="busy || !choosingOrder"
+                :loading="loadingOrders"
+                @change="chooseOrder"
                   allow-clear
                   show-search
                   :filter-option="false"
@@ -245,7 +250,9 @@
   import { message, Modal } from 'ant-design-vue';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { decimalInput, displayDecimal } from '/@/lib/decimal';
+  import { compareNumber, decimalInput, displayDecimal } from '/@/lib/decimal';
+  import { referenceId } from '/@/components/business/workforce/references';
+  import { canQueryItem } from '/@/api/business/product/item/item-stage';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -266,7 +273,7 @@
   import FieldSlot from '/@/components/business/design/field-slot.vue';
   import { workpayApi } from '/@/api/business/workpay/sheet/sheet-api';
   import { costApi } from '/@/api/business/cost/cost-api';
-  import { costAccess } from '/@/api/business/cost/cost-model';
+  import { costAccess, type CostRow } from '/@/api/business/cost/cost-model';
   import { costShareApi } from '/@/api/business/cost/share/share-api';
   import {
     headings,
@@ -312,7 +319,10 @@
   const independent = computed(() => ['project', 'quantity', 'cost'].every(lineAdd));
   const access = costAccess(user);
   const canMps = computed(
-    () => lineAdd('mpsId') && lineView('number') && access.allowed() && ['number', 'confirmed', 'totalQuantity', 'totalAmount'].every(access.view)
+    // 追加时按实时核算可操作权限核对。核算列表里的已确认快照本身不能证明仍可分摊。
+    () => lineAdd('mpsId') && lineView('number') && canQueryItem(user) && access.allowed() &&
+      ['number', 'confirmed', 'changed', 'issues', 'totalQuantity', 'totalAmount', 'unitCost'].every(access.view) &&
+      ['kind', 'kindCode', 'sourceNo', 'name', 'quantity', 'price', 'amount', 'issue'].every(access.line)
   );
   const allocations = ref<Project[]>();
   const canAccumulate = computed(
@@ -410,14 +420,16 @@
     if (dirty.value) return message.info('请先保存当前页签，或取消并放弃修改');
     tab.value = next as Action;
   }
-  type Option = { label: string; value: Id };
+  type DisplayOption = { label: string; value: Id };
+  type Option = DisplayOption & { generation: number; version: number; revision?: number };
+  const loadingWages = ref(false), loadingOrders = ref(false);
   const wages = ref<Option[]>([]),
     orders = ref<Option[]>([]);
   const pickingWage = ref(false),
     pickingOrder = ref(false);
   const choosingWage = computed(() => referencesReady.value && creating.value && !!sheet.value.date && canWage.value && user.hasPermission('cost:share:add'));
   const choosingOrder = computed(() => referencesReady.value && tab.value === 'append' && fromMps.value && can('append') && canMps.value);
-  const wageOptions = useReferenceFields<Option>({
+  const wageOptions = useReferenceFields<DisplayOption>({
     source: 'workpaySheet',
     slot: 'shareWageOption',
     label: '工资单',
@@ -425,7 +437,7 @@
     id: (row) => row.value,
     enabled: () => choosingWage.value && pickingWage.value && wages.value.length > 0,
   });
-  const orderOptions = useReferenceFields<Option>({
+  const orderOptions = useReferenceFields<DisplayOption>({
     source: 'mpsOrder',
     slot: 'shareOrderOption',
     label: '制单',
@@ -436,38 +448,106 @@
   let wageSeq = 0,
     orderSeq = 0,
     sequence = 0;
-  watch(
-    () => sheet.value.date,
-    () => {
-      if (creating.value) {
-        wageSeq++;
-        wages.value = [];
-        delete sheet.value.wageId;
-      }
-    }
-  );
+  const wageMonth = computed(() => sheet.value.date?.slice(0, 7));
+  function clearWages() {
+    wageSeq++;
+    loadingWages.value = pickingWage.value = false;
+    wages.value = [];
+    if (creating.value) delete sheet.value.wageId;
+  }
+  function clearOrders() {
+    orderSeq++;
+    loadingOrders.value = pickingOrder.value = false;
+    orders.value = [];
+    delete item.value.mpsId;
+  }
+  // 月份或来源切换不清手填项目和备注。隐藏的来源不能在切回时自动复活。
+  watch(wageMonth, clearWages, { flush: 'sync' });
+  watch(choosingWage, (on) => { if (!on) clearWages(); }, { flush: 'sync' });
+  watch(choosingOrder, (on) => { if (!on) clearOrders(); }, { flush: 'sync' });
+  const unique = (rows: Option[]) => {
+    const ids = new Set(rows.map((row) => row.value));
+    return ids.size === rows.length ? rows : [];
+  };
   async function loadWages(number: string) {
-    if (!canWage.value || !sheet.value.date) return;
-    const token = ++wageSeq,
-      session = captureSession();
+    const month = wageMonth.value;
+    if (!choosingWage.value || busy.value || !month) return;
+    const token = ++wageSeq, session = captureSession();
+    wages.value = [];
+    loadingWages.value = true;
     try {
-      const { data } = await workpayApi.page({ pageNum: 1, pageSize: PAGE_SIZE, month: sheet.value.date.slice(0, 7), status: 'POSTED', number });
-      if (isCurrentSession(session) && token === wageSeq && canWage.value)
-        wages.value = data.list.flatMap((r) => (r.number ? [{ value: r.id, label: r.number }] : []));
+      const { data } = await workpayApi.page({ pageNum: 1, pageSize: PAGE_SIZE, month, status: 'POSTED', number });
+      if (!isCurrentSession(session) || token !== wageSeq || !choosingWage.value || month !== wageMonth.value) return;
+      // 隐藏绩效会使工资金额不可读。不得只凭单号展示其动态列，或把零额和厘以下数值四舍五入。
+      wages.value = unique(data.list.flatMap((r) =>
+        referenceId(r.id) && r.number?.trim() && referenceId(r.employeeId) && r.month === month && r.status === 'POSTED' &&
+        Number.isSafeInteger(r.version) && r.version >= 0 && typeof r.amount === 'string' &&
+        /^\d+(?:\.\d{1,2}0*)?$/.test(r.amount) && compareNumber(r.amount, '0') === 1
+          ? [{ value: r.id, label: r.number, generation: token, version: r.version }] : []
+      ));
     } catch {
-      if (isCurrentSession(session) && token === wageSeq) wages.value = [];
+      if (token === wageSeq && isCurrentSession(session)) message.warning('工资单查询失败，请核对权限后重试');
+    } finally {
+      if (token === wageSeq) loadingWages.value = false;
     }
   }
+  function chooseWage(value?: Id, option?: Option) {
+    if (!choosingWage.value || busy.value) return;
+    if (value == null) return clearWages();
+    if (loadingWages.value || option?.generation !== wageSeq || option.value !== value) return;
+    const row = wages.value.find((r) => r.value === value && r.generation === wageSeq);
+    if (row) sheet.value.wageId = row.value;
+  }
+  function usableCost(row: CostRow) {
+    return referenceId(row.id) && row.number?.trim() && row.confirmed === true && row.changed !== true && row.canOperate !== false &&
+      row.version != null && Number.isSafeInteger(row.version) && row.version >= 0 &&
+      row.revision != null && Number.isSafeInteger(row.revision) && row.revision > 0 &&
+      compareNumber(row.totalQuantity, '0') === 1 && [0, 1].includes(compareNumber(row.totalAmount, '0') ?? -1);
+  }
   async function loadOrders(keyword: string) {
-    if (!canMps.value) return;
-    const token = ++orderSeq,
-      session = captureSession();
+    if (!choosingOrder.value || busy.value) return;
+    const token = ++orderSeq, session = captureSession();
+    orders.value = [];
+    loadingOrders.value = true;
     try {
       const { data } = await costApi.page({ pageNum: 1, pageSize: PAGE_SIZE, confirmed: true, keyword });
-      if (isCurrentSession(session) && token === orderSeq && canMps.value)
-        orders.value = data.list.flatMap((r) => (r.number ? [{ value: r.id, label: r.number }] : []));
+      if (!isCurrentSession(session) || token !== orderSeq || !choosingOrder.value) return;
+      orders.value = unique(data.list.flatMap((r) => usableCost(r)
+        ? [{ value: r.id, label: r.number!, generation: token, version: r.version!, revision: r.revision }] : []));
     } catch {
-      if (isCurrentSession(session) && token === orderSeq) orders.value = [];
+      if (token === orderSeq && isCurrentSession(session)) message.warning('制单查询失败，请核对核算权限后重试');
+    } finally {
+      if (token === orderSeq) loadingOrders.value = false;
+    }
+  }
+  async function chooseOrder(value?: Id, option?: Option) {
+    if (!choosingOrder.value || busy.value) return;
+    if (value == null) return clearOrders();
+    if (loadingOrders.value || option?.generation !== orderSeq || option.value !== value) return;
+    const row = orders.value.find((r) => r.value === value && r.generation === orderSeq);
+    if (!row) return;
+    const token = ++orderSeq, session = captureSession();
+    const current = () => token === orderSeq && isCurrentSession(session) && choosingOrder.value;
+    delete item.value.mpsId;
+    loadingOrders.value = true;
+    try {
+      // 仅复核用户选中的一张制单。列表不给实时变动标志，不能将空值当作“未变更”。
+      const { data } = await costApi.detail(row.value);
+      if (!current()) return;
+      if (data?.id !== row.value || data.number !== row.label || data.version !== row.version || data.revision !== row.revision ||
+          !usableCost(data) || data.changed !== false || data.canOperate !== true) {
+        clearOrders();
+        message.warning('制单核算已变化或不再可用，请重新查询');
+        return;
+      }
+      item.value.mpsId = row.value;
+    } catch {
+      if (current()) {
+        clearOrders();
+        message.warning('制单核算复核失败，请重新查询');
+      }
+    } finally {
+      if (token === orderSeq) loadingOrders.value = false;
     }
   }
   async function toggleAllocations() {
@@ -508,12 +588,8 @@
     if (busy.value || !user.hasPermission('cost:share:query')) return;
     const token = ++sequence,
       session = captureSession();
-    wageSeq++;
-    orderSeq++;
-    pickingWage.value = false;
-    pickingOrder.value = false;
-    orders.value = [];
-    wages.value = [];
+    clearWages();
+    clearOrders();
     ready.value = false;
     busy.value = true;
     opened.value = true;
@@ -549,6 +625,7 @@
   async function submit(op: Action | 'create') {
     if (busy.value || !ready.value || stale.value || !user.hasPermission('cost:share:query')) return;
     if (op === 'create' ? !creating.value || !user.hasPermission('cost:share:add') : !can(op)) return;
+    if (loadingWages.value || loadingOrders.value) return message.info('请等待来源核对完成');
     const token = sequence,
       session = captureSession();
     const valid = () => token === sequence && isCurrentSession(session) && opened.value;
@@ -602,6 +679,7 @@
               return rowFields.patch('projects', r, original.value.projects?.find((p) => p.id === r.id), out) ? [out] : [];
             });
         } else if (op === 'append') {
+          if (fromMps.value && !choosingOrder.value) return message.warning('请重新选择项目来源');
           const selected = newProject(item.value, fromMps.value, lineAdd('quote'));
           if (fromMps.value ? !selected.mpsId : !selected.project || selected.quantity == null || selected.cost == null)
             return message.warning('请补齐项目资料');

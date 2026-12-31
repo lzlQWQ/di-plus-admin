@@ -188,7 +188,7 @@ const trial = {
 const cleanups: (() => void)[] = [];
 beforeEach(() => {
   vi.resetAllMocks();
-  api.denied.clear();
+  api.denied = reactive(new Set<string>());
   api.layout = 'ready';
   api.resources.clear();
   api.references.mockImplementation(async (path: string, params: { ids?: string; view: string }) => ({
@@ -369,6 +369,10 @@ it('独立备注保存刷新后选中原制单，已被筛除时不落到其他�
   await settle();
   expect(find('report-note').props.row).toBeUndefined();
 });
+const postedWage = { id: '9007199254741689', number: 'GZ-01', month: '2026-12', employeeId: '88', status: 'POSTED', amount: '80.0000', version: 4 };
+const confirmedCost = (row: CostRow) => ({
+  id: row.id, number: row.number, version: 3, revision: 2, totalQuantity: '8', totalAmount: '24.00', confirmed: true,
+});
 async function newShare() {
   share.page.mockResolvedValueOnce({ data: { list: [], total: 0 } });
   const mounted = await mount(true);
@@ -401,7 +405,7 @@ it.each(['personnel:employee:query', 'personnelEmployee.name'])('没有 %s 时�
 });
 it('工资单与已确认制单分别读取候选列表及已选详情，按制单主键展示项目，提交只保留引用键', async () => {
   api.resources.add('workpaySheet').add('mpsOrder');
-  const wage = { id: '9007199254741689', number: 'GZ-01' };
+  const wage = postedWage;
   api.wages.mockResolvedValue({ data: { list: [wage] } });
   const { root, find, field } = await newShare();
   const picker = field('本月已结转工资单', 'a-select');
@@ -410,9 +414,9 @@ it('工资单与已确认制单分别读取候选列表及已选详情，按制�
   await settle();
   await settle();
   expect(api.references).toHaveBeenCalledWith('/admin/pageFields/workpaySheet/references', { view: 'list', ids: wage.id });
-  expect(picker.props.options).toEqual([{ label: wage.number, value: wage.id }]);
+  expect(picker.props.options).toMatchObject([{ label: wage.number, value: wage.id }]);
   expect(content(picker)).toContain('workpaySheet/list/' + wage.id);
-  picker.props['onUpdate:value'](wage.id);
+  picker.props.onChange(wage.id, picker.props.options[0]);
   picker.props.onDropdownVisibleChange(false);
   await settle();
   await settle();
@@ -429,13 +433,16 @@ it('工资单与已确认制单分别读取候选列表及已选详情，按制�
   field('项目来源', 'a-radio-group').props['onUpdate:value'](true);
   await settle();
   const order = field('制单', 'a-select');
+  api.page.mockResolvedValueOnce({ data: { list: [confirmedCost(first), confirmedCost(second)], total: 2 } });
   order.props.onDropdownVisibleChange(true);
   await order.props.onFocus();
   await settle();
   await settle();
   expect(api.references).toHaveBeenCalledWith('/admin/pageFields/mpsOrder/references', { view: 'list', ids: first.id + ',' + second.id });
   expect(content(order)).toContain('mpsOrder/list/' + second.id);
-  order.props['onUpdate:value'](second.id);
+  api.detail.mockResolvedValueOnce({ data: { ...confirmedCost(second), canOperate: true, changed: false } });
+  await order.props.onChange(second.id, order.props.options[1]);
+  expect(api.detail).toHaveBeenLastCalledWith(second.id);
   order.props.onDropdownVisibleChange(false);
   await settle();
   await settle();
@@ -715,4 +722,135 @@ it('迟到响应不能覆盖新制单', async () => {
   resolve({ data: trial });
   await settle();
   expect(content(find('panel'))).toContain('42.12');
+});
+
+it('只显示本月已过账、人员可见且金额可按分计入的工资，重复主键不取首行', async () => {
+  api.resources.add('workpaySheet');
+  const { field } = await newShare();
+  const picker = field('本月已结转工资单', 'a-select');
+  const rejected = [{ status: 'DRAFT' }, { month: '2026-11' }, { employeeId: undefined }, { amount: undefined },
+    { amount: '0' }, { amount: '1.001' }, { number: ' ' }, { version: -1 }, { id: '0' }];
+  api.wages.mockResolvedValueOnce({ data: { list: [
+    ...rejected.map((patch, i) => ({ ...postedWage, id: String(900 + i), ...patch })), postedWage,
+  ] } });
+  picker.props.onDropdownVisibleChange(true);
+  await picker.props.onFocus();
+  await settle();
+  await settle();
+  expect(picker.props.options).toMatchObject([{ value: postedWage.id }]);
+  expect(api.references).toHaveBeenCalledExactlyOnceWith('/admin/pageFields/workpaySheet/references', { view: 'list', ids: postedWage.id });
+  api.wages.mockResolvedValueOnce({ data: { list: [postedWage, { ...postedWage, number: 'GZ-02' }] } });
+  await picker.props.onSearch('GZ');
+  await settle();
+  expect(picker.props.options).toEqual([]);
+});
+
+it('换月后工资旧候选与迟到响应均失效，重新搜索时沿用同一键也必须重新选', async () => {
+  api.resources.add('workpaySheet');
+  const { field } = await newShare();
+  const picker = field('本月已结转工资单', 'a-select');
+  const date = field('归属日期', 'a-date-picker');
+  api.wages.mockResolvedValue({ data: { list: [postedWage] } });
+  await picker.props.onFocus();
+  await settle();
+  const prior = picker.props.options[0];
+  picker.props.onChange(postedWage.id, prior);
+  await settle();
+  expect(picker.props.value).toBe(postedWage.id);
+  date.props['onUpdate:value']('2026-12-31');
+  await settle();
+  expect(picker.props.value).toBe(postedWage.id);
+  let resolve!: (value: unknown) => void;
+  api.wages.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+  const pending = picker.props.onSearch('GZ');
+  await settle();
+  expect(picker.props.options).toEqual([]);
+  date.props['onUpdate:value']('2027-01-02');
+  date.props['onUpdate:value'](sheet.date);
+  resolve({ data: { list: [postedWage] } });
+  await pending;
+  await settle();
+  expect(picker.props.options).toEqual([]);
+  expect(picker.props.value).toBeUndefined();
+  await picker.props.onFocus();
+  await settle();
+  picker.props.onChange(postedWage.id, prior);
+  await settle();
+  expect(picker.props.value).toBeUndefined();
+  picker.props.onChange(postedWage.id, picker.props.options[0]);
+  await settle();
+  expect(picker.props.value).toBe(postedWage.id);
+  api.denied.add('personnelEmployee.name');
+  await settle();
+  api.denied.clear();
+  await settle();
+  expect(field('本月已结转工资单', 'a-select').props.value).toBeUndefined();
+  expect(field('费用科目', 'a-input').props.value).toContain('管理费');
+});
+
+async function appendFromOrder() {
+  api.resources.add('mpsOrder');
+  const form = await newShare();
+  await click(form.root, '生成待摊单');
+  form.find('a-tabs').props.onChange('append');
+  await settle();
+  const source = form.field('项目来源', 'a-radio-group');
+  source.props['onUpdate:value'](true);
+  await settle();
+  const picker = form.field('制单', 'a-select');
+  api.page.mockResolvedValue({ data: { list: [confirmedCost(first)] } });
+  await picker.props.onFocus();
+  await settle();
+  return { ...form, picker, source };
+}
+
+it.each([
+  { changed: true }, { changed: undefined }, { canOperate: false }, { confirmed: false }, { id: second.id },
+  { number: '其他' }, { version: 4 }, { revision: 3 }, { totalAmount: undefined }, { totalQuantity: '0' },
+])('原确认制单复查失效时不绑定、不显示其已选引用、不追加 %o', async (patch) => {
+  const { find, picker } = await appendFromOrder();
+  api.detail.mockResolvedValueOnce({ data: { ...confirmedCost(first), changed: false, canOperate: true, ...patch } });
+  await picker.props.onChange(first.id, picker.props.options[0]);
+  await settle();
+  expect(picker.props.value).toBeUndefined();
+  expect(content(find('panel'))).not.toContain('mpsOrder/detail/' + first.id);
+  await click(find('panel'), '追加项目');
+  expect(share.append).not.toHaveBeenCalled();
+});
+
+it('隐去成本及尚未确认的制单不应成为候选，切来源或撤权后旧核算响应不能重新绑定', async () => {
+  const { field, source, picker } = await appendFromOrder();
+  const old = picker.props.options[0];
+  const confirmed = confirmedCost(first);
+  api.page.mockResolvedValueOnce({ data: { list: [
+    { ...confirmedCost(second), totalAmount: undefined }, { ...confirmed, confirmed: false }, confirmed,
+  ] } });
+  await picker.props.onSearch('ZD');
+  await settle();
+  expect(picker.props.options).toMatchObject([{ value: first.id }]);
+  api.detail.mockClear();
+  await picker.props.onChange(first.id, old);
+  expect(api.detail).not.toHaveBeenCalled();
+  let resolve!: (value: unknown) => void;
+  api.detail.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+  const pending = picker.props.onChange(first.id, picker.props.options[0]);
+  source.props['onUpdate:value'](false);
+  source.props['onUpdate:value'](true);
+  resolve({ data: { ...confirmed, changed: false, canOperate: true } });
+  await pending;
+  await settle();
+  const fresh = field('制单', 'a-select');
+  expect(fresh.props.value).toBeUndefined();
+  expect(fresh.props.options).toEqual([]);
+  await fresh.props.onFocus();
+  await settle();
+  api.detail.mockResolvedValueOnce({ data: { ...confirmed, changed: false, canOperate: true } });
+  await fresh.props.onChange(first.id, fresh.props.options[0]);
+  await settle();
+  expect(fresh.props.value).toBe(first.id);
+  api.denied.add('mpsCost.changed');
+  await settle();
+  api.denied.clear();
+  await settle();
+  expect(field('制单', 'a-select').props.value).toBeUndefined();
 });
