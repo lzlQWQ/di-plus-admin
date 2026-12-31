@@ -11,22 +11,25 @@
     <div class="pick">
       <a-space wrap>
         <a-radio-group
-          v-if="canScanSku"
-          v-model:value="mode"
+          v-if="canScanSku || canLocate"
+          :value="mode"
           button-style="solid"
           aria-label="查找方式"
-          @change="switchMode"
+          @update:value="switchMode"
         >
           <a-radio-button value="lot">批号</a-radio-button>
-          <a-radio-button value="sku">成品条码</a-radio-button>
+          <a-radio-button v-if="canScanSku" value="sku">成品条码</a-radio-button>
+          <a-radio-button v-if="canLocate" value="OUT">原调出批</a-radio-button>
+          <a-radio-button v-if="canLocate" value="IN">原调入批</a-radio-button>
         </a-radio-group>
         <a-input-search
           ref="input"
           v-model:value="search"
           allow-clear
           autofocus
-          :placeholder="byBarcode ? '扫描或输入完整成品条码后回车' : sourceLine ? '输入' + sourceName + '号后回车' : selfin ? '输入报工单号后回车' : view('mpsLineId') ? '批号 / 制单号' : '输入批号或扫码后回车'"
-          :aria-label="byBarcode ? '成品条码' : sourceLine ? sourceName + '号' : selfin ? '生产报工单号' : '批号或条码'"
+          :disabled="!!side && loading"
+          :placeholder="side ? '输入完整调拨单号后回车' : byBarcode ? '扫描或输入完整成品条码后回车' : sourceLine ? '输入' + sourceName + '号后回车' : selfin ? '输入报工单号后回车' : view('mpsLineId') ? '批号 / 制单号' : '输入批号或扫码后回车'"
+          :aria-label="side ? '原调拨单号' : byBarcode ? '成品条码' : sourceLine ? sourceName + '号' : selfin ? '生产报工单号' : '批号或条码'"
           enter-button="查询"
           style="width: min(368px, 70vw)"
           @search="queue"
@@ -44,12 +47,16 @@
         仅列出同仓、同客户的已过账{{ sourceName }}明细。可按“单号#行号”精确查找，支持跨单勾选。
         {{ kind === 'sale' ? '沿用配货预占，过账时扣减实存。' : '按原批次退回，保存时复核可退量。' }}
       </span>
+      <span v-else-if="side" class="hint">
+        {{ side === 'IN' ? '查原单调入本仓的新批次。' : '查原单从本仓调出的原批次。' }}
+        仅查已过账原单的当前可用批次，带入后按本单重新调拨。如需冲销，请回原单操作。切换单号或查找方式前请先带入或清空已选。
+      </span>
       <span v-else-if="byBarcode" class="hint">按已审核条码精确查找规格。历史未分规格且款色码有歧义时请改用批号。唯一批次自动勾选，同款多批请核对货位后勾选。连续扫码保留已选。</span>
       <span v-else-if="kind === 'factoryreject'" class="hint">仅列出所选加工厂的原批次及可追溯至该厂的调拨批次，请核对批号和规格后填写退厂数量。</span>
       <span v-else class="hint"
         >批号唯一匹配时自动勾选，连续扫码保留已选。可先选批次，带入后再填{{ caption }}。{{ count ? '相同批次只能盘点一次。' : '' }}</span
       >
-      <a-alert v-if="failed" :message="'读取' + sourceName + '失败，已保留勾选。请重新查询。'" type="error" show-icon />
+      <a-alert v-if="failed" :message="side ? '无法核实原调拨批次，请重新查询并勾选。' : '读取' + sourceName + '失败，已保留勾选。请重新查询。'" type="error" show-icon />
       <span v-if="referenceFailed" class="hint" role="status">
         部分引用字段未加载 <a-button type="link" size="small" @click="retryReferences">重试</a-button>
       </span>
@@ -100,7 +107,8 @@
         <template #emptyText>{{
           !matched.length && rows.length ? '当前筛选无匹配行，请调整表头筛选' : sourceLine
             ? '没有可带入的' + sourceName + '，请核对客户、仓库、过账状态、余量与授权范围'
-            : selfin ? '没有可带入的报工单，请核对审核状态、合格余量与授权范围' : '没有可带入的批次，请核对仓库、批号与授权范围'
+            : side ? (lastQuery ? '没有可带入的批次，请核对原单号、调拨方向、仓库、过账状态、可用量与授权范围' : '请输入完整调拨单号查询')
+          : selfin ? '没有可带入的报工单，请核对审核状态、合格余量与授权范围' : '没有可带入的批次，请核对仓库、批号与授权范围'
         }}</template>
       </RecordTable>
       <div class="query-table-page">
@@ -136,6 +144,7 @@
 <script setup lang="ts">
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { ref, computed, nextTick, onBeforeUnmount, watch } from 'vue';
+  import { canLocateTransfer, confirmedTransfer, transferOptions, type TransferSide } from './transfer-lots';
   import { canScanStock } from '../document-permissions';
   import { message } from 'ant-design-vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -181,15 +190,25 @@
   const view = (key: string, row?: Line) =>
     sourceLine && key === 'available' ? canViewRemainder(props.kind) : canView(props.kind, key, row, sourceLine);
   const canScanSku = computed(() => sourceKey === 'lotId' && canScanStock(props.kind));
-  const mode = ref<'sku' | 'lot'>('lot');
+  type Mode = 'sku' | 'lot' | TransferSide;
+  const mode = ref<Mode>('lot');
+  const side = computed(() => mode.value === 'IN' || mode.value === 'OUT' ? mode.value : undefined);
+  const canLocate = computed(() => props.kind === 'transfer' && canLocateTransfer());
   const byBarcode = computed(() => mode.value === 'sku' && canScanSku.value);
   const input = ref<{ focus: () => void }>();
-  function switchMode() {
+  function switchMode(next: Mode) {
+    if (next === mode.value) return;
+    const entering = next === 'IN' || next === 'OUT';
+    if ((entering && !canLocate.value) || (next === 'sku' && !canScanSku.value)) return;
+    const reset = !!side.value || entering;
+    if (reset && selected.value.length) return message.warning('请先带入或清空已选批次');
+    mode.value = next;
     search.value = '';
-    void nextTick(() => input.value?.focus());
+    if (reset) resetPicker();
+    void nextTick(() => input.value?.focus?.());
   }
   function canPick() {
-    if (!view(sourceKey) || !props.warehouse) return false;
+    if (!view(sourceKey) || !props.warehouse || (side.value && !canLocate.value)) return false;
     if (sourceLine || props.kind === 'factoryreject') return !!props.partyId && can(props.kind, 'transfer');
     return !selfin || can(props.kind, 'transfer');
   }
@@ -278,6 +297,15 @@
   // 扫码枪连续回车时必须按输入次序处理，不能因上一批尚未响应就丢失勾选。
   const backlog: { keyword: string; barcode: boolean }[] = [];
   function queue(keyword: string) {
+    if (side.value) {
+      if (loading.value || !canPick() || !isCurrentSession(session)) return;
+      const number = keyword.trim();
+      if (!number || number.length > 100) return message.warning('请输入 1 至 100 字的完整调拨单号');
+      if (selected.value.length && number !== lastQuery.value) return message.warning('请先带入或清空已选批次');
+      search.value = '';
+      void loadTransfer(number, false);
+      return;
+    }
     if (byBarcode.value && keyword.trim().length > 160) {
       message.warning('成品条码最多 160 字，请核对输入');
       return;
@@ -368,19 +396,62 @@
     }
     for (const row of targets.value) row.take = displayDecimal(row[fillKey]);
   }
+  // 原单单独查批，不合并普通扫码队列。确认前重查，换仓、撤权和迟到响应不能把旧批次带回。
+  async function loadTransfer(number: string, confirming: boolean) {
+    const direction = side.value;
+    if (!direction || !canPick() || !isCurrentSession(session)) return;
+    const token = ++epoch;
+    loading.value = true;
+    failed.value = false;
+    lastQuery.value = number;
+    try {
+      const options = await transferOptions(props.warehouse, number, direction);
+      if (token !== epoch || !isCurrentSession(session) || !canPick()) return;
+      const rows = choices('transfer', options, props.lines, props.previous, view);
+      const accepted = confirmedTransfer(selected.value, rows);
+      if (confirming && accepted?.length && !hidden.value && !invalid.value) {
+        emit('append', accepted);
+        return;
+      }
+      if (!accepted) message.warning('原调拨单、批次或可用量已变化，请重新核对并勾选');
+      const retained = new Map(accepted?.map((row) => [row.value, row]));
+      result.value = rows.map((row) => retained.get(row.value) ?? row);
+      selected.value = accepted ?? [];
+      review(false);
+    } catch {
+      if (token !== epoch || !isCurrentSession(session)) return;
+      selected.value = [];
+      result.value = [];
+      review(false);
+      failed.value = true;
+    } finally {
+      if (token === epoch) loading.value = false;
+    }
+  }
   function confirm() {
-    if (ready() && !hidden.value && selected.value.length && !invalid.value) emit('append', selected.value);
+    if (!ready() || hidden.value || !selected.value.length || invalid.value) return;
+    if (!side.value) return emit('append', selected.value);
+    if (search.value.trim() && search.value.trim() !== lastQuery.value) return message.warning('请先核对待查询的调拨单号');
+    void loadTransfer(lastQuery.value, true);
+  }
+  function resetPicker() {
+    ++epoch;
+    backlog.length = 0;
+    loading.value = false;
+    failed.value = false;
+    lastQuery.value = '';
+    review(false);
+    selected.value = [];
+    result.value = [];
+    if (!side.value) void load();
   }
   watch(
     () => [props.kind, props.warehouse, props.documentId, props.partyId, props.skuId, props.salesPo, props.task?.id,
       props.task?.version, props.task?.warehouseId, user.permissionVersion],
     () => {
-      backlog.length = 0;
-      lastQuery.value = '';
-      review(false);
-      selected.value = [];
-      result.value = [];
-      void load();
+      search.value = '';
+      if (side.value && !canLocate.value) mode.value = 'lot';
+      resetPicker();
     },
     { immediate: true }
   );

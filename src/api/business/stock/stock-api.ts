@@ -657,7 +657,7 @@ export function stockApi(kind: Kind) {
       response<DocumentRow>(print ? getRequest(`/admin/stock/${kind}/${id}`, { print: true }) : getRequest(`/admin/stock/${kind}/${id}`)),
     history: (id: Id) => response<{ occurTime: string; operation: string }[]>(getRequest(`/admin/stock/${kind}/${id}/history`)),
     options: (field: string, keyword?: string, parent?: Id, warehouseId?: Id, documentId?: Id,
-      filter?: { barcode: string } | { materialCode: string } | { sourceDocumentIds: string } | { skuId: string }) =>
+      filter?: { barcode: string } | { materialCode: string } | { transferSide: 'IN' | 'OUT' } | { sourceDocumentIds: string } | { skuId: string }) =>
       response<Option[]>(getRequest(`/admin/stock/${kind}/options/${field}`, { keyword, parent, warehouseId, documentId, ...filter })),
     save: (body: DocumentRow, config?: Parameters<typeof postRequest>[2]) =>
       response<string>(body.id ? putRequest(`/admin/stock/${kind}`, body, config) : postRequest(`/admin/stock/${kind}`, body, config)),
