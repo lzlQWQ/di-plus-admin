@@ -338,6 +338,7 @@ ensureClientRender(OrderForm as unknown as Record<string, unknown>, '../order/fo
 ensureClientRender(TransferDialog as unknown as Record<string, unknown>, '../order/components/transfer-dialog.vue');
 
 const formStubs = {
+  'a-spin': container('a-spin'),
   'a-alert': container('a-alert'),
   'a-form': container('a-form'),
   'a-form-item': defineComponent({

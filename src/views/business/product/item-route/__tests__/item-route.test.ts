@@ -233,6 +233,7 @@ vi.mock('../../../../../components/framework/record-list/record-table.vue', () =
 // 正常挂载由款号列表向详情提供页面设计上下文。此处只提供无动态字段的空布局。
 vi.mock('/@/components/business/design/design-tools.vue', () => ({ default: { render: () => null } }));
 vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: container('row-settings') }));
+vi.mock('/@/components/business/design/reference-values.vue', () => ({ default: container('reference-values') }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: container('inline-fields') }));
 vi.mock('/@/components/business/design/page-design', async (importOriginal) => ({
   ...await importOriginal<typeof import('/@/components/business/design/page-design')>(),
@@ -359,7 +360,7 @@ ensureClientRender(CopyRouteModal as Record<string, any>, '../components/copy-ro
 ensureClientRender(ProductItemForm as Record<string, any>, '../../item/form.vue');
 
 function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
-  for (const name of ['a-spin', 'a-space', 'a-tag', 'a-card', 'a-form', 'a-form-item', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-checkbox-group', 'a-checkbox', 'a-empty', 'a-result', 'a-alert']) {
+  for (const name of ['a-spin', 'a-tooltip', 'a-space', 'a-tag', 'a-card', 'a-form', 'a-form-item', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-checkbox-group', 'a-checkbox', 'a-empty', 'a-result', 'a-alert']) {
     app.component(name, container(name));
   }
   app.component(

@@ -127,6 +127,7 @@ function mount(field: 'styleId' | 'materialId') {
     kind: 'order', field, row: { styleId: '51', styleName: '历史款名' }, label: field === 'styleId' ? '款号' : '面辅料', onChange,
   });
   app.component('a-date-picker', container('date-picker'));
+  app.component('a-button', container('button'));
   app.component('a-input', container('input'));
   app.component('a-select', defineComponent({
     inheritAttrs: false,

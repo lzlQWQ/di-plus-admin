@@ -18,7 +18,7 @@ export default defineConfig({
         '**/components/business/__tests__/order.test.ts',
         '**/components/business/__tests__/partner-browser.test.ts',
         '**/components/business/stock/__tests__/allocation-browser.test.ts',
-        '**/components/business/stock/__tests__/form.test.ts',
+        '**/views/business/cutting/plan/__tests__/plan.spec.ts',
         '**/views/business/partner/supplier/__tests__/supplier.test.ts',
         '**/views/business/sales/order/__tests__/order.test.ts',
         '**/components/business/finance/__tests__/form.test.ts',
