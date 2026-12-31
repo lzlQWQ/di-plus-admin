@@ -47,6 +47,34 @@ describe('采购明细进度权限和查询', () => {
     expect(updates('cancelReply', [registered], access(mock('edit:purchaseProgress.replyPoints')))).toEqual([]);
     expect(updates('remind', [registered], access(mock('order:purchaseprogress:remind')))).toEqual([]);
   });
+  it('超时登记和行结案按采购类别查仓库，催复另验经办人，混选不能互借', () => {
+    const user = mock('fabricPurchase.warehouse', 'accessoryPurchase.ownerId');
+    const rights = access(user);
+    const other: ProgressRow = { ...row, id: '2', accessoryFlag: true };
+    const reply = { replyOverDays: 2 };
+    for (const op of ['reply', 'cancelReply', 'remind', 'closeLine', 'reopenLine'] as const) {
+      expect(access(user, () => false).authorized(op)).toBe(false);
+    }
+    expect(rights.authorized('reply')).toBe(true);
+    expect(rights.authorized('remind')).toBe(false);
+    expect(rights.authorized('review')).toBe(true);
+    expect(updates('reply', [row, other], rights, undefined, reply)).toEqual([]);
+    expect(updates('reply', [other], rights, undefined, reply)).toEqual([{ ...base, id: '2', replyOverDays: 2 }]);
+    const registered = { ...other, replyRegisteredAt: '2026-12-29 12:00:00' };
+    expect(updates('cancelReply', [registered], rights)).toEqual([{ ...base, id: '2' }]);
+    expect(updates('remind', [registered], rights)).toEqual([]);
+    expect(updates('remind', [registered], access(mock('fabricPurchase.ownerId')))).toEqual([{ ...base, id: '2' }]);
+    expect(updates('review', [row], rights)).toEqual([base]);
+  });
+  it('复核及采购行结案限制跟进，已结案的未复核行仍可撤销登记', () => {
+    const rights = access(mock());
+    const closed = { ...row, replyRegisteredAt: '2026-12-29', lineClosedAt: '2026-12-30' };
+    expect(updates('remind', [closed], rights)).toEqual([]);
+    expect(updates('cancelReply', [closed], rights)).toEqual([base]);
+    for (const op of ['reply', 'cancelReply', 'remind', 'closeLine', 'reopenLine'] as const) {
+      expect(updates(op, [{ ...closed, reviewed: true }], rights, undefined, { replyOverDays: 2 })).toEqual([]);
+    }
+  });
   it('采购来源导出分类型授权，合并范围不借单类导出权', () => {
     const user = mock('order:accessorypurchase:export');
     expect(access(user).can('export')).toBe(false);

@@ -209,8 +209,17 @@ export function access(user: Access, category: () => boolean | undefined = () =>
       || user.hasPermission(flag ? 'order:accessorypurchase:export' : 'order:fabricpurchase:export')));
   const trace = (field: string) => view('traces') && user.canViewField('purchaseTrace', field);
   const write = (key: keyof Notes) => can('remark') && view('reviewed') && view(key) && user.canEditField('purchaseProgress', key);
+  // 原采购仓库控制超时跟进和行结案，催复还要能查看本类别采购经办人。混合视图按选中行再核。
+  const sourceAction = (op: Operation, accessory?: boolean) => {
+    if (!['reply', 'cancelReply', 'remind', 'closeLine', 'reopenLine'].includes(op)) return true;
+    return [false, true].some((flag) => {
+      if ((category() != null && category() !== flag) || (accessory != null && accessory !== flag) || !source(flag)) return false;
+      const order = flag ? 'accessoryPurchase' : 'fabricPurchase';
+      return user.canViewField(order, 'warehouse') && (op !== 'remind' || user.canViewField(order, 'ownerId'));
+    });
+  };
   const authorized = (op: Operation) => {
-    if (!can(op) || !view('reviewed')) return false;
+    if (!can(op) || !view('reviewed') || !sourceAction(op)) return false;
     if (op === 'remark') return remarkKeys.some(write);
     if (op === 'reply' || op === 'cancelReply') {
       return view('replyRegisteredAt') && ['replyOverDays', 'replyPoints', 'replyReason'].every((key) => view(key) && user.canEditField('purchaseProgress', key));
@@ -221,7 +230,7 @@ export function access(user: Access, category: () => boolean | undefined = () =>
     if (op === 'remind') return view('replyRegisteredAt') && view('replyRemindedAt');
     return true;
   };
-  return { source, allowed, view, can, trace, write, authorized };
+  return { source, allowed, view, can, trace, write, authorized, sourceAction };
 }
 export type ProgressAccess = ReturnType<typeof access>;
 export const keywords = ['orderNo', 'itemCode', 'itemName', 'supplierName', 'productionNo', 'requisitionNo', 'po'] as const;
@@ -267,6 +276,7 @@ export function blockedReason(op: Operation, rows: ProgressRow[], rights: Progre
   if (new Set(rows.map((row) => row.id)).size !== rows.length) return '采购明细重复，请刷新';
   if (rows.some((row) => !row.id || row.version == null || row.revision == null || row.reviewed == null)) return '明细状态不完整，请刷新核对';
   if (rows.some((row) => row.canOperate !== true || (row.accessoryFlag != null && !rights.source(row.accessoryFlag)))) return '所选明细包含只读记录';
+  if (rows.some((row) => !rights.sourceAction(op, row.accessoryFlag))) return '请核对所选采购类别的仓库或经办人查看权限';
   if (rows.some((row) => row.reviewed !== (op === 'unreview'))) return op === 'unreview' ? '请选择已复核的明细' : '请先取消复核或只选择未复核明细';
   if (op === 'reopenLine' && rows.some((row) => !row.lineClosedAt)) return '请选择已结案的采购行';
   if (['reply', 'remind', 'closeLine'].includes(op) && rows.some((row) => !!row.lineClosedAt)) return '该采购行已结案';

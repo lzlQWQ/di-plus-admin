@@ -376,6 +376,29 @@ it('登记回复超时默认两天，未填扣分不传空字符串', async () =
   expect(find('a-modal')).toBeUndefined();
 });
 
+it('回读修订号变大但登记已被撤销时不能显示成功或重复提交', async () => {
+  const { root, find, select } = await mount();
+  api.detail.mockResolvedValue({ data: { ...first, revision: 2 } });
+  await select([first]);
+  await click(root, '登记回复超时');
+  await settle();
+  await find('a-modal').props.onOk();
+  await settle();
+  expect(find('a-alert').props.type).toBe('warning');
+  expect(find('a-alert').props.message).toContain('勿重复提交');
+  await find('a-modal').props.onOk();
+  expect(api.reply).toHaveBeenCalledTimes(1);
+});
+it('当前采购类别没有仓库查看权时，仍能复核但不能登记超时或行结案', async () => {
+  api.denied.add('fabricPurchase.warehouse');
+  api.denied.add('accessoryPurchase.warehouse');
+  const { root } = await mount();
+  expect(content(root)).toContain('复核');
+  expect(content(root)).not.toContain('登记回复超时');
+  expect(content(root)).not.toContain('采购行结案');
+  expect(content(root)).not.toContain('站内催复');
+});
+
 it('点击单号进入详情，保留小数和追溯，切换页签才加载历史', async () => {
   const { root, find } = await mount();
   expect(content(root)).toContain('0.00000011');

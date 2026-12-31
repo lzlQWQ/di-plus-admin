@@ -495,7 +495,7 @@
           Modal.confirm({
             title: '确认' + operations[op] + ' ' + targets.length + ' 条采购明细？',
             content: {
-              review: '复核后将锁定跟进备注及回复超时登记，不会更改库存。',
+              review: '复核后将锁定跟进备注、回复超时登记及撤销、催复和行结案操作，不会更改库存。',
               unreview: '取消复核后，有修改权限的人员可以继续填写跟进备注。',
               remind: '将向原采购经办人发送站内信，同一经办人本次只提醒一次。',
               reopenLine: '撤销行结案后重新计算采购未收和欠交数量。',
@@ -538,13 +538,14 @@
             row.version == null || row.revision == null ||
             fresh.version < row.version || fresh.revision < row.revision ||
             (row.orderId != null && fresh.orderId !== row.orderId) ||
-            (changed.has(row.id) && fresh.revision === row.revision)
+            (changed.has(row.id) && fresh.revision === row.revision) ||
+            (op === 'reply' && (!fresh.replyRegisteredAt || !rights.authorized(op) || !rights.sourceAction(op, fresh.accessoryFlag)))
           ) throw new Error('采购明细或修订号不匹配');
           latest.push(fresh);
         }
         if (op === 'reply') {
           replyTargets.value = latest;
-          replyNotice.value = '已登记 ' + latest.length + ' 条采购明细。需要修改时请先撤销登记。';
+          replyNotice.value = '已登记 ' + latest.length + ' 条采购明细。已复核的明细先取消复核，再撤销登记后修改。';
           const { replyOverDays, replyPoints, replyReason } = latest[0];
           reply.value = { replyOverDays, replyPoints, replyReason };
         }
