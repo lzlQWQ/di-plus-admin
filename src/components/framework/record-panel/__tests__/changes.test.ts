@@ -520,6 +520,22 @@ describe('未保存变更', () => {
     expect(await response).toBe(choice);
   });
 
+  it.each([
+    [true, 0, 'discard'],
+    [true, 1, 'save'],
+    [false, 0, 'stay'],
+  ] as const)('确认框退场期间保留首次选择 %s / %i', async (canSave, first, expected) => {
+    const destroy = vi.fn();
+    modal.confirm.mockReturnValueOnce({ destroy });
+    const response = confirmChanges(['款名'], canSave, '保存', '返回');
+    const { footer, afterClose } = modal.confirm.mock.lastCall![0];
+    footer.children[first].props.onClick();
+    footer.children[1 - first].props.onClick();
+    afterClose();
+    expect(await response).toBe(expected);
+    expect(destroy).toHaveBeenCalledOnce();
+  });
+
   it('无写权时不提供保存，关闭提示框默认继续留在原记录', async () => {
     const response = confirmChanges(['数量'], false);
     const args = modal.confirm.mock.lastCall![0];

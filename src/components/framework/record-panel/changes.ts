@@ -30,8 +30,10 @@ export function confirmChanges(labels: string[], canSave: boolean, action = '保
     ]));
   }
   return new Promise((resolve) => {
-    let decision: LeaveDecision = 'stay';
+    let decision: LeaveDecision | undefined;
     const choose = (choice: LeaveDecision) => {
+      // 退场动画结束前按钮仍可能收到点击，不能反转已经确认的决定。
+      if (decision !== undefined) return;
       decision = choice;
       modal.destroy();
     };
@@ -62,7 +64,7 @@ export function confirmChanges(labels: string[], canSave: boolean, action = '保
         h(Button, { onClick: () => choose('stay') }, () => '继续编辑'),
         h(Button, { onClick: () => choose('discard') }, () => '放弃并' + verb),
       ]),
-      afterClose: () => resolve(decision),
+      afterClose: () => resolve(decision ?? 'stay'),
     });
   });
 }
