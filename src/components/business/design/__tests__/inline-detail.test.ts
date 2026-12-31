@@ -12,7 +12,11 @@ vi.mock('ant-design-vue', () => ({ message: { warning, success: vi.fn() } }));
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => session, isCurrentSession: (value: number) => value === session }));
 
-const user = reactive({ permissionsReady: true, permissionVersion: '1', hasPermission: () => true, canViewField: () => true });
+const user = reactive({
+  permissionsReady: true, permissionVersion: '1', hasPermission: () => true, canViewField: () => true,
+  id: '51', departmentId: '9', sessionGeneration: 1, loginStamp: 'first', pointsList: [{ webPerms: 'system:user:query' }],
+  fieldPermissionMap: new Map<string, { canView: boolean; canEdit: boolean }>(),
+});
 const row = { id: '9223372036854775800', version: 0, extensions: { edit: ['0'], create: ['文本'], hidden: ['隐藏值'], unknown: ['未授权'] } };
 function field(code: string): Visible {
   return {
@@ -42,6 +46,12 @@ beforeEach(() => {
   session = 1;
   revision = 1;
   user.permissionsReady = true;
+  user.sessionGeneration = 1;
+  user.loginStamp = 'first';
+  user.id = '51';
+  user.departmentId = '9';
+  user.pointsList = [{ webPerms: 'system:user:query' }];
+  user.fieldPermissionMap = new Map([['qualityWorkshop:edit', { canView: true, canEdit: true }]]);
   read.mockImplementation(async (url: string) => {
     if (url.endsWith('/extensions')) return { data: { revision, fields: ['edit', 'create', 'hidden'].map(field), appearance: { formHidden: ['hidden'] } } };
     return { data: { rows: [{ ...row, editable: true }] } };
@@ -365,6 +375,37 @@ it.each(['productItem', 'materialItem', 'materialAccessory'] as const)('%s 原�
   expect(design.values.value).toEqual({ ext_a: ['改甲'] });
   await expect(design.publish({ revision: 1, fields: [], actions: [], appearance: { order: [], hidden: [], formHidden: [], buttons: [] } })).rejects.toThrow('页面设置已更新');
   expect(write).not.toHaveBeenCalled();
+});
+
+it.each(['字段', '操作', '部门', '会话', '账号', '重登'])('同授权资料回读保留动态输入和手填筛选，%s实际变化才清除', async reason => {
+  const note = field('edit');
+  note.field.searchable = true;
+  read.mockResolvedValueOnce({ data: { revision, fields: [note] } });
+  const extra = await setup();
+  await extra.load(row.id, row.version, false, row, true);
+  extra.design.values.value.edit = ['手填内容'];
+  extra.design.filters.value = { edit: ['手填查询'] };
+  const before = extra.design.schema.value;
+  user.fieldPermissionMap = new Map([['qualityWorkshop:edit', { canView: true, canEdit: true }]]);
+  user.pointsList = [{ webPerms: 'system:user:query' }];
+  await nextTick();
+  expect(extra.design.schema.value).toBe(before);
+  expect(extra.design.filters.value).toEqual({ edit: ['手填查询'] });
+  expect(extra.attach({})).toEqual({ extensions: { edit: ['手填内容'] } });
+  expect(extra.recordId.value).toBe(row.id);
+  if (reason === '字段') user.fieldPermissionMap = new Map([['qualityWorkshop:edit', { canView: true, canEdit: false }]]);
+  if (reason === '操作') user.pointsList = [];
+  if (reason === '部门') user.departmentId = '11';
+  if (reason === '会话') user.sessionGeneration++;
+  if (reason === '账号') user.id = '52';
+  if (reason === '重登') user.loginStamp = 'second';
+  await nextTick();
+  await nextTick();
+  expect(extra.ready.value).toBe(false);
+  expect(extra.recordId.value).toBeUndefined();
+  expect(extra.design.values.value).toEqual({});
+  expect(extra.design.filters.value).toEqual({});
+  expect(extra.validate()).toBe(false);
 });
 
 it('撤权清空详情，恢复权限需重新打开', async () => {

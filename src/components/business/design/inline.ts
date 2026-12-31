@@ -194,8 +194,8 @@ export function useInlineFields(resource: Module) {
       if (token === seq && isCurrentSession(session)) problem.value = '动态字段加载失败，请重新打开详情';
     }
   }
-  // 首次取得定义前撤权时，schema 前后都可能为空。同步监听与 provideDesign 相同的授权来源。
-  watch([schema, () => user.permissionsReady, () => user.permissionVersion, () => user.fieldPermissionMap], ([now], [old]) => {
+  // 首次取得定义前撤权时，schema 前后都可能为空。仅跟随实际授权变化，资料等价回读不打断加载。
+  watch([schema, design.accessGeneration], ([now], [old]) => {
     if (!now) {
       seq++;
       ready.value = false;

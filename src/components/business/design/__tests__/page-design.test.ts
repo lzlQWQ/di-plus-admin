@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { activePreset, changedValues, extensionLabel, fieldIssue, filterValues, missingRequired, reconcileDraft, type Visible } from '../page-design';
 
 vi.mock('/@/lib/axios', () => ({}));
-vi.mock('/@/store/modules/system/user', () => ({}));
+const actor = { id: '1', permissionsReady: true, hasPermission: () => true, canViewField: () => true };
+vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => actor }));
 vi.mock('/@/lib/session-response', () => ({}));
 
 describe('动态字段增量提交', () => {
@@ -22,11 +23,47 @@ describe('动态字段增量提交', () => {
   ];
   it('默认条件与固定栏均排除无权列、失效人员，保留本人和精确的长主键', () => {
     const id='9223372036854775800';
-    const person:Visible={...fields[0],field:{...fields[0].field,kind:'USERS',dictionary:undefined},options:[{id,code:'测试',label:'测试'}]};
+    const person:Visible={...fields[0],field:{...fields[0].field,kind:'USERS',dictionary:undefined},options:[
+      {id,code:'测试',label:'测试'}, {id:actor.id,code:'同名',label:'测试'},
+    ]};
     const hidden={pins:['ext_1','ext_3'],values:{ext_1:[id,'3'],ext_3:['3']}};
     expect(activePreset(hidden,[person])).toEqual({pins:['ext_1'],values:{},base:{}});
     expect(activePreset(hidden,[]).pins).toEqual([]);
     expect(activePreset({pins:[],values:{ext_1:['@me',id]}},[person]).values.ext_1).toEqual(['@me',id]);
+  });
+  it.each(['USER', 'USERS'] as const)('%s 本人条件逐列核验员工主键与姓名，撤权整项丢弃，恢复后重新适用默认值', (kind) => {
+    const self = { id: actor.id, code: '', label: '同名' };
+    const other = { ...self, id: '9223372036854775800' };
+    const code = kind === 'USER' ? 'person_handler' : 'ext_1';
+    const person: Visible = { ...fields[0], field: { ...fields[0].field, code, kind, dictionary: undefined }, options: [other] };
+    const input = { pins: [code], values: { [code]: ['@me', other.id], ext_2: ['原查询'] } };
+    const visible = [person, fields[1]];
+    expect(activePreset(input, visible)).toEqual({ pins: [code], values: { ext_2: ['原查询'] }, base: {} });
+    expect(filterValues(visible, input.values)).toEqual({ ext_2: ['原查询'] });
+    expect(filterValues(visible, { [code]: [other.id] })).toEqual({ [code]: [other.id] });
+    person.options.push({ ...self, label: '　' });
+    expect(activePreset(input, visible).values).toEqual({ ext_2: ['原查询'] });
+    person.options[1] = self;
+    expect(activePreset(input, visible).values).toEqual(input.values);
+    expect(filterValues(visible, input.values)).toEqual(input.values);
+    expect(changedValues(visible, input.values, {}, true)).toEqual({});
+  });
+  it.each(['权限加载中', '无员工查询权', '无姓名权'])('%s 时即使旧候选仍含本人，也不能回填或提交本人条件', (restriction) => {
+    const person: Visible = { ...fields[0], field: { ...fields[0].field, kind: 'USER', dictionary: undefined },
+      options: [{ id: actor.id, code: '', label: '甲' }] };
+    const values = { ext_1: ['@me'] };
+    actor.permissionsReady = restriction !== '权限加载中';
+    const query = vi.spyOn(actor, 'hasPermission').mockReturnValue(restriction !== '无员工查询权');
+    const name = vi.spyOn(actor, 'canViewField').mockReturnValue(restriction !== '无姓名权');
+    try {
+      expect(activePreset({ pins: [], values }, [person]).values).toEqual({});
+      expect(filterValues([person], values)).toEqual({});
+    } finally {
+      actor.permissionsReady = true;
+      query.mockRestore();
+      name.mockRestore();
+    }
+    expect(filterValues([person], values)).toEqual(values);
   });
   it('多人单元只要有一项不可见就不回显、不复制、不提交旧选择或部分清空，保留其他字段修改', () => {
     const staff: Visible = { ...fields[0], edit: true, field: { ...fields[0].field, kind: 'USERS', dictionary: undefined },

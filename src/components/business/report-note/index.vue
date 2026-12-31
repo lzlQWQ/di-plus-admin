@@ -98,7 +98,7 @@
   const resource = notes.module;
   if (!resource) throw new Error('当前报表未启用独立备注');
   // 在独立子组件提供设计上下文，不能覆盖报表原有的来源字段和表头筛选。
-  const { schema, fields, values, initial, creating, rights, reset, shown, layoutStale, retryLayout, readingLayout } = provideDesign(resource, true);
+  const { schema, fields, values, initial, creating, rights, reset, shown, layoutStale, retryLayout, readingLayout, accessGeneration } = provideDesign(resource, true);
   const formFields = computed(() => fields.value.filter(({ field }) => field.active && field.anchor === 'record' && shown(field.code)));
   const patch = computed(() => changedValues(formFields.value, values.value, initial.value, creating.value));
   const editor = ref<InstanceType<typeof DesignTools>>();
@@ -169,7 +169,7 @@
     if (!refreshing && !saveIssue.value) invalidate();
   }, { flush: 'sync' });
   watch([() => notes.active.value, () => user.loginStamp, () => user.permissionsReady, () => user.permissionVersion,
-    () => user.fieldPermissionMap], invalidate, { flush: 'sync' });
+    accessGeneration], invalidate, { flush: 'sync' });
   watch(layoutStale, stale => {
     notes.suspended.value = stale;
     if (stale) notes.fields.value = [];

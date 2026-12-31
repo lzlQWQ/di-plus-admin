@@ -22,7 +22,7 @@
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import { provideDesign } from '/@/components/business/design/page-design';
   import { provideHeaderFilters } from '/@/components/framework/record-list/header-filters';
-  import { useExtensionFilter } from './extension-filter';
+  import { reconcileAppliedFilters, useExtensionFilter } from './extension-filter';
   import { modules, type Module } from '/@/components/business/design/modules';
   const props = defineProps<{ module: Module; value?: string }>();
   const emit = defineEmits<{ apply: [value?: string] }>();
@@ -47,7 +47,8 @@
   });
   watch(schema, () => {
     open.value = false;
-    if (Object.keys(current()).some((key) => !searchable.value.some((f) => f.field.code === key))) emit('apply', undefined);
+    pending.value = undefined;
+    reconcileAppliedFilters(searchable.value, current(), value => emit('apply', value));
   });
   function apply(value?: string) {
     open.value = false;

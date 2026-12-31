@@ -31,7 +31,7 @@ vi.mock('/@/components/business/design/extension-header.vue', () => ({ default: 
 vi.mock('@ant-design/icons-vue', () => ({ PlusOutlined: () => null }));
 
 const actor = reactive({
-  loginStamp: 1, permissionVersion: 1, permissionsReady: true, fieldPermissionMap: {},
+  loginStamp: 1, permissionVersion: 1, permissionsReady: true, fieldPermissionMap: new Map<string, { canView: boolean; canEdit: boolean }>(),
   hasPermission: (code: string) => api.granted.has(code), canViewField: () => false,
 });
 let cleanup: (() => void) | undefined;
@@ -60,6 +60,7 @@ async function mount(version = 0, readonly = false, batch?: NoteTarget[], refres
 
 beforeEach(() => {
   vi.clearAllMocks();
+  actor.fieldPermissionMap = new Map([['stockMonthNote:ext_2', { canView: true, canEdit: true }]]);
   api.granted.clear();
   api.granted.add('stock:month:query');
   api.get.mockResolvedValue({ data: { revision: 1, fields: [
@@ -81,6 +82,25 @@ function layout(revision: number) {
 }
 
 describe('备注跨窗更新', () => {
+  it('等价授权回读保留报表行的手填备注和筛选，真实撤权会关闭编辑框并禁止旧提交', async () => {
+    api.granted.add('stock:month:noteUpdate');
+    const { root, fields, notes } = await mount(6);
+    await click(root, '填写备注');
+    notes.filters.value = { ext_1: ['检索'] };
+    fields()[1]['onUpdate:value'](['备注修改']);
+    const save = all(root).find(n => n.type === 'button' && content(n).trim() === '保存备注')!;
+    actor.fieldPermissionMap = new Map([['stockMonthNote:ext_2', { canView: true, canEdit: true }]]);
+    await settle();
+    expect(fields()[1].value).toEqual(['备注修改']);
+    expect(notes.filters.value).toEqual({ ext_1: ['检索'] });
+    expect(api.get).toHaveBeenCalledOnce();
+    actor.fieldPermissionMap = new Map([['stockMonthNote:ext_2', { canView: true, canEdit: false }]]);
+    await settle();
+    expect(fields()).toHaveLength(0);
+    await save.props.onClick();
+    expect(api.save).not.toHaveBeenCalled();
+  });
+
   it('旧配置失效时不显示值、不能操作，布局回读后保留同一行草稿，保存仍用旧行版本', async () => {
     api.granted.add('stock:month:noteUpdate');
     const { root, fields, notes } = await mount(6);
@@ -179,7 +199,7 @@ describe('备注跨窗更新', () => {
     invalidatePublished('stockMonthNote', 1);
     if (reason === '换会话') actor.loginStamp++;
     if (reason === '权限刷新') actor.permissionVersion++;
-    if (reason === '字段权限') actor.fieldPermissionMap = {};
+    if (reason === '字段权限') actor.fieldPermissionMap = new Map();
     if (reason === '同键新记录') value.value = { version: 8, extensions: {} };
     await settle();
     late(layout(2));

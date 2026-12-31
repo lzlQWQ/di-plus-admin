@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { all, container, node, renderer, settle } from '/@/test-utils/renderer';
 import { provideHeaderFilters } from '/@/components/framework/record-list/header-filters';
 import RecordTable from '/@/components/framework/record-list/record-table.vue';
-import { useExtensionFilter } from '../extension-filter';
+import { reconcileAppliedFilters, useExtensionFilter } from '../extension-filter';
 import { useRowColumns } from '../row-columns';
 import { designKey, type provideDesign, type Visible, type Values } from '../page-design';
 import Workspace from '../workspace.vue';
@@ -18,7 +18,7 @@ import { invalidatePublished, published } from '../published';
 const read = vi.hoisted(() => vi.fn());
 vi.mock('/@/lib/axios', () => ({ getRequest: read }));
 vi.mock('/@/store/modules/system/user', () => ({
-  useUserStore: () => ({ permissionsReady: true, hasPermission: () => true, canViewField: () => true }),
+  useUserStore: () => ({ id: '19000000000000000001', permissionsReady: true, hasPermission: () => true, canViewField: () => true }),
 }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => 1, isCurrentSession: () => true }));
 vi.mock('../field-input.vue', () => ({ default: { render: () => null } }));
@@ -86,6 +86,50 @@ function mount(render: () => ReturnType<typeof h>) {
 }
 
 describe('业务动态表头', () => {
+  it('字段仍可查但本人不在人员范围时同步移除整条人员条件，其他条件和原对象不变', () => {
+    const staff = field('owner', 'USERS');
+    const amount = field('amount', 'NUMBER');
+    const before = { owner: ['@me', '723'], amount: ['0'] };
+    const apply = vi.fn();
+    staff.options.push({ id: '723', code: '', label: '王静' });
+    reconcileAppliedFilters([staff, amount], before, apply);
+    expect(apply).not.toHaveBeenCalled();
+    staff.options.shift();
+    reconcileAppliedFilters([staff, amount], before, apply);
+    expect(apply).toHaveBeenCalledExactlyOnceWith('{"amount":["0"]}');
+    expect(before.owner).toEqual(['@me', '723']);
+    reconcileAppliedFilters([staff], { owner: ['@me'] }, apply);
+    expect(apply).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it('报表来源回读后本人被排除，仅重新应用一次剩余数字条件，恢复权限不复用旧选择', async () => {
+    const schema = (revision: number, self: boolean) => {
+      const staff = field('owner', 'USERS');
+      if (!self) staff.options[0].id = '19000000000000000002';
+      return { data: { revision, appearance: {}, fields: [staff, field('amount', 'NUMBER')] } };
+    };
+    read.mockResolvedValueOnce(schema(1, true));
+    const value = ref<string | undefined>('{"owner":["@me"],"amount":["0"]}');
+    const apply = vi.fn((next?: string) => { value.value = next; });
+    const view = mount(() => h(SourceFilter, { module: 'productionOrder', value: value.value, onApply: apply }));
+    try {
+      await settle();
+      expect(apply).not.toHaveBeenCalled();
+      read.mockResolvedValueOnce(schema(2, false));
+      invalidatePublished('productionOrder', 1);
+      await settle();
+      expect(apply).toHaveBeenCalledExactlyOnceWith('{"amount":["0"]}');
+      read.mockResolvedValueOnce(schema(3, true));
+      invalidatePublished('productionOrder', 2);
+      await settle();
+      expect(apply).toHaveBeenCalledTimes(1);
+      expect(value.value).toBe('{"amount":["0"]}');
+    } finally {
+      view.unmount();
+      published.value = {};
+    }
+  });
+
   it('报表的来源列表和详情分别控显，发布回读期间不保留旧字段名与值', async () => {
     const column = (code: string, inList: boolean) => {
       const f = field(code, 'TEXT');

@@ -6,7 +6,9 @@ import type { Field, Visible } from '../page-design';
 
 vi.mock('/@/lib/axios', () => ({}));
 vi.mock('/@/lib/session-response', () => ({}));
-vi.mock('/@/store/modules/system/user', () => ({}));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({ id: '711', permissionsReady: true, hasPermission: () => true, canViewField: () => true }),
+}));
 vi.mock('ant-design-vue', async () => {
   const { h } = await import('vue');
   const input = (props: Record<string, unknown>) => h('input', props);
@@ -56,6 +58,19 @@ it('人员范围变化后旧选择整格隐藏，允许重新选择，筛选可�
   expect(await render('USER', false, true, ['@me'], options)).toContain('@me');
   expect(await render('USERS', false, false, ['711'], options)).toContain('711');
   expect(mixed).toEqual(['711', '722']);
+});
+
+it.each(['USER', 'USERS'] as const)('%s 仅在本人有可见姓名时提供本人筛选，失权后保留其余候选', async (kind) => {
+  const self = { id: '711', label: '同名', code: '' };
+  const other = { ...self, id: '712' };
+  const denied = await render(kind, false, true, ['@me'], [other, { ...self, label: ' ' }]);
+  expect(denied).not.toMatch(/@me|本人/);
+  expect(denied).toContain('data-option-labels="同名"');
+  expect(denied).toContain('人员范围已变化');
+  const restored = await render(kind, false, true, ['@me'], [other, self]);
+  expect(restored).toContain('data-option-labels="本人|同名|同名"');
+  expect(restored).toContain('data-values="@me"');
+  expect(await render(kind, false, false, ['@me'], [self])).not.toMatch(/@me|本人/);
 });
 
 it('人员候选标签只含姓名不拼编码，字典失效项仍保留原值并提示已失效', async () => {

@@ -30,7 +30,7 @@
   import FilterPins from './filter-pins.vue';
   import FilterSettings from './filter-settings.vue';
   import FieldInput from './field-input.vue';
-  import { useExtensionFilter } from './extension-filter';
+  import { reconcileAppliedFilters, useExtensionFilter } from './extension-filter';
   const props = defineProps<{ module: Module; value?: string; base?: Record<string, string> }>();
   const emit = defineEmits<{ apply: [value?: string]; applyDefaults: [base: Record<string, string>, value?: string] }>();
   const { searchable, schema, filters } = provideDesign(props.module, true);
@@ -62,7 +62,8 @@
   watch(() => props.value, () => { filters.value = current(); });
   watch(schema, () => {
     open.value = false;
-    if (Object.keys(current()).some((key) => !searchable.value.some((f) => f.field.code === key))) emit('apply', undefined);
+    draft.value = {};
+    reconcileAppliedFilters(searchable.value, current(), value => emit('apply', value));
   });
   function confirmInput(event: KeyboardEvent, kind: Field['kind']) {
     // 回车选字、选字典项和日期时保留面板，底部按钮使用原生键盘行为。

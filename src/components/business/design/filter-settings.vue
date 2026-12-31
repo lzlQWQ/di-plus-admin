@@ -19,11 +19,12 @@
       <a-input v-if="searchable.length > 6" v-model:value="keyword" allow-clear placeholder="查找人员、主表或明细字段" />
       <div class="preset-table">
         <div v-if="searchable.length" class="preset-line heading"><span>固定到筛选栏</span><span>打开页面时的默认值</span></div>
-        <div v-for="{field, ...rest} of matches" :key="field.code" class="preset-line">
-          <a-checkbox :checked="draft.pins.includes(field.code)" @change="pin(field.code,$event.target.checked)">{{field.name}}</a-checkbox>
-          <a-checkbox v-if="company && personField(field)" :checked="!!draft.values[field.code]?.length"
-            @change="draft.values[field.code]=$event.target.checked ? ['@me'] : []">本人</a-checkbox>
-          <FieldInput v-else :item="{field,...rest}" :aria-label="field.name+'默认值'" filter v-model:value="draft.values[field.code]" />
+        <div v-for="{item, selfAllowed} of matches" :key="item.field.code" class="preset-line">
+          <a-checkbox :checked="draft.pins.includes(item.field.code)" @change="pin(item.field.code,$event.target.checked)">{{item.field.name}}</a-checkbox>
+          <a-checkbox v-if="company && personField(item.field)" :checked="selfAllowed && !!draft.values[item.field.code]?.includes('@me')"
+            :disabled="!selfAllowed" :title="selfAllowed ? undefined : '本人不在当前可选人员范围内'"
+            @change="draft.values[item.field.code]=$event.target.checked ? ['@me'] : []">本人</a-checkbox>
+          <FieldInput v-else :item="item" :aria-label="item.field.name+'默认值'" filter v-model:value="draft.values[item.field.code]" />
         </div>
       </div>
     </div>
@@ -42,7 +43,7 @@
   import { SettingOutlined } from '@ant-design/icons-vue';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import FieldInput from './field-input.vue';
-  import { useDesign, filterValues, activePreset, personField, type FilterPreset } from './page-design';
+  import { useDesign, filterValues, activePreset, canFilterSelf, personField, type FilterPreset } from './page-design';
   import { modules } from './modules';
   const props=defineProps<{base?: Record<string,string>}>();
   const emit=defineEmits<{apply:[base:Record<string,string>]}>();
@@ -50,7 +51,8 @@
   const companyAllowed=computed(()=> rights.value.layout && rights.value.publish && modules[resource].source===resource && !designing.value);
   const keyword=ref(''),open=ref(false),busy=ref(false),company=ref(false);
   const blocked=ref(false);
-  const matches=computed(()=>searchable.value.filter(f=>f.field.name.includes(keyword.value.trim())));
+  const matches=computed(()=>searchable.value.filter(f=>f.field.name.includes(keyword.value.trim()))
+    .map(item=>({item, selfAllowed:company.value && canFilterSelf(item)})));
   const draft=ref<FilterPreset>({pins:[],values:{}});
   const names: Record<string,string> = {
     status: '状态', requestType: '申购类型', sourceType: '来源类型', inspectionType: '检验方式',

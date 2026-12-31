@@ -2,7 +2,7 @@ import { violation, type FieldRule } from './value-rule';
 import { companyRuleAvailable } from './required-fields';
 import { invalidatePublished, published } from './published';
 import { modules, designRights, workspaceRights, isDelivery, isNotice, isStatement, type Module } from './modules';
-import { computed, inject, provide, ref, watch, type InjectionKey } from 'vue';
+import { computed, inject, provide, ref, toRaw, watch, type InjectionKey } from 'vue';
 import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
 import { useUserStore } from '/@/store/modules/system/user';
@@ -104,11 +104,19 @@ export function activePreset(input: FilterPreset | undefined | null, fields: Vis
   return { pins, values, base: input?.base ?? {} };
 }
 export const personField = (field: Field) => field.kind === 'USER' || field.kind === 'USERS';
+// “本人”仅是筛选别名。员工范围可能只包含其他部门，不能用登录成功或同名候选推断本人可选。
+export function canFilterSelf(entry: Visible) {
+  if (!entry.field.active || !entry.field.searchable || !personField(entry.field)) return false;
+  const user = useUserStore();
+  return user.permissionsReady && !!user.id && user.hasPermission('system:user:query') && user.canViewField('systemUser', 'realName') &&
+    entry.options.some(option => option.id === user.id && !!option.label?.trim());
+}
 // 目录刷新时旧单、草稿和选项可能分两次到达。人员多选须全员有权，不能回显或提交部分名单。
 export function personValuesVisible(entry: Visible, selected?: string[], filter = false) {
   if (!personField(entry.field) || !selected?.length) return true;
-  return entry.field.active && selected.every(id =>
-    (filter && id === '@me') || entry.options.some(option => option.id === id && !!option.label?.trim()));
+  return entry.field.active && selected.every(id => id === '@me'
+    ? filter && canFilterSelf(entry)
+    : entry.options.some(option => option.id === id && !!option.label?.trim()));
 }
 
 export function extensionLabel(entry: Visible, values?: Values) {
@@ -366,6 +374,28 @@ export function markDetailOpened(resource: Module, id: string) {
   if (request?.id === id) request.ready = true;
 }
 
+type Grants = ReturnType<typeof useUserStore>['fieldPermissionMap'];
+type Actions = ReturnType<typeof useUserStore>['pointsList'];
+// 登录资料回读会重建字段索引。同一会话内按授权内容比较，不能把等价的新 Map 当作撤权。
+function sameFieldGrants(current: Grants, previous?: Grants) {
+  if (current === previous) return true;
+  if (!(previous instanceof Map) || !(current instanceof Map) || previous.size !== current.size) return false;
+  const before = toRaw(previous);
+  for (const [key, grant] of toRaw(current)) {
+    const old = before.get(key);
+    if (!old || old.canView !== grant.canView || old.canEdit !== grant.canEdit) return false;
+  }
+  return true;
+}
+
+function sameActions(current: Actions, previous?: Actions) {
+  if (current === previous) return true;
+  if (!current || !previous || current.length !== previous.length) return false;
+  const allowed = new Set(toRaw(previous).map(point => point.webPerms));
+  const next = new Set(toRaw(current).map(point => point.webPerms));
+  return allowed.size === next.size && [...next].every(permission => allowed.has(permission));
+}
+
 export function provideDesign(resource: Resource, workspace = false) {
   const user = useUserStore();
   const base = workspace ? '/admin/pageFields/' + resource : '/admin/' + paths[resource as keyof typeof paths];
@@ -475,10 +505,15 @@ export function provideDesign(resource: Resource, workspace = false) {
     filters.value = firstLoad ? structuredClone(defaults.value.values)
       : activePreset({pins:[], values:filters.value},searchable.value).values;
   }
-  // 按授权值逐项比较。权限依赖重算但实际值未变时，不清空当前详情和未提交的动态字段。
+  // 不能仅凭相同的字段权限保留草稿。切换身份、部门或操作范围均须使旧请求和输入失效。
+  const accessGeneration = ref(0);
   watch(
-    [() => user.permissionsReady, () => user.permissionVersion, () => user.fieldPermissionMap, canLoad],
-    () => {
+    [() => user.fieldPermissionMap, () => user.pointsList, () => user.permissionsReady, () => user.permissionVersion, canLoad,
+      () => user.sessionGeneration, () => user.loginStamp, () => user.id, () => user.departmentId, () => user.administratorFlag] as const,
+    ([current, actions, ...scope], [previous, oldActions, ...before]) => {
+      if (scope.length === before.length && scope.every((item, i) => item === before[i]) &&
+          sameActions(actions, oldActions) && sameFieldGrants(current, previous)) return;
+      accessGeneration.value++;
       version++;
       reading = undefined;
       readingLayout.value = false;
@@ -488,6 +523,7 @@ export function provideDesign(resource: Resource, workspace = false) {
       values.value = {};
       initial.value = {};
       filters.value = {};
+      personal.value = undefined;
       designing.value = false;
       if (user.permissionsReady && canLoad.value)
         void refresh().catch(() => {
@@ -648,6 +684,7 @@ export function provideDesign(resource: Resource, workspace = false) {
     filters,
     rights,
     access,
+    accessGeneration,
     designing,
     publishing,
     anchor,

@@ -48,7 +48,7 @@
 <script setup lang="ts">
   import { Input as AInput, InputNumber as AInputNumber, DatePicker as ADatePicker, Select as ASelect } from 'ant-design-vue';
   import { computed } from 'vue';
-  import { personField, personValuesVisible, type Visible } from './page-design';
+  import { canFilterSelf, personField, personValuesVisible, type Visible } from './page-design';
   const props = defineProps<{ item: Visible; value?: string[]; disabled?: boolean; filter?: boolean }>();
   const emit = defineEmits<{ 'update:value': [value: string[]] }>();
   // 来源投影、审核锁和权限只读都沿用控件的禁用条件。筛选框保留当前筛选语义。
@@ -59,7 +59,7 @@
   const options = computed(() => {
     if (personField(props.item.field)) {
       const people = props.item.options.filter(o => !!o.label?.trim()).map(o => ({ value: o.id, label: o.label }));
-      if (props.filter) people.unshift({ value: '@me', label: '本人' });
+      if (props.filter && canFilterSelf(props.item)) people.unshift({ value: '@me', label: '本人' });
       return people;
     }
     const options = props.item.options.map((o) => ({ value: o.id, label: o.label === o.code ? o.label : o.label + ' · ' + o.code }));

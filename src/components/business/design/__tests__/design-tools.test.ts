@@ -4,7 +4,7 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, click, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
-import { designKey, type Designer, type Field, type FilterPreset, type provideDesign } from '/@/components/business/design/page-design';
+import { designKey, type Designer, type Field, type FilterPreset, type provideDesign, type Visible } from '/@/components/business/design/page-design';
 import DesignTools from '/@/components/business/design/design-tools.vue';
 import FilterSettings from '../filter-settings.vue';
 
@@ -13,7 +13,9 @@ vi.mock('ant-design-vue', () => ({ message: { warning: mock.warn, info: vi.fn(),
 vi.mock('@ant-design/icons-vue', () => ({ EditOutlined: () => null, FormOutlined: () => null, PlusOutlined: () => null, SettingOutlined: () => null }));
 vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn() }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => 1, isCurrentSession: () => true }));
-vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => ({ hasPermission: () => false }) }));
+vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => ({
+  id: '51', permissionsReady: true, hasPermission: (key: string) => key === 'system:user:query', canViewField: () => true,
+}) }));
 vi.mock('/@/views/system/webhook/hooks', () => ({ hooksApi: {} }));
 vi.mock('/@/views/system/webhook/binding.vue', () => ({ default: () => null }));
 vi.mock('/@/views/system/webhook/delivery-log.vue', () => ({ default: () => null }));
@@ -41,6 +43,41 @@ for (const [file, view] of [['design-tools', DesignTools], ['filter-settings', F
 let unmount: () => void;
 beforeEach(() => { vi.clearAllMocks(); });
 afterEach(() => unmount?.());
+
+it('公司默认仅可勾选当前候选中的本人，限定外部门时仍可固定该人员条件', async () => {
+  const root = node('root');
+  const field: Visible = {
+    field: { code: 'ext_71', name: '跟单人', kind: 'USERS', anchor: 'record', active: true, inList: true, searchable: true },
+    create: false, edit: false, options: [{ id: '52', label: '同名', code: '' }],
+  };
+  const searchable = Vue.ref([field]);
+  const design = {
+    resource: 'productBrand', searchable, schema: Vue.ref({ revision: 4, appearance: {} }),
+    rights: Vue.ref({ layout: true, publish: true }), designing: Vue.ref(false), personal: Vue.ref(),
+    filters: Vue.ref({}), defaults: Vue.ref({ pins: [], values: {} }),
+  };
+  const app = renderer.createApp(FilterSettings);
+  app.provide(Vue.ssrContextKey, { modules: new Set() });
+  app.provide(designKey, design as unknown as ReturnType<typeof provideDesign>);
+  for (const tag of ['button', 'modal', 'space', 'radio-group', 'radio-button', 'alert', 'input', 'checkbox']) app.component('a-' + tag, container(tag));
+  app.mount(root);
+  unmount = () => app.unmount();
+  await click(root, '筛选设置');
+  all(root).find(n => n.type === 'radio-group')!.props.onChange({ target: { value: true } });
+  await settle();
+  const checkbox = (text: string) => all(root).find(n => n.type === 'checkbox' && content(n).trim() === text)!.props;
+  expect(checkbox('跟单人').disabled).not.toBe(true);
+  expect(checkbox('本人').disabled).toBe(true);
+  searchable.value[0].options.push({ id: '51', label: '同名', code: '' });
+  await settle();
+  expect(checkbox('本人').disabled).toBe(false);
+  checkbox('本人').onChange({ target: { checked: true } });
+  await settle();
+  expect(checkbox('本人').checked).toBe(true);
+  searchable.value[0].options.pop();
+  await settle();
+  expect(checkbox('本人')).toMatchObject({ disabled: true, checked: false });
+});
 
 it('筛选设置连续保存保留个人或公司作用域，回读下一版本且优先使用个人条件', async () => {
   const root = node('root');
