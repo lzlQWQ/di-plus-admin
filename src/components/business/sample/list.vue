@@ -189,7 +189,10 @@
           <a-tag v-if="original?.status" :color="tint(original.status)">{{ states[original.status] }}</a-tag>
           <span v-if="kind === 'wage'">仅登记内部计件工资，不发起付款</span>
           <span v-if="kind === 'loan'">按颜色尺码或逐件码借出，逐件借出的样衣在「分次归还」扫码还样。</span>
-          <span v-if="kind === 'schedule' && repairParent">返修派工按评审意见关联。保存为草稿，核对人员与日期后再审核。</span>
+          <span v-if="kind === 'schedule' && write('orderLineId')">
+            选择样单配码行后按节点派工。保存时核对同一节点已排的件数，返修按评审单单独计算。
+          </span>
+          <span v-if="kind === 'schedule' && repairParent">返修派工按评审意见关联。核对逐件码与配码行后再审核。</span>
           <span v-if="(kind === 'progress' || kind === 'capacity') && write('workCode')">同一份工作的进度和产能请填相同工作号。分批计薪请分别加批次后缀。</span>
           <span v-if="kind === 'wage' && write('workCode')">手工计件可选样品订单并填写工作号防重。带入行沿用生产记录的工作号。</span>
           <span v-if="kind === 'quote'">报价按物料、工费与其他费用合计后加计利润</span>
@@ -285,11 +288,11 @@
                   @apply="applyPlan"
                 />
                 <GroupDispatch
-                  v-if="kind === 'schedule' && ['lines', 'employeeId', 'nodeId', 'teamName', 'quantity', 'startDate', 'endDate'].every(write)"
+                  v-if="groupReady()"
                   :rows="lines"
                   :disabled="busy"
                   :repair="write('repairLineId')"
-                  @apply="(next: Line[]) => { if (!busy && write('lines')) draft.lines = next }"
+                  @apply="applyGroup"
                 />
                 <LoanReturns
                   v-if="original && loanDetails"
@@ -336,6 +339,7 @@
                     !write('lines') ||
                     !write(column.dataIndex) ||
                     busy ||
+                    lockedTask(record, column.dataIndex) ||
                     column.dataIndex === 'workLineId' ||
                     (kind === 'loan' && column.dataIndex === 'pieceCode') ||
                     column.dataIndex === 'taskCode' ||
@@ -344,6 +348,9 @@
                   "
                   @change="(v?: string, label?: string) => change(record, column.dataIndex, v, label)"
                 />
+                <small v-if="column.dataIndex === 'quantity' && nodeQuantity(record)" class="node-total">
+                  本单同配码同节点 {{ nodeQuantity(record) }} 件
+                </small>
               </template>
             </RecordTable>
           </a-tab-pane>
@@ -473,6 +480,9 @@
   import ProgressTrack from './progress-track.vue';
   import GroupDispatch from './group-dispatch.vue';
   import { evidenceKeys, repairSeed, type PlanDates } from '/@/api/business/sample/repair';
+  import {
+    canReadOrderLine, canReadScheduleLine, completeTask, hasOrderLine, hasTaskReference, needsOrderLine, nodeTotals, taskId,
+  } from '/@/api/business/sample/task-source';
 
   import QuoteMaterials from './quote-materials.vue';
   import { previewAmount, quoteLineOrder, quoteLineWidths } from './quote-actions';
@@ -551,6 +561,10 @@
           field('sampleOrder', 'pieceCode') &&
           field('sampleOrder', 'quantity')
         );
+      case 'orderLineId':
+        return view('sourceId') && canReadOrderLine(user);
+      case 'scheduleLineId':
+        return view('orderLineId') && canReadScheduleLine(user, kind === 'progress');
       case 'repairReviewId':
         return (
           view('sourceId') &&
@@ -693,8 +707,39 @@
   );
   const parent = computed(() => draft.value[kind === 'loan' || kind === 'schedule' ? 'sourceId' : 'styleId'] as string | undefined);
   const repairParent = computed(() => draft.value.repairReviewId as string | undefined);
+  const countsByNode = computed(() => kind === 'schedule' && ['orderLineId', 'quantity', 'nodeId'].every(view)
+    ? nodeTotals(lines.value) : new Map<string, bigint>());
+  function nodeQuantity(row: Line) {
+    const amount = countsByNode.value.get(String(row.orderLineId) + '/' + String(row.nodeId));
+    return amount?.toString();
+  }
+  function groupReady() {
+    return kind === 'schedule' && ['lines', 'orderLineId', 'employeeId', 'nodeId', 'teamName', 'quantity', 'startDate', 'endDate'].every(write);
+  }
+  function applyGroup(next: Line[]) {
+    if (busy.value || !open.value || !isCurrentSession(session) || !groupReady() || next.length > 500) return;
+    draft.value.lines = next;
+  }
+  const reporting = kind === 'progress' || kind === 'capacity';
+  const taskKeys = ['scheduleLineId', 'orderLineId'];
+  function lockedTask(row: Line, key: string) {
+    if (kind === 'schedule') {
+      // 无键历史行允许补备注，修改来源或核心派工内容必须能重新选择配码。
+      return ['employeeId', 'nodeId', 'quantity', 'repairLineId'].includes(key) &&
+        (!view('orderLineId') || (!hasOrderLine(row) && !write('orderLineId')));
+    }
+    if (!reporting) return false;
+    if (taskKeys.includes(key)) return true;
+    const unknownSource = !!row.id && !taskKeys.every(view);
+    if (unknownSource && ['quantity', 'employeeId', 'nodeId'].includes(key)) return true;
+    return hasTaskReference(row) && ['employeeId', 'nodeId'].includes(key);
+  }
   function lockedOrigin(key: string) {
-    if (key === 'sourceId') return !!repairParent.value || lines.value.some((row) => !!row.pieceCode);
+    if (key === 'sourceId') {
+      if (reporting && lines.value.some((row) => hasTaskReference(row) || (!!row.id && !taskKeys.every(view)))) return true;
+      if (kind === 'schedule' && lines.value.length && !write('orderLineId')) return true;
+      return !!repairParent.value || lines.value.some((row) => !!row.pieceCode);
+    }
     return key === 'repairReviewId' && lines.value.some((row) => !!row.repairLineId);
   }
   function applyPlan(dates: PlanDates[]) {
@@ -775,12 +820,13 @@
     { title: '行', dataIndex: 'idx', width: 52, headerQuery: false },
     ...lineFields.value
       .filter((k) => !evidenceKeys.includes(k) && (k !== 'repairLineId' || repairParent.value))
+      .filter((k) => !reporting || !taskKeys.includes(k) || lines.value.some((row) => !!row[k]))
       .map((k) => ({
         dataIndex: k,
         title: names[k] + (required(k) ? ' *' : ''),
         width: kind === 'quote'
           ? quoteLineWidths[k] ?? 148
-          : ['pieceCode', 'repairLineId', 'workCode'].includes(k) ? 244 : isOption(k) || ['issue', 'suggestion', 'lineRemark'].includes(k) ? 205 : 148,
+          : ['pieceCode', 'repairLineId', 'workCode', 'orderLineId', 'scheduleLineId'].includes(k) ? 244 : isOption(k) || ['issue', 'suggestion', 'lineRemark'].includes(k) ? 205 : 148,
         headerQuery: true,
         headerCompare: numeric.has(k) ? compareNumber : undefined,
       })),
@@ -876,6 +922,8 @@
     epoch = 0,
     session = captureSession();
   function canRemove(row: Line) {
+    if (kind === 'schedule' && row.id && !write('orderLineId')) return false;
+    if (reporting && (row.id || hasTaskReference(row)) && !taskKeys.every(write)) return false;
     if (row.workCode && !write('workCode')) return false;
     if (row.pieceCode && kind === 'loan') return can('scan') && write('pieceCode');
     if (row.repairLineId) return write('repairLineId');
@@ -913,6 +961,19 @@
   function change(row: Line, key: string, value?: string, label?: string) {
     if (!canSelectSource(key) || row[key] === value) return;
     if (row === draft.value && lockedOrigin(key)) return;
+    if (row === draft.value && kind === 'schedule' && key === 'sourceId') {
+      if (busy.value || !write(key)) return;
+      // 同名同色也不能把原样单的行键带到新样单，其他独立录入内容保留。
+      for (const line of lines.value) line.orderLineId = line.orderLineName = undefined;
+    }
+    if ((kind === 'schedule' || reporting) && lines.value.includes(row)) {
+      if (busy.value || !write('lines') || !write(key) || lockedTask(row, key)) return;
+      if (key === 'orderLineId' && value && (!taskId(parent.value) || !taskId(value) || !label?.trim())) return;
+      if (kind === 'schedule' && key === 'repairLineId') {
+        if (row.orderLineId && !write('orderLineId')) return;
+        row.orderLineId = row.orderLineName = undefined;
+      }
+    }
     if (row === draft.value && kind === 'quote' && key === 'styleId') {
       if (['color', 'size'].some((k) => row[k] && !write(k))) return message.warning('当前款色或款码不可修改，无法更换款号');
       row.color = row.size = undefined;
@@ -999,7 +1060,7 @@
   }
   function dispatchReady() {
     return (
-      props.embedded && kind === 'schedule' && canCreate.value && can('query') && ['sourceId', 'repairReviewId', 'lines', 'repairLineId'].every(write)
+      props.embedded && kind === 'schedule' && canCreate.value && can('query') && ['sourceId', 'repairReviewId', 'lines', 'repairLineId', 'orderLineId'].every(write)
     );
   }
   async function showHistory() {
@@ -1034,6 +1095,10 @@
   );
   async function applyTasks(seed: DocumentRow) {
     if (!scheduleSource.value || !scheduleReady.value || open.value || busy.value) return;
+    if (!seed.lines?.length || seed.lines.some((row) => hasTaskReference(row) && (!completeTask(row) || !taskKeys.every(write)))) {
+      message.warning('排期任务或配码权限已变化，请重新选择');
+      return;
+    }
     scheduleSource.value = undefined;
     const hide = message.loading('正在准备填报草稿…', 0);
     try {
@@ -1079,7 +1144,7 @@
     try {
       const { data } = await sampleApi('review').detail(review.id, true);
       if (token !== epoch || !isCurrentSession(s) || !dispatchReady()) return;
-      const defaults = repairSeed(data, review);
+      const defaults = repairSeed(data, review, write('orderLineId') && user.canViewField('sampleReview', 'pieceCode'));
       if (!defaults) return message.warning('评审已变更或意见不完整，请刷新后再派工');
       busy.value = false;
       await start(undefined, defaults);
@@ -1177,6 +1242,29 @@
   function missing(r: Line, old: Line | undefined, keys: string[]) {
     return keys.find((k) => required(k) && write(k) && (!old || old[k]) && !String(r[k] ?? '').trim());
   }
+  function taskProblem(old?: DocumentRow) {
+    if (kind !== 'schedule' && !reporting) return;
+    const changedSource = !!old && old.sourceId !== draft.value.sourceId;
+    for (const [index, row] of lines.value.entries()) {
+      const before = row.id ? old?.lines?.find((r) => r.id === row.id) : undefined;
+      const prefix = '第 ' + (index + 1) + ' 行';
+      if (kind === 'schedule') {
+        if (!needsOrderLine(row, before, draft.value, old) && !row.orderLineId) continue;
+        if (!hasOrderLine(row)) return prefix + '请先选择样单配码行';
+        if (!view('orderLineId') || (before?.orderLineId !== row.orderLineId && !write('orderLineId')))
+          return prefix + '样单配码行权限已变化，请重新核对';
+        if (changedSource && row.orderLineId === before?.orderLineId) return prefix + '请重新选择新样单的配码行';
+        continue;
+      }
+      if (!hasTaskReference(row) && !before?.orderLineId && !before?.scheduleLineId) continue;
+      // 旧报工可能只回显部分授权字段，保留未变更的实际关联，不把缺失键当作新手工行提交。
+      if (before && !changedSource && [...taskKeys, 'employeeId', 'nodeId', 'quantity'].every((key) => row[key] === before[key])) continue;
+      if (!completeTask(row) || !taskKeys.every(view) || (!before && !taskKeys.every(write)))
+        return prefix + '排期任务或配码行不可用，请重新选择任务';
+      if (before && (changedSource || [...taskKeys, 'employeeId', 'nodeId'].some((key) => row[key] !== before[key])))
+        return prefix + '已关联排期任务，请删除原行再另行登记';
+    }
+  }
   async function save() {
     if (!open.value || !editable.value || busy.value || (original.value && !dirty.value) || !isCurrentSession(session) || !extra.validate()) return false;
     if (uploads.value.size) return message.warning('请等待样衣图片上传完成');
@@ -1191,6 +1279,11 @@
     if (issue) {
       if (issue.key === 'remark') tab.value = 'notes';
       return message.warning((names[issue.key] ?? issue.key) + '，' + issue.message);
+    }
+    const taskWarning = taskProblem(old);
+    if (taskWarning) {
+      tab.value = 'lines';
+      return message.warning(taskWarning);
     }
     const body: DocumentRow = changes(draft.value, old, [...fields, 'remark'].filter(write));
     if (['quote', 'order'].includes(kind) && !old?.id && draft.value.productionOrderId && draft.value.productionOrderVersion != null) {
@@ -1399,6 +1492,12 @@
   ], 'detail');
 </script>
 <style scoped>
+  .node-total {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: var(--di-text-secondary);
+  }
   .sample-list {
     display: flex;
     flex-direction: column;

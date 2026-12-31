@@ -4,6 +4,7 @@ import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { salesApi } from '/@/api/business/sales/order/order-api';
 import { mpsApi } from '/@/api/business/mps/order/order-api';
 import { sampleApi, type Kind as SampleKind } from '/@/api/business/sample/sample-api';
+import { taskId } from '/@/api/business/sample/task-source';
 import { supplierApi } from '/@/api/business/partner/supplier/supplier-api';
 import { factoryApi } from '/@/api/business/partner/factory/factory-api';
 import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
@@ -13,7 +14,7 @@ import type { OrderSource } from '/@/components/business/order/reference-columns
 import type { Option } from '/@/api/business/cooperation/cooperation-api';
 import { entryNote, entryOptions, entryTable, type CooperationRequest } from '/@/components/business/cooperation/entry-options';
 
-type SampleField = 'styleId' | 'customerId' | 'factoryId' | 'sourceId' | 'color' | 'size';
+type SampleField = 'styleId' | 'customerId' | 'factoryId' | 'sourceId' | 'color' | 'size' | 'orderLineId';
 export type ArchiveRequest =
   | PartnerRequest
   | AllocationRequest
@@ -48,6 +49,7 @@ const sampleTables = {
   styleId: ids.SAMPLE_ITEM_BROWSER, customerId: ids.SAMPLE_CUSTOMER_BROWSER,
   factoryId: ids.SAMPLE_FACTORY_BROWSER, sourceId: ids.SAMPLE_ORDER_BROWSER,
   color: ids.SAMPLE_COLOR_BROWSER, size: ids.SAMPLE_SIZE_BROWSER,
+  orderLineId: ids.SAMPLE_ORDER_LINE_BROWSER,
 };
 const sampleSources: Partial<Record<SampleField, OrderSource>> = {
   customerId: 'customer', styleId: 'productItem', factoryId: 'partnerFactory',
@@ -56,6 +58,7 @@ const sampleSources: Partial<Record<SampleField, OrderSource>> = {
 export function sampleRequest(module: SampleKind, field: string, parent?: string): ArchiveRequest | undefined {
   if (field === 'styleId' || field === 'customerId' || field === 'factoryId' || field === 'sourceId')
     return { kind: 'sample', module, field };
+  if (field === 'orderLineId' && module === 'schedule' && taskId(parent)) return { kind: 'sample', module, field, parent };
   // 款色和尺码是文字快照，必须跟随真实父款或借用来源，不能按同名关联公共档案。
   if ((field === 'color' || field === 'size') && parent) return { kind: 'sample', module, field, parent };
 }
@@ -139,6 +142,11 @@ export async function archiveOptions(request: ArchiveRequest, word: string, page
       return local(data.filter(selectable).map(({ id, orderNo, version, deliveryDate }) => ({ id, version, label: orderNo, deliveryDate: delivery ? deliveryDate : undefined })));
     }
     case 'sample': {
+      if (request.field === 'orderLineId') {
+        if (request.module !== 'schedule' || !taskId(request.parent)) return local([]);
+        const { data } = await sampleApi(request.module).options(request.field, keyword, request.parent);
+        return local(data.filter((row) => taskId(row.id)).map(({ id, label }) => ({ id, label })));
+      }
       const variant = request.field === 'color' || request.field === 'size';
       if (variant && !request.parent) return local([]);
       const { data } = await sampleApi(request.module).options(request.field, keyword, variant ? request.parent : undefined);

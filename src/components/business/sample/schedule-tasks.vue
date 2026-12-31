@@ -43,6 +43,7 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { sampleApi, type DocumentRow } from '/@/api/business/sample/sample-api';
   import { scheduleSeed, taskIssue, type ScheduleTarget } from '/@/api/business/sample/sample-drafts';
+  import { canReadScheduleLine, completeTask, hasTaskReference } from '/@/api/business/sample/task-source';
   import SampleImportLines from './sample-import-lines.vue';
 
   const props = defineProps<{ source: DocumentRow; target: ScheduleTarget; enabled: boolean; write: (key: string) => boolean }>();
@@ -64,6 +65,14 @@
   const checking = ref(false);
   const plan = ref<DocumentRow>();
   const selected = ref<number[]>([]);
+  function canCarry() {
+    return canReadScheduleLine(user, props.target === 'progress') && props.write('orderLineId') && props.write('scheduleLineId');
+  }
+  function prepare(source: DocumentRow, choice: number[]) {
+    const draft = scheduleSeed(source, props.target, choice, carryCode.value);
+    if (draft?.lines?.some(hasTaskReference) && !canCarry()) return;
+    return draft;
+  }
   const rows = computed(() =>
     (plan.value?.lines ?? []).map((row, index) => ({
       seq: index + 1,
@@ -71,18 +80,23 @@
       quantity: row.quantity,
       ...(node.value ? { nodeName: row.nodeName } : {}),
       ...(carryCode.value ? { taskCode: row.taskCode } : {}),
-      issue: taskIssue(row, props.target),
+      ...(canCarry() && completeTask(row) ? { orderLineName: row.orderLineName, scheduleLineName: row.scheduleLineName } : {}),
+      issue: hasTaskReference(row) && !canCarry() ? '缺少配码或排期任务权限' : taskIssue(row, props.target),
     }))
   );
   const columns = computed(() => [
     { title: '行', dataIndex: 'seq', width: 52, headerQuery: false },
+    ...(rows.value.some((row) => row.orderLineName) ? [
+      { title: '样单配码行', dataIndex: 'orderLineName', width: 224, configurable: false },
+      { title: '排期任务行', dataIndex: 'scheduleLineName', width: 185, configurable: false },
+    ] : []),
     { title: '员工', dataIndex: 'employeeName', width: 136, configurable: false },
     ...(node.value && rows.value.some((row) => row.nodeName) ? [{ title: '节点', dataIndex: 'nodeName', width: 134 }] : []),
     { title: '计划件数', dataIndex: 'quantity', width: 128, align: 'right', headerCompare: compareNumber, configurable: false },
     ...(carryCode.value ? [{ title: '任务条码', dataIndex: 'taskCode', width: 248 }] : []),
     { title: '可用情况', dataIndex: 'issue', width: 164, configurable: false, headerValue: (row: { issue?: string }) => row.issue || '可勾选' },
   ]);
-  const seed = computed(() => plan.value && scheduleSeed(plan.value, props.target, selected.value, carryCode.value));
+  const seed = computed(() => plan.value && prepare(plan.value, selected.value));
   const summary = computed(() => {
     const lines = seed.value?.lines ?? [];
     const count = new Set(lines.map((row) => row.employeeId)).size;
@@ -116,16 +130,17 @@
   });
   async function apply() {
     if (!active || !allowed.value || !seed.value || checking.value || !isCurrentSession(session)) return;
-    const preview = seed.value;
     const choice = [...selected.value];
+    const preview = plan.value && prepare(plan.value, choice);
+    if (!preview) return cancel();
     checking.value = true;
     try {
       const current = await read();
       if (!active) return;
       if (!current) return cancel();
       if (selected.value.length !== choice.length || !selected.value.every((seq) => choice.includes(seq))) return;
-      // 转单投影没有行主键，二次读取还需核对勾选位置上的员工、任务及计划量。
-      const next = scheduleSeed(current, props.target, choice, carryCode.value);
+      // 同员工、同节点可能有多条同色码任务。二次读取同时核对原任务键、配码键及已授权快照。
+      const next = prepare(current, choice);
       if (!next || JSON.stringify(preview) !== JSON.stringify(next)) {
         message.warning('所选任务已变化，请刷新排期后重新选择');
         return cancel();
@@ -136,7 +151,8 @@
       checking.value = false;
     }
   }
-  watch(() => [props.source.id, props.source.version, props.source.status, props.target, allowed.value, carryCode.value], cancel);
+  watch(() => [props.source.id, props.source.version, props.source.status, props.target, allowed.value, carryCode.value,
+    user.permissionVersion, user.fieldPermissionMap, canCarry()], cancel);
   onBeforeUnmount(() => {
     active = false;
   });

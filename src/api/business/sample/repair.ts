@@ -2,17 +2,20 @@ import { getRequest, postRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { DocumentRow, Line, Option } from './sample-api';
+import { hasOrderLine } from './task-source';
 
 /** 按所选人员顺序均分整件，余量依次分配，第一行保留原行键及动态值。 */
 export function distributeTask(task: Line, group: string, people: Option[]): Line[] | undefined {
   const quantity = String(task.quantity ?? '');
-  if (!group.trim() || !task.nodeId || !task.startDate || !task.endDate || !/^[1-9]\d{0,17}$/.test(quantity)) return;
+  if (!hasOrderLine(task) || !group.trim() || !task.nodeId || !task.startDate || !task.endDate || !/^[1-9]\d{0,17}$/.test(quantity)) return;
   if (!people.length || new Set(people.map((person) => person.id)).size !== people.length || people.some((person) => !person.id)) return;
   const count = BigInt(people.length);
   const total = BigInt(quantity);
   if (total < count) return;
   const shared = {
     teamName: group.trim(),
+    orderLineId: task.orderLineId,
+    orderLineName: task.orderLineName,
     nodeId: task.nodeId,
     nodeName: task.nodeName,
     startDate: task.startDate,
@@ -48,6 +51,8 @@ export function previewPlan(params: Request) {
 /** 已审样单的可见计划与报工对照，件数达成率不代替手工登记的生产进度。 */
 export interface ProgressRow {
   id: Id;
+  orderLineName?: string;
+  scheduleLineName?: string;
   nodeName: string;
   employeeName: string;
   startDate?: string;
@@ -78,7 +83,7 @@ export function canTrackProgress(user: { hasPermission(code: string): boolean; c
 }
 
 /** 只带入重新复核过的来源与问题，目标排期不复制评审的主键、人员、敏感字段或附件。 */
-export function repairSeed(fresh: DocumentRow, selected: DocumentRow): DocumentRow | undefined {
+export function repairSeed(fresh: DocumentRow, selected: DocumentRow, carryLine = false): DocumentRow | undefined {
   if (
     !fresh.id ||
     fresh.id !== selected.id ||
@@ -96,7 +101,11 @@ export function repairSeed(fresh: DocumentRow, selected: DocumentRow): DocumentR
     sourceName: fresh.sourceName,
     repairReviewId: fresh.id,
     repairReviewName: fresh.number,
-    lines: fresh.lines.map(({ id, part, issue }) => ({ repairLineId: id, repairLineName: [part, issue].join(' · ') })),
+    lines: fresh.lines.map((row) => ({
+      repairLineId: row.id,
+      repairLineName: [row.part, row.issue].join(' · '),
+      ...(carryLine && hasOrderLine(row) ? { orderLineId: row.orderLineId, orderLineName: row.orderLineName } : {}),
+    })),
   };
 }
 

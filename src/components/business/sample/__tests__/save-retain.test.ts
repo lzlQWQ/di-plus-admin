@@ -14,8 +14,8 @@ vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
     hasPermission: (key: string) => !api.denied.has(key),
-    canViewField: () => true,
-    canEditField: () => true,
+    canViewField: (resource: string, field: string) => !api.denied.has(resource + '.' + field),
+    canEditField: (resource: string, field: string) => !api.denied.has(resource + '.' + field + '.edit'),
   }),
 }));
 vi.mock('ant-design-vue', () => ({ message: { info: vi.fn(), warning: api.warning, success: api.success }, Modal: {} }));
@@ -73,6 +73,7 @@ interface State {
   save: () => Promise<boolean>;
   open: boolean;
   draft: DocumentRow;
+  change: (row: DocumentRow, key: string, value?: string, label?: string) => void;
   tab: string;
   start: (row?: DocumentRow) => Promise<void>;
 }
@@ -99,13 +100,101 @@ afterEach(() => {
 const fixtures: Record<Kind, DocumentRow> = {
   quote: { styleId: '81', customerId: '4', lines: [{ materialId: '800', quantity: '1', price: '52' }] },
   order: { styleId: '81', customerId: '4', dueDate: '2027-02-01', sampleType: '首样', lines: [{ color: '蓝', size: 'L', quantity: '1' }] },
-  schedule: { sourceId: '81', lines: [{ employeeId: '4', nodeId: '2', startDate: '2027-01-11', endDate: '2027-01-12', quantity: '1' }] },
+  schedule: { sourceId: '81', lines: [{ orderLineId: '89', orderLineName: '第1行 · 蓝 · L', employeeId: '4', nodeId: '2', startDate: '2027-01-11', endDate: '2027-01-12', quantity: '1' }] },
   review: { sourceId: '81', employeeId: '4', result: '返修', lines: [{ part: '衣领', issue: '偏大' }] },
   loan: { sourceId: '81', employeeId: '4', dueDate: '2027-02-01', lines: [{ color: '蓝', size: 'L', quantity: '1' }] },
   progress: { sourceId: '81', lines: [{ nodeId: '2', employeeId: '4', quantity: '1', progress: '50' }] },
   capacity: { sourceId: '81', lines: [{ employeeId: '4', hours: '2.00', quantity: '1' }] },
   wage: { employeeId: '4', lines: [{ workName: '打样', quantity: '1', price: '25.10' }] },
 };
+
+it('新排期先选择已审样单配码行，换样单时只清理旧关联并保留件数', async () => {
+  const form = mount('schedule');
+  await form.start();
+  const row = { ...fixtures.schedule.lines![0] };
+  Object.assign(form.draft, { ...fixtures.schedule, lines: [row] });
+  form.change(form.draft, 'sourceId', '82', 'YP-02');
+  expect(form.draft.lines![0].quantity).toBe('1');
+  expect(form.draft.lines![0].orderLineId).toBeUndefined();
+  await form.save();
+  expect(api.save).not.toHaveBeenCalled();
+  expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('配码行'));
+  form.change(form.draft.lines![0], 'orderLineId', '9007199254740995', '第1行 · 红 · L');
+  api.detail.mockResolvedValueOnce({ data: { ...form.draft, id, version: 1, status: 'DRAFT' } });
+  await form.save();
+  const sent = api.save.mock.calls[0][1];
+  expect(sent.sourceId).toBe('82');
+  expect(sent.lines[0].orderLineId).toBe('9007199254740995');
+  expect(sent.lines[0].orderLineName).toBeUndefined();
+});
+
+it.each(['sampleOrder.quantity', 'sampleOrder.color', 'sampleOrder.size', 'sampleScheduleCreate.orderLineId.edit'])(
+  '缺少 %s 后无法新建普通排期，但历史无键样单仍能改备注', async (permission) => {
+    api.denied.add(permission);
+    const form = mount('schedule');
+    await form.start();
+    expect(form.open).toBe(false);
+    const row = { ...fixtures.schedule.lines![0], id: '37', orderLineId: undefined, orderLineName: undefined };
+    const original = { id, version: 5, status: 'DRAFT', sourceId: '81', date: '2027-01-01', lines: [row] };
+    api.detail.mockResolvedValueOnce({ data: original }).mockResolvedValueOnce({ data: { ...original, version: 6, remark: '只改备注' } });
+    api.update.mockResolvedValueOnce({ data: id });
+    await form.start({ id });
+    form.draft.remark = '只改备注';
+    await form.save();
+    expect(api.update).toHaveBeenCalledExactlyOnceWith('/admin/sample/schedule', { id, version: 5, remark: '只改备注' }, undefined);
+  });
+
+it.each(['employeeId', 'nodeId', 'quantity', 'repairLineId'])('已存无键排期修改 %s 时须显选配码行', async (key) => {
+  const row = { ...fixtures.schedule.lines![0], id: '37', orderLineId: undefined, orderLineName: undefined };
+  api.detail.mockResolvedValueOnce({ data: { id, version: 3, status: 'DRAFT', sourceId: '81', date: '2027-01-01', lines: [row] } });
+  const form = mount('schedule');
+  await form.start({ id });
+  form.draft.lines![0][key] = '55';
+  await form.save();
+  expect(api.update).not.toHaveBeenCalled();
+  expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('配码行'));
+});
+
+it('已存进度的排期任务字段失权，保留部分可见配码和无关备注，不允许更换任务', async () => {
+  api.denied.add('sampleProgress.scheduleLineId');
+  const form = mount('progress');
+  const linked = { ...fixtures.progress.lines![0], id: '33', orderLineId: '741', orderLineName: '第2行 · 红 · L' };
+  const record = { id, status: 'DRAFT', version: 1, date: '2027-01-01', sourceId: '81', lines: [linked] };
+  api.detail.mockResolvedValueOnce({ data: record }).mockResolvedValueOnce({ data: { ...record, remark: '补充说明', version: 2 } });
+  api.update.mockResolvedValueOnce({ data: id });
+  await form.start({ id });
+  form.change(form.draft.lines![0], 'quantity', '18');
+  form.change(form.draft, 'sourceId', '83', 'YP-83');
+  expect(form.draft.lines![0].quantity).toBe('1');
+  expect(form.draft.sourceId).toBe('81');
+  form.draft.remark = '补充说明';
+  await form.save();
+  expect(api.update).toHaveBeenCalledExactlyOnceWith('/admin/sample/progress', { id, version: 1, remark: '补充说明' }, undefined);
+});
+
+it.each(['progress', 'capacity'] as const)('%s 保存双键，真实报工行回读后不能换绑员工、样单或排期行', async (kind) => {
+  const task = {
+    ...fixtures[kind].lines![0], orderLineId: '9007199254740993', orderLineName: '第1行 · 红 · M',
+    scheduleLineId: '9007199254740995', scheduleLineName: 'PQ-01 · 第2行',
+  };
+  const form = mount(kind);
+  await form.start();
+  Object.assign(form.draft, { sourceId: '81', lines: [task] });
+  api.detail.mockResolvedValueOnce({
+    data: { ...form.draft, id, status: 'DRAFT', version: 4, lines: [{ ...task, id: '33' }] },
+  });
+  await form.save();
+  expect(api.save.mock.calls[0][1].lines).toEqual([{ ...fixtures[kind].lines![0], orderLineId: task.orderLineId, scheduleLineId: task.scheduleLineId }]);
+  const line = form.draft.lines![0];
+  form.change(form.draft, 'sourceId', '99', 'YP-99');
+  form.change(line, 'employeeId', '98', '员工乙');
+  expect(line.employeeId).toBe('4');
+  expect(form.draft.sourceId).toBe('81');
+  line.scheduleLineId = '95';
+  await form.save();
+  expect(api.update).not.toHaveBeenCalled();
+  expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('已关联排期任务'));
+});
 
 it.each(['order', 'quote'] as const)('%s 失去全部款类范围时禁止建档和更新，不清空已保存的款号关系', async (kind) => {
   api.denied.add('product:item:queryFormalItem');

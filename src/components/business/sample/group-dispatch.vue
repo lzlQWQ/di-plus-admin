@@ -33,9 +33,9 @@
         <template #emptyText><a-empty description="没有匹配的任务，可清除筛选后重选" /></template>
       </RecordTable>
       <div aria-live="polite">
-        <strong v-if="current">第 {{ positions.get(current) }} 行 · {{ current.nodeName }} · {{ displayDecimal(current.quantity) }} 件</strong>
+        <strong v-if="current">第 {{ positions.get(current) }} 行 · {{ current.orderLineName }} · {{ current.nodeName }} · {{ displayDecimal(current.quantity) }} 件</strong>
         <span v-if="hidden" class="hint"> 所选任务已被筛选隐藏，请恢复显示或重选任务。</span>
-        <span v-else-if="!current" class="hint">请回排期明细补齐节点、日期和正整数件数，并核对返修明细权限。</span>
+        <span v-else-if="!current" class="hint">请回排期明细补齐配码行、节点、日期和正整数件数，并核对返修明细权限。</span>
       </div>
       <a-form layout="vertical" class="assignment">
         <a-form-item label="派工组" required>
@@ -98,6 +98,7 @@
   import { message } from 'ant-design-vue';
   import { sampleApi, type Option, type Line } from '/@/api/business/sample/sample-api';
   import { distributeTask } from '/@/api/business/sample/repair';
+  import { hasOrderLine } from '/@/api/business/sample/task-source';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import { compareNumber, displayDecimal } from '/@/lib/decimal';
@@ -116,6 +117,7 @@
     people = ref<Option[]>([]);
   const columns = [
     { title: '行', dataIndex: 'seq', width: 48, headerQuery: false },
+    { title: '样单配码行', dataIndex: 'orderLineName', width: 233, configurable: false },
     { title: '节点', dataIndex: 'nodeName', width: 158, configurable: false },
     { title: '件数', dataIndex: 'quantity', width: 102, align: 'right', headerCompare: compareNumber, configurable: false },
     { title: '开始日期', dataIndex: 'startDate', width: 138 },
@@ -139,6 +141,7 @@
   }
   function issue(row: Line) {
     if (!props.repair && row.repairLineId) return '无返修明细修改权';
+    if (!hasOrderLine(row)) return '请先选择样单配码行';
     if (!row.nodeId || !row.startDate || !row.endDate) return '请先补齐节点和日期';
     if (!/^[1-9]\d{0,17}$/.test(String(row.quantity ?? ''))) return '件数须为正整数';
   }
@@ -248,7 +251,7 @@
     close();
     emit('apply', rows);
   }
-  watch([() => props.rows, () => user.permissionVersion], close);
+  watch([() => props.rows, () => user.permissionVersion, () => user.fieldPermissionMap], close);
   onBeforeUnmount(close);
 </script>
 <style scoped>

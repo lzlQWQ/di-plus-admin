@@ -4,7 +4,8 @@
     <ReferenceValues source="sampleOrder" label="样品订单" :id="orderId" :enabled="open && available && !!orderId" />
     <div class="track-summary">
       <a-typography-text type="secondary">
-        按节点、员工汇总可见的已审排期和进度。件数达成率按上报件数除以计划件数计算，关单仍以人工填报的进度为准。
+        {{ splitTasks ? '已关联任务按样单配码行、排期任务、节点和员工列示。' : '按节点和员工汇总可见的已审排期和进度。' }}
+        件数达成率按上报件数除以计划件数计算，关单仍以人工填报的进度为准。
       </a-typography-text>
       <a-checkbox v-model:checked="overdueOnly" @change="page.current = 1">仅看逾期（{{ overdueCount }}）</a-checkbox>
     </div>
@@ -47,6 +48,7 @@
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { canTrackProgress, trackProgress, type ProgressRow } from '/@/api/business/sample/repair';
+  import { canReadScheduleLine } from '/@/api/business/sample/task-source';
   import type { DocumentRow } from '/@/api/business/sample/sample-api';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -65,7 +67,13 @@
     const id = props.kind === 'order' ? selected.id : selected.sourceId;
     return typeof id === 'string' ? id : undefined;
   });
-  const columns = [
+  const splitTasks = computed(() => canReadScheduleLine(user, true) &&
+    rows.value.some((row) => !!row.orderLineName && !!row.scheduleLineName));
+  const columns = computed(() => [
+    ...(splitTasks.value ? [
+      { title: '样单配码行', dataIndex: 'orderLineName', width: 216 },
+      { title: '排期任务行', dataIndex: 'scheduleLineName', width: 168 },
+    ] : []),
     { title: '节点', dataIndex: 'nodeName', width: 105 },
     { title: '员工', dataIndex: 'employeeName', width: 105 },
     { title: '计划开始', dataIndex: 'startDate', width: 125 },
@@ -75,7 +83,7 @@
     { title: '件数达成率', dataIndex: 'attainment', width: 120, headerCompare: compareNumber },
     { title: '最近报工', dataIndex: 'lastReportDate', width: 125 },
     { title: '执行情况', dataIndex: 'state', width: 112 },
-  ];
+  ]);
   const open = ref(false);
   const loading = ref(false);
   const overdueOnly = ref(false);
@@ -87,7 +95,12 @@
     rows.value.filter((row) => !overdueOnly.value || row.overdue).map((row) => {
       const delta = compareNumber(row.reportedQuantity, row.plannedQuantity);
       const state = row.attainment == null ? '无可见排期' : row.overdue ? '逾期' : delta === 0 ? '已达量' : delta === 1 ? '超计划' : row.lastReportDate ? '进行中' : '待报工';
-      return { ...row, state };
+      const visible = { ...row, state };
+      if (!splitTasks.value || !row.orderLineName || !row.scheduleLineName) {
+        delete visible.orderLineName;
+        delete visible.scheduleLineName;
+      }
+      return visible;
     })
   );
   function changePage(current: number, pageSize: number) {

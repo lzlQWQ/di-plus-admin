@@ -26,6 +26,8 @@ const people = [
   { id: '9223372036854775702', label: '乙' },
 ];
 const one = {
+  orderLineId: '9223372036854775101',
+  orderLineName: '第1行 · 红 · M · 原单5件',
   id: '9223372036854775710',
   nodeId: '3',
   nodeName: '裁剪',
@@ -34,7 +36,7 @@ const one = {
   teamName: '原组',
   quantity: '5',
 };
-const two = { nodeId: '4', nodeName: '车缝', startDate: '2026-12-29', endDate: '2026-12-30', teamName: '二组', quantity: '11' };
+const two = { orderLineId: '9223372036854775102', orderLineName: '第2行 · 红 · M · 原单11件', nodeId: '4', nodeName: '车缝', startDate: '2026-12-29', endDate: '2026-12-30', teamName: '二组', quantity: '11' };
 const cleanup: (() => void)[] = [];
 beforeEach(() => {
   allowed.session = true;
@@ -112,6 +114,9 @@ describe('样板按组派工的原任务定位', () => {
     expect(changed[1]).toMatchObject({ id: one.id, teamName: '新组', employeeId: people[1].id, quantity: '3' });
     expect(changed[2]).toMatchObject({ employeeId: people[0].id, quantity: '2' });
     expect(changed[2].id).toBeUndefined();
+    expect(changed[1].orderLineId).toBe(one.orderLineId);
+    expect(changed[2].orderLineId).toBe(one.orderLineId);
+    expect(changed[0].orderLineId).toBe(two.orderLineId);
   });
   it('切换已编辑任务先确认，取消保留人员和组名，明确放弃后才加载新组', async () => {
     const { root, find, switchRow, choose, onApply } = await start();
@@ -153,7 +158,7 @@ describe('样板按组派工的原任务定位', () => {
   it('自动跳过无权返修、缺节点或件数非法的行，失效会话不提交', async () => {
     const { root, table, select, choose, onApply } = await start([{ ...one, repairLineId: '3' }, {}, { ...two, quantity: '-1' }, two], false);
     expect(table().dataSource.map((r: Line) => select().getCheckboxProps(r).disabled)).toEqual([true, true, true, false]);
-    expect(content(root)).toContain('第 4 行 · 车缝');
+    expect(content(root)).toContain('第 4 行 · ' + two.orderLineName + ' · 车缝');
     await choose();
     allowed.session = false;
     await click(root, '分配到排期');

@@ -1,5 +1,6 @@
 import type { DocumentRow, Line, Option } from './sample-api';
 import { compareNumber } from '/@/lib/decimal';
+import { completeTask, hasTaskReference } from './task-source';
 
 export type ProductionSeed = {
   styleId: string;
@@ -13,22 +14,29 @@ export type SourceKind = 'quote' | 'progress' | 'capacity';
 
 export type ScheduleTarget = 'progress' | 'capacity';
 export function taskIssue(row: Line, target: ScheduleTarget) {
+  if (hasTaskReference(row) && !completeTask(row)) return '排期任务或配码行不完整';
   if (!row.employeeId || !row.employeeName) return '员工缺失或不可见';
   if (target === 'progress' && (!row.nodeId || !row.nodeName)) return '节点缺失或不可见';
   if (!/^[1-9]\d{0,17}$/.test(String(row.quantity ?? ''))) return '计划件数缺失或无效';
 }
 
-/** 转单预览不返回派工行主键。按原单行号勾选，进度和工时须另填。 */
+/** 按勾选位置读取已经复核的真实任务和配码键，无键历史保留原手工口径。 */
 export function scheduleSeed(source: DocumentRow, target: ScheduleTarget, selected: number[], canSetWorkCode = false): DocumentRow | undefined {
   if (source.status !== 'APPROVED' || !source.sourceId || !source.sourceName || !source.lines?.length || !selected.length || selected.length > 500)
     return;
   const chosen = new Set(selected);
+  const tasks = new Set<string>();
   const lines: Line[] = [];
   for (const [index, row] of source.lines.entries()) {
     if (!chosen.has(index + 1)) continue;
     if (taskIssue(row, target)) return;
-    const { employeeId, employeeName, quantity, nodeId, nodeName, taskCode } = row;
+    const { employeeId, employeeName, quantity, nodeId, nodeName, taskCode, orderLineId, orderLineName, scheduleLineId, scheduleLineName } = row;
+    if (typeof scheduleLineId === 'string') {
+      if (tasks.has(scheduleLineId)) return;
+      tasks.add(scheduleLineId);
+    }
     lines.push({
+      ...(completeTask(row) ? { orderLineId, orderLineName, scheduleLineId, scheduleLineName } : {}),
       employeeId,
       employeeName,
       quantity,

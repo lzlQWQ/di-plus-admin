@@ -339,6 +339,45 @@ describe('历史报价单头和用料', () => {
 });
 
 describe('按已审排期勾选任务', () => {
+  const linked = {
+    orderLineId: '9007199254740993', orderLineName: '第3行 · 红 · L · 原单3件',
+    scheduleLineId: '9007199254740994', scheduleLineName: 'PQ-1 · 第2行',
+  };
+  it.each(['progress', 'capacity'] as const)('%s 仅按真实任务行和配码行带入，多行同名时不以工作号代替', async (target) => {
+    const source = { ...plan, lines: [{ ...task, ...linked }] };
+    api.getRequest.mockResolvedValueOnce({ data: source }).mockResolvedValueOnce({ data: source });
+    const app = await openTasks(target);
+    expect(content(app.root)).toContain(linked.orderLineName);
+    expect(content(app.root)).toContain(linked.scheduleLineName);
+    await app.select([1]);
+    await click(app.root, (target === 'capacity' ? '登记产能' : '填报进度') + '（1 项）');
+    expect(app.onApply.mock.calls[0][0].lines[0]).toMatchObject({ ...linked, workCode: task.taskCode });
+    expect(app.onApply.mock.calls[0][0].lines[0].id).toBeUndefined();
+    const repeated = { ...source, lines: [...source.lines, ...source.lines] };
+    expect(scheduleSeed(repeated, target, [1, 2])).toBeUndefined();
+    expect(scheduleSeed({ ...source, lines: [{ ...task, orderLineId: linked.orderLineId }] }, target, [1])).toBeUndefined();
+  });
+  it('排期重读时同名任务已换键，或在确认前权限撤回，均不生成草稿', async () => {
+    for (const revoked of [false, true]) {
+      const source = { ...plan, lines: [{ ...task, ...linked }] };
+      api.getRequest.mockResolvedValueOnce({ data: source });
+      const app = await openTasks();
+      await app.select([1]);
+      if (revoked) session.denied.add('sampleSchedule.orderLineId');
+      else api.getRequest.mockResolvedValueOnce({ data: { ...source, lines: [{ ...task, ...linked, scheduleLineId: '117' }] } });
+      await app.button('填报进度').onClick();
+      expect(app.onApply).not.toHaveBeenCalled();
+      expect(app.onCancel).toHaveBeenCalledOnce();
+    }
+  });
+  it('失去配码可见性时不展示名称，不把已绑定行降为手工填报', async () => {
+    session.denied.add('sampleOrder.color');
+    api.getRequest.mockResolvedValueOnce({ data: { ...plan, lines: [{ ...task, ...linked }] } });
+    const app = await openTasks();
+    expect(content(app.root)).not.toContain(linked.orderLineName);
+    expect(content(app.root)).not.toContain(linked.scheduleLineName);
+    expect(app.table()['row-selection'].getCheckboxProps(app.table().dataSource[0]).disabled).toBe(true);
+  });
   it('跳过人员缺失的任务，按件数排序后按原任务带入，保留工作号且工时、进度独立填报', async () => {
     const app = await openTasks();
     const select = app.table()['row-selection'];

@@ -3,11 +3,12 @@ import { distributeTask, evidenceError, percent, planRequest, previewPlan, repai
 import { configs, changes, isOption, exportReview } from '/@/api/business/sample/sample-api';
 import { refreshUsage, scheduleSeed } from '/@/api/business/sample/sample-drafts';
 import { postRequest, getDownload } from '/@/lib/axios';
+import { nodeTotals, taskId } from '/@/api/business/sample/task-source';
 vi.mock('/@/lib/axios', () => ({ postRequest: vi.fn(), getDownload: vi.fn() }));
 
 describe('按组派工', () => {
   const task = {
-    id: '1', quantity: '5', repairLineId: '2', nodeId: '3', startDate: '2026-12-28', endDate: '2026-12-29',
+    id: '1', orderLineId: '9007199254740993', orderLineName: '第1行 · 红 · M', quantity: '5', repairLineId: '2', nodeId: '3', startDate: '2026-12-28', endDate: '2026-12-29',
     rowExtensions: { code: ['甲'] }, lineRemark: '原行',
   };
   const people = [{ id: '6', label: '陈' }, { id: '7', label: '李' }];
@@ -15,10 +16,17 @@ describe('按组派工', () => {
     const rows = distributeTask(task, '  一组 ', people)!;
     expect(rows.map((row) => row.quantity)).toEqual(['3', '2']);
     expect(rows[0]).toMatchObject({ id: '1', teamName: '一组', employeeId: '6', lineRemark: '原行' });
-    expect(rows[1]).toMatchObject({ repairLineId: '2', employeeId: '7' });
+    expect(rows[1]).toMatchObject({ orderLineId: task.orderLineId, orderLineName: task.orderLineName, repairLineId: '2', employeeId: '7' });
     expect(rows[1].id).toBeUndefined();
     expect(rows[1].rowExtensions).toBeUndefined();
     expect(rows[1].lineRemark).toBeUndefined();
+  });
+  it('分配前必须显选配码，节点合计只归集相同原行，不合并同色同码或同名节点', () => {
+    expect(distributeTask({ ...task, orderLineId: undefined }, '一组', people)).toBeUndefined();
+    expect(distributeTask({ ...task, orderLineName: undefined }, '一组', people)).toBeUndefined();
+    for (const value of [1, '1.0', '001', '0', ' ', '9223372036854775808']) expect(taskId(value)).toBe(false);
+    const totals = nodeTotals([task, task, { ...task, nodeId: '4' }, { ...task, orderLineId: '22' }, { ...task, quantity: '0.1' }]);
+    expect(totals).toEqual(new Map([['9007199254740993/3', 10n], ['9007199254740993/4', 5n], ['22/3', 5n]]));
   });
   it('拒绝重复人员和人数超过件数，超大整数不丢精度', () => {
     expect(distributeTask(task, '一组', [people[0], people[0]])).toBeUndefined();
@@ -89,6 +97,14 @@ describe('评审问题转返修派工', () => {
     employeeId: '123',
     lines: [{ id: '9012381238123812354', part: '左袖', issue: '偏短', annotation: '内部意见', reviewImageId: '987' }],
   };
+  it('仅复核过的逐件码归属能预填配码，缺少授权或缺失名称时回到手选', () => {
+    const linked = { orderLineId: '9007199254740993', orderLineName: '第3行 · 红 · L' };
+    const source = { ...reviewed, lines: [{ ...reviewed.lines[0], pieceCode: 'YP-3', ...linked }] };
+    expect(repairSeed(source, reviewed, true)?.lines?.[0]).toMatchObject(linked);
+    expect(repairSeed(source, reviewed, true)?.lines?.[0].pieceCode).toBeUndefined();
+    expect(repairSeed(source, reviewed, false)?.lines?.[0].orderLineId).toBeUndefined();
+    expect(repairSeed(reviewed, reviewed, true)?.lines?.[0].orderLineId).toBeUndefined();
+  });
   it('只带入刚复核的关联键和授权名称，明细不复制图片、内部意见和原主键', () => {
     expect(repairSeed(reviewed, reviewed)).toEqual({
       sourceId: reviewed.sourceId,

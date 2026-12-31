@@ -14,15 +14,15 @@
     @option-change="(id?: string, text?: string) => emit('change', id, text)"
   />
   <ArchiveBrowseField v-else-if="isOption(field)" v-slot="{ browsing }" :request="browseRequest"
-    :label="label" :value="value" :context="row" :disabled="!!readonly || (needsParent && !parent)"
+    :label="label" :value="value" :context="row" :disabled="!!readonly || missingParent"
     @choose="chooseOption">
     <a-select
       :value="value"
       allow-clear
       show-search
       :filter-option="false"
-      :placeholder="needsParent && !parent ? '请先选择来源' : placeholder || '选择或搜索'"
-      :disabled="browsing || (needsParent && !parent)"
+      :placeholder="missingParent ? '请先选择来源' : placeholder || '选择或搜索'"
+      :disabled="browsing || missingParent"
       :loading="loading"
       :options="choices"
       :aria-label="label"
@@ -53,6 +53,7 @@
   import { useOptionNotes } from '/@/components/business/workforce/references';
   import { computed, effectScope, ref, shallowRef, watch, onBeforeUnmount, onDeactivated } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { taskId } from '/@/api/business/sample/task-source';
   import { materialLinks, sampleModule, sampleSource } from './references';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import type { CommonSelectParams } from '/@/components/system/common-select/loaders';
@@ -61,12 +62,16 @@
   import { sampleApi, isOption, labelKey, numeric, type Line, type Kind } from '/@/api/business/sample/sample-api';
   const props = defineProps<{ kind: Kind; field: string; row: Line; label: string; placeholder?: string; parent?: string; readonly?: boolean; browse?: boolean }>();
   const emit = defineEmits<{ change: [value?: string, label?: string] }>();
+  const user = useUserStore();
   const value = computed(() => (props.row[props.field] == null ? undefined : String(props.row[props.field])));
   const shown = computed(() => (numeric.has(props.field) ? displayDecimal(value.value) : String(props.row[labelKey(props.field)] ?? '—')));
-  const needsParent = computed(() => ['color', 'size'].includes(props.field));
+  const needsParent = computed(() => ['color', 'size', 'orderLineId'].includes(props.field));
+  const missingParent = computed(() => props.field === 'orderLineId'
+    ? props.kind !== 'schedule' || !taskId(props.parent)
+    : needsParent.value && !props.parent);
   const browseRequest = computed(() => props.browse && !props.readonly ? sampleRequest(props.kind, props.field, props.parent) : undefined);
   function chooseOption(option: ArchiveOption) {
-    if (!browseRequest.value || props.readonly || (needsParent.value && !props.parent)) return;
+    if (!browseRequest.value || props.readonly || missingParent.value) return;
     reset();
     emit('change', option.id, option.label);
   }
@@ -87,13 +92,16 @@
     items.value = [];
     loading.value = false;
   }
-  watch(() => [props.parent, props.readonly], reset);
+  watch(() => [props.parent, props.field, props.readonly, user.permissionVersion, user.fieldPermissionMap], reset, { flush: 'sync' });
   onBeforeUnmount(reset);
   function set(v: unknown) {
     emit('change', v == null ? undefined : String(v));
   }
   function pick(v: unknown) {
-    emit('change', v == null ? undefined : String(v), items.value.find((c) => c.value === v)?.label);
+    if (props.readonly || missingParent.value) return;
+    const item = items.value.find((c) => c.value === v);
+    if (props.field === 'orderLineId' && v != null && (!taskId(v) || !item?.label || loading.value)) return;
+    emit('change', v == null ? undefined : String(v), item?.label);
   }
   function search(keyword: string) {
     clearTimeout(timer);
@@ -101,19 +109,27 @@
     timer = setTimeout(() => load(keyword), 240);
   }
   async function load(keyword = '') {
+    if (props.readonly || missingParent.value) return;
     const session = captureSession(),
       token = ++epoch;
     loading.value = true;
     try {
       const res = await sampleApi(props.kind).options(props.field, keyword, needsParent.value ? props.parent : undefined);
-      if (token === epoch && isCurrentSession(session)) items.value = res.data.map((o) => ({ label: o.label, value: String(o.id) }));
+      if (token !== epoch || !isCurrentSession(session) || props.readonly || missingParent.value) return;
+      const seen = new Set<string>();
+      const duplicate = new Set<string>();
+      if (props.field === 'orderLineId') for (const option of res.data) {
+        if (seen.has(option.id)) duplicate.add(option.id);
+        seen.add(option.id);
+      }
+      items.value = res.data.filter((o) => props.field !== 'orderLineId' || (taskId(o.id) && o.label?.trim() && !duplicate.has(o.id)))
+        .map((o) => ({ label: o.label, value: String(o.id) }));
     } finally {
       if (token === epoch) loading.value = false;
     }
   }
 
   // 长表只在当前展开的选择器内订阅候选值。关闭、切换来源或离开后释放订阅。
-  const user = useUserStore();
   const expanded = ref(false);
   const optionNote = shallowRef<(id: unknown) => string | undefined>();
   function openOptions(visible: boolean) {

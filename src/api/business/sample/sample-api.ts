@@ -21,8 +21,8 @@ export const configs = {
   schedule: [
     '样板排期',
     'date sourceId repairReviewId',
-    'repairLineId teamName employeeId nodeId startDate endDate quantity',
-    'date sourceId employeeId nodeId startDate endDate quantity',
+    'orderLineId repairLineId teamName employeeId nodeId startDate endDate quantity',
+    'date sourceId orderLineId employeeId nodeId startDate endDate quantity',
     '排期明细',
   ],
   review: [
@@ -33,8 +33,8 @@ export const configs = {
     '评审意见',
   ],
   loan: ['样衣借还', 'date sourceId employeeId dueDate', 'pieceCode color size quantity', 'date sourceId employeeId dueDate color size quantity', '借用明细'],
-  progress: ['样板生产进度', 'date sourceId', 'nodeId employeeId quantity progress workCode', 'date sourceId nodeId employeeId quantity progress', '节点进度'],
-  capacity: ['样衣产能登记', 'date sourceId', 'employeeId hours quantity workCode', 'date sourceId employeeId hours quantity', '工时与产量'],
+  progress: ['样板生产进度', 'date sourceId', 'orderLineId scheduleLineId nodeId employeeId quantity progress workCode', 'date sourceId nodeId employeeId quantity progress', '节点进度'],
+  capacity: ['样衣产能登记', 'date sourceId', 'orderLineId scheduleLineId employeeId hours quantity workCode', 'date sourceId employeeId hours quantity', '工时与产量'],
   wage: ['样衣工工资', 'date employeeId', 'sourceId workLineId workName quantity price workCode', 'date employeeId workName quantity price', '计件明细'],
 } as const;
 export type Kind = keyof typeof configs;
@@ -81,6 +81,8 @@ export const captions: Record<string, string> = {
   pointX: '横向位置（%）',
   pointY: '纵向位置（%）',
   annotation: '批注',
+  orderLineId: '样单配码行',
+  scheduleLineId: '排期任务行',
   repairReviewId: '返修评审',
   repairLineId: '返修明细',
   pieceCode: '逐件码',
