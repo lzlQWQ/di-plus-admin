@@ -1,9 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { all, container, node, renderer, settle } from '/@/test-utils/renderer';
+import { defineComponent, h } from 'vue';
+import { all, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import { draftOf } from '/@/api/business/product/item/item-model';
 import Fields from '../components/item-fields.vue';
 
-const env = vi.hoisted(() => ({ options: vi.fn(), queryList: vi.fn(), error: vi.fn(), session: 1 }));
+const env = vi.hoisted(() => ({ options: vi.fn(), queryList: vi.fn(), error: vi.fn(), session: 1, visible: new Set<string>() }));
 vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: env }));
 vi.mock('/@/api/business/product/size-group/size-group-api', () => ({ productSizeApi: { queryList: env.queryList } }));
 vi.mock('/@/api/business/product/standard/standard-api', () => ({ productStandardApi: {} }));
@@ -12,7 +13,7 @@ vi.mock('/@/api/business/product/style/style-api', () => ({ productStyleApi: {} 
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     hasPermission: () => true,
-    canViewField: (_: string, key: string) => key === 'unitId',
+    canViewField: (_: string, key: string) => key === 'unitId' || env.visible.has(key),
     canEditField: () => true,
   }),
 }));
@@ -39,7 +40,33 @@ vi.mock('/@/components/support/dict-select/index.vue', () => ({ default: contain
 const unit = { field: 'unitId', id: '12', dataLabel: '件' };
 beforeEach(() => {
   vi.clearAllMocks();
+  env.visible.clear();
   env.options.mockResolvedValue({ data: [unit] });
+});
+
+it.each(['正式款', '设计款', '隐藏'])('长款号保留完整值和 64 字符上限，款类标注在款号后缀内，阶段=%s', async (stage) => {
+  env.visible.add('code');
+  if (stage !== '隐藏') env.visible.add('designFlag');
+  const root = node('root');
+  const code = 'A'.repeat(64);
+  const app = renderer.createApp(Fields, {
+    section: 'base', readonly: true, modelValue: { ...draftOf(), code }, stageName: stage === '隐藏' ? '正式款' : stage,
+  });
+  const controls = 'card row col form-item space-compact button select modal alert form space textarea input-number';
+  for (const name of controls.split(' ')) app.component('a-' + name, container(name));
+  app.component('a-input', defineComponent({
+    inheritAttrs: false,
+    setup: (_, { attrs, slots }) => () => h('input', attrs, slots.suffix?.()),
+  }));
+  app.mount(root);
+  try {
+    await settle();
+    const input = all(root).find((entry) => entry.type === 'input')!;
+    expect(input.props).toMatchObject({ value: code, maxlength: 64, title: code, disabled: true });
+    expect(content(input)).toBe(stage === '隐藏' ? '' : stage);
+  } finally {
+    app.unmount();
+  }
 });
 
 function mount(values: { id?: string; unitId?: string; seasonId?: string }) {

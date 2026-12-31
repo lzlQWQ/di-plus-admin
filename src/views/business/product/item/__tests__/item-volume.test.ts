@@ -23,6 +23,9 @@ const api = vi.hoisted(() => ({
   restore: vi.fn(),
   success: vi.fn(),
   warning: vi.fn(),
+  leave: vi.fn(),
+  close: vi.fn(),
+  opened: vi.fn(),
 }));
 vi.mock('vue', async (load) => ({ ...(await load<typeof import('vue')>()), vShow: {} }));
 vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: api }));
@@ -52,7 +55,7 @@ vi.mock('/@/components/business/product/usage-link', () => ({ useUsageLink: vi.f
 vi.mock('/@/components/business/product/category-tree-select/sidebar', () => ({ useCategorySidebar: () => false }));
 vi.mock('/@/components/business/partner/reference', () => ({ canReference: () => false }));
 vi.mock('/@/components/business/design/page-design', () => ({
-  provideDesign: () => ({ searchable: ref([]), columns: ref([]), schema: ref({}) }),
+  provideDesign: () => ({ searchable: ref([]), columns: ref([]), schema: ref({}), filters: ref({}) }),
 }));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({ __esModule: true, default: container('company') }));
 vi.mock('/@/components/business/design/filter-pins.vue', () => ({ default: 'pins' }));
@@ -74,7 +77,7 @@ vi.mock('../form.vue', async () => {
     default: defineComponent({
       inheritAttrs: false,
       setup(_, { attrs, expose }) {
-        expose({ beforeLeave: () => true });
+        expose({ beforeLeave: api.leave, close: api.close, get open() { return api.opened(); } });
         return () => h('form-stub', attrs);
       },
     }),
@@ -104,14 +107,17 @@ type ListRow = ReturnType<typeof row> & { categoryId?: string; designDescription
 const page = (...list: ListRow[]) => ({ data: { list, total: list.length } });
 const initial = page(row(first, 3), row(second, 7, '2.1000'));
 const staff = reactive({
+  id: '101',
   permissionsReady: true,
   sessionGeneration: 1,
   permissionVersion: 'a',
   writable: true,
   hidden: new Set<string>(),
-  hasPermission: (action: string) =>
-    [
+  denied: new Set<string>(),
+  hasPermission(action: string) {
+    return !this.denied.has(action) && [
       'product:item:query',
+      'product:item:add',
       'product:item:batchApprove',
       'product:item:batchRevoke',
       'product:item:allowOrder',
@@ -125,7 +131,8 @@ const staff = reactive({
       'product:item:syncPeers',
       'product:item:generateColors',
       'product:color:query',
-    ].includes(action),
+    ].includes(action);
+  },
   canViewField(_: string, field: string) {
     return !this.hidden.has(field) && ['code', 'volume', 'approvedFlag', 'designFlag', 'disabledFlag', 'quoteSubmittedFlag',
       'orderAllowedFlag', 'orderAllowedTime', 'categoryId', 'name', 'designDescription', 'theme', 'colors'].includes(field);
@@ -137,7 +144,11 @@ const staff = reactive({
 let app: App<TestNode>;
 beforeEach(() => {
   staff.writable = true;
+  staff.id = '101';
   staff.hidden.clear();
+  staff.denied.clear();
+  api.leave.mockResolvedValue(true);
+  api.opened.mockReturnValue(false);
   api.user.mockReturnValue(staff);
   api.current.mockReturnValue(true);
   api.move.mockResolvedValue({});
@@ -146,7 +157,10 @@ beforeEach(() => {
   api.volumes.mockResolvedValue({});
   api.page.mockResolvedValue(initial);
 });
-afterEach(() => app?.unmount());
+afterEach(() => {
+  app?.unmount();
+  vi.unstubAllGlobals();
+});
 
 async function mount() {
   const root = node('root');
@@ -166,6 +180,8 @@ async function mount() {
     'input',
     'form',
     'form-item',
+    'radio-group',
+    'radio-button',
     'button',
     'space',
     'row',
@@ -200,6 +216,105 @@ async function mount() {
   const action = () => find('button', panel()).find((el) => content(el).trim() === '保存变更')!.props;
   return { root, find, grid, panel, inputs, fill, open, save, action };
 }
+
+describe('按正式款、设计款和全部进入档案', () => {
+  const switcher = (screen: Awaited<ReturnType<typeof mount>>) => screen.find('radio-group')[0]?.props;
+  const choose = async (screen: Awaited<ReturnType<typeof mount>>, key: string) => {
+    await switcher(screen)['onUpdate:value'](key);
+    await settle();
+  };
+  const initialFlag = (screen: Awaited<ReturnType<typeof mount>>) => screen.find('form-stub')[0].props['initial-design-flag'];
+  it('正式款默认、设计款与全部独立查询，切换清勾选，重置保留入口，导出沿用已执行条件', async () => {
+    const screen = await mount();
+    expect(screen.find('radio-button').map(content)).toEqual(['正式款', '设计款', '全部']);
+    expect(switcher(screen).value).toBe('formal');
+    expect(api.page).toHaveBeenCalledWith(expect.objectContaining({ designFlag: false }));
+    expect(initialFlag(screen)).toBe(false);
+    Object.assign(screen.grid().query, { pageNum: 4, keyword: '大衣', orderAllowedFlag: false });
+    screen.grid().rowSelection.onChange([first]);
+    await choose(screen, 'design');
+    expect(screen.grid().rowSelection.selectedRowKeys).toEqual([]);
+    expect(initialFlag(screen)).toBe(true);
+    const request = expect.objectContaining({ designFlag: true, keyword: '大衣', pageNum: 1, orderAllowedFlag: false });
+    expect(api.page).toHaveBeenLastCalledWith(request);
+    await click(screen.root, '导出');
+    expect(api.exportExcel).toHaveBeenCalledWith(request);
+    await click(screen.root, '重置');
+    expect(api.page.mock.calls.at(-1)?.[0]).toMatchObject({ pageNum: 1, designFlag: true });
+    expect(api.page.mock.calls.at(-1)?.[0]).not.toHaveProperty('keyword');
+    await choose(screen, 'all');
+    expect(api.page.mock.calls.at(-1)?.[0]).not.toHaveProperty('designFlag');
+    expect(initialFlag(screen)).toBe(false);
+    expect(content(screen.root)).toContain('新建正式款');
+  });
+  it('记住用户本次选择，切换账号不串用，损坏或禁用本地存储仍可查询', async () => {
+    const memory = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => memory.get(key) ?? 'unknown',
+      setItem: (key: string, value: string) => memory.set(key, value),
+    });
+    const screen = await mount();
+    expect(switcher(screen).value).toBe('formal');
+    await choose(screen, 'design');
+    expect([...memory.values()]).toEqual(['design']);
+    staff.id = '102';
+    await settle();
+    expect(switcher(screen).value).toBe('formal');
+    staff.id = '101';
+    await settle();
+    expect(switcher(screen).value).toBe('design');
+    vi.stubGlobal('localStorage', { getItem: () => { throw new Error(); }, setItem: () => { throw new Error(); } });
+    staff.id = '103';
+    await settle();
+    expect(switcher(screen).value).toBe('formal');
+    await choose(screen, 'design');
+    expect(api.page).toHaveBeenLastCalledWith(expect.objectContaining({ designFlag: true }));
+  });
+  it('只有新增权时保留新建入口，隐藏查询、款类标记和流转入口', async () => {
+    staff.denied.add('product:item:query');
+    const screen = await mount();
+    expect(switcher(screen)).toBeUndefined();
+    expect(initialFlag(screen)).toBeUndefined();
+    expect(content(screen.root)).toContain('新建');
+    expect(content(screen.root)).not.toContain('转正式款');
+    expect(content(screen.root)).not.toContain('转设计款');
+    expect(api.page).not.toHaveBeenCalled();
+  });
+  it('隐藏字段时隐藏阶段、撤销筛选且不会按当前款类默认建档', async () => {
+    const screen = await mount();
+    await choose(screen, 'design');
+    screen.grid().rowSelection.onChange([first]);
+    staff.hidden.add('designFlag');
+    await settle();
+    expect(switcher(screen)).toBeUndefined();
+    expect(screen.grid().rowSelection.selectedRowKeys).toEqual([]);
+    expect(initialFlag(screen)).toBeUndefined();
+    expect(content(screen.root)).not.toContain('设计款');
+    expect(screen.grid().columns.some((col: { dataIndex: string }) => col.dataIndex === 'designFlag')).toBe(false);
+    expect(api.page.mock.calls.at(-1)?.[0]).not.toHaveProperty('designFlag');
+    await click(screen.root, '导出');
+    expect(api.exportExcel.mock.calls.at(-1)?.[0]).not.toHaveProperty('designFlag');
+  });
+  it('草稿未确认时留在原入口，转款回读带动入口，普通刷新不重复切换', async () => {
+    const screen = await mount();
+    api.opened.mockReturnValue(true);
+    api.leave.mockResolvedValueOnce(false);
+    await choose(screen, 'design');
+    expect(api.close).not.toHaveBeenCalled();
+    expect(api.page).toHaveBeenCalledOnce();
+    expect(switcher(screen).value).toBe('formal');
+    const reload = screen.find('form-stub')[0].props.onReloadList;
+    await reload(first, true);
+    await settle();
+    expect(switcher(screen).value).toBe('design');
+    expect(api.page).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 1, designFlag: true }));
+    await reload(first);
+    expect(switcher(screen).value).toBe('design');
+    await reload(first, false);
+    await settle();
+    expect(switcher(screen).value).toBe('formal');
+  });
+});
 
 describe('款号列表保存回填', () => {
   it('回填后只保留仍可见记录的勾选，并按保存主键更新导航', async () => {
@@ -305,6 +420,23 @@ describe('款号列表主档审核与阶段切换', () => {
     const reason = (label: string) => button(label)?.parent?.props['aria-label'];
     return { ...screen, select, button, reason };
   }
+  it('批量转款按目标阶段回读并保留可见勾选，未选中的款号不进入提交', async () => {
+    const screen = await browse(item(first, 3), item(second, 7));
+    await screen.select(first);
+    await click(screen.root, '转设计款');
+    api.page.mockResolvedValueOnce(page(item(first, 4, false, true)));
+    await click(screen.root, '确认转设计款');
+    expect(api.design).toHaveBeenCalledWith({ rows: [{ id: first, version: 3 }] });
+    expect(api.page).toHaveBeenLastCalledWith(expect.objectContaining({ designFlag: true }));
+    expect(screen.find('radio-group')[0].props.value).toBe('design');
+    expect(screen.grid().rowSelection.selectedRowKeys).toEqual([first]);
+    await click(screen.root, '转正式款');
+    api.page.mockResolvedValueOnce(page(item(first, 5)));
+    await click(screen.root, '确认转正式款');
+    expect(api.formalize).toHaveBeenCalledWith({ rows: [{ id: first, version: 4 }] });
+    expect(api.page).toHaveBeenLastCalledWith(expect.objectContaining({ designFlag: false }));
+    expect(screen.find('radio-group')[0].props.value).toBe('formal');
+  });
   it('无审核查看权也能跨阶段批量允许下单和取消，保留勾选，并按新版本继续', async () => {
     staff.hidden.add('approvedFlag');
     const firstRow = { ...item(first, 3), orderAllowedFlag: false };

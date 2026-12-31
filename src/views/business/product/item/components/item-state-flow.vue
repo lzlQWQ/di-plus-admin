@@ -30,6 +30,7 @@
   export interface ItemStateCheck {
     before: Item;
     verify: (row: Item) => boolean;
+    nextDesignFlag?: boolean;
   }
   const commands = {
     batchApprove: { label: '款号审核', field: 'approvedFlag', value: true, hint: '审核后锁定普通修改。修改前请先反审核，或按授权强制修改。' },
@@ -62,7 +63,7 @@
   const props = defineProps<{
     targets: Item[];
     blocked?: string;
-    refreshTargets?: (batch: Item[], current: () => boolean) => Promise<Map<Id, Item> | undefined>;
+    refreshTargets?: (batch: Item[], current: () => boolean, nextDesignFlag?: boolean) => Promise<Map<Id, Item> | undefined>;
     changeState?: (write: (row: Item) => Promise<unknown>, success: string, check: ItemStateCheck) => Promise<boolean | undefined>;
   }>();
   const user = useUserStore();
@@ -145,6 +146,7 @@
     const batch = selected.value;
     const targets = props.targets;
     const { label, field, value } = commands[key];
+    const nextDesignFlag = field === 'designFlag' ? value : undefined;
     const matches = (row: Item | undefined, previous: Item) => !!row && row.id === previous.id && !row.ownerSetId &&
       Number.isSafeInteger(row.version) && row.version > previous.version && row[field] === value &&
       (field !== 'orderAllowedFlag' || !view('orderAllowedTime') || !!row.orderAllowedTime?.trim() === value);
@@ -155,7 +157,7 @@
       if (props.changeState) {
         // 详情沿用原地回填，普通业务失败返回 undefined，保留确认窗口供核对。
         const result = await props.changeState((row) => itemApi[key](flowInput([row])), label + '成功', {
-          before: batch[0], verify: (row) => matches(row, batch[0]),
+          before: batch[0], verify: (row) => matches(row, batch[0]), nextDesignFlag,
         });
         done = result !== undefined;
         return;
@@ -164,7 +166,7 @@
       await itemApi[key](flowInput(batch));
       if (!current()) return;
       saved = true;
-      const latest = await props.refreshTargets(batch, current);
+      const latest = await props.refreshTargets(batch, current, nextDesignFlag);
       if (!current()) return;
       if (!batch.every((row) => matches(latest?.get(row.id), row))) {
         warning.value = label + '已提交，未能核对全部款号的版本和状态。请关闭后重新查询，勿重复提交。';

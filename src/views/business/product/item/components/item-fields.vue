@@ -120,12 +120,18 @@
               <a-input
                 v-else
                 :value="textValue(key)"
+                :title="key === 'code' ? textValue(key) : undefined"
+                :class="{ 'item-code': key === 'code' }"
                 :placeholder="!draft.id && key === 'name' ? '必填，启用自动款名时可留空' : !draft.id && key === 'code' ? '留空自动生成，也可输入旧款号' : undefined"
                 :maxlength="key === 'code' ? 64 : undefined"
                 allow-clear
                 :disabled="locked(key)"
                 @update:value="setText(key, $event)"
-              />
+              >
+                <template v-if="key === 'code' && stageName && user.canViewField('productItem', 'designFlag')" #suffix>
+                  <span class="item-stage">{{ stageName }}</span>
+                </template>
+              </a-input>
               <div v-if="!readonly && !edit(key)" class="denied">【无修改权限】</div>
             </a-form-item>
           </a-col>
@@ -192,7 +198,7 @@
 
   import { itemGroups } from './item-sections';
   import SwitchSizeGroup from './switch-size-group.vue';
-  const props = defineProps<{ readonly: boolean; section: string }>();
+  const props = defineProps<{ readonly: boolean; section: string; stageName?: string }>();
   const draft = defineModel<Draft>({ required: true });
   import { useDictStore } from '/@/store/modules/system/dict';
   import { MATERIAL_YEAR } from '/@/constants/support/dict-const';
@@ -430,3 +436,17 @@
     }
   }
 </script>
+<style scoped>
+  .item-code { width: 100%; min-width: 0; }
+  .item-code :deep(input) { min-width: 0; }
+  .item-code :deep(input:not(:focus)) { text-overflow: ellipsis; }
+  .item-code :deep(.ant-input-suffix) { flex-shrink: 0; }
+  .item-stage {
+    margin-inline-start: 3px;
+    color: var(--di-danger, #d32029);
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+  }
+</style>

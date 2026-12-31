@@ -19,6 +19,22 @@ export interface ItemQuery extends PageParamModel {
   disabledFlag?: boolean;
   setFlag?: boolean;
   orderAllowedFlag?: boolean;
+  designFlag?: boolean;
+  orderScene?: 'PRODUCTION' | 'SAMPLE' | 'SALES';
+}
+
+export type ItemStage = 'formal' | 'design' | 'all';
+export function itemStageOptions(user: {
+  permissionsReady: boolean;
+  hasPermission: (permission: string) => boolean;
+  canViewField: (resource: string, field: string) => boolean;
+}): ItemStage[] {
+  if (!user.permissionsReady || !user.hasPermission('product:item:query') || !user.canViewField('productItem', 'designFlag')) return [];
+  return ['formal', 'design', 'all'];
+}
+
+export function stageLabel(stage: ItemStage) {
+  return stage === 'design' ? '设计款' : stage === 'formal' ? '正式款' : '全部';
 }
 
 export interface Identity {

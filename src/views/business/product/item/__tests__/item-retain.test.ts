@@ -178,9 +178,9 @@ const record = (more: Partial<Item> = {}): Item => ({ id: longId, version: 7, co
 const result = (more: Partial<Item> = {}) => ({ data: record(more) });
 let unmount: () => void;
 const first = (root: TestNode, tag: string) => all(root).find((el) => el.type === tag)!;
-async function start(input?: Item, copying = false) {
+async function start(input?: Item, copying = false, initialDesignFlag?: boolean) {
   const root = node('root');
-  const app = renderer.createApp(ItemForm, { onReloadList: api.reload });
+  const app = renderer.createApp(ItemForm, { onReloadList: api.reload, initialDesignFlag });
   for (const tag of [
     'alert',
     'tooltip',
@@ -244,6 +244,79 @@ describe('款号详情主档审核和阶段切换', () => {
   const item = (more: Partial<Item> = {}) => record({ designFlag: false, approvedFlag: false, ...more });
   const button = (root: TestNode, label: string) => all(root).find((el) => el.type === 'button' && content(el).trim() === label);
   const reason = (root: TestNode, label: string) => button(root, label)?.parent?.props['aria-label'];
+  const stage = (root: TestNode) => first(root, 'fields').props['stage-name'];
+  it.each([true, false])('新建和复制均按打开时入口建档，后续修改不提交阶段值，设计款=%s', async (flag) => {
+    const source = flag ? record({ id: '10', code: '正式来源', designFlag: false }) : undefined;
+    const { root, draft, props, save, selectTab, tab } = await start(source, !!source, flag);
+    const label = flag ? '设计款' : '正式款';
+    expect(stage(root)).toBe(label);
+    expect(content(first(root, 'strong'))).toBe(label);
+    draft().name = '冬季款';
+    await selectTab('variants');
+    api.detail.mockResolvedValueOnce(result({ name: '冬季款', designFlag: flag }));
+    expect(await save()).toBe(true);
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ initialDesignFlag: flag }));
+    expect(api.create.mock.calls[0][0]).not.toHaveProperty('designFlag');
+    expect(props().open).toBe(true);
+    expect(tab()).toBe('variants');
+    expect(stage(root)).toBe(label);
+    draft().name = '春季款';
+    api.detail.mockResolvedValueOnce(result({ name: '春季款', designFlag: flag, version: 8 }));
+    expect(await save()).toBe(true);
+    for (const key of ['designFlag', 'initialDesignFlag']) expect(api.update.mock.calls[0][0]).not.toHaveProperty(key);
+  });
+  it('新建回读阶段不符时锁定防重复保存，重读仍核对阶段', async () => {
+    const { root, draft, props, save } = await start(undefined, false, true);
+    draft().name = '设计款资料';
+    api.detail.mockResolvedValueOnce(result({ designFlag: false }));
+    expect(await save()).toBe(false);
+    await settle();
+    expect(props()['save-changes'] ?? props().saveChanges).toBeUndefined();
+    expect(stage(root)).toBe('');
+    api.detail.mockResolvedValueOnce(result({ designFlag: false }));
+    await click(root, '重新读取');
+    expect(stage(root)).toBe('');
+    api.detail.mockResolvedValueOnce(result({ designFlag: true }));
+    await click(root, '重新读取');
+    expect(stage(root)).toBe('设计款');
+    expect(api.create).toHaveBeenCalledOnce();
+  });
+  it('隐藏阶段时不展示和提交，默认值完全由服务端判断', async () => {
+    staff.hidden.add('designFlag');
+    const { root, draft, save } = await start(undefined, false, true);
+    expect(stage(root)).toBe('');
+    expect(content(root)).not.toContain('设计款');
+    draft().name = '上衣';
+    api.detail.mockResolvedValueOnce(result());
+    expect(await save()).toBe(true);
+    expect(api.create.mock.calls[0][0]).not.toHaveProperty('initialDesignFlag');
+  });
+  it('只有新增权时沿用建档流程，不提交默认款类，也不取无权详情', async () => {
+    staff.denied.add('product:item:query');
+    const { root, draft, save, props } = await start(undefined, false, true);
+    expect(stage(root)).toBe('');
+    draft().name = '上衣';
+    expect(await save()).toBe(false);
+    expect(api.create).toHaveBeenCalledOnce();
+    expect(api.create.mock.calls[0][0]).not.toHaveProperty('initialDesignFlag');
+    expect(api.detail).not.toHaveBeenCalled();
+    expect(props()['save-changes'] ?? props().saveChanges).toBeUndefined();
+  });
+  it('转款动作权限独立于查询，撤回阶段字段立即清空页面', async () => {
+    staff.denied.add('product:item:formalize');
+    const { root, draft, save } = await start(undefined, false, true);
+    expect(stage(root)).toBe('设计款');
+    draft().name = '上衣';
+    api.detail.mockResolvedValueOnce(result({ designFlag: true }));
+    expect(await save()).toBe(true);
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ initialDesignFlag: true }));
+    expect(button(root, '转正式款')).toBeUndefined();
+    expect(button(root, '款号审核')).toBeDefined();
+    staff.hidden.add('designFlag');
+    await settle();
+    expect(content(root)).not.toContain('设计款');
+    expect(first(root, 'result').props.title).toContain('权限');
+  });
 
   it('未授审核和修改权时仍能独立允许、取消下单，原页签回读标记和时间', async () => {
     staff.hidden.add('approvedFlag');
@@ -367,18 +440,26 @@ describe('款号详情主档审核和阶段切换', () => {
     expect(api.force).not.toHaveBeenCalled();
   });
   it('阶段往返只提交款号版本，保留编码，不自动生成规格', async () => {
-    const { root, draft } = await start(item());
+    const { root, draft, selectTab, tab } = await start(item(), false, true);
+    expect(stage(root)).toBe('正式款');
+    await selectTab('materials');
     expect(reason(root, '转正式款')).toContain('仅设计款');
     await click(root, '转设计款');
     api.detail.mockResolvedValueOnce({ data: item({ designFlag: true, version: 8 }) });
     await click(root, '确认转设计款');
     expect(api.toDesign).toHaveBeenCalledWith({ rows: [{ id: longId, version: 7 }] });
+    expect(api.reload).toHaveBeenLastCalledWith(longId, true);
+    expect(stage(root)).toBe('设计款');
+    expect(tab()).toBe('materials');
     expect(reason(root, '转设计款')).toContain('仅正式款');
     await click(root, '转正式款');
     expect(content(root)).toContain('另行生成');
     api.detail.mockResolvedValueOnce({ data: item({ version: 9 }) });
     await click(root, '确认转正式款');
     expect(api.formalize).toHaveBeenCalledWith({ rows: [{ id: longId, version: 8 }] });
+    expect(api.reload).toHaveBeenLastCalledWith(longId, false);
+    expect(stage(root)).toBe('正式款');
+    expect(tab()).toBe('materials');
     expect(draft()).toMatchObject({ code: 'KH01', version: 9 });
     expect(api.generate).not.toHaveBeenCalled();
   });

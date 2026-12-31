@@ -9,6 +9,12 @@
     />
     <a-form v-if="can('query')" class="query-form" :model="query" @finish="search">
       <a-row class="query-form-row">
+        <a-form-item v-if="stages.length" class="query-form-item item-stage-switch">
+          <a-radio-group aria-label="款号阶段" button-style="solid" :value="stage" :disabled="locked"
+            @update:value="selectStage">
+            <a-radio-button v-for="option in stages" :key="option" :value="option">{{ stageLabel(option) }}</a-radio-button>
+          </a-radio-group>
+        </a-form-item>
         <a-form-item class="query-form-item" label="关键词">
           <a-input v-model:value.trim="query.keyword" allow-clear style="width: 180px" placeholder="款号 / 款名" />
         </a-form-item>
@@ -74,8 +80,8 @@
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-if="can('add')" type="primary" @click="edit()" :disabled="locked"><PlusOutlined />新建</a-button>
-          <a-button v-if="can('add')" :disabled="locked || !list.single" @click="copy">复制新增</a-button>
+          <a-button v-if="can('add')" type="primary" data-design-button="新建" @click="edit()" :disabled="locked"><PlusOutlined />新建{{ newStageLabel }}</a-button>
+          <a-button v-if="can('add')" :disabled="locked || !list.single" :title="'复制新增' + newStageLabel" @click="copy">复制新增</a-button>
           <ItemStateFlow :targets="list.targets" :blocked="flowBlocked" :refresh-targets="refreshFlow" />
           <ItemFlow :targets="list.targets" :disabled="locked || failed" :refresh-targets="refreshFlow" @changed="load" />
           <QuoteBatch v-if="user.hasPermission('sample:quote:batchCreate')" :targets="list.targets" :disabled="locked" />
@@ -143,7 +149,7 @@
               ><a-tag :color="text ? 'blue' : undefined">{{ text ? '套装' : '普通款' }}</a-tag></template
             >
             <template v-else-if="column.dataIndex === 'splitBrandFlag' && typeof text === 'boolean'">{{ text ? '分品牌' : '不分品牌' }}</template>
-            <template v-else-if="column.dataIndex === 'designFlag'">{{ typeof text === 'boolean' ? (text ? '设计款' : '正式款') : '—' }}</template>
+            <template v-else-if="column.dataIndex === 'designFlag'">{{ stages.length && typeof text === 'boolean' ? (text ? '设计款' : '正式款') : '—' }}</template>
             <template v-else-if="column.dataIndex === 'approvedFlag'">{{ typeof text === 'boolean' ? (text ? '已审核' : '未审核') : '—' }}</template>
             <template v-else-if="column.dataIndex === 'orderAllowedFlag'">{{ view('orderAllowedFlag') && typeof text === 'boolean' ? (text ? '是' : '否') : '—' }}</template>
             <template v-else-if="column.dataIndex === 'orderAllowedTime'">{{ orderTimeVisible && record.orderAllowedFlag && text || '—' }}</template>
@@ -272,7 +278,7 @@
           </div></template
         >
       </a-modal>
-      <ItemForm ref="form" :navigation="list.navigation" @reload-list="reloadItem" />
+      <ItemForm ref="form" :navigation="list.navigation" :initial-design-flag="initialDesignFlag" @reload-list="reloadItem" />
     </a-card>
   </div>
 </template>
@@ -307,7 +313,7 @@
   import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
   import { PlusOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
-  import { identity, type Item, type ItemQuery } from '/@/api/business/product/item/item-model';
+  import { identity, itemStageOptions, stageLabel, type Item, type ItemQuery, type ItemStage } from '/@/api/business/product/item/item-model';
   import { useCategorySidebar } from '/@/components/business/product/category-tree-select/sidebar';
   import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
@@ -364,7 +370,8 @@
     if (list.single) void router.push({ path: '/support/data-change-log/list', query: { businessType: '101', targetDataId: list.single.id } });
   }
   async function download() {
-    if (!applied.value || locked.value || (applied.value.barcode && !barcodeVisible.value) || hasHiddenOrderFilter(applied.value)) return;
+    if (!applied.value || locked.value || failed.value || applied.value.designFlag !== designFilter.value ||
+        (applied.value.barcode && !barcodeVisible.value) || hasHiddenOrderFilter(applied.value)) return;
     busy.value = true;
     try {
       await itemApi.exportExcel(applied.value);
@@ -555,8 +562,8 @@
   }
 
   // 批量接口不返回新版本。先复用刷新后的列表，仅对因筛选、排序或翻页离开当前页的款号限流补读。
-  async function readBatch(batch: { id: Id; unavailable?: boolean }[], current: () => boolean) {
-    const page = await list.refreshAfterSave(async (): Promise<Item[] | false> => (await loadPage(applied.value ?? query.value)) ?? false);
+  async function readBatch(batch: { id: Id; unavailable?: boolean }[], current: () => boolean, source = applied.value ?? query.value) {
+    const page = await list.refreshAfterSave(async (): Promise<Item[] | false> => (await loadPage(source)) ?? false);
     if (!current() || !page) return;
     const latest = new Map(page.map((item) => [item.id, item]));
     const missing = batch.filter((row) => !row.unavailable && !latest.has(row.id));
@@ -604,8 +611,9 @@
     if (unavailable) message.warning('体积已保存，' + unavailable + ' 行无法回读，已锁定这些行');
     return !unavailable;
   }
-  async function refreshFlow(batch: Item[], current: () => boolean) {
-    return (await readBatch(batch, current))?.latest;
+  async function refreshFlow(batch: Item[], current: () => boolean, nextDesignFlag?: boolean) {
+    if (!current()) return;
+    return (await readBatch(batch, current, afterChange(nextDesignFlag)))?.latest;
   }
   async function saveVolumes() {
     const session = volumeSession;
@@ -653,6 +661,48 @@
   const canStatus = () => can('status') && user.canEditField('productItem', 'disabledFlag');
   const form = ref<InstanceType<typeof ItemForm>>();
   const query = ref<ItemQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
+  const stages = computed(() => itemStageOptions(user));
+  const stageKey = () => 'di-plus:item-stage:' + import.meta.env.MODE + ':' + user.id;
+  function preferredStage() {
+    const options = stages.value;
+    if (user.id && options.length) {
+      try {
+        const saved = localStorage.getItem(stageKey());
+        return options.find((key) => key === saved) ?? options[0];
+      } catch { /* 浏览器禁用本地存储时按授权范围打开 */ }
+    }
+    return options[0];
+  }
+  const stage = ref<ItemStage | undefined>(preferredStage());
+  const designFilter = computed(() => stage.value && stages.value.includes(stage.value) && stage.value !== 'all'
+    ? stage.value === 'design' : undefined);
+  const initialDesignFlag = computed(() => stages.value.length ? designFilter.value ?? false : undefined);
+  const newStageLabel = computed(() => initialDesignFlag.value === undefined ? '' : initialDesignFlag.value ? '设计款' : '正式款');
+  function setStage(value: ItemStage) {
+    stage.value = value;
+    query.value.pageNum = 1;
+    if (!user.id || !stages.value.includes(value)) return;
+    try { localStorage.setItem(stageKey(), value); } catch { /* 本次切换仍然有效 */ }
+  }
+  async function selectStage(value: ItemStage) {
+    if (value === stage.value || !stages.value.includes(value) || locked.value) return;
+    const session = captureSession();
+    if (form.value?.open && !(await leave())) return;
+    if (!isCurrentSession(session) || locked.value || !stages.value.includes(value)) return;
+    if (form.value?.open) form.value.close();
+    setStage(value);
+    clearScope();
+    await load();
+  }
+  // 转款成功后沿用上次已执行的筛选，普通审核和保存留在原阶段、原页。
+  function afterChange(nextDesignFlag?: boolean) {
+    const source = applied.value ?? query.value;
+    if (typeof nextDesignFlag !== 'boolean' || !stages.value.length) return source;
+    const next = nextDesignFlag ? 'design' : 'formal';
+    if (stage.value === next) return source;
+    setStage(next);
+    return { ...source, pageNum: 1 };
+  }
   function hiddenOrderField(field: string) {
     return (field === 'orderAllowedFlag' && !view('orderAllowedFlag')) || (field === 'orderAllowedTime' && !orderTimeVisible.value);
   }
@@ -704,7 +754,7 @@
       { title: '类型', dataIndex: 'setFlag', width: 82 },
       { title: '规格规则', dataIndex: 'splitBrandFlag', width: 92 },
       ...(canReference('factory') ? [{ title: '指定加工厂 / 工厂款号', dataIndex: 'factories', width: 230, headerQuery: false }] : []),
-      { title: '款号阶段', dataIndex: 'designFlag', width: 105, headerQuery: false },
+      ...(stages.value.length ? [{ title: '款号阶段', dataIndex: 'designFlag', width: 105, headerQuery: false }] : []),
       { title: '款号审核', dataIndex: 'approvedFlag', width: 105, headerQuery: false },
       { title: '允许下单', dataIndex: 'orderAllowedFlag', width: 122 },
       ...(orderTimeVisible.value ? [{ title: '允许下单时间', dataIndex: 'orderAllowedTime', width: 176 }] : []),
@@ -765,6 +815,21 @@
       if (can('query')) return form.value?.showModal(row);
     },
   });
+  function clearScope() {
+    ++seq;
+    loading.value = false;
+    list.clear();
+    list.locate(undefined);
+    rows.value = [];
+    total.value = 0;
+    applied.value = undefined;
+  }
+  watch([() => stages.value.join(','), () => user.id, () => user.sessionGeneration, () => user.permissionsReady], () => {
+    clearScope();
+    stage.value = preferredStage();
+    search();
+  });
+  onBeforeUnmount(() => { ++seq; });
   async function edit() {
     if (locked.value || !(await leave())) return;
     list.locate(undefined);
@@ -782,11 +847,12 @@
   function load() {
     return loadPage(query.value);
   }
-  function reloadItem(id?: Id) {
-    if (!id) return loadPage(applied.value ?? query.value);
+  function reloadItem(id?: Id, nextDesignFlag?: boolean) {
+    const source = afterChange(nextDesignFlag);
+    if (!id) return loadPage(source);
     const permission = user.permissionVersion;
     return list.refreshAfterSave(async () => {
-      const page = await loadPage(applied.value ?? query.value);
+      const page = await loadPage(source);
       return !!page && user.permissionVersion === permission;
     }, id);
   }
@@ -801,6 +867,8 @@
     failed.value = false;
     try {
       const request = JSON.parse(JSON.stringify(source));
+      if (designFilter.value === undefined) delete request.designFlag;
+      else request.designFlag = designFilter.value;
       removeHiddenOrderFilters(request);
       if (!barcodeVisible.value) delete request.barcode;
       if (!view('volume')) delete request.hasVolume;
@@ -848,3 +916,15 @@
   }
   onMounted(load);
 </script>
+<style scoped>
+  .item-stage-switch :deep(.ant-radio-group) {
+    display: inline-flex;
+    white-space: nowrap;
+  }
+  @media (max-width: 1024px) {
+    .item-stage-switch :deep(.ant-radio-button-wrapper) { padding-inline: 10px; }
+  }
+  @media (max-width: 420px) {
+    .item-stage-switch :deep(.ant-radio-button-wrapper) { padding-inline: 7px; }
+  }
+</style>

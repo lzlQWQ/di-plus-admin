@@ -17,14 +17,12 @@
     @locate-change="locate"
     @close="close"
   >
-    <template v-if="ready && original" #extra>
-      <a-tag v-if="view('designFlag') && typeof original.designFlag === 'boolean'" :color="original.designFlag ? 'blue' : undefined">
-        {{ original.designFlag ? '设计款' : '正式款' }}
-      </a-tag>
-      <a-tag v-if="view('approvedFlag') && typeof original.approvedFlag === 'boolean'" :color="original.approvedFlag ? 'green' : undefined">
+    <template v-if="ready" #extra>
+      <strong v-if="stageName" class="item-stage">{{ stageName }}</strong>
+      <a-tag v-if="view('approvedFlag') && typeof original?.approvedFlag === 'boolean'" :color="original.approvedFlag ? 'green' : undefined">
         {{ original.approvedFlag ? '款号已审核' : '款号未审核' }}
       </a-tag>
-      <a-tag v-if="view('orderAllowedFlag') && typeof original.orderAllowedFlag === 'boolean'" :color="original.orderAllowedFlag ? 'green' : undefined">
+      <a-tag v-if="view('orderAllowedFlag') && typeof original?.orderAllowedFlag === 'boolean'" :color="original.orderAllowedFlag ? 'green' : undefined">
         {{ original.orderAllowedFlag ? '已允许下单' : '未允许下单' }}
       </a-tag>
       <a-button v-if="returnSet" :disabled="locked" @click="backToSet">返回套装</a-button>
@@ -51,7 +49,7 @@
               message="已生成规格，类型、品牌规则和尺码组已锁定。默认价格保存后可更新未审核规格。"
             />
             <a-form class="item-profile" layout="vertical" @submit.prevent>
-              <ItemFields section="base" v-model="draft" :readonly="readonly || locked || stale">
+              <ItemFields section="base" v-model="draft" :stage-name="stageName" :readonly="readonly || locked || stale">
                 <template #adjacent>
                   <Teleport :disabled="tab !== 'variants' || !variantHost" :to="variantHost || 'body'">
                     <ItemVariants ref="variants" :active="tab === 'base' || tab === 'variants'" :blocked="dirty || stale || locked" :compact="tab !== 'variants'" @expand="toggleVariants" v-model="draft" :original="original" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
@@ -215,7 +213,7 @@
   import { sampleApi, type DocumentRow } from '/@/api/business/sample/sample-api';
   import { useUserStore } from '/@/store/modules/system/user';
   import { itemApi } from '/@/api/business/product/item/item-api';
-  import { buildItemInput, identity, draftOf, fieldNames, type Item, type Draft, type Identity } from '/@/api/business/product/item/item-model';
+  import { buildItemInput, identity, draftOf, fieldNames, itemStageOptions, stageLabel, type Item, type Draft, type Identity } from '/@/api/business/product/item/item-model';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import ItemOverview from './components/item-overview.vue';
@@ -239,8 +237,8 @@
   import SuitComparison from './components/suit-comparison.vue';
   import ItemRoutePanel from '/@/views/business/product/item-route/components/item-route-panel.vue';
 
-  const emit = defineEmits<{ reloadList: [id?: string] }>();
-  const props = defineProps<{ navigation?: RecordNavigation }>();
+  const emit = defineEmits<{ reloadList: [id?: string, nextDesignFlag?: boolean] }>();
+  const props = withDefaults(defineProps<{ navigation?: RecordNavigation; initialDesignFlag?: boolean }>(), { initialDesignFlag: undefined });
   const user = useUserStore();
   import { useRowColumns } from '/@/components/business/design/row-columns';
   const rowColumns=useRowColumns();
@@ -254,6 +252,15 @@
   const writable = (key: string, resource = 'productItem') =>
     resource === 'productItem' && key === 'customers' ? canEditCustomers.value : edit(key, resource);
   const original = shallowRef<Item>();
+  const stages = computed(() => itemStageOptions(user));
+  // 新建和复制以打开时的入口为准，保存或重新读取以后只认当前记录的服务端状态。
+  const creatingDesign = ref<boolean>();
+  const stageName = computed(() => {
+    const flag = original.value ? original.value.designFlag : creatingDesign.value;
+    if (typeof flag !== 'boolean' || stale.value) return '';
+    const key = flag ? 'design' : 'formal';
+    return stages.value.includes(key) ? stageLabel(key) : '';
+  });
   const saveLabel = computed(() => original.value?.approvedFlag ? '强制修改已审款号' : '保存');
   // 动态值单独保存，只把本档可见、已改的字段名交给离开提示。
   const extensionLabels = computed(() => design.fields.value
@@ -553,11 +560,12 @@
     await changeState((row) => command(row, lineIds),
       reviewing ? (confirm ? '用料已审核' : '用料已撤审') : (confirm ? '用料已确认' : '已撤回用料确认'));
   }
-  type Target = Pick<Identity, 'id' | 'ownerSetId'> & { version?: number };
+  type Target = Pick<Identity, 'id' | 'ownerSetId'> & { version?: number; expectedDesignFlag?: boolean };
   const retryTarget = shallowRef<Target>();
   const canRead = () => user.permissionsReady !== false && user.hasPermission('product:item:query');
   function responseMatches(item: Item, target: Target) {
     return item?.id === target.id && (item.ownerSetId ?? undefined) === (target.ownerSetId ?? undefined) &&
+      (target.expectedDesignFlag === undefined || item.designFlag === target.expectedDesignFlag) &&
       Number.isInteger(item.version) && item.version >= (target.version ?? 0);
   }
   function fill(item?: Item, copying = false) {
@@ -667,8 +675,9 @@
     try {
       await action(current);
       if (!operation.current() || current !== original.value) return;
-      emit('reloadList', returnSet.value || current.id);
-      const target = identity(current);
+      if (check?.nextDesignFlag === undefined || returnSet.value) emit('reloadList', returnSet.value || current.id);
+      else emit('reloadList', current.id, check.nextDesignFlag);
+      const target: Target = { ...identity(current), expectedDesignFlag: check?.nextDesignFlag };
       if (check) target.version = current.version + 1;
       restored = await reread(target, operation.current, true, check?.verify);
       if (restored) message.success(success);
@@ -752,6 +761,7 @@
     uploads.value = 0;
     draft.value = draftOf();
     original.value = undefined;
+    creatingDesign.value = undefined;
     closeSample();
     fromSet.value = undefined;
     retryTarget.value = undefined;
@@ -771,6 +781,9 @@
     if (open.value) forgetRecord('登录或权限已变化，请重新打开款号核对。');
   }
   watch([() => user.sessionGeneration, () => user.permissionVersion, () => user.permissionsReady], permissionsChanged, { flush: 'sync' });
+  watch(() => stages.value.join(','), () => {
+    if (original.value || loading.value || creatingDesign.value !== undefined) permissionsChanged();
+  }, { flush: 'sync' });
   watch(() => user.hasPermission('product:item:query'), (permitted) => {
     if (!permitted && original.value) permissionsChanged();
   }, { flush: 'sync' });
@@ -796,6 +809,7 @@
         return;
       }
     }
+    creatingDesign.value = (!row || copying) && stages.value.length ? props.initialDesignFlag : undefined;
     session = captureSession();
     const request = ++seq;
     open.value = true;
@@ -923,8 +937,9 @@
         else await itemApi.update(input, ...options);
         target = identity(record);
       } else {
-        const result = await itemApi.create(input, ...options);
-        target = { id: result?.data };
+        const flag = creatingDesign.value;
+        const result = await itemApi.create(flag === undefined ? input : { ...input, initialDesignFlag: flag }, ...options);
+        target = { id: result?.data, expectedDesignFlag: flag };
       }
       if (!operation.current() || original.value !== record) return false;
       emit('reloadList', returnSet.value || target.id);
@@ -946,6 +961,11 @@
   provideRowSheet(()=>draft.value, key=>!locked.value && !stale.value && !readonly.value && writable(key),()=>original.value);
 </script>
 <style scoped>
+  .item-stage {
+    color: var(--di-danger, #d32029);
+    font-weight: 700;
+    white-space: nowrap;
+  }
   .item-editor {
     container-type: inline-size;
     display: flex;
