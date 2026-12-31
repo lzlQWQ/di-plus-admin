@@ -20,6 +20,9 @@ import { archiveOptions, confirmArchive, describeArchive, sampleRequest, type Ar
 import { materialItemApi } from '/@/api/business/material/item/item-api';
 import { customerApi } from '/@/api/business/customer/customer-api';
 import { itemApi } from '/@/api/business/product/item/item-api';
+import { productStyleApi } from '/@/api/business/product/style/style-api';
+import { productSizeGroupApi } from '/@/api/business/product/size-group/size-group-api';
+import { productCategoryApi } from '/@/api/business/product/category/category-api';
 import type { Item } from '/@/api/business/product/item/item-model';
 import { changedVariants, onlyStyle, productionItemQuery, productionStyle, styleDefaults } from '/@/components/business/order/components/production-item';
 
@@ -192,7 +195,19 @@ vi.mock('/@/components/business/order/item-picker.vue', () => ({ default: define
 vi.mock('/@/api/business/basic/country/country-api', () => ({ basicCountryApi: { queryOptions: vi.fn().mockResolvedValue({ data: [] }) } }));
 vi.mock('/@/api/business/basic/transport/transport-api', () => ({ basicTransportApi: { queryOptions: vi.fn().mockResolvedValue({ data: [] }) } }));
 vi.mock('/@/api/business/customer/customer-api', () => ({ customerApi: { queryPage: vi.fn(), queryDetail: vi.fn() } }));
-vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: { detail: vi.fn(), page: vi.fn() } }));
+vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: { detail: vi.fn(), page: vi.fn(), options: vi.fn() } }));
+vi.mock('/@/api/business/product/style/style-api', () => ({ productStyleApi: { queryOptions: vi.fn() } }));
+vi.mock('/@/api/business/product/size-group/size-group-api', () => ({ productSizeApi: {}, productSizeGroupApi: { queryOptions: vi.fn() } }));
+vi.mock('/@/api/business/product/category/category-api', () => ({ productCategoryApi: { queryList: vi.fn() } }));
+vi.mock('/@/views/business/product/item/form.vue', () => ({
+  default: defineComponent({
+    setup(_, { expose }) {
+      const open = ref(false), target = ref<string>();
+      expose({ open, showModal(row?: { id: string }) { target.value = row?.id; open.value = true; } });
+      return () => h('style-form', { target: target.value, close: () => { open.value = false; } });
+    },
+  }),
+}));
 vi.mock('/@/api/business/material/item/item-api', () => ({
   materialItemApi: { queryDetail: vi.fn(), queryPage: vi.fn() },
   materialAccessoryApi: { queryDetail: vi.fn() },
@@ -355,6 +370,9 @@ const formStubs = {
   'a-checkbox': container('a-checkbox'),
   'a-radio-group': container('a-radio-group'),
   'a-radio-button': container('a-radio-button'),
+  'a-tree-select': container('a-tree-select'),
+  'a-tree': container('a-tree'),
+  'a-empty': container('a-empty'),
   'a-select': container('a-select'),
   'a-auto-complete': container('a-auto-complete'),
   'a-pagination': container('a-pagination'),
@@ -773,6 +791,150 @@ describe('生产主款与档案浏览', () => {
     expect(limited).toEqual([]);
   });
 
+  const detailedStyle = (): Item => ({
+    ...demoStyle(), categoryId: '9007199254740993988', unitId: 'U1', productYear: 2026, seasonId: 'Q1',
+    brands: [{ brandId: 'B1', brandName: '演练品牌', primaryFlag: true }, { brandId: 'B3', primaryFlag: false }],
+    designer: '演练设计师', styleId: 'T1', waveId: 'W1', sizeGroupId: 'G1',
+  });
+  const browseItem = async (host: TestNode) => {
+    all(host).find(node => node.type === 'button' && content(node).trim() === '浏览款号')!.props.onClick();
+    await settle();
+    await settle();
+    return () => all(host).find(node => node.type === 'record-table' && node.props['custom-row'])!.props;
+  };
+  const grantStyleMetadata = () => {
+    for (const source of ['category', 'brand', 'style', 'sizeGroup']) permState.permissions.add('product:' + source + ':query');
+    const item = detailedStyle();
+    vi.mocked(itemApi.page).mockResolvedValue(ok({ list: [item, { ...item, id: 'I2', categoryId: 'C2' }], total: 2 }));
+    vi.mocked(productCategoryApi.queryList).mockResolvedValue(ok([{ id: item.categoryId!, version: 0, code: 'C01', name: '上装' }]));
+    vi.mocked(productStyleApi.queryOptions).mockResolvedValue(ok([{ value: 'T1', label: '休闲' }]));
+    vi.mocked(productSizeGroupApi.queryOptions).mockResolvedValue(ok([{ value: 'G1', label: '常规组' }]));
+    vi.mocked(itemApi.options).mockResolvedValue(ok([
+      { field: 'unitId', id: 'U1', dataLabel: '件', dataValue: 'pc', disabledFlag: false },
+      { field: 'seasonId', id: 'Q1', dataLabel: '春季', dataValue: 'spring', disabledFlag: false },
+      { field: 'waveId', id: 'W1', dataLabel: '第一波', dataValue: '1', disabledFlag: false },
+    ]));
+    return item;
+  };
+  it('款号浏览复用分类树与本页授权选项，分类筛选和重置不逐行拉详情', async () => {
+    const item = grantStyleMetadata();
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start();
+      await settle();
+      const table = await browseItem(host);
+      expect(table()['data-source'][0]).toMatchObject({
+        categoryCode: 'C01', categoryName: '上装', unit: '件', year: 2026, season: '春季', brands: '演练品牌',
+        designer: '演练设计师', style: '休闲', wave: '第一波', sizeGroup: '常规组',
+      });
+      expect(table()['data-source'][1].categoryName).toBeUndefined();
+      expect(table().columns.map((column: { title: string }) => column.title)).toEqual(expect.arrayContaining([
+        '分类编号', '分类名称', '单位', '年份', '季节', '品牌', '设计师', '款式风格', '波段', '尺码组',
+      ]));
+      for (const method of [itemApi.options, productStyleApi.queryOptions, productSizeGroupApi.queryOptions, productCategoryApi.queryList])
+        expect(method).toHaveBeenCalledTimes(1);
+      all(host).find(node => node.type === 'a-tree-select')!.props.onChange(item.categoryId);
+      await settle();
+      await settle();
+      expect(itemApi.page).toHaveBeenLastCalledWith(expect.objectContaining({ categoryId: item.categoryId, pageNum: 1 }));
+      expect(table()['data-source']).toHaveLength(1);
+      all(host).find(node => node.type === 'button' && content(node).trim() === '重置')!.props.onClick();
+      await settle();
+      expect(vi.mocked(itemApi.page).mock.calls.at(-1)?.[0]).not.toHaveProperty('categoryId');
+      expect(itemApi.detail).not.toHaveBeenCalled();
+      expect(postRequestMock).not.toHaveBeenCalled();
+    } finally { unmount(); }
+  });
+  it('撤销关联查询、来源名称和款号字段后不读取选项，不保留后端误返的品牌等值', async () => {
+    grantStyleMetadata();
+    permState.permissions.delete('product:category:query');
+    permState.permissions.delete('product:style:query');
+    for (const field of ['productBrand.name', 'productSizeGroup.name', 'productItem.unitId', 'productItem.seasonId',
+      'productItem.waveId', 'productItem.designer', 'productItem.productYear']) permState.hiddenFields.add(field);
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start();
+      await settle();
+      const table = await browseItem(host);
+      for (const method of [itemApi.options, productStyleApi.queryOptions, productSizeGroupApi.queryOptions, productCategoryApi.queryList])
+        expect(method).not.toHaveBeenCalled();
+      expect(all(host).some(node => node.type === 'a-tree-select')).toBe(false);
+      const keys = table().columns.map((column: { dataIndex: string }) => column.dataIndex);
+      for (const key of ['categoryCode', 'categoryName', 'unit', 'year', 'season', 'brands', 'designer', 'style', 'wave', 'sizeGroup']) {
+        expect(keys).not.toContain(key);
+        expect(table()['data-source'][0]).not.toHaveProperty(key);
+      }
+      expect(all(host).some(node => ['新增款号', '修改款号'].includes(content(node).trim()))).toBe(false);
+    } finally { unmount(); }
+  });
+  it('分类仅有名称权时不生成编号列，迟到的选项不能进入新窗口', async () => {
+    grantStyleMetadata();
+    permState.hiddenFields.add('productCategory.code');
+    let release!: (value: ReturnType<typeof ok<{ value: string; label: string }[]>>) => void;
+    vi.mocked(productStyleApi.queryOptions).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start();
+      await settle();
+      const first = await browseItem(host);
+      expect(first()['data-source']).toHaveLength(0);
+      all(host).find(node => node.type === 'a-modal' && node.props.title === '浏览款号')!.props.onCancel();
+      await settle();
+      const current = await browseItem(host);
+      release(ok([{ value: 'T1', label: '过期款式' }]));
+      await settle();
+      expect(current()['data-source'][0]).toMatchObject({ categoryName: '上装', style: '休闲' });
+      expect(current()['data-source'][0]).not.toHaveProperty('categoryCode');
+      expect(current().columns.some((column: { dataIndex: string }) => column.dataIndex === 'categoryCode')).toBe(false);
+      expect(itemApi.detail).not.toHaveBeenCalled();
+    } finally { unmount(); }
+  });
+  it.each(['新增款号', '修改款号'])('%s 使用原档案表单，退出按原条件重新查，不能自动带入订单', async action => {
+    permState.permissions.add('product:item:add');
+    permState.permissions.add('product:item:update');
+    vi.mocked(itemApi.page).mockResolvedValue(ok({ list: [{ ...demoStyle(), orderAllowedFlag: false }], total: 1 }));
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start();
+      await settle();
+      const table = await browseItem(host);
+      const command = () => all(host).find(node => node.type === 'button' && content(node).trim() === action)!;
+      if (action === '修改款号') {
+        expect(command().props.disabled).toBe(true);
+        table()['custom-row'](table()['data-source'][0]).onClick({ target: {}, detail: 1 });
+        await settle();
+      }
+      expect(command().props.disabled).toBe(false);
+      command().props.onClick();
+      await vi.dynamicImportSettled();
+      await settle();
+      const editor = all(host).find(node => node.type === 'style-form')!;
+      expect(editor.props.target).toBe(action === '修改款号' ? 'I1' : undefined);
+      expect(all(host).find(node => node.type === 'a-modal' && node.props.title === '浏览款号')!.props.open).toBe(false);
+      editor.props.close();
+      await settle();
+      expect(itemApi.page).toHaveBeenCalledTimes(2);
+      expect(all(host).find(node => node.type === 'a-modal' && node.props.title === '浏览款号')!.props.open).toBe(true);
+      expect(all(host).find(node => node.type === 'record-panel')!.props.draft.lines).toEqual([]);
+      expect(postRequestMock).not.toHaveBeenCalled();
+    } finally { unmount(); }
+  });
+
+  it('新增缺名称编辑权时隐藏，已允许下单的未审款不能从浏览窗口修改', async () => {
+    permState.permissions.add('product:item:add');
+    permState.permissions.add('product:item:update');
+    permState.readonlyFields.add('productItem.name');
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start();
+      await settle();
+      const table = await browseItem(host);
+      table()['custom-row'](table()['data-source'][0]).onClick({ target: {}, detail: 1 });
+      await settle();
+      expect(all(host).some(node => node.type === 'button' && content(node).trim() === '新增款号')).toBe(false);
+      expect(all(host).find(node => node.type === 'button' && content(node).trim() === '修改款号')!.props.disabled).toBe(true);
+    } finally { unmount(); }
+  });
   it('款号按明确布尔值核对阶段与许可，全部状态不把字符串标成正式、设计或允许下单', async () => {
     const formal = demoStyle('F');
     const design = { ...demoStyle('D'), designFlag: true, orderAllowedFlag: false };

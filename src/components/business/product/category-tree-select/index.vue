@@ -165,6 +165,17 @@
   onMounted(load);
 
   const readable = computed(() => can('query') && !failed.value && !loading.value);
+  // 款号浏览复用树已加载的同一批可见分类，避免另取全量档案或解析组合标签。
+  const categoryLabels = computed(() => {
+    const labels = new Map<Id, { code?: string; name?: string }>();
+    if (source !== 'productCategory' || !readable.value) return labels;
+    const code = view('code'), name = view('name');
+    if (code || name) for (const row of rows.value) {
+      labels.set(row.id, { code: code ? row.code ?? undefined : undefined, name: name ? row.name ?? undefined : undefined });
+    }
+    return labels;
+  });
+  defineExpose({ categoryLabels });
   const treeOpen = ref(false);
   const availableOptions = computed(() => visibleOptions(nodes.value));
   const selectedVisible = computed(() => availableOptions.value.some((row) => row.value === props.value));
