@@ -257,15 +257,27 @@ describe('款号编辑契约', () => {
     expect(putRequest).toHaveBeenNthCalledWith(1, '/admin/product/item/order-allowances', { rows });
     expect(putRequest).toHaveBeenNthCalledWith(2, '/admin/product/item/order-cancellations', { rows });
   });
-  it('复制清除下单许可、时间和流转状态，普通表单不能改写只读标记', () => {
-    const source = { ...item, orderAllowedFlag: true, orderAllowedTime: '2026-12-31 09:15:00', approvedFlag: true, designFlag: true, quoteSubmittedFlag: true };
+  it('转正式款原号、自动号和手填号均用同一版本接口，补规格不分成额外请求', async () => {
+    const rows = [{ id: item.id, version: item.version }];
+    const target = '/admin/product/item/formalizations';
+    await itemApi.formalize({ rows });
+    await itemApi.formalize({ rows, autoGenerateItemCode: true, generateSkus: true });
+    await itemApi.formalize({ rows, itemCode: 'Z001' });
+    expect(putRequest).toHaveBeenNthCalledWith(1, target, { rows });
+    expect(putRequest).toHaveBeenNthCalledWith(2, target, { rows, autoGenerateItemCode: true, generateSkus: true });
+    expect(putRequest).toHaveBeenNthCalledWith(3, target, { rows, itemCode: 'Z001' });
+    expect(putRequest).toHaveBeenCalledTimes(3);
+  });
+  it('复制清除设计号、下单许可、时间和流转状态，普通表单不能改写只读标记', () => {
+    const source = { ...item, designNo: 'D001', formalTime: '2026-12-30 08:00:00', orderAllowedFlag: true, orderAllowedTime: '2026-12-31 09:15:00', approvedFlag: true, designFlag: true, quoteSubmittedFlag: true };
     const copy = copyDraft(source, allow);
-    for (const key of ['orderAllowedFlag', 'orderAllowedTime', 'approvedFlag', 'designFlag', 'quoteSubmittedFlag']) {
+    for (const key of ['designNo', 'formalTime', 'orderAllowedFlag', 'orderAllowedTime', 'approvedFlag', 'designFlag', 'quoteSubmittedFlag']) {
       expect(copy).not.toHaveProperty(key);
     }
     const changed = { ...draftOf(source), name: '新款名', orderAllowedFlag: false, orderAllowedTime: null };
     expect(buildItemInput(changed, source, allow, true)).toEqual({ ...identity(source), name: '新款名' });
     expect(source.orderAllowedFlag).toBe(true);
+    expect(source.designNo).toBe('D001');
   });
   it('复制款号的业务草稿不保留原单整份扩展，原单不受影响', () => {
     const source = { ...item, extensions: { ext_10: ['7'], ext_11: ['9'] } };

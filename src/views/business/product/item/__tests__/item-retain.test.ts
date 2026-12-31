@@ -205,6 +205,8 @@ async function start(input?: Item, copying = false, initialDesignFlag?: boolean)
     'space',
     'checkbox',
     'checkbox-group',
+    'radio-group',
+    'radio-button',
     'modal',
     'result',
     'form',
@@ -257,7 +259,10 @@ beforeEach(() => {
   api.force.mockResolvedValue({ data: undefined });
   api.map.mockResolvedValue({ data: undefined });
 });
-afterEach(() => unmount?.());
+afterEach(() => {
+  unmount?.();
+  vi.unstubAllGlobals();
+});
 
 describe('款图与技术附件按行审核', () => {
   const ids = ['9223372036854775789', '9223372036854775790'];
@@ -899,6 +904,162 @@ describe('款号详情主档审核和阶段切换', () => {
     expect(api.update).not.toHaveBeenCalled();
     expect(api.force).not.toHaveBeenCalled();
   });
+  const formalTime = '2026-12-31 09:00:00';
+  const combo = {
+    disabledFlag: false, splitBrandFlag: false,
+    colors: [{ id: '11', version: 1, code: 'H', name: '红', sortOrder: 1, disabledFlag: false }],
+    sizes: [{ id: '12', version: 1, code: 'S', name: '小', sortOrder: 1, disabledFlag: false }],
+  };
+  const sku = { id: '991', version: 1, itemColorId: '11', itemSizeId: '12', barcode: 'X001', disabledFlag: true };
+  const mode = (root: TestNode) => all(root).find(el => el.props['aria-label'] === '转正后的款号');
+  const code = (root: TestNode) => all(root).find(el => el.props.placeholder === '填写正式款号');
+  const generate = (root: TestNode) => all(root).find(el => el.props['aria-label'] === '同时补齐货品规格');
+  it('手填新号仅提交去空格后的款号，查重失败留窗可纠正；原款号补入空设计号并原页回读', async () => {
+    staff.denied.add('product:item:generate');
+    staff.denied.add('product:item:editFormalItem');
+    const { root, draft, selectTab, tab } = await start(item({ ...combo, designFlag: true }));
+    await selectTab('variants');
+    await click(root, '转正式款');
+    expect(mode(root)?.props.value).toBe('keep');
+    expect(generate(root)).toBeUndefined();
+    mode(root)!.props['onUpdate:value']('manual');
+    await settle();
+    for (const invalid of ['   ', 'X'.repeat(65)]) {
+      code(root)!.props['onUpdate:value'](invalid);
+      await settle();
+      const confirm = button(root, '确认转正式款')!;
+      expect(confirm.props.disabled).toBe(true);
+      await confirm.props.onClick();
+      expect(api.formalize).not.toHaveBeenCalled();
+    }
+    code(root)!.props['onUpdate:value'](' OLD ');
+    await settle();
+    api.formalize.mockRejectedValueOnce({ code: 30001, msg: '款号已存在' });
+    await click(root, '确认转正式款');
+    expect(content(root)).toContain('款号已存在');
+    expect(code(root)?.props.value).toBe(' OLD ');
+    expect(draft()).toMatchObject({ version: 7, code: 'KH01' });
+    code(root)!.props['onUpdate:value']('  Z2026  ');
+    await settle();
+    api.detail.mockResolvedValueOnce({ data: item({ ...combo, version: 8, code: 'Z2026', designNo: 'KH01', formalTime }) });
+    await click(root, '确认转正式款');
+    expect(api.formalize).toHaveBeenLastCalledWith({ rows: [{ id: longId, version: 7 }], itemCode: 'Z2026' });
+    expect(tab()).toBe('variants');
+    expect(draft()).toMatchObject({ version: 8, code: 'Z2026', designNo: 'KH01' });
+    expect(stage(root)).toBe('正式款');
+    expect(first(root, 'summary').props.fields).toContainEqual({ key: 'formalTime', title: '转正式款时间', text: formalTime });
+    expect(api.update).not.toHaveBeenCalled();
+  });
+  it('转正自动改号与补齐规格只提交一次，保留已有设计号，回读缺时间、错号或规格不足均不放行', async () => {
+    const memory = { getItem: vi.fn(), setItem: vi.fn() };
+    vi.stubGlobal('localStorage', memory);
+    staff.locked.add('designNo');
+    const source = { ...combo, designNo: 'D1' };
+    const { root, draft } = await start(item({ ...source, designFlag: true }));
+    await click(root, '转正式款');
+    expect(generate(root)?.props.checked).toBe(true);
+    mode(root)!.props['onUpdate:value']('auto');
+    await settle();
+    const after = item({ ...source, version: 8, code: 'X2', formalTime, skus: [sku] });
+    api.detail.mockResolvedValueOnce({ data: { ...after, formalTime: null } });
+    await click(root, '确认转正式款');
+    expect(api.formalize).toHaveBeenCalledWith({ rows: [{ id: longId, version: 7 }], generateSkus: true, autoGenerateItemCode: true });
+    for (const change of [{ code: 'KH01' }, { designNo: 'KH01' }, { skus: [] }, { skus: [{ ...sku, itemColorId: '99' }] }, { skus: [{ ...sku, itemBrandId: '8' }] }, { version: 9 }]) {
+      api.detail.mockResolvedValueOnce({ data: { ...after, ...change } });
+      await click(root, '重新读取');
+      expect(button(root, '重新读取')).toBeDefined();
+    }
+    expect(memory.setItem).not.toHaveBeenCalledWith(expect.stringContaining('formalize-skus'), 'yes');
+    api.detail.mockResolvedValueOnce({ data: after });
+    await click(root, '重新读取');
+    expect(draft()).toMatchObject({ version: 8, code: 'X2', designNo: 'D1' });
+    expect(api.formalize).toHaveBeenCalledOnce();
+    expect(api.generate).not.toHaveBeenCalled();
+  });
+  it('缺款色、款码和分品牌条件时能定位对应资料，也可仅转正式款并记住经回读的选择', async () => {
+    const memory = { getItem: vi.fn(), setItem: vi.fn() };
+    vi.stubGlobal('localStorage', memory);
+    const source = { ...combo, splitBrandFlag: true, brands: [], colors: [], sizes: [{ ...combo.sizes[0], disabledFlag: true }] };
+    const { root, tab } = await start(item({ ...source, designFlag: true }));
+    await click(root, '转正式款');
+    for (const text of ['启用至少一个款色', '启用至少一个款码', '关联可用品牌']) expect(content(root)).toContain(text);
+    expect(button(root, '确认转正式款')?.props.disabled).toBe(true);
+    await click(root, '前往款色与款码');
+    expect(tab()).toBe('variants');
+    expect(button(root, '确认转正式款')).toBeUndefined();
+    await click(root, '转正式款');
+    await click(root, '前往关联品牌');
+    expect(tab()).toBe('relations');
+    expect(api.formalize).not.toHaveBeenCalled();
+    await click(root, '转正式款');
+    await click(root, '取消补规格，仅转正式款');
+    expect(generate(root)?.props.checked).toBe(false);
+    api.detail.mockResolvedValueOnce({ data: item({ ...source, version: 8, formalTime }) });
+    await click(root, '确认转正式款');
+    expect(api.formalize).toHaveBeenCalledWith({ rows: [{ id: longId, version: 7 }] });
+    expect(stage(root)).toBe('正式款');
+    expect(memory.setItem).toHaveBeenCalledWith(expect.stringMatching(/formalize-skus:.*:101$/), 'no');
+  });
+  it('已有未引用规格可退回设计款，保留转正历史，再转正沿用原号且只补缺失组合', async () => {
+    const source = { ...combo, skus: [sku], formalTime };
+    const { root, draft } = await start(item(source));
+    expect(button(root, '转设计款')?.props.disabled).toBe(false);
+    await click(root, '转设计款');
+    const returned = item({ ...source, designFlag: true, version: 8 });
+    api.detail.mockResolvedValueOnce({ data: { ...returned, skus: [] } });
+    await click(root, '确认转设计款');
+    api.detail.mockResolvedValueOnce({ data: { ...returned, skus: [{ ...sku, barcode: 'CHANGED' }] } });
+    await click(root, '重新读取');
+    api.detail.mockResolvedValueOnce({ data: returned });
+    await click(root, '重新读取');
+    expect(api.toDesign).toHaveBeenCalledOnce();
+    expect(api.toDesign).toHaveBeenCalledWith({ rows: [{ id: longId, version: 7 }] });
+    expect(stage(root)).toBe('设计款');
+    await click(root, '转正式款');
+    expect(content(root)).toContain('已有货品规格');
+    expect(mode(root)).toBeUndefined();
+    api.detail.mockResolvedValueOnce({ data: item({ ...source, version: 9 }) });
+    await click(root, '确认转正式款');
+    expect(api.formalize).toHaveBeenCalledWith({ rows: [{ id: longId, version: 8 }], generateSkus: true });
+    expect(draft()).toMatchObject({ version: 9, code: 'KH01', skus: [sku] });
+    expect(api.generate).not.toHaveBeenCalled();
+  });
+  it.each(['无修改权', '隐藏设计号', '空白设计号只读', '允许下单'])('%s 仍可原码转正，隐藏时间字段不参与回读', async (kind) => {
+    staff.hidden.add('formalTime');
+    staff.hidden.add('productBarcode.barcode');
+    if (kind === '无修改权') staff.denied.add('product:item:update');
+    if (kind === '隐藏设计号') staff.hidden.add('designNo');
+    if (kind === '空白设计号只读') staff.locked.add('designNo');
+    const source = { ...combo, orderAllowedFlag: kind === '允许下单' };
+    const { root } = await start(item({ ...source, designFlag: true }));
+    await click(root, '转正式款');
+    expect(mode(root)).toBeUndefined();
+    expect(generate(root)).toBeUndefined();
+    if (source.orderAllowedFlag) expect(content(root)).toContain('请先取消下单');
+    api.detail.mockResolvedValueOnce({ data: item({ ...source, version: 8 }) });
+    await click(root, '确认转正式款');
+    expect(api.formalize).toHaveBeenCalledWith({ rows: [{ id: longId, version: 7 }] });
+    expect(stage(root)).toBe('正式款');
+    expect(first(root, 'summary').props.fields).not.toContainEqual(expect.objectContaining({ key: 'formalTime' }));
+  });
+  it('手填与原款号一致不会请求改号，权限更新后旧确认不可重复提交', async () => {
+    const { root } = await start(item({ designFlag: true }));
+    await click(root, '转正式款');
+    mode(root)!.props['onUpdate:value']('manual');
+    await settle();
+    code(root)!.props['onUpdate:value'](' KH01 ');
+    await settle();
+    expect(content(root)).toContain('与原款号相同');
+    const prior = button(root, '确认转正式款')!;
+    api.formalize.mockRejectedValueOnce({ code: 30001, msg: '请核对' });
+    await click(root, '确认转正式款');
+    expect(api.formalize).toHaveBeenCalledWith({ rows: [{ id: longId, version: 7 }] });
+    staff.hidden.add('designFlag');
+    await settle();
+    await prior.props.onClick();
+    expect(button(root, '确认转正式款')).toBeUndefined();
+    expect(api.formalize).toHaveBeenCalledOnce();
+  });
   it('阶段往返只提交款号版本，保留编码，不自动生成规格', async () => {
     const { root, draft, selectTab, tab } = await start(item(), false, true);
     expect(stage(root)).toBe('正式款');
@@ -914,7 +1075,7 @@ describe('款号详情主档审核和阶段切换', () => {
     expect(button(root, '转设计款')).toBeUndefined();
     await click(root, '转正式款');
     expect(content(root)).toContain('另行生成');
-    api.detail.mockResolvedValueOnce({ data: item({ version: 9 }) });
+    api.detail.mockResolvedValueOnce({ data: item({ version: 9, formalTime: '2026-12-31 09:01:00' }) });
     await click(root, '确认转正式款');
     expect(api.formalize).toHaveBeenCalledWith({ rows: [{ id: longId, version: 8 }] });
     expect(api.reload).toHaveBeenLastCalledWith(longId, false);

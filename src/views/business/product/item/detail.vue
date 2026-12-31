@@ -271,6 +271,7 @@
   import { designKey, extensionLabel } from '/@/components/business/design/page-design';
   import { provideRowSheet, sheetKey, useRowColumns, type DetailRow } from '/@/components/business/design/row-columns';
   import { skuAccess } from '/@/components/business/product/sku/access';
+  import { mayGenerateSkus } from './components/formalization';
   import { productBarcodeApi } from '/@/api/business/product/barcode/barcode-api';
   import { amounts, barcodeDetails, labels, periods } from '/@/api/business/product/sku-model';
   import { identity, matchingChildSku, skuLabel, type Item, type Sku, type SetPart, type Mapping } from '/@/api/business/product/item/item-model';
@@ -488,12 +489,7 @@
     priceVisible('priceApprovedFlag') && amounts.every(priceVisible) && periods.every(priceAccess.view);
   const statusAllowed = (resource: string) => user.hasPermission('product:item:status') && edit('disabledFlag', resource) &&
     (resource !== 'productSku' || (itemEnabled.value && barcodeAccess.allowed('enable') && (!item.value.splitBrandFlag || barcodeAccess.view('itemBrandId'))));
-  const generateAllowed = () =>
-    itemEnabled.value && view('splitBrandFlag') && typeof item.value.splitBrandFlag === 'boolean' &&
-    user.hasPermission('product:item:generate') && edit('skus') && barcodeAccess.view('subItemCode') &&
-    view('disabledFlag', 'productItemColor') && view('disabledFlag', 'productItemSize') &&
-    (['itemId', 'itemColorId', 'itemSizeId', 'barcode', ...(item.value.splitBrandFlag ? ['itemBrandId' as const] : [])] as const)
-      .every((key) => barcodeAccess.view(key) && edit(key, 'productBarcodeCreate'));
+  const generateAllowed = () => mayGenerateSkus(item.value, user, barcodeAccess.view);
   const canMap = () => user.hasPermission('product:item:mapping') && view('mappings') && edit('mappings') && view('parts') && view('skus');
   // 已有款色图在草稿移除后保留表头，便于用户清除筛选。只有通用款图时不占用规格列。
   const showColorPhoto = computed(() => {

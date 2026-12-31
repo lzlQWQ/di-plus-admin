@@ -117,7 +117,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', async () => {
 const first = '9223372036854775806';
 const second = '9223372036854775807';
 const row = (id: string, version: number, volume?: string) => ({ id, code: id === first ? 'A' : 'B', version, volume });
-type ListRow = ReturnType<typeof row> & { categoryId?: string; designFlag?: boolean; designDescription?: string; theme?: string; orderAllowedFlag?: boolean; orderAllowedTime?: string };
+type ListRow = ReturnType<typeof row> & { categoryId?: string; designFlag?: boolean; designDescription?: string; theme?: string; orderAllowedFlag?: boolean; orderAllowedTime?: string; formalTime?: string; designNo?: string };
 const page = (...list: ListRow[]) => ({ data: { list, total: list.length } });
 const initial = page(row(first, 3), row(second, 7, '2.1000'));
 const staff = reactive({
@@ -127,6 +127,7 @@ const staff = reactive({
   permissionVersion: 'a',
   writable: true,
   pictures: false,
+  numbering: false,
   hidden: new Set<string>(),
   denied: new Set<string>(),
   hasPermission(action: string) {
@@ -153,11 +154,13 @@ const staff = reactive({
     ].includes(action);
   },
   canViewField(_: string, field: string) {
+    if (this.numbering && ['formalTime', 'designNo', 'skus'].includes(field)) return !this.hidden.has(field);
     if (field === 'images') return this.pictures && !this.hidden.has(field);
     return !this.hidden.has(field) && ['code', 'volume', 'approvedFlag', 'designFlag', 'disabledFlag', 'quoteSubmittedFlag',
       'orderAllowedFlag', 'orderAllowedTime', 'categoryId', 'name', 'designDescription', 'theme', 'colors'].includes(field);
   },
   canEditField(_: string, field: string) {
+    if (this.numbering && ['code', 'designNo'].includes(field)) return this.writable && !this.hidden.has(field);
     if (field === 'images') return this.pictures && this.writable;
     return ['categoryId', 'volume', 'designDescription', 'theme', 'colors'].includes(field) && this.writable;
   },
@@ -166,6 +169,7 @@ let app: App<TestNode>;
 beforeEach(() => {
   staff.writable = true;
   staff.pictures = false;
+  staff.numbering = false;
   staff.permissionsReady = true;
   staff.permissionVersion = 'a';
   staff.id = '101';
@@ -681,6 +685,86 @@ describe('款号列表主档审核与阶段切换', () => {
     await screen.select(second);
     expect(screen.button('批量填写体积')?.props.disabled).toBe(false);
     expect(screen.button('批量移动分类')?.props.disabled).toBe(false);
+  });
+  it('批量转正只允许原号或逐款自动编号，按每款原号和设计号复核，不逐行读取详情', async () => {
+    staff.numbering = true;
+    const firstRow = item(first, 3, false, true);
+    const secondRow = { ...item(second, 7, false, true), designNo: 'D2' };
+    const { root, select, find, grid } = await browse(firstRow, secondRow);
+    await select(first, second);
+    await click(root, '转正式款');
+    expect(content(root)).not.toContain('手填新款号');
+    const mode = find('radio-group').find(el => el.props['aria-label'] === '转正后的款号')!;
+    expect(mode.props.value).toBe('keep');
+    mode.props['onUpdate:value']('auto');
+    await settle();
+    expect(content(root)).toContain('每款单独编号');
+    const formalTime = '2026-12-31 09:20:00';
+    api.page.mockResolvedValueOnce(page(
+      { ...item(first, 4), code: 'Z001', designNo: 'A', formalTime },
+      { ...item(second, 8), code: 'Z002', designNo: 'D2', formalTime },
+    ));
+    await click(root, '确认转正式款');
+    expect(api.formalize).toHaveBeenCalledWith({ rows: [{ id: first, version: 3 }, { id: second, version: 7 }], autoGenerateItemCode: true });
+    expect(api.page).toHaveBeenLastCalledWith(expect.objectContaining({ designFlag: false }));
+    expect(api.detail).not.toHaveBeenCalled();
+    expect(api.success).toHaveBeenCalledWith('转正式款成功');
+    expect(grid().rowSelection.selectedRowKeys).toEqual([first, second]);
+  });
+  it('单选转正先补读同一款号和版本，过期不提交也不展示错误款号', async () => {
+    staff.numbering = true;
+    const source = item(first, 3, false, true);
+    const { root, select, find, button } = await browse(source);
+    await select(first);
+    api.detail.mockResolvedValueOnce({ data: { ...source, version: 4, code: '未知款' } });
+    await click(root, '转正式款');
+    expect(api.detail).toHaveBeenCalledWith(first);
+    expect(content(root)).not.toContain('未知款');
+    expect(find('alert').some(el => el.props.message?.includes('资料已变化'))).toBe(true);
+    const confirm = button('确认转正式款')!;
+    expect(confirm.props.disabled).toBe(true);
+    await confirm.props.onClick();
+    expect(api.formalize).not.toHaveBeenCalled();
+  });
+  it('单选沿用已生成规格的款号，已提交但时间未回读时阻止再次确认', async () => {
+    staff.numbering = true;
+    const source = item(first, 3, false, true);
+    const { root, select, find, button } = await browse(source);
+    await select(first);
+    api.detail.mockResolvedValueOnce({ data: { ...source, skus: [{ id: '99' }] } });
+    await click(root, '转正式款');
+    expect(content(root)).toContain('已有货品规格');
+    expect(content(root)).not.toContain('手填新款号');
+    api.page.mockResolvedValueOnce(page(item(first, 4)));
+    await click(root, '确认转正式款');
+    expect(api.formalize).toHaveBeenCalledWith({ rows: [{ id: first, version: 3 }] });
+    expect(find('alert').some(el => el.props.message?.includes('勿重复提交'))).toBe(true);
+    const confirm = button('确认转正式款')!;
+    expect(confirm.props.disabled).toBe(true);
+    await confirm.props.onClick();
+    expect(api.formalize).toHaveBeenCalledOnce();
+    expect(api.success).not.toHaveBeenCalled();
+  });
+  it.each(['formalTime', 'designFlag'])('转正时间表头、偏好与导出需要双字段查看，撤回 %s 同步清理', async (key) => {
+    staff.numbering = true;
+    const { root, grid, find } = await browse(item(first, 3));
+    const columns = () => grid().columns.map((column: { dataIndex: string }) => column.dataIndex);
+    expect(columns()).toContain('formalTime');
+    const saved = find('operator')[0].props.modelValue;
+    const header = { headerFilters: [{ field: 'formalTime', value: '2026-12' }], headerSort: { field: 'formalTime', asc: false } };
+    Object.assign(grid().query, header);
+    grid().onQueryChange();
+    await settle();
+    expect(api.page).toHaveBeenLastCalledWith(expect.objectContaining(header));
+    await click(root, '导出');
+    expect(api.exportExcel).toHaveBeenLastCalledWith(expect.objectContaining(header));
+    staff.hidden.add(key);
+    await settle();
+    find('operator')[0].props['onUpdate:modelValue'](saved);
+    await settle();
+    expect(columns()).not.toContain('formalTime');
+    await click(root, '导出');
+    expect(JSON.stringify(api.exportExcel.mock.calls.at(-1))).not.toContain('formalTime');
   });
   it('批量转款按目标阶段回读并保留可见勾选，未选中的款号不进入提交', async () => {
     const screen = await browse(item(first, 3), item(second, 7));

@@ -243,7 +243,7 @@
         >
         <DesignTools :snapshot="() => JSON.stringify(draft)" v-if="ready" :anchors="anchors" :id="original?.id" :disabled="dirty || stale || locked || hasTechChanges" />
       </a-space>
-      <ItemStateFlow v-if="ready && original && flowVisible" :key="original.id" :targets="[original]" :blocked="flowBlocked" :change-state="changeState" />
+      <ItemStateFlow v-if="ready && original && flowVisible" :key="original.id" :targets="[original]" :blocked="flowBlocked" :change-state="changeState" @resolve="resolveRequirement" />
     </template>
   </RecordPanel>
 </template>
@@ -271,6 +271,7 @@
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import ItemOverview from './components/item-overview.vue';
+  import type { Requirement } from './components/formalization';
   import ItemStateFlow, { itemStateVisible, type ItemStateCheck } from '/@/views/business/product/item/components/item-state-flow.vue';
   import ItemSkus from './detail.vue';
   import { itemGroups, extraSections, technicalSections, sectionOf } from './components/item-sections';
@@ -326,7 +327,10 @@
   const summary = computed(() => {
     const row = original.value;
     if (!row) return [];
-    const audit = archiveSummaryFields(row, view, user.administratorFlag);
+    const audit = [
+      ...(view('designFlag') && view('formalTime') && row.formalTime ? [{ key: 'formalTime', title: '转正式款时间', text: row.formalTime }] : []),
+      ...archiveSummaryFields(row, view, user.administratorFlag),
+    ];
     if (!view('orderAllowedFlag')) return audit;
     const flag = typeof row.orderAllowedFlag === 'boolean' ? (row.orderAllowedFlag ? '是' : '否') : '—';
     const order = [{ key: 'orderAllowedFlag', title: '允许下单', text: flag }];
@@ -530,6 +534,20 @@
     const card = editor.value?.querySelector<HTMLElement>('[data-change-field="' + group + '"]');
     card?.scrollIntoView({ block: 'start' });
   }
+  async function resolveRequirement({ row, field }: Requirement) {
+    if (!open.value || !original.value || !view(field) || !canReadItem(user, original.value) ||
+        original.value.id !== row.id || flowBlocked.value || !isCurrentSession(session)) return;
+    if (original.value.version !== row.version) {
+      message.warning('款号已更新，请先核对最新资料。');
+      return;
+    }
+    const next = field === 'brands' ? 'relations' : 'variants';
+    await changeTab(next);
+    await nextTick();
+    if (tab.value === next && typeof editor.value?.querySelector === 'function') {
+      editor.value.querySelector<HTMLElement>('[data-change-field="' + field + '"]')?.scrollIntoView({ block: 'start' });
+    }
+  }
   function locate(key: string) {
     const section = key === 'images' ? 'images' : sectionOf(key);
     if (section) {
@@ -731,14 +749,14 @@
       reviewing ? (confirm ? '用料已审核' : '用料已撤审') : (confirm ? '用料已确认' : '已撤回用料确认'));
   }
   type Target = Pick<Identity, 'id' | 'ownerSetId'> & {
-    version?: number; expectedDesignFlag?: boolean; verifyReview?: (row: Item) => boolean;
+    version?: number; expectedDesignFlag?: boolean; verifyFlow?: (row: Item) => boolean;
   };
   const retryTarget = shallowRef<Target>();
   const canRead = () => canReadItem(user);
   function responseMatches(item: Item, target: Target) {
     return item?.id === target.id && canReadItem(user, item) && (item.ownerSetId ?? undefined) === (target.ownerSetId ?? undefined) &&
       (target.expectedDesignFlag === undefined || item.designFlag === target.expectedDesignFlag) &&
-      (!target.verifyReview || target.verifyReview(item)) &&
+      (!target.verifyFlow || target.verifyFlow(item)) &&
       Number.isInteger(item.version) && item.version >= (target.version ?? 0);
   }
   function fill(item?: Item, copying = false) {
@@ -855,8 +873,8 @@
       else emit('reloadList', current.id, check.nextDesignFlag);
       const target: Target = { ...identity(current), expectedDesignFlag: check?.nextDesignFlag };
       if (check) target.version = current.version + 1;
-      if (check?.section) target.verifyReview = check.verify;
-      restored = await reread(target, operation.current, true, check?.section ? undefined : check?.verify);
+      if (check?.section || check?.nextDesignFlag !== undefined) target.verifyFlow = check.verify;
+      restored = await reread(target, operation.current, true, target.verifyFlow ? undefined : check?.verify);
       if (restored) message.success(success);
       return restored;
     } catch (error) {
@@ -1173,7 +1191,7 @@
   }
   const baseline = ref('');
   const dirty = computed(() => open.value && ready.value && !readonly.value && (draftValue(draft.value) !== baseline.value || !!Object.keys(design.patch.value).length));
-  defineExpose({ showModal, close, open, busy, dirty, locked, beforeLeave });
+  defineExpose({ showModal, close, open, busy, dirty, locked, beforeLeave, resolveRequirement });
   import { provideRowSheet } from '/@/components/business/design/row-columns';
   provideRowSheet(()=>draft.value, key=>!locked.value && !stale.value && !readonly.value && writable(key),()=>original.value);
 </script>

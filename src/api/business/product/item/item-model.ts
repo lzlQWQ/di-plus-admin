@@ -313,6 +313,8 @@ export interface Item extends ItemFields, Identity {
   readonly skuScopeSupported?: boolean;
   readonly approvedFlag?: boolean;
   readonly designFlag?: boolean;
+  /** 最近一次转正式款的时间。退回设计款也保留。 */
+  readonly formalTime?: string | null;
   readonly quoteSubmittedFlag?: boolean;
   readonly orderAllowedFlag?: boolean;
   readonly orderAllowedTime?: string | null;
@@ -444,12 +446,12 @@ export function copyDraft(source: Item, writable: FieldCheck): Draft {
   const {
     orderAllowedFlag: _allowed, orderAllowedTime: _time, approvedFlag: _approved,
     measurementsApprovedFlag: _measurements, craftsApprovedFlag: _crafts,
-    designFlag: _design, quoteSubmittedFlag: _submitted, attachmentReviews: _reviews, ...business
+    designFlag: _design, formalTime: _formalTime, quoteSubmittedFlag: _submitted, attachmentReviews: _reviews, ...business
   } = source;
   const copy = draftOf(structuredClone(business));
   // 主表扩展值由 design.reset 按当前授权和布局带入，业务草稿不保留第二份未裁剪原值。
   delete copy.extensions;
-  for (const key of ['id', 'version', 'ownerSetId', 'code', 'autoCode', 'disabledFlag', 'skus', 'mappings', 'createTime', 'updateTime', 'createBy', 'updateBy', 'createByName', 'updateByName'] as const)
+  for (const key of ['id', 'version', 'ownerSetId', 'code', 'designNo', 'autoCode', 'disabledFlag', 'skus', 'mappings', 'createTime', 'updateTime', 'createBy', 'updateBy', 'createByName', 'updateByName'] as const)
     delete copy[key];
   for (const key of Object.keys(fieldNames) as (keyof ItemFields)[]) if (!writable(key)) delete copy[key];
   for (const key of ['factories', 'materials', 'colors', 'sizes', 'brands', 'customers', 'images', 'parts', 'measurements', 'operations', 'crafts', 'attachments'] as const) {
@@ -729,6 +731,14 @@ export const peerFields = [
   'composition1', 'composition2', 'composition3', 'washing', 'executionStandard', 'safetyCategory',
 ] as const satisfies readonly (keyof ItemFields)[];
 export type PeerField = typeof peerFields[number];
+
+/** 转正独立参数。保留原款号时省略编号参数。 */
+export interface FormalizationInput {
+  rows: Identity[];
+  generateSkus?: boolean;
+  autoGenerateItemCode?: boolean;
+  itemCode?: string;
+}
 
 export interface ItemFlowInput {
   peerFields?: PeerField[];

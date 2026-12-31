@@ -4,7 +4,7 @@ import { getDownload, getRequest, postRequest, putRequest, deleteRequest } from 
 import type { Id } from '/@/types/id';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
-import type { ItemFlowInput, Item, ItemInput, ItemQuery, Identity, Combination, Mapping, ProductOption, OptionInput, Sku, FileReviewKey } from './item-model';
+import type { FormalizationInput, ItemFlowInput, Item, ItemInput, ItemQuery, Identity, Combination, Mapping, ProductOption, OptionInput, Sku, FileReviewKey } from './item-model';
 import { identity } from './item-model';
 
 type Result<T = void> = Promise<ResponseModel<T>>;
@@ -15,7 +15,7 @@ function reviewBody(input: FileReviewInput, images: boolean) {
 }
 export const itemApi = {
   volumes: (rows: { id: Id; version: number; volume: string }[]) => putRequest('/admin/product/item/volumes', { rows }) as unknown as Result,
-  formalize: (input: ItemFlowInput) => putRequest('/admin/product/item/formalizations', input) as unknown as Result,
+  formalize: (input: FormalizationInput) => putRequest('/admin/product/item/formalizations', input) as unknown as Result,
   design: (input: ItemFlowInput) => putRequest('/admin/product/item/designs', input) as unknown as Result,
   batchApprove: (input: ItemFlowInput) => putRequest('/admin/product/item/approvals', input) as unknown as Result,
   batchRevoke: (input: ItemFlowInput) => putRequest('/admin/product/item/revocations', input) as unknown as Result,

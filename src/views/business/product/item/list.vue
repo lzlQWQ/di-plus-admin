@@ -82,7 +82,7 @@
         <div class="table-operate-block">
           <a-button v-if="can('add')" type="primary" data-design-button="新建" @click="edit()" :disabled="locked"><PlusOutlined />新建{{ newStageLabel }}</a-button>
           <a-button v-if="can('add') && can('query')" :disabled="locked || failed || !list.single" :title="'复制新增' + newStageLabel" @click="copy">复制新增{{ newStageLabel }}</a-button>
-          <ItemStateFlow :targets="list.targets" :stage="stage" :blocked="flowBlocked" :refresh-targets="refreshFlow" />
+          <ItemStateFlow :targets="list.targets" :stage="stage" :blocked="flowBlocked" :refresh-targets="refreshFlow" @resolve="resolveRequirement" />
           <ItemFlow :targets="list.targets" :disabled="locked || failed" :refresh-targets="refreshFlow" @changed="load" />
           <QuoteBatch v-if="can('query') && user.hasPermission('sample:quote:batchCreate')" :targets="list.targets" :disabled="locked" />
           <a-button v-if="canMove" :disabled="locked || failed || stageLocked || !list.targets.length" @click="openMove">批量移动分类</a-button>
@@ -155,6 +155,7 @@
             </template>
             <template v-else-if="column.dataIndex === 'approvedFlag'">{{ typeof text === 'boolean' ? (text ? '已审核' : '未审核') : '—' }}</template>
             <template v-else-if="column.dataIndex === 'orderAllowedFlag'">{{ view('orderAllowedFlag') && typeof text === 'boolean' ? (text ? '是' : '否') : '—' }}</template>
+            <template v-else-if="column.dataIndex === 'formalTime'">{{ formalTimeVisible && text || '—' }}</template>
             <template v-else-if="column.dataIndex === 'orderAllowedTime'">{{ orderTimeVisible && record.orderAllowedFlag && text || '—' }}</template>
             <template v-else-if="column.dataIndex === 'quoteSubmittedFlag'">{{ typeof text === 'boolean' ? (text ? '已送审' : '未送审') : '—' }}</template>
             <template v-else-if="column.dataIndex === 'disabledFlag' && typeof text === 'boolean'">
@@ -333,6 +334,7 @@
   import ItemForm from './form.vue';
   import ItemFlow from '/@/views/business/product/item/components/item-flow.vue';
   import ItemStateFlow from '/@/views/business/product/item/components/item-state-flow.vue';
+  import type { Requirement } from './components/formalization';
   import QuoteBatch from '/@/components/business/sample/quote-batch.vue';
 
   import { message } from 'ant-design-vue';
@@ -398,7 +400,7 @@
   async function download() {
     if (!can('query') || !user.permissionsReady || !user.hasPermission('product:item:export') ||
         !applied.value || locked.value || failed.value || applied.value.designFlag !== designFilter.value ||
-        (applied.value.barcode && !barcodeVisible.value) || hasHiddenOrderFilter(applied.value)) return;
+        (applied.value.barcode && !barcodeVisible.value) || hasHiddenFlowFilter(applied.value)) return;
     const revision = scopeRevision.value;
     busy.value = true;
     try {
@@ -453,6 +455,7 @@
   const view = (key: string) => user.canViewField('productItem', key);
   watch([canImportPictures, () => imageOptions.value.map(option => option.value).join(','), () => view('code'), () => view('name')],
     clearPictures, { flush: 'sync' });
+  const formalTimeVisible = computed(() => view('designFlag') && view('formalTime'));
   const orderTimeVisible = computed(() => view('orderAllowedFlag') && view('orderAllowedTime'));
   const canMove = computed(() => user.permissionsReady && can('query') && can('update') && user.hasPermission('product:item:move') &&
     user.hasPermission('product:category:query') && view('categoryId') && user.canEditField('productItem', 'categoryId'));
@@ -737,22 +740,23 @@
     setStage(next);
     return { ...source, pageNum: 1 };
   }
-  function hiddenOrderField(field: string) {
-    return (field === 'orderAllowedFlag' && !view('orderAllowedFlag')) || (field === 'orderAllowedTime' && !orderTimeVisible.value);
+  function hiddenFlowField(field: string) {
+    return (field === 'formalTime' && !formalTimeVisible.value) || (field === 'orderAllowedFlag' && !view('orderAllowedFlag')) ||
+      (field === 'orderAllowedTime' && !orderTimeVisible.value);
   }
-  function hasHiddenOrderFilter(source: ItemQuery) {
+  function hasHiddenFlowFilter(source: ItemQuery) {
     return (source.orderAllowedFlag != null && !view('orderAllowedFlag')) ||
-      source.headerFilters?.some(({ field }) => hiddenOrderField(field)) ||
-      (source.headerSort && hiddenOrderField(source.headerSort.field));
+      source.headerFilters?.some(({ field }) => hiddenFlowField(field)) ||
+      (source.headerSort && hiddenFlowField(source.headerSort.field));
   }
-  function removeHiddenOrderFilters(source: ItemQuery) {
+  function removeHiddenFlowFilters(source: ItemQuery) {
     if (!view('orderAllowedFlag')) delete source.orderAllowedFlag;
-    if (source.headerFilters) source.headerFilters = source.headerFilters.filter(({ field }) => !hiddenOrderField(field));
-    if (source.headerSort && hiddenOrderField(source.headerSort.field)) delete source.headerSort;
+    if (source.headerFilters) source.headerFilters = source.headerFilters.filter(({ field }) => !hiddenFlowField(field));
+    if (source.headerSort && hiddenFlowField(source.headerSort.field)) delete source.headerSort;
   }
-  watch([() => view('orderAllowedFlag'), orderTimeVisible], () => {
-    removeHiddenOrderFilters(query.value);
-    if (applied.value && hasHiddenOrderFilter(applied.value)) search();
+  watch([() => view('orderAllowedFlag'), orderTimeVisible, formalTimeVisible], () => {
+    removeHiddenFlowFilters(query.value);
+    if (applied.value && hasHiddenFlowFilter(applied.value)) search();
   });
   const barcodeVisible = computed(() => view('skus') && user.hasPermission('product:barcode:query') && user.canViewField('productBarcode', 'barcode'));
   watch(barcodeVisible, (visible) => {
@@ -795,6 +799,7 @@
       ...(orderTimeVisible.value ? [{ title: '允许下单时间', dataIndex: 'orderAllowedTime', width: 176 }] : []),
       { title: '报价送审', dataIndex: 'quoteSubmittedFlag', width: 105, headerQuery: false },
       { title: '设计款号', dataIndex: 'designNo', width: 108 },
+      ...(formalTimeVisible.value ? [{ title: '转正式款时间', dataIndex: 'formalTime', width: 176 }] : []),
       { title: '年份', dataIndex: 'productYear', width: 64 },
       { title: '吊牌价（元）', dataIndex: 'tagPrice', width: 112 },
       { title: '出货价（元）', dataIndex: 'outPrice', width: 112 },
@@ -842,6 +847,12 @@
     if (revision !== scopeRevision.value || !can('query') || !form.value?.open ||
       typeof flag !== 'boolean' || designFilter.value === undefined || designFilter.value === flag) return;
     await reloadItem(row.id, flag);
+  }
+  async function resolveRequirement(issue: Requirement) {
+    if (flowBlocked.value || !can('query') || !view(issue.field) || !canReadItem(user, issue.row) ||
+        !list.targets.some(row => row.id === issue.row.id && row.version === issue.row.version)) return;
+    await openExisting(issue.row);
+    await form.value?.resolveRequirement(issue);
   }
   import { useUsageLink } from '/@/components/business/product/usage-link';
   useUsageLink('productItem', () => loading.value, async (id) => {
@@ -940,7 +951,7 @@
       // 历史列偏好只负责显示。阶段始终由入口决定，不叠加旧表头的筛排条件。
       if (request.headerFilters) request.headerFilters = request.headerFilters.filter(({ field }) => field !== 'designFlag');
       if (request.headerSort?.field === 'designFlag') delete request.headerSort;
-      removeHiddenOrderFilters(request);
+      removeHiddenFlowFilters(request);
       if (!barcodeVisible.value) delete request.barcode;
       if (!view('volume')) delete request.hasVolume;
       const { data } = await itemApi.page(request);
