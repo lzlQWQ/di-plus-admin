@@ -135,6 +135,32 @@
         </template>
       </div>
       <div v-else ref="lineArea" class="line-area">
+        <div v-if="groupProduce" class="notice-group">
+          <a-select
+            :value="styleGroup" :options="styleOptions" aria-label="按款选待转明细" placeholder="按款选待转明细"
+            :disabled="busy || dirty" allow-clear show-search option-filter-prop="label" @change="selectStyleGroup"
+          />
+          <ArchiveBrowseField
+            v-if="factoryEnabled" v-slot="{ browsing }" :context="draft" :value="factory?.id"
+            :request="{ kind: 'partner', field: 'factory' }" label="加工厂" :disabled="busy || dirty" @choose="chooseFactory"
+          >
+            <PartnerSelect kind="factory" :value="factory?.id" :label="factory?.name" :disabled="busy || dirty || browsing"
+              placeholder="指定加工厂（可选）" @pick="pickFactory" />
+          </ArchiveBrowseField>
+          <CommonSelect v-if="periodEnabled" type="apsPeriod" :value="period" :params="periodParams" :disabled="busy || dirty"
+            placeholder="指定生产周期（可选）" aria-label="指定生产周期" @update:value="pickPeriod" />
+          <a-button :disabled="busy || dirty || !groupRequest('produce')" type="primary" @click="confirmAction('produce', true)">
+            选中 {{ pendingKeys.length }} 行按款转生产
+          </a-button>
+          <a-button v-if="pendingKeys.length || factory || period" :disabled="busy || dirty" @click="resetGroup">清除本组</a-button>
+          <span class="group-help">勾选待转行，每款生成一张草稿。不同工厂或周期请分组办理。</span>
+        </div>
+        <div v-if="groupReverse && reverseOptions.length" class="notice-group">
+          <a-select v-model:value="reverseId" :options="reverseOptions" :disabled="busy || dirty" allow-clear show-search
+            option-filter-prop="label" placeholder="选择要撤销的生产单" aria-label="选择要撤销的生产单" />
+          <a-button :disabled="busy || dirty || !groupRequest('reverse')" danger @click="confirmAction('reverse', true)">撤销该组转产</a-button>
+          <span class="group-help">仅处理该生产单的全部通知行。请先撤销后续业务及生产审核。</span>
+        </div>
         <RecordTable
           @column-visibility="lineAnchors.changed"
           ref="lineTable"
@@ -142,6 +168,7 @@
           :columns="[...columns, ...skuFields]"
           :loading="busy"
           :row-key="rowKey"
+          :row-selection="pendingSelection"
           :data-source="draft.lines || []"
           size="small"
           bordered
@@ -221,9 +248,9 @@
           v-for="op in operations"
           :key="op"
           :danger="op === 'cancel' || op === 'reverse'"
-          :disabled="busy || dirty"
+          :disabled="busy || dirty || blockedWhole(op)"
           @click="confirmAction(op)"
-          >{{ actions[op].title }}</a-button
+          >{{ wholeTitle(op) }}</a-button
         >
         <a-button v-if="!saveNotice && original && view('status') && user.hasPermission('support:dataChangeLog:query')" :disabled="busy" @click="history"
           >变更记录</a-button
@@ -309,6 +336,9 @@
 <script setup lang="ts">
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import ArchiveSelect from '/@/components/business/order/components/archive-select.vue';
+  import ArchiveBrowseField from '/@/components/business/archive-browse-field.vue';
+  import type { ArchiveOption } from '/@/components/business/archive-options';
+  import PartnerSelect from '/@/components/business/partner/reference-select.vue';
   import { useOrderColumns } from '/@/components/business/order/reference-columns';
   import { computed, nextTick, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
   import { PAGE_SIZE } from '/@/constants/common-const';
@@ -340,6 +370,7 @@
     actions,
     allowedActions,
     cooperationSource,
+    productionGroup,
     headerBody,
     lineBody,
     kinds,
@@ -380,7 +411,7 @@
       visible.value &&
       !saveNotice.value &&
       notice.value &&
-      original.value?.status === 'PRODUCED' &&
+      ['PRODUCED', 'PART_PRODUCED'].includes(original.value?.status ?? '') &&
       view('status') &&
       view('productionId') &&
       user.hasPermission('order:productionorder:query') &&
@@ -552,6 +583,95 @@
   const lineArea = ref<HTMLElement>();
   const { detailTable: lineTable, matched: visibleLines, syncRows: syncLines } = useDetailPage(computed(() => draft.value.lines || []));
   const selectedProduction = ref<Id>();
+  const pendingKeys = ref<Id[]>([]);
+  const reverseId = ref<Id>();
+  const factory = ref<{ id: Id; name: string }>();
+  const period = ref<Id>();
+  const periodParams = { orderType: 0, onlyEnabled: true };
+  const canGroup = computed(() => original.value?.productionGroups && original.value.salesVersion != null &&
+    notice.value && ['salesId', 'salesLineId', 'lines', 'skuId', 'quantity', 'productionId'].every(view) &&
+    ['lines', 'skuId', 'quantity', 'lineClosed'].every(sales.view));
+  const groupProduce = computed(() => canGroup.value && operations.value.includes('produce'));
+  const groupReverse = computed(() => canGroup.value && operations.value.includes('reverse') && user.canViewField('productionOrder', 'status'));
+  const factoryEnabled = computed(() => groupProduce.value && user.canEditField('productionOrderCreate', 'factoryId') &&
+    user.canViewField('productionOrder', 'factoryId') && user.hasPermission('partner:factory:query') &&
+    ['code', 'name'].every(key => user.canViewField('partnerFactory', key)));
+  const periodEnabled = computed(() => groupProduce.value && user.canEditField('productionOrderCreate', 'periodName') &&
+    user.canViewField('productionOrder', 'periodName') && user.canViewField('apsPeriod', 'name') &&
+    ['aps:period:query', 'aps:workflow:query', 'order:productionorder:apsSelect'].every(key => user.hasPermission(key)));
+  const shownIds = computed(() => new Set(visibleLines.value.flatMap(row => row.id ? [row.id] : [])));
+  function resetGroup() {
+    pendingKeys.value = [];
+    reverseId.value = undefined;
+    factory.value = undefined;
+    period.value = undefined;
+  }
+  watch(original, resetGroup, { flush: 'sync' });
+  function pickFactory(choice?: { id: Id; name: string }) {
+    if (!factoryEnabled.value || busy.value || dirty.value || !isCurrentSession(session)) return;
+    factory.value = choice;
+  }
+  function chooseFactory(choice: ArchiveOption) {
+    if (choice.name) pickFactory({ id: choice.id, name: choice.name });
+  }
+  function pickPeriod(value?: Id | Id[]) {
+    if (periodEnabled.value && !busy.value && !dirty.value && !Array.isArray(value)) period.value = value;
+  }
+  function groupOptions(reverse: boolean) {
+    const byKey = new Map<Id, { value: Id; label: string; keys: Id[]; disabled: boolean }>();
+    for (const row of draft.value.lines ?? []) {
+      if (!row.id || reverse !== !!row.productionId) continue;
+      const value = reverse ? row.productionId : row.itemId;
+      const label = reverse ? row.productionNo : row.itemCode;
+      if (!value || !label) continue;
+      const entry = byKey.get(value) ?? { value, label, keys: [] as Id[], disabled: false };
+      entry.keys.push(row.id);
+      if (!shownIds.value.has(row.id) || (reverse && !row.reversible)) entry.disabled = true;
+      byKey.set(value, entry);
+    }
+    return [...byKey.values()].map(group => ({ ...group, label: group.label + '（' + group.keys.length + ' 行）' }));
+  }
+  const styleOptions = computed(() => groupProduce.value ? groupOptions(false) : []);
+  const reverseOptions = computed(() => groupReverse.value ? groupOptions(true) : []);
+  const styleGroup = computed(() => styleOptions.value.find(group => !group.disabled && group.keys.length === pendingKeys.value.length &&
+    group.keys.every(key => pendingKeys.value.includes(key)))?.value);
+  function selectStyleGroup(value?: Id) {
+    if (busy.value || dirty.value || !groupProduce.value) return;
+    pendingKeys.value = styleOptions.value.find(group => group.value === value && !group.disabled)?.keys ?? [];
+  }
+  const pendingSelection = computed(() => groupProduce.value ? {
+    selectedRowKeys: pendingKeys.value,
+    getCheckboxProps: (row: Line) => ({ disabled: busy.value || dirty.value || !row.id || !!row.productionId }),
+    onChange(keys: Id[]) {
+      if (busy.value || dirty.value || !groupProduce.value) return;
+      const allowed = new Set(visibleLines.value.filter(row => !row.productionId).map(row => row.id));
+      pendingKeys.value = keys.filter(key => allowed.has(key));
+    },
+  } : undefined);
+  function groupRequest(op: Action) {
+    const doc = original.value;
+    if (!doc || !operations.value.includes(op)) return;
+    if (op === 'reverse' && groupReverse.value) {
+      const selected = reverseOptions.value.find(group => group.value === reverseId.value && !group.disabled);
+      return selected && productionGroup(doc, op, selected.keys, shownIds.value);
+    }
+    if (op !== 'produce' || !groupProduce.value) return;
+    const group = productionGroup(doc, op, pendingKeys.value, shownIds.value);
+    if (!group || (factory.value && !factoryEnabled.value) || (period.value && !periodEnabled.value)) return;
+    if (factory.value) group.factoryId = factory.value.id;
+    if (period.value) group.periodId = period.value;
+    return group;
+  }
+  function blockedWhole(op: Action) {
+    if (op !== 'produce' && op !== 'reverse') return false;
+    return !!(pendingKeys.value.length || reverseId.value || factory.value || period.value ||
+      shownIds.value.size !== draft.value.lines?.length || (original.value?.status === 'PART_PRODUCED' && original.value.salesVersion == null));
+  }
+  function wholeTitle(op: Action) {
+    if (op === 'produce' && groupProduce.value) return '全部待转行转生产';
+    if (op === 'reverse' && groupReverse.value) return '撤销全部转产';
+    return actions[op].title;
+  }
   // 一个通知可生成多张生产单。整单转出必须保留生产单边界，不能把被表头筛掉的行悄悄带入。
   const productionOptions = computed(() => {
     const groups = new Map<Id, { label: string; value: Id; count: number; disabled: boolean }>();
@@ -929,25 +1049,40 @@
       if (ticket === epoch) busy.value = false;
     }
   }
-  function confirmAction(op: Action) {
+  function confirmAction(op: Action, grouped = false) {
     const doc = original.value,
       ticket = epoch;
     if (!doc || !operations.value.includes(op) || busy.value || dirty.value) return;
+    const request = grouped ? groupRequest(op) : undefined;
+    if (grouped ? !request : blockedWhole(op)) return;
+    const groupLabel = op === 'reverse' ? reverseOptions.value.find(group => group.value === reverseId.value)?.label :
+      [factory.value?.name, period.value && '已选周期方案'].filter(Boolean).join(' · ');
     Modal.confirm({
-      title: op === 'technical' ? '按当前明细带入款号技术资料？' : actions[op].title + '当前单据？',
-      content:
-        op === 'technical'
+      title: request ? actions[op].title + '（' + request.rows.length + ' 行）？'
+        : op === 'technical' ? '按当前明细带入款号技术资料？' : wholeTitle(op) + '？',
+      content: request ? [groupLabel, op === 'produce' ? '将按款生成生产草稿，其他通知行保持原状。' : '仅作废这组的生产草稿并解除转产关联。']
+        .filter(Boolean).join('。') : op === 'technical'
           ? '将按款号替换本草稿的尺寸表、工艺说明、二次工艺和附件引用。原款号资料保持不变。'
           : op === 'reverse'
           ? '将一并作废本通知生成的全部生产草稿。'
           : undefined,
       async onOk() {
         if (ticket !== epoch || !isCurrentSession(session) || busy.value || dirty.value || !operations.value.includes(op)) return;
+        if (doc !== original.value || (grouped ? JSON.stringify(groupRequest(op)) !== JSON.stringify(request) : blockedWhole(op))) {
+          return message.warning('明细组或来源已变化，请重新选择');
+        }
         const restore = panel.value?.captureScroll?.();
         busy.value = true;
         try {
-          const result = await api.transition(op, doc);
+          const result = await api.transition(op, doc, request);
           if (ticket !== epoch || !isCurrentSession(session)) return;
+          if (op === 'produce' || op === 'reverse') {
+            if (await afterWrite(ticket, result?.data, doc, '已' + actions[op].title)) {
+              selectedProduction.value = undefined;
+              await restore?.();
+            }
+            return;
+          }
           if (op === 'technical') {
             if (await afterWrite(ticket, result?.data, doc, '已' + actions[op].title)) {
               if (ticket !== epoch || !isCurrentSession(session)) return;
@@ -1014,6 +1149,21 @@
     .custom-sku {
       max-width: 70vw;
     }
+  }
+  .notice-group {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+    align-items: center;
+    gap: 8px 12px;
+    margin-bottom: 12px;
+  }
+  .notice-group > * {
+    min-width: 0;
+  }
+  .group-help {
+    grid-column: 1 / -1;
+    color: var(--ant-color-text-secondary);
+    font-size: 12px;
   }
   .technical {
     min-width: 0;

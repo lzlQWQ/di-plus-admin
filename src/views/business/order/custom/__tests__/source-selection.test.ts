@@ -5,7 +5,7 @@ import Form from '../form.vue';
 vi.mock('vue', async (load) => ({ ...(await load<typeof import('vue')>()), vShow: {} }));
 
 const api = vi.hoisted(() => ({
-  detail: vi.fn(), sales: vi.fn(), page: vi.fn(), save: vi.fn(), load: vi.fn(), reset: vi.fn(), restore: vi.fn(), reload: vi.fn(), preview: vi.fn(), cooperation: vi.fn(), denied: new Set<string>(),
+  transition: vi.fn(), confirm: vi.fn(), detail: vi.fn(), sales: vi.fn(), page: vi.fn(), save: vi.fn(), load: vi.fn(), reset: vi.fn(), restore: vi.fn(), reload: vi.fn(), preview: vi.fn(), cooperation: vi.fn(), denied: new Set<string>(),
 }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
@@ -18,6 +18,10 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
 vi.mock('/@/components/framework/record-panel/record-section.vue', () => ({ default: container('section') }));
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: container('number') }));
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('reference') }));
+vi.mock('/@/components/business/archive-browse-field.vue', () => ({
+  default: defineComponent({ setup(_, { attrs, slots }) { return () => h('archive', attrs, slots.default?.({ browsing: false })); } }),
+}));
+vi.mock('/@/components/business/partner/reference-select.vue', () => ({ default: container('factory') }));
 vi.mock('/@/components/support/file-upload/index.vue', () => ({ default: container('upload') }));
 vi.mock('/@/components/business/cooperation/form.vue', () => ({
   default: defineComponent({ setup(_, { expose }) { expose({ open: api.cooperation }); return () => h('cooperation'); } }),
@@ -35,7 +39,7 @@ vi.mock('/@/views/business/sales/order/access', () => ({
   customerParams: {}, skuParams: {}, useSalesAccess: () => ({ view: (field: string) => !api.denied.has('sale.' + field), can: () => true }), numberIssue: () => '',
 }));
 vi.mock('/@/api/business/order/order-api', () => ({ previewProductionTransfer: api.preview }));
-vi.mock('/@/api/business/order/custom/custom-api', () => ({ customApi: { detail: api.detail, save: api.save } }));
+vi.mock('/@/api/business/order/custom/custom-api', () => ({ customApi: { detail: api.detail, save: api.save, transition: api.transition } }));
 vi.mock('/@/api/business/sales/order/order-api', () => ({ salesApi: { detail: api.sales, page: api.page } }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true, readSaveFailure: (error: { code?: number }) => error }));
 vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn() }));
@@ -49,7 +53,7 @@ vi.mock('/@/components/framework/record-list/record-header.vue', () => ({ defaul
 vi.mock('ant-design-vue', () => ({
   theme: { useToken: () => ({ token: ref({}) }) },
   message: { success: vi.fn(), warning: vi.fn(), info: vi.fn() },
-  Modal: { confirm: vi.fn() },
+  Modal: { confirm: api.confirm },
 }));
 const TestTable = defineComponent({
   setup: (_, { attrs, slots }) => () => {
@@ -381,6 +385,61 @@ describe('定制与生产通知明细', () => {
     const { root } = await mount('PRODUCED', ['productionId']);
     expect(content(root)).not.toContain('整单转外协');
     expect(content(root)).not.toContain('MO7');
+  });
+});
+
+describe('生产通知分组转产', () => {
+  const draft = {
+    ...produced, status: 'FINANCED', productionGroups: true, salesId: sale.id, salesNumber: sale.number, salesVersion: 2,
+    lines: ids.map((id, i) => ({ id, salesLineId: id, itemId: String(90 + i), itemCode: 'ST-' + i,
+      skuId: '20', skuLabel: i ? '蓝色' : '红色', quantity: '2' })),
+  };
+  const partial = { ...draft, version: 4, status: 'PART_PRODUCED', salesVersion: 3,
+    lines: [{ ...draft.lines[0], productionId: '600', productionNo: 'MO600', targetVersion: 0, reversible: true }, draft.lines[1]] };
+  it('按款选择后明确带入厂和周期，确认一次并重开原通知，撤销只传同一生产单的行和版本', async () => {
+    const { root, find } = await mount('PRODUCED', [], draft);
+    find('select').onChange('90');
+    find('archive').onChoose({ id: '40', name: '厂甲' });
+    find('reference')['onUpdate:value']('50');
+    await settle();
+    await click(root, '选中 1 行按款转生产');
+    expect(api.confirm).toHaveBeenCalledOnce();
+    api.detail.mockResolvedValueOnce({ data: partial });
+    api.transition.mockResolvedValue({ data: draft.id });
+    await api.confirm.mock.lastCall?.[0].onOk();
+    await settle();
+    expect(api.transition).toHaveBeenCalledTimes(1);
+    expect(api.transition).toHaveBeenCalledWith('produce', expect.objectContaining({ version: 3 }), {
+      rows: [{ id: ids[0] }], salesVersion: 2, factoryId: '40', periodId: '50',
+    });
+    expect(find('panel').draft).toMatchObject({ id: draft.id, status: 'PART_PRODUCED' });
+    expect(find('factory').value).toBeUndefined();
+    expect(find('reference').value).toBeUndefined();
+    find('select', 1)['onUpdate:value']('600');
+    await settle();
+    await click(root, '撤销该组转产');
+    api.detail.mockResolvedValueOnce({ data: { ...draft, version: 5, salesVersion: 4 } });
+    await api.confirm.mock.lastCall?.[0].onOk();
+    await settle();
+    expect(api.transition).toHaveBeenLastCalledWith('reverse', expect.objectContaining({ version: 4 }), {
+      rows: [{ id: ids[0] }], salesVersion: 3, targetVersion: 0,
+    });
+    expect(find('panel').draft.status).toBe('FINANCED');
+  });
+  it('弹层确认前原行被筛掉时不提交，不因新筛选重新组单', async () => {
+    const { root, find, header } = await mount('PRODUCED', [], draft);
+    find('select').onChange('90');
+    await settle();
+    await click(root, '选中 1 行按款转生产');
+    header('skuId').onFilter('蓝色');
+    await settle();
+    await api.confirm.mock.lastCall?.[0].onOk();
+    expect(api.transition).not.toHaveBeenCalled();
+  });
+  it('撤销分组权限即隐藏操作，不能通过生产单号或行复原', async () => {
+    const { root } = await mount('PRODUCED', ['productionId'], partial);
+    expect(content(root)).not.toContain('按款转生产');
+    expect(content(root)).not.toContain('撤销该组转产');
   });
 });
 

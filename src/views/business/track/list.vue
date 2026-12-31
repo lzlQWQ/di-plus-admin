@@ -206,7 +206,7 @@
   const extensions = ref<InstanceType<typeof SourceFilter>>();
   const hint = computed(() =>
     (['orderNo', 'externalNo', 'itemCode', 'itemName', 'po', 'factoryName', 'nodeName', 'nodeRemark',
-      ...(skuDetail.value ? ['skuBarcode', 'colorCode'] as const : [])] as const)
+      ...(skuDetail.value ? ['skuBarcode', 'salesSkuBarcode', 'colorCode'] as const : [])] as const)
       .filter(view)
       .map((key) => titles[key])
       .join(' / ')

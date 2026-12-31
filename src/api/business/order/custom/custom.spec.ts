@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { putRequest } from '/@/lib/axios';
 import { customApi } from '/@/api/business/order/custom/custom-api';
-import { actions, allowedActions, cooperationSource, headerBody, lineBody, type Action, type CustomOrder } from '/@/api/business/order/custom/custom-model';
+import { actions, allowedActions, cooperationSource, headerBody, lineBody, productionGroup, type Action, type CustomOrder } from '/@/api/business/order/custom/custom-model';
 
 vi.mock('/@/lib/axios', () => ({ putRequest: vi.fn() }));
 
@@ -15,6 +15,27 @@ describe('定制与生产通知', () => {
       const endpoint = op === 'technical' ? 'technical-snapshot' : op;
       expect(putRequest).toHaveBeenCalledWith('/admin/order/custom/' + endpoint, { id: doc.id, version: 0 });
     }
+  });
+  it('部分转产只允许继续转产或撤销，精确提交原行及版本，不能撤销半张或者混入隐藏行', () => {
+    const ready = { id: '9007199254740993', itemId: '7', salesLineId: '5' };
+    const done = { id: '3', productionId: '8', targetVersion: 0, reversible: true };
+    const doc: CustomOrder = { id: '9', version: 4, kind: 'NOTICE', status: 'PART_PRODUCED', productionGroups: true, salesVersion: 5,
+      lines: [ready, done, { ...done, id: '2' }, { ...done, id: '4', productionId: '10' }] };
+    const visible = new Set([ready.id, '2', '3', '4']);
+    expect(allowedActions(doc, () => true)).toEqual(['produce', 'reverse']);
+    const group = productionGroup(doc, 'produce', [ready.id], visible);
+    expect(group).toEqual({ salesVersion: 5, rows: [{ id: ready.id }] });
+    void customApi.transition('produce', doc, group);
+    expect(putRequest).toHaveBeenLastCalledWith('/admin/order/custom/produce', { id: '9', version: 4, ...group });
+    expect(productionGroup(doc, 'produce', ['3'], visible)).toBeUndefined();
+    expect(productionGroup(doc, 'produce', [ready.id, ready.id], visible)).toBeUndefined();
+    expect(productionGroup(doc, 'reverse', ['2'], visible)).toBeUndefined();
+    expect(productionGroup(doc, 'reverse', ['2', '3', '4'], visible)).toBeUndefined();
+    expect(productionGroup(doc, 'reverse', ['2', '3'], visible)).toEqual({ salesVersion: 5, targetVersion: 0, rows: [{ id: '3' }, { id: '2' }] });
+    visible.delete('2');
+    expect(productionGroup(doc, 'reverse', ['3', '2'], visible)).toBeUndefined();
+    expect(productionGroup({ ...doc, productionGroups: false }, 'produce', [ready.id], visible)).toBeUndefined();
+    expect(productionGroup({ ...doc, salesVersion: undefined }, 'produce', [ready.id], visible)).toBeUndefined();
   });
   it('外协按生成生产单逐组取原始行键，缺行、错版、重复及撤转时均拒绝', () => {
     const first = { productionId: '55', productionLineId: '123456789012345678', productionVersion: 0 };

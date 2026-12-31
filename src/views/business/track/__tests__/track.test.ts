@@ -183,15 +183,34 @@ it('订单明细-SKU 展示已选条码与未记录行，切回分色分码不�
   const { root, mode } = await mount();
   api.page.mockResolvedValueOnce({ data: { total: 2, list: [
     { ...first, skuId: '9007199254740994', skuBarcode: '0000123', skuRecorded: true },
-    { ...second, skuRecorded: false },
+    { ...second, skuRecorded: false, salesSkuBarcode: 'SALE-0008' },
   ] } });
   await mode('sku');
   expect(api.page.mock.lastCall?.[0]).toMatchObject({ split: true, skuDetail: true });
   expect(content(root)).toContain('0000123');
   expect(content(root)).toContain('未记录 SKU');
+  expect(content(root)).toContain('SALE-0008');
   await mode(true);
   expect(api.page.mock.lastCall?.[0].skuDetail).toBeUndefined();
   expect(content(root)).not.toContain('0000123');
+  expect(content(root)).not.toContain('SALE-0008');
+});
+
+it('来源销售规格只跟随真实销售授权，撤权时移除条件并保留独立订单选定栏', () => {
+  const { view } = access(user, () => true);
+  const q = { pageNum: 1, pageSize: 20, split: true, skuDetail: true,
+    headerSort: { field: 'salesSkuBarcode', asc: true },
+    headerFilters: [{ field: 'salesSkuBarcode', value: 'SALE-0008' }] };
+  expect(view('salesSkuBarcode')).toBe(true);
+  expect(queryFor(q, view)).toMatchObject(q);
+  for (const key of ['sales:order:query', 'salesOrder.lines', 'salesOrder.skuId']) {
+    denied.add(key);
+    expect(view('salesSkuBarcode')).toBe(false);
+    expect(view('skuBarcode')).toBe(true);
+    expect(queryFor(q, view).headerSort).toBeUndefined();
+    expect(queryFor(q, view).headerFilters).toEqual([]);
+    denied.delete(key);
+  }
 });
 
 it('允许 150 字符完整条码查询，切回普通进度不得截断后沿用', async () => {

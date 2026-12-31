@@ -796,6 +796,10 @@ describe('订单规格只按原始货品规格主键绑定', () => {
     expect(orderSkuPatch(first, { ...first, quantity: '1' })).toBeUndefined();
     expect(orderSkuText({})).toBe('—');
     expect(orderSkuText({ skuRecorded: false })).toBe('未记录 SKU');
+    const source = { salesSkuBarcode: 'S-001', skuRecorded: false };
+    expect(orderSkuText(source)).toBe('未记录 SKU');
+    expect(orderSkuPatch(source)).toBeUndefined();
+    expect(orderSkuPatch({ ...first, ...source }, first)).toBeUndefined();
   });
 
   it('变更单行色码撤下原规格，其他行、数量和 PO 留存，历史原行未显式选择则保持空白', async () => {

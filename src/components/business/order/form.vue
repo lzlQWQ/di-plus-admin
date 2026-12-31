@@ -867,7 +867,7 @@
   import OrderArchiveBrowser from '/@/components/business/order/components/order-archive-browser.vue';
   import { useProductionStyle } from '/@/components/business/order/components/use-production-style';
   import { onlyStyle } from '/@/components/business/order/components/production-item';
-  import { orderSkuPatch, orderSkuText } from '/@/api/business/order/production-sku';
+  import { canReadSalesSku, orderSkuPatch, orderSkuText } from '/@/api/business/order/production-sku';
   import { canReadItem, itemStageAccess, type Item } from '/@/api/business/product/item/item-model';
   import { ref, shallowRef, computed, reactive, nextTick, watch, inject, onBeforeUnmount, toRaw } from 'vue';
   import { message, Modal, theme } from 'ant-design-vue';
@@ -1187,7 +1187,9 @@
     await nextTick();
     body.value?.closest('.record-panel-body')?.scrollTo(0, 0);
   });
-  const lineView = (k: string) => user.canViewField(props.kind + 'Line', k);
+  const lineView = (k: string) => k === 'salesSkuBarcode'
+    ? production && canReadSalesSku(user)
+    : user.canViewField(props.kind + 'Line', k);
   const editable = computed(() => !saveNotice.value && !(props.reverseMps && draft.value.id) && !sampleUncertain.value && !reverseUncertain.value && !warningUncertain.value && !processingUncertain.value && can('query') &&
     !(production && draft.value.productionReview?.submitted) && (draft.value.id ? draft.value.status === 'DRAFT' && can('update') : can('add')));
   const inlineLimit = 5;
@@ -1213,7 +1215,7 @@
   const pricing = pricingAccess(user);
   const pricingPreview = ref<InstanceType<typeof PricingPreview>>();
   const canAdjust = (row: Line) => !purchase || canChangePrice(row, pricing.can('adjust'));
-  const lineWrite = (k: string, row: Line) => write('lines') && lineView(k) && user.canEditField(props.kind + 'Line' + (row.id ? '' : 'Create'), k)
+  const lineWrite = (k: string, row: Line) => k !== 'salesSkuBarcode' && write('lines') && lineView(k) && user.canEditField(props.kind + 'Line' + (row.id ? '' : 'Create'), k)
     && (k !== 'price' || canAdjust(row))
     && (!production || !row.skuRecorded || !['color', 'colorCode', 'sizeName'].includes(k) ||
       user.canEditField(props.kind + 'Line' + (row.id ? '' : 'Create'), 'skuId'));
@@ -1510,6 +1512,7 @@
         title: '基本资料',
         fields: production
           ? ['colorCode', 'sizeName', ...(style.showSku.value && !props.reverseMps ? ['skuId'] : []),
+                ...(draft.value.id && draft.value.lines?.some(line => line.salesSkuBarcode) ? ['salesSkuBarcode'] : []),
               'unitName', 'quantity', 'price', 'amount', 'dueDate', 'note']
           : [
               'spec',
@@ -1905,7 +1908,7 @@
       title: (k === 'itemId' ? (production ? '款号 · 款名' : '编码 · 物料名称') : labels[k]) + (['itemId', 'quantity'].includes(k) ? ' *' : ''),
       dataIndex: k,
       width:
-        k === 'skuId' ? 242 : k === 'price' && showPrice.value ? 178 : k === 'itemId'
+        ['skuId', 'salesSkuBarcode'].includes(k) ? 242 : k === 'price' && showPrice.value ? 178 : k === 'itemId'
           ? 236
           : k.endsWith('Date')
           ? 160
@@ -1952,6 +1955,7 @@
   const itemLabel = (l: Line) => [lineView('itemCode') && l.itemCode, lineView('itemName') && l.itemName].filter(Boolean).join(' · ');
   function lineText(line: Line, k: string) {
     if (k === 'skuId') return style.showSku.value ? orderSkuText(line) : '—';
+    if (k === 'salesSkuBarcode') return lineView(k) && line.id && line.salesSkuBarcode || '—';
     if (k === 'itemId') return itemLabel(line) || '—';
     if (k === 'suggestedSupplierId') return line.suggestedSupplierName || '—';
     if (k === 'cuttingPlanId') return line.cuttingPlanNo || '—';

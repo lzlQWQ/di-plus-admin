@@ -125,6 +125,8 @@ export interface Line {
   skuId?: Id;
   skuVersion?: number;
   skuBarcode?: string;
+  // 真实转产行关联的当前已审销售条码，仅回显。
+  salesSkuBarcode?: string;
   skuRecorded?: boolean;
   unitName?: string;
   quantity?: string;
@@ -667,6 +669,7 @@ export const labels: Record<string, string> = {
   color: '颜色',
   sizeName: '尺码',
   skuId: '订单规格',
+  salesSkuBarcode: '来源销售规格',
   unitName: '单位',
   quantity: '数量',
   price: '单价',

@@ -3,7 +3,7 @@ import type { NoteQuery, NoteRow } from '/@/components/business/report-note/note
 import type { Values } from '/@/components/business/design/page-design';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 import { displayDecimal } from '/@/lib/decimal';
-import { canReadOrderSku } from '/@/api/business/order/production-sku';
+import { canReadOrderSku, canReadSalesSku } from '/@/api/business/order/production-sku';
 
 export const trackPath = '/business/track/list';
 export const dimensions = { itemCode: '款号', itemName: '款名', po: 'PO', color: '颜色', size: '尺码' };
@@ -21,6 +21,7 @@ export const quantities = {
 };
 const skuTitles = {
   skuBarcode: '订单规格条码',
+  salesSkuBarcode: '来源销售规格',
   colorCode: '色号',
   lineDueDate: '明细交期',
   cycleDays: '生产周期（天）',
@@ -147,6 +148,7 @@ export function access(user: Access, split: () => boolean = () => false) {
         && ['code', 'name'].every((name) => user.canViewField('partnerFactory', name));
     }
     if (key === 'skuBarcode') return view('lines') && canReadOrderSku(user);
+    if (key === 'salesSkuBarcode') return view('lines') && canReadSalesSku(user);
     if (key === 'colorCode' || key === 'price') return view('skuBarcode') && line(key);
     if (key === 'lineDueDate') return view('skuBarcode') && line('dueDate');
     if (key === 'cycleDays') return view('skuBarcode') && source('cycleDays');
@@ -230,7 +232,7 @@ export function trackColumn(key: string, material = false, local = false) {
   return {
     title: labels[key],
     dataIndex: key,
-    width: ['orderNo', 'externalNo', 'itemCode', 'itemName', 'skuBarcode'].includes(key) ? 192 : key === 'completionRate' ? 144 : 126,
+    width: ['orderNo', 'externalNo', 'itemCode', 'itemName', 'skuBarcode', 'salesSkuBarcode'].includes(key) ? 192 : key === 'completionRate' ? 144 : 126,
     align: isNumeric(key) ? 'right' : undefined,
     headerQuery: !local && Object.hasOwn(states, key) ? 'resize' : true,
   };

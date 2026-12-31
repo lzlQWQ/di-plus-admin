@@ -24,6 +24,12 @@ export function canReadOrderSku(user: Access) {
     ['itemId', 'itemColorId', 'itemSizeId', 'barcode'].every(key => user.canViewField('productBarcode', key));
 }
 
+// 已审条码由服务端通过两端真实行键读取，不加入订单选项和更新内容。
+export function canReadSalesSku(user: Access) {
+  return canReadOrderSku(user) && user.canViewField('productionOrder', 'status') &&
+    user.hasPermission('sales:order:query') && ['lines', 'skuId'].every(key => user.canViewField('salesOrder', key));
+}
+
 // 输入已由生产配码解析到当前款色和款码关联主键，不用同名、第一项或订单号猜测 SKU。
 export function orderSkuOptions(user: Access, item: Item, candidates: Sku[], brandId?: Id): OrderSkuOption[] {
   if (!canReadOrderSku(user) || !canReadItem(user, item) || !user.canViewField('productSku', 'disabledFlag')) return [];
