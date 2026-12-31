@@ -5,33 +5,43 @@
   <a-checkbox v-else-if="field === 'releaseTrack'" :checked="value === 'true'" :aria-label="label" @change="set(value === 'true' ? undefined : 'true')">
     释放
   </a-checkbox>
-  <a-select
+  <ArchiveBrowseField
     v-else-if="field.endsWith('Id') || field === 'materialBarcode'"
+    v-slot="{ browsing }"
+    :request="request"
+    :label="label"
     :value="value"
-    :options="choices"
-    :class="[$attrs.class, { 'sales-reference': field === 'salesLineId' }]"
-    :option-label-prop="field === 'salesLineId' ? 'reference' : undefined"
-    :title="field === 'salesLineId' && value ? display : undefined"
-    :aria-label="label"
-    :placeholder="missingContext || (field === 'skuId' && row.id && !row.skuId ? '历史未分规格' : skuHint || '请选择' + label)"
+    :context="row"
     :disabled="!!missingContext"
-    :loading="loading"
-    :filter-option="field === 'skuId' ? matchingSku : false"
-    :dropdown-style="{ maxWidth: 'min(620px, calc(100vw - 24px))' }"
-    :dropdown-match-select-width="false"
-    :allow-clear="field !== 'materialBarcode'"
-    show-search
-    @dropdown-visible-change="opened"
-    @search="search"
-    @change="pick"
+    @choose="choose"
   >
-    <template #option="item">
-      <div class="sku-option">
-        {{ item.label }}
-        <ReferenceValues v-for="choice in optionReferences(item)" :key="choice.source" v-bind="choice" enabled view="list" />
-      </div>
-    </template>
-  </a-select>
+    <a-select
+      :value="value"
+      :options="choices"
+      :class="[$attrs.class, { 'sales-reference': field === 'salesLineId' }]"
+      :option-label-prop="field === 'salesLineId' ? 'reference' : undefined"
+      :title="field === 'salesLineId' && value ? display : undefined"
+      :aria-label="label"
+      :placeholder="missingContext || (field === 'skuId' && row.id && !row.skuId ? '历史未分规格' : skuHint || '请选择' + label)"
+      :disabled="browsing || !!missingContext"
+      :loading="loading"
+      :filter-option="field === 'skuId' ? matchingSku : false"
+      :dropdown-style="{ maxWidth: 'min(620px, calc(100vw - 24px))' }"
+      :dropdown-match-select-width="false"
+      :allow-clear="field !== 'materialBarcode'"
+      show-search
+      @dropdown-visible-change="opened(!browsing && $event)"
+      @search="!browsing && search($event)"
+      @change="!browsing && pick($event)"
+    >
+      <template #option="item">
+        <div class="sku-option">
+          {{ item.label }}
+          <ReferenceValues v-for="choice in optionReferences(item)" :key="choice.source" v-bind="choice" enabled view="list" />
+        </div>
+      </template>
+    </a-select>
+  </ArchiveBrowseField>
   <a-auto-complete
     v-else-if="['color', 'size'].includes(field)"
     :value="value"
@@ -68,7 +78,10 @@
   <ReferenceValues v-if="selectedReference" v-bind="selectedReference" enabled />
 </template>
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
+  import ArchiveBrowseField from '/@/components/business/archive-browse-field.vue';
+  import type { ArchiveOption } from '/@/components/business/archive-options';
+  import { allocationRequest, currentAllocation, usableAllocation, type AllocationRequest } from '/@/components/business/stock/allocation-options';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { stockChoice } from '../stock-references';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
@@ -87,6 +100,7 @@
     label: string;
     warehouse?: string;
     warehouseFilter?: boolean;
+    allocationMode?: AllocationRequest['mode'];
     showReference?: boolean;
     customer?: string;
     readonly?: boolean;
@@ -94,6 +108,13 @@
   const emit = defineEmits<{ change: [value?: string, option?: Option]; rolls: [content: string] }>();
   const value = computed(() => text(props.row[props.field]));
   const display = computed(() => (numeric.has(props.field) ? displayDecimal(value.value) : text(props.row[labelKey(props.field)]) || '—'));
+  const allocation = computed(() => props.kind === 'allocate' && !!props.allocationMode &&
+    !props.warehouseFilter && (props.field === 'customerId' || props.field === 'warehouseId'));
+  const request = computed(() => allocation.value && !props.readonly && props.showReference
+    ? allocationRequest(props.kind, props.field, props.allocationMode) : undefined);
+  function unavailable() {
+    return allocation.value && (!request.value || !currentAllocation(request.value));
+  }
   const isBin = computed(() => ['binId', 'targetBinId'].includes(props.field));
   const missingContext = computed(() => {
     if (props.field === 'materialBarcode' && !props.row.materialId) return '请先选择面辅料';
@@ -144,11 +165,17 @@
     }
   }
   function pick(v: unknown) {
-    emit(
-      'change',
-      text(v),
-      items.value.find((o) => o.value === v)
-    );
+    if (props.readonly || unavailable()) return;
+    const option = items.value.find((item) => item.value === v);
+    if (allocation.value && v != null && (!option || !usableAllocation(option))) return;
+    emit('change', text(v), option);
+  }
+  function choose(item: ArchiveOption) {
+    const option = { value: item.id, label: item.label };
+    if (!request.value || unavailable() || !usableAllocation(option)) return;
+    reset();
+    // 仍交由表单统一处理换仓、来源锁及移除关联行确认。
+    emit('change', option.value, option);
   }
   function reset() {
     expanded.value = false;
@@ -176,7 +203,7 @@
     timer = setTimeout(() => load(keyword), 240);
   }
   async function load(keyword = '') {
-    if (props.readonly || missingContext.value) return;
+    if (props.readonly || missingContext.value || unavailable()) return;
     const variant = ['color', 'size', 'skuId'].includes(props.field);
     const parent = props.field === 'salesLineId' ? props.customer : variant ? text(props.row.styleId) : undefined;
     if (variant && !parent) return;
@@ -205,8 +232,9 @@
       const skuId = field === 'salesLineId' ? text(props.row.skuId) : undefined;
       const term = keyword || (field === 'skuId' && props.kind === 'selfin' ? text(props.row.color) || text(props.row.size) || '' : '');
       const { data } = await stockApi(props.kind).options(field, term, parent, isBin.value ? props.warehouse : undefined, undefined, skuId ? { skuId } : undefined);
-      if (token !== epoch || !isCurrentSession(session)) return;
+      if (token !== epoch || !isCurrentSession(session) || unavailable()) return;
       items.value = data.filter((item) => {
+        if (allocation.value) return usableAllocation(item);
         if (props.field === 'salesLineId') return item.skuId === props.row.skuId;
         if (props.field !== 'skuId' || props.kind === 'otherin') return true;
         return (!props.row.color || item.color === props.row.color) && (!props.row.size || item.size === props.row.size);
@@ -221,6 +249,8 @@
     () => [props.row, props.kind, props.field, props.warehouse, props.warehouseFilter, props.customer, props.row.skuId, props.row.materialId, props.row.styleId, props.readonly],
     reset
   );
+  watch(request, reset, { flush: 'sync' });
+  onDeactivated(reset);
   onBeforeUnmount(reset);
   watch(skuHint, reset);
 </script>

@@ -370,6 +370,8 @@ export const TABLE_ID_CONST = {
     COOP_MATERIAL_BROWSER: 32038, // 外协加工物料
     COOP_SKU_BROWSER: 32039, // 外协入库款色尺码
     COOP_STOCK_BROWSER: 32040, // 外协领用库存批次
+    ALLOCATE_CUSTOMER_BROWSER: 32041, // 配货单客户
+    ALLOCATE_WAREHOUSE_BROWSER: 32042, // 配货单可操作仓库
   },
 
   /** 档案使用记录。各目标同名列含义不同，按目标模块独立保存。 */

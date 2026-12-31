@@ -33,7 +33,7 @@ function mount(component: Component, kind: string, values: Record<string, string
   const row = reactive(values);
   const onChange = vi.fn();
   const app = renderer.createApp(component, { kind, row, field: 'skuId', label: '货品规格', onChange });
-  for (const tag of ['a-select', 'a-auto-complete', 'a-date-picker', 'a-input', 'a-checkbox']) app.component(tag, container(tag));
+  for (const tag of ['a-button', 'a-select', 'a-auto-complete', 'a-date-picker', 'a-input', 'a-checkbox']) app.component(tag, container(tag));
   app.mount(root);
   cleanups.push(() => app.unmount());
   const select = () => all(root).find((el) => el.type === 'a-select')!.props;

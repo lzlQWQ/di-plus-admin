@@ -72,6 +72,7 @@
                 :field="key"
                 :label="names[key]"
                 :readonly="!write(key) || busy || headerLocked(key)"
+                :allocation-mode="kind === 'allocate' ? (original ? 'edit' : 'create') : undefined"
                 :show-reference="visible && !collapsed"
                 v-on="{ change: setHeader.bind(null, key) }"
               />

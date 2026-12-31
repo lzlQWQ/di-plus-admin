@@ -1029,6 +1029,31 @@ describe('库存单据', () => {
       sourceLineId: sourceItem.value, quantity: '1.0000000001', ...(kind === 'sale' ? { lotId: sourceItem.lotId } : {}),
     });
   });
+  it('配货换仓经原表单确认后清空批次，取消或确认前撤权保留原仓、客户和明细', async () => {
+    const { root, panel } = await create('allocate');
+    field(root, 'customerId').onChange('12', { label: '演练客户', value: '12' });
+    await settle();
+    await pick(root, [{ value: sourceItem.lotId, label: 'CP01', take: '2', styleId: '11' }]);
+    const swap = () => field(root, 'warehouseId').onChange('44', { value: '44', label: 'W-02 · 演练仓' });
+    const before = { warehouseId: '33', customerId: '12', lines: [{ lotId: sourceItem.lotId, quantity: '2' }] };
+    expect(field(root, 'warehouseId')['allocation-mode'] ?? field(root, 'warehouseId').allocationMode).toBe('create');
+    swap();
+    expect(panel().draft).toMatchObject(before);
+    api.confirm.mock.calls[0][0].afterClose();
+    expect(panel().draft).toMatchObject(before);
+    swap();
+    api.denied.add('stockAllocateCreate.warehouseId');
+    api.confirm.mock.calls[1][0].onOk();
+    api.confirm.mock.calls[1][0].afterClose();
+    expect(panel().draft).toMatchObject(before);
+    api.denied.clear();
+    swap();
+    api.confirm.mock.calls[2][0].onOk();
+    await settle();
+    expect(panel().draft).toMatchObject({ warehouseId: '44', warehouseName: 'W-02 · 演练仓', customerId: '12', lines: [] });
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(api.putRequest).not.toHaveBeenCalled();
+  });
   it('更换客户前确认，保留销售直接选批次行并移除原客户配货行', async () => {
     const { root, panel } = await create('sale');
     field(root, 'customerId').onChange('12');
