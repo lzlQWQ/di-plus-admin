@@ -80,7 +80,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
   }),
 }));
 
-const route = reactive({ path: trackPath, query: {} as { orderId?: string } });
+const route = reactive({ path: trackPath, query: {} as { orderId?: string | string[] | null } });
 const denied = reactive(new Set<string>());
 const user = reactive({
   permissionsReady: true,
@@ -213,6 +213,40 @@ it('来源销售规格只跟随真实销售授权，撤权时移除条件并保�
   }
 });
 
+it('销售规格权限单独撤回重授，旧筛选和迟到的销售条码不能进入新进度页', async () => {
+  const { root, mode, find } = await mount();
+  const show = (barcode: string) => ({ data: { total: 1, list: [
+    { ...first, skuBarcode: '0000123', skuRecorded: true, salesSkuBarcode: barcode },
+  ] } });
+  api.page.mockResolvedValueOnce(show('SALE-0008'));
+  await mode('sku');
+  expect(content(root)).toContain('SALE-0008');
+  expect(find('a-input').props.placeholder).toContain('来源销售规格');
+  find('a-input').props['onUpdate:value']('SALE-0008');
+  let finish!: (value: unknown) => void;
+  api.page.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  find('a-form').props.onFinish();
+  expect(api.page.mock.lastCall?.[0].keyword).toBe('SALE-0008');
+  denied.add('salesOrder.skuId');
+  await settle();
+  expect(content(root)).not.toContain('SALE-0008');
+  expect(api.page.mock.lastCall?.[0].keyword).toBeUndefined();
+  api.page.mockResolvedValueOnce(show('SALE-HIDDEN'));
+  await mode('sku');
+  expect(content(root)).toContain('0000123');
+  expect(content(root)).not.toContain('SALE-HIDDEN');
+  expect(find('a-input').props.placeholder).not.toContain('来源销售规格');
+  denied.delete('salesOrder.skuId');
+  await settle();
+  api.page.mockResolvedValueOnce(show('SALE-NEW'));
+  await mode('sku');
+  finish(show('SALE-OLD'));
+  await settle();
+  expect(content(root)).toContain('SALE-NEW');
+  expect(content(root)).not.toContain('SALE-OLD');
+  expect(api.page.mock.lastCall?.[0].keyword).toBeUndefined();
+});
+
 it('允许 150 字符完整条码查询，切回普通进度不得截断后沿用', async () => {
   const { mode, find } = await mount();
   const barcode = '0'.repeat(149) + '8';
@@ -278,7 +312,7 @@ it('工序进度按原生产订单主键定位派工，裁剪工票不可见时�
 });
 it('任务明细只取当前订单，按原任务单号进入办理页', async () => {
   const { find, root } = await mount();
-  tasks.mockResolvedValueOnce({ data: { total: 1, list: [{ id: '21', number: 'RW-01', nodeName: '裁剪', completedAt: '2026-12-30 09:00' }] } });
+  tasks.mockResolvedValueOnce({ data: { total: 1, list: [{ id: '21', productionId: orderId, number: 'RW-01', nodeName: '裁剪', completedAt: '2026-12-30 09:00' }] } });
   await find('a').props.onClick({ stopPropagation: vi.fn() });
   await settle();
   find('a-tabs').props['onUpdate:activeKey']('tasks');
@@ -571,4 +605,106 @@ it('无导出、齐料列、工厂和分码权时隐藏表头、操作和筛选�
   expect(find('a-radio-group')).toBeUndefined();
   expect(find('table').props.columns.map((column: { dataIndex: string }) => column.dataIndex)).not.toContain('ready');
   expect(content(root)).not.toContain('未齐料');
+});
+
+it.each(['0', '001', '', '9223372036854775808', '184467440737095516170', null, [orderId, orderId]].map((raw) => ({ raw })))(
+  '非法来源 $raw 不可退回全部订单，须明确解除来源',
+  async ({ raw }) => {
+    route.query = { orderId: raw };
+    const { root } = await mount();
+    expect(api.page).not.toHaveBeenCalled();
+    expect(content(root)).not.toContain(order.orderNo!);
+    await click(root, '全部订单');
+    expect(api.replace).toHaveBeenCalledWith({ path: trackPath });
+    route.query = {};
+    await settle();
+    expect(api.page.mock.lastCall?.[0].orderId).toBeUndefined();
+    expect(content(root)).toContain(order.orderNo!);
+  }
+);
+
+it('限定原单后拒绝夹带其他订单，错误来源不能打开详情或触发导出', async () => {
+  route.query = { orderId: '2' };
+  const { find, root } = await mount();
+  expect(api.page.mock.lastCall?.[0].orderId).toBe('2');
+  expect(content(root)).not.toContain(order.orderNo!);
+  expect(find('a')).toBeUndefined();
+  route.query = { orderId };
+  await settle();
+  const old = find('a');
+  route.query = { orderId: 'bad' };
+  await settle();
+  await old.props.onClick({ stopPropagation: vi.fn() });
+  expect(api.detail).not.toHaveBeenCalled();
+  expect(api.exportExcel).not.toHaveBeenCalled();
+  expect(api.page.mock.lastCall?.[0].orderId).toBe(orderId);
+});
+
+it('已打开来源的款类收窄、撤空及恢复时清除原详情并重新按原单取数', async () => {
+  route.query = { orderId };
+  const { root, find } = await mount();
+  await find('a').props.onClick({ stopPropagation: vi.fn() });
+  await settle();
+  expect(content(root)).toContain('工序进度');
+  api.page.mockResolvedValueOnce({ data: { total: 0, list: [] } });
+  denied.add('product:item:queryFormalItem');
+  await settle();
+  expect(find('panel').props.open).toBe(false);
+  expect(content(root)).not.toContain(order.orderNo!);
+  expect(api.page.mock.lastCall?.[0].orderId).toBe(orderId);
+  const count = api.page.mock.calls.length;
+  denied.add('product:item:queryDesignItem');
+  await settle();
+  expect(api.page).toHaveBeenCalledTimes(count);
+  expect(access(user).canExport()).toBe(false);
+  denied.clear();
+  await settle();
+  expect(api.page.mock.lastCall?.[0].orderId).toBe(orderId);
+  expect(content(root)).toContain(order.orderNo!);
+});
+
+it('制单、报工、外协与成品入库分别核对来源字段，缺少来源时不生成衍生筛选和排序', () => {
+  const { view } = access(user);
+  for (const key of ['issuedQty', 'reportedQty', 'outsourcedQty', 'stockInQty', 'pendingQty', 'completed']) expect(view(key)).toBe(true);
+  denied.add('mpsOrder.productionLineId');
+  expect(view('issuedQty')).toBe(false);
+  expect(view('reportedQty')).toBe(true);
+  denied.add('supplyProgress.rejected');
+  expect(view('reportedQty')).toBe(false);
+  expect(view('stockInQty')).toBe(false);
+  expect(view('outsourcedQty')).toBe(true);
+  denied.clear();
+  denied.add('stockSelfin.lines');
+  expect(view('stockInQty')).toBe(false);
+  expect(view('completionRate')).toBe(false);
+  expect(view('outsourcedQty')).toBe(true);
+  denied.clear();
+  denied.add('cooperationProcessreturn.sourceLineId');
+  expect(view('outsourcedQty')).toBe(false);
+  expect(view('stockInQty')).toBe(false);
+  const query = queryFor({ pageSize: 20, pageNum: 1, completed: true, headerSort: { field: 'pendingQty', asc: true } }, view);
+  expect(query.completed).toBeUndefined();
+  expect(query.headerSort).toBeUndefined();
+});
+
+it('反查任务拒绝其他生产单的返回以及过期行点击', async () => {
+  const { find, root } = await mount();
+  tasks.mockResolvedValueOnce({ data: { total: 1, list: [{ id: '91', number: 'DEMO-OTHER', productionId: '10' }] } })
+    .mockResolvedValueOnce({ data: { total: 1, list: [{ id: '92', number: 'DEMO-THIS', productionId: orderId }] } });
+  await find('a').props.onClick({ stopPropagation: vi.fn() });
+  await settle();
+  find('a-tabs').props['onUpdate:activeKey']('tasks');
+  await settle();
+  expect(content(root)).not.toContain('DEMO-OTHER');
+  find('a-tabs').props['onUpdate:activeKey']('lines');
+  await settle();
+  find('a-tabs').props['onUpdate:activeKey']('tasks');
+  await settle();
+  const link = all(root).find((item) => item.type === 'a' && content(item) === 'DEMO-THIS')!;
+  expect(link).toBeDefined();
+  denied.add('orderTask.productionId');
+  await settle();
+  await link.props.onClick({ stopPropagation: vi.fn() });
+  expect(api.push).not.toHaveBeenCalled();
+  expect(content(root)).not.toContain('DEMO-THIS');
 });

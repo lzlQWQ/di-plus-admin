@@ -109,6 +109,7 @@
   import { useRouter } from 'vue-router';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { referenceId } from '/@/components/business/workforce/references';
   import { trackApi } from '/@/api/business/track/track-api';
   import { taskPath } from '/@/api/business/tasks/tasks-model';
   import { useDispatchAccess } from '/@/constants/business/dispatch/dispatch-const';
@@ -178,6 +179,18 @@
   });
   const lineFields = computed(() => (view('lines') ? detailFields.filter(lineRights.view) : []));
   const materials = computed(() => Object.keys(materialTitles).filter(rights.material));
+  // 单项用料字段失效时保留仍有权的部位筛选。重新授权必须重读详情，不能恢复内存中的旧量。
+  function trimMaterials(row: TrackRow) {
+    const hidden = (Object.keys(materialTitles) as (keyof typeof materialTitles)[]).filter((key) => !rights.material(key));
+    for (const item of row.materials || []) {
+      for (const key of hidden) delete item[key];
+    }
+  }
+  watch(materials, (next, previous) => {
+    if (!props.target || !rights.allowed() || !view('materials')) return;
+    if (loading.value || next.some((key) => !previous.includes(key))) void load();
+    else if (current.value) trimMaterials(current.value);
+  }, { flush: 'sync' });
   const tabs = computed(() => [
     ...(lineFields.value.length ? [{ key: 'lines', name: '分色分码' }] : []),
     ...(materials.value.length ? [{ key: 'materials', name: '齐料明细' }] : []),
@@ -268,21 +281,22 @@
   function localValue(row: Record<string, unknown>, key: string) {
     return typeof row[key] === 'boolean' ? formatted(key, row[key]) : row[key];
   }
-  const canOpen = computed(() => view('orderNo') && !!current.value?.orderNo && !!current.value.orderId);
+  let detailSession = captureSession();
+  const canOpen = computed(() => view('orderNo') && !!current.value?.orderNo && !!referenceId(current.value.orderId) &&
+    current.value.orderId === props.target?.orderId);
   const dispatch = useDispatchAccess();
   // 仅按生产订单主键进入派工实际进度，逐单范围与可见工票由服务端取交集。
   const canDispatch = computed(() => canOpen.value && view('lines') && dispatch.can('query') && dispatch.view('ticketId')
-    && dispatch.sources() && user.canViewField('productionOrder', 'adjustmentStatus') && user.canViewField('productionOrderLine', 'quantity')
-    && ['lines', 'productionId'].every((field) => user.canViewField('mpsOrder', field)));
+    && dispatch.sources() && rights.canIssue());
   // 任务页以真实主键复核详情、责任人和办理权限。
   function openTask(taskId: string) {
-    if (!canOpen.value || !rights.tasks()) return;
+    if (!isCurrentSession(detailSession) || !canOpen.value || !rights.tasks() || !referenceId(taskId)) return;
     emit('close');
     void router.push({ path: taskPath, query: { taskId } });
   }
   function openSource(source: 'order' | 'plan' | 'schedule' | 'tasks' | 'dispatch') {
     const orderId = current.value?.orderId;
-    if (!canOpen.value || !orderId || (source === 'plan' && !rights.plan(current.value?.status)) || (source === 'schedule' && !rights.schedule()))
+    if (!isCurrentSession(detailSession) || !canOpen.value || !orderId || (source === 'plan' && !rights.plan(current.value?.status)) || (source === 'schedule' && !rights.schedule()))
       return;
     if (source === 'tasks' && !rights.tasks()) return;
     if (source === 'dispatch' && !canDispatch.value) return;
@@ -311,15 +325,18 @@
     current.value = undefined;
     failed.value = false;
     loading.value = false;
-    if (!orderId || !rights.allowed()) return;
+    if (!orderId || !referenceId(orderId) || !rights.allowed()) return;
     loading.value = true;
     try {
       const { data } = await trackApi.detail(orderId, view('nodeName') ? props.milestoneName : undefined);
       if (!active()) return;
-      if (!data || data.orderId !== orderId) {
+      if (!data || data.orderId !== orderId || data.id !== orderId ||
+        (data.lines && (!Array.isArray(data.lines) || data.lines.some((line) => line?.orderId !== orderId || !referenceId(line.id))))) {
         failed.value = true;
         return;
       }
+      trimMaterials(data);
+      detailSession = session;
       current.value = data;
     } catch {
       if (active()) failed.value = true;
@@ -338,6 +355,7 @@
     { immediate: true }
   );
   onBeforeUnmount(() => {
+    current.value = undefined;
     ++sequence;
   });
 </script>

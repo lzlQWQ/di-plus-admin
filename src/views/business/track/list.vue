@@ -1,5 +1,9 @@
 <template>
-  <section v-if="rights.allowed()" :key="sessionKey" class="track">
+  <section v-if="rights.allowed() && invalidSource" key="invalid-order" class="track">
+    <a-alert type="warning" show-icon message="来源生产订单无效，请从原单重新进入。" />
+    <a-button @click="allOrders"><ArrowLeftOutlined />全部订单</a-button>
+  </section>
+  <section v-else-if="rights.allowed()" :key="sessionKey" class="track">
     <a-form class="query-form" :model="draft" :disabled="!!target" @finish="search">
       <a-row class="query-form-row">
         <a-form-item v-if="orderId" class="query-form-item">
@@ -155,6 +159,7 @@
 </template>
 <script setup lang="ts">
   import { computed, ref, reactive, watch, onActivated, onBeforeUnmount } from 'vue';
+  import { referenceId } from '/@/components/business/workforce/references';
   import { useRoute, useRouter } from 'vue-router';
   import { ArrowLeftOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -178,6 +183,7 @@
     titles,
     states,
     trackPath,
+    trackScope,
     formatted,
     queryFor,
     trackColumn,
@@ -203,6 +209,7 @@
   const paging = reactive<TrackQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
   const dates = ref<[string, string] | null>(null);
   const orderId = ref<string>();
+  const invalidSource = ref(false);
   const extensions = ref<InstanceType<typeof SourceFilter>>();
   const hint = computed(() =>
     (['orderNo', 'externalNo', 'itemCode', 'itemName', 'po', 'factoryName', 'nodeName', 'nodeRemark',
@@ -218,12 +225,12 @@
   const rows = ref<TrackRow[]>([]);
   const total = ref(0);
   const sessionKey = ref(0);
-  const blocked = computed(() => loading.value || !!target.value);
+  const blocked = computed(() => invalidSource.value || loading.value || !!target.value);
   const list = useRecordList(() => rows.value, {
     disabled: () => loading.value,
     isOpen: () => !!target.value,
     open: (row) => {
-      if (!rights.allowed()) return;
+      if (invalidSource.value || !rights.allowed() || !rows.value.includes(row) || !referenceId(row.id)) return;
       if (byFactory.value) {
         // 只使用本次服务端汇总的真实工厂主键，组内订单复用已应用的筛选条件。
         if (!view('factoryName') || !row.factoryName || !applied.value) return;
@@ -289,7 +296,7 @@
     }
     loading.value = false;
     failed.value = false;
-    if (!rights.allowed() || !base.value.length || !applied.value) {
+    if (invalidSource.value || !rights.allowed() || !base.value.length || !applied.value) {
       rows.value = [];
       target.value = undefined;
       total.value = 0;
@@ -303,6 +310,10 @@
     try {
       const { data } = await trackApi.page(params);
       if (!current()) return;
+      if (!Array.isArray(data?.list) || data.list.some((row) => !referenceId(row?.id) ||
+        (!params.byFactory && (!referenceId(row.orderId) || (params.orderId && row.orderId !== params.orderId))))) {
+        throw new Error('订单进度返回了其他生产单');
+      }
       total.value = data.total;
       const last = Math.max(1, Math.ceil(total.value / paging.pageSize));
       if (paging.pageNum > last) {
@@ -325,6 +336,7 @@
     }
   }
   function search() {
+    if (invalidSource.value) return;
     paging.pageNum = 1;
     applied.value = queryFor(
       {
@@ -407,7 +419,22 @@
   function syncSource(force = false) {
     if (route.path !== trackPath) return;
     const raw = route.query.orderId;
-    const id = typeof raw === 'string' && /^[1-9]\d{0,18}$/.test(raw) ? raw : undefined;
+    const id = referenceId(raw);
+    // 只有明确没有来源参数才允许查全部订单。空值、多个来源或超过长整型的值均无效。
+    if (raw !== undefined && !id) {
+      invalidSource.value = true;
+      ++sequence;
+      orderId.value = undefined;
+      applied.value = undefined;
+      target.value = undefined;
+      factory.value = undefined;
+      rows.value = [];
+      total.value = 0;
+      loading.value = false;
+      list.clear();
+      return;
+    }
+    invalidSource.value = false;
     if (!force && applied.value && id === orderId.value) return;
     orderId.value = id;
     reset();
@@ -417,11 +444,12 @@
   }
   watch(
     () => route.query.orderId,
-    () => syncSource()
+    () => syncSource(),
+    { flush: 'sync' }
   );
   onActivated(() => syncSource());
   watch(
-    [() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, rights.allowed],
+    [() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, trackScope(user)],
     () => {
       ++sequence;
       ++sessionKey.value;
@@ -434,10 +462,11 @@
       loading.value = false;
       draft.value = {};
       dates.value = null;
-      syncSource(true);
+      list.clear();
     },
-    { immediate: true }
+    { flush: 'sync' }
   );
+  watch(sessionKey, () => syncSource(true), { immediate: true });
   onBeforeUnmount(() => {
     ++sequence;
   });

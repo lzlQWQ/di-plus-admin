@@ -3,6 +3,7 @@ import type { NoteQuery, NoteRow } from '/@/components/business/report-note/note
 import type { Values } from '/@/components/business/design/page-design';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 import { displayDecimal } from '/@/lib/decimal';
+import { canQueryItem, itemStageAccess } from '/@/api/business/product/item/item-stage';
 import { canReadOrderSku, canReadSalesSku } from '/@/api/business/order/production-sku';
 
 export const trackPath = '/business/track/list';
@@ -120,13 +121,25 @@ export function access(user: Access, split: () => boolean = () => false) {
     user.permissionsReady &&
     user.hasPermission('order:track:query') &&
     user.hasPermission('order:productionorder:query') &&
-    user.hasPermission('product:item:query') &&
+    canQueryItem(user) &&
     user.canViewField('productItem', 'code') &&
     user.canViewField('productItem', 'name') &&
     source('orderNo') &&
     source('status') &&
     source('lines') &&
     line('itemId');
+  const fields = (resource: string, keys: string[]) => keys.every((key) => user.canViewField(resource, key));
+  // 各进度量沿各自的来源核验，旧单未关联制单也可能有合法的排产或报工。
+  const canIssue = () => user.hasPermission('mps:order:query') && source('adjustmentStatus') && line('quantity') &&
+    fields('mpsOrder', ['number', 'status', 'productionId', 'lines', 'productionLineId', 'quantity']);
+  const canSchedule = () => user.hasPermission('supply:schedule:query') && fields('supplySchedule', ['number', 'status', 'productionId']);
+  const canReport = () => canSchedule() && user.hasPermission('supply:progress:query') && line('quantity') &&
+    fields('supplyProgress', ['number', 'status', 'quantity', 'rejected', 'sourceId']);
+  const warehouse = () => user.hasPermission('basic:warehouse:query') && fields('basicWarehouse', ['code', 'name']);
+  const canOutsource = () => warehouse() && ['Process', 'Processin', 'Processreturn'].every((name) =>
+    user.hasPermission('cooperation:' + name.toLowerCase() + ':query') &&
+    fields('cooperation' + name, ['status', 'lines', 'quantity', 'lineType',
+      ...(name === 'Process' ? ['productionLineId'] : ['warehouseId', 'sourceLineId'])]));
   // 这里只判断字段。订单范围及各计量来源的可见范围由服务端逐行复核，缺值不折算成零。
   function material(key: string): boolean {
     if (!view('materials') || !user.canViewField('orderTrackMaterial', key)) return false;
@@ -176,11 +189,17 @@ export function access(user: Access, split: () => boolean = () => false) {
         return line(key) && (split() || source('totalQty'));
       case 'size':
         return line('sizeName');
+      case 'issuedQty':
+        return canIssue();
+      case 'reportedQty':
+        return canReport();
+      case 'outsourcedQty':
+        return canOutsource();
+      case 'stockInQty':
+        return canReport() && canOutsource() && user.hasPermission('stock:selfin:query') &&
+          fields('stockSelfin', ['status', 'lines', 'warehouseId', 'progressId', 'quantity']);
       case 'scheduledQty':
-        return (
-          user.hasPermission('supply:schedule:query') &&
-          ['number', 'status', 'productionId', 'quantity'].every((field) => user.canViewField('supplySchedule', field))
-        );
+        return canSchedule() && user.canViewField('supplySchedule', 'quantity');
       case 'lastScheduledDate':
         return view('scheduledQty') && user.canViewField('supplySchedule', 'bizDate');
       case 'pendingQty':
@@ -206,6 +225,7 @@ export function access(user: Access, split: () => boolean = () => false) {
   }
   return {
     allowed,
+    canIssue,
     view,
     canExport: () => allowed() && user.hasPermission('order:track:export') && user.hasPermission('order:productionorder:export'),
     material,
@@ -219,6 +239,17 @@ export function access(user: Access, split: () => boolean = () => false) {
     tasks: () => view('orderNo') && source('adjustmentStatus') && user.hasPermission('order:task:query') && user.canViewField('orderTask', 'productionId'),
   };
 }
+/** 监听有效授权而非页面选中的模式。授权改变时不得沿用旧整单、配码行、齐料和工厂筛选。 */
+export function trackScope(user: Access) {
+  const summary = access(user);
+  const detail = access(user, () => true);
+  return () => {
+    const stage = itemStageAccess(user);
+    return [stage.formal, stage.design, summary.allowed(), summary.tasks(), summary.view('lines'),
+      ...orderFields.map(summary.view), ...detailFields.map(detail.view)].join(',');
+  };
+}
+
 export const canTrack = (row?: { id?: Id; status?: string }) => !!row?.id && ['APPROVED', 'FINANCED', 'CLOSED'].includes(row.status || '');
 export function dataKeys(split: boolean, view: (key: string) => boolean, skuDetail = false) {
   return orderFields.filter((key) => (!Object.hasOwn(skuTitles, key) || (split && skuDetail && view('skuBarcode'))) &&

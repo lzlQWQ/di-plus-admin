@@ -36,7 +36,7 @@
     @query-change="search"
   >
     <template #bodyCell="{ column, record, text }">
-      <a v-if="column.dataIndex === 'number' && text" @click.stop="emit('open', record.id)">{{ text }}</a>
+      <a v-if="column.dataIndex === 'number' && text" @click.stop="openTask(record)">{{ text }}</a>
       <a-tag v-else-if="column.dataIndex === 'status' && text" :color="stateColor(text)">{{ stateName(text) }}</a-tag>
       <template v-else-if="column.dataIndex === 'overdue'">{{ text == null ? '—' : text ? '已逾期' : '否' }}</template>
       <template v-else-if="dynamicKeys.has(column.dataIndex)">{{ extensions?.display(column.dataIndex, record) || '—' }}</template>
@@ -58,6 +58,7 @@
 </template>
 <script setup lang="ts">
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+  import { referenceId } from '/@/components/business/workforce/references';
   import { taskApi } from '/@/api/business/tasks/tasks-api';
   import { labels, displayKey, states, colors, taskAccess, type Field, type Task, type TaskQuery } from '/@/api/business/tasks/tasks-model';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -73,7 +74,8 @@
 
   const props = defineProps<{ orderId: string }>();
   const emit = defineEmits<{ open: [id: string] }>();
-  const { view } = taskAccess(useUserStore());
+  const user = useUserStore();
+  const { view } = taskAccess(user);
   const stateColor = (status: keyof typeof states) => colors[status];
   const stateName = (status: keyof typeof states) => states[status] || '—';
   // 明细筛选与外层生产订单条件隔离。
@@ -103,19 +105,31 @@
   const busy = ref(false);
   const failed = ref(false);
   let sequence = 0;
+  let session = captureSession();
+  function openTask(row: Task) {
+    if (busy.value || !isCurrentSession(session) || !view('number') || !view('productionId') || !rows.value.includes(row) ||
+      !referenceId(row.id) || row.productionId !== props.orderId) return;
+    emit('open', row.id);
+  }
   // 按原任务接口逐页核验来源、责任人、节点和范围。切单后旧请求不得写回。
   async function load() {
     const token = ++sequence;
-    const session = captureSession();
-    const current = () => sequence === token && isCurrentSession(session) && view('productionId');
+    session = captureSession();
+    const productionId = referenceId(props.orderId);
+    const current = () => sequence === token && isCurrentSession(session) && productionId === props.orderId && view('productionId');
     rows.value = [];
     total.value = 0;
     failed.value = false;
-    if (!current() || !props.orderId) return;
+    busy.value = false;
+    if (!productionId || !current()) return;
     busy.value = true;
     try {
-      const { data } = await taskApi.page({ ...query, productionId: props.orderId });
+      const { data } = await taskApi.page({ ...query, productionId });
       if (!current()) return;
+      if (!Array.isArray(data?.list) || data.list.some((row) => !referenceId(row?.id) || row.productionId !== productionId)) {
+        failed.value = true;
+        return;
+      }
       rows.value = data.list;
       total.value = data.total;
     } catch {
@@ -136,8 +150,21 @@
     query.extensionFilter = filter;
     search();
   }
-  watch(() => props.orderId, search, { immediate: true });
+  const revision = ref(0);
+  watch([() => props.orderId, () => user.loginStamp, () => user.permissionVersion,
+    () => ['productionId' as const, ...keys].filter(view).join(',')], () => {
+    ++sequence;
+    rows.value = [];
+    total.value = 0;
+    query.overdue = undefined;
+    query.extensionFilter = undefined;
+    query.headerFilters = undefined;
+    query.headerSort = undefined;
+    ++revision.value;
+  }, { flush: 'sync' });
+  watch(revision, search, { immediate: true });
   onBeforeUnmount(() => {
+    rows.value = [];
     ++sequence;
   });
 </script>
