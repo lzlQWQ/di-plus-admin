@@ -143,19 +143,23 @@
               </a-button>
               <a-button v-if="draft.partyId" type="link" :disabled="busy" @click="selectPartner('partyId')">清空</a-button>
             </div>
-            <PartnerSelect
-              v-else-if="field === 'factoryId' || (field === 'partyId' && !production)"
-              :kind="field === 'partyId' ? 'supplier' : 'factory'"
-              :value="draft[field]"
-              :label="field === 'partyId' ? draft.partyName : draft.factoryName"
-              :disabled="!write(field)"
-              :placeholder="'选择' + (field === 'partyId' ? party : '加工厂')"
-              @pick="selectPartner(field, $event)"
-            />
+            <ArchiveBrowseField v-else-if="field === 'factoryId' || (field === 'partyId' && !production)" v-slot="{ browsing }"
+              :request="{ kind: 'partner', field: field === 'partyId' ? 'supplier' : 'factory' }"
+              :label="field === 'partyId' ? party : '加工厂'" :context="draft" :value="draft[field]"
+              :disabled="busy || !write(field) || !available(field)" @choose="choosePartner(field, $event)">
+              <PartnerSelect
+                :kind="field === 'partyId' ? 'supplier' : 'factory'"
+                :value="draft[field]"
+                :label="field === 'partyId' ? draft.partyName : draft.factoryName"
+                :disabled="browsing || busy || !write(field)"
+                :placeholder="'选择' + (field === 'partyId' ? party : '加工厂')"
+                @pick="selectPartner(field, $event)"
+              />
+            </ArchiveBrowseField>
             <div v-else-if="production && field === 'partyId'" class="archive-chooser">
               <div class="customer-field" @dblclick.capture.stop.prevent="style.open('customer')" @keydown.f4.stop.prevent="style.open('customer')">
                 <CommonSelect type="customer" :historical-label="snapshot(field)" :value="draft.partyId"
-                  :disabled="busy || !write(field) || !available(field)" @update:value="set(field, $event)" />
+                  :disabled="!!archiveBrowser || busy || !write(field) || !available(field)" @update:value="set(field, $event)" />
               </div>
               <a-button v-if="mayBrowseCustomer" :disabled="busy" aria-label="浏览客户" @click="style.open('customer')">浏览</a-button>
             </div>
@@ -476,15 +480,18 @@
                   </a-button>
                   <a-button v-if="line.suggestedSupplierId" type="link" :disabled="busy" @click="suggestSupplier(line)">清空</a-button>
                 </div>
-                <PartnerSelect
-                  v-else-if="lineWrite('suggestedSupplierId', line) && available('partyId')"
-                  kind="supplier"
-                  :value="line.suggestedSupplierId"
-                  :label="line.suggestedSupplierName"
-                  :disabled="busy"
-                  placeholder="默认用单头供应商"
-                  @pick="suggestSupplier(line, $event)"
-                />
+                <ArchiveBrowseField v-else-if="lineWrite('suggestedSupplierId', line) && available('partyId')" v-slot="{ browsing }"
+                  :request="{ kind: 'partner', field: 'supplier' }" label="建议供应商" :context="line"
+                  :value="line.suggestedSupplierId" :disabled="busy || srm" @choose="chooseSuggested(line, $event)">
+                  <PartnerSelect
+                    kind="supplier"
+                    :value="line.suggestedSupplierId"
+                    :label="line.suggestedSupplierName"
+                    :disabled="browsing || busy"
+                    placeholder="默认用单头供应商"
+                    @pick="suggestSupplier(line, $event)"
+                  />
+                </ArchiveBrowseField>
                 <span v-else class="readonly">{{ line.suggestedSupplierName || '—' }}</span>
               </template>
               <template v-else-if="column.dataIndex === 'plannedQty'">{{ planText(line) }}</template>
@@ -516,17 +523,20 @@
                   placeholder="历史单号"
                   @change="detach(line)"
                 />
-                <ItemPicker
-                  v-else-if="column.dataIndex === 'itemId'"
-                  :kind="kind"
-                  :supply-archive-id="srm && maySelect ? supplyParty(line) : undefined"
-                  :value="line.itemId"
-                  :label="itemLabel(line)"
-                  :disabled="busy || !canPick"
-                  @pick="(id: string, code: string, name: string) => pick(line, id, code, name)"
-                  :show-code="lineView('itemCode')"
-                  :show-name="lineView('itemName')"
-                />
+                <ArchiveBrowseField v-else-if="column.dataIndex === 'itemId'" v-slot="{ browsing }" :context="line"
+                  :request="materialRequest(line)" :label="isFabric(kind) ? '面料' : '辅料'" :value="line.itemId"
+                  :disabled="busy || !canPick || !lineWrite('itemId', line) || sourceLocked(line, 'itemId')" @choose="chooseMaterial(line, $event)">
+                  <ItemPicker
+                    :kind="kind"
+                    :supply-archive-id="srm && maySelect ? supplyParty(line) : undefined"
+                    :value="line.itemId"
+                    :label="itemLabel(line)"
+                    :disabled="browsing || busy || !canPick"
+                    @pick="(id: string, code: string, name: string) => pick(line, id, code, name)"
+                    :show-code="lineView('itemCode')"
+                    :show-name="lineView('itemName')"
+                  />
+                </ArchiveBrowseField>
                 <DecimalNumber
                   v-else-if="decimalKeys.includes(column.dataIndex)"
                   v-model:value="line[column.dataIndex]"
@@ -818,6 +828,8 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import ArchiveBrowseField from '/@/components/business/archive-browse-field.vue';
+  import type { ArchiveOption, ArchiveRequest } from '/@/components/business/archive-options';
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import ArchiveSelect from '/@/components/business/order/components/archive-select.vue';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
@@ -2369,6 +2381,24 @@
     if (!requisition || busy.value || !lineWrite('suggestedSupplierId', line) || !available('partyId')) return;
     line.suggestedSupplierId = selection?.id;
     line.suggestedSupplierName = selection?.name;
+  }
+  function chooseSuggested(line: Line, choice: ArchiveOption) {
+    if (!open.value || !draft.value.lines?.includes(line) || srm.value || !choice.name) return;
+    suggestSupplier(line, { id: choice.id, name: choice.name });
+  }
+  function choosePartner(field: 'partyId' | 'factoryId', choice: ArchiveOption) {
+    if (!open.value || busy.value || !write(field) || !available(field) || !choice.name ||
+        (field === 'partyId' && (production || srm.value))) return;
+    selectPartner(field, { id: choice.id, name: choice.name });
+  }
+  function materialRequest(line: Line): ArchiveRequest | undefined {
+    if (production || !canPick.value || sourceLocked(line, 'itemId') || !lineWrite('itemId', line)) return;
+    return { kind: 'material', fabric: isFabric(props.kind), showCode: lineView('itemCode'), showName: lineView('itemName'),
+      supplyArchiveId: srm.value && maySelect.value ? supplyParty(line) : undefined };
+  }
+  function chooseMaterial(line: Line, choice: ArchiveOption) {
+    if (busy.value || !open.value || !draft.value.lines?.includes(line) || !materialRequest(line)) return;
+    return pick(line, choice.id, choice.code || '', choice.name || '');
   }
   function selectPartner(field: 'partyId' | 'factoryId', selection?: { id: string; name: string }) {
     if (!write(field)) return;

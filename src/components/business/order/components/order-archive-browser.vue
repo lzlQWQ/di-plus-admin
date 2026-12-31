@@ -2,8 +2,8 @@
   <a-modal
     open
     centered
-    :title="itemMode ? '浏览款号' : '浏览客户'"
-    :width="960"
+    :title="'浏览' + title"
+    width="min(960px, calc(100vw - 16px))"
     :mask-closable="false"
     :body-style="{ maxHeight: 'calc(100dvh - 164px)', overflow: 'auto' }"
     ok-text="带入"
@@ -17,13 +17,13 @@
       <a-radio-group v-if="itemMode && stages.length" v-model:value="stage" :disabled="working" @change="search()">
         <a-radio-button v-for="value in stages" :key="value" :value="value">{{ stageLabel(value) }}</a-radio-button>
       </a-radio-group>
-      <a-select v-if="!itemMode && canCode" v-model:value="customerField" aria-label="查找字段" :disabled="working" class="scope">
+      <a-select v-if="kind === 'customer' && canCode" v-model:value="customerField" aria-label="查找字段" :disabled="working" class="scope">
         <a-select-option value="name">客户名称</a-select-option>
         <a-select-option value="code">客户编码</a-select-option>
       </a-select>
       <a-input v-model:value="keyword" allow-clear class="keyword" :disabled="working" :maxlength="100" autofocus
-        :placeholder="itemMode ? '输入款号或款名' : customerField === 'code' ? '输入客户编码' : '输入客户名称'"
-        :aria-label="itemMode ? '查找款号或款名' : '查找客户'" @keydown.enter.stop.prevent="enter" />
+        :placeholder="request ? '输入关键词查找' + title : itemMode ? '输入款号或款名' : customerField === 'code' ? '输入客户编码' : '输入客户名称'"
+        :aria-label="request ? '查找' + title : itemMode ? '查找款号或款名' : '查找客户'" @keydown.enter.stop="enter" />
       <a-select v-if="canFilterPermission" v-model:value="permission" class="scope" aria-label="下单许可" :disabled="working"
         :options="permissionOptions" @change="search()" />
       <a-checkbox v-if="canFilterCustomer" v-model:checked="restrictCustomer" :disabled="working" @change="search()">仅本单客户</a-checkbox>
@@ -31,8 +31,9 @@
       <a-button :disabled="working" @click="reset">重置</a-button>
     </div>
     <a-alert v-if="error" show-icon type="warning" :message="error" />
+    <div v-if="limited" class="scope-hint">每次最多返回 100 条候选，可输入更完整的关键词查找。</div>
     <RecordTable
-      :table-id="itemMode ? TABLE_ID_CONST.EMBEDDED.ORDER_STYLE_BROWSER : TABLE_ID_CONST.EMBEDDED.ORDER_CUSTOMER_BROWSER"
+      :table-id="archive?.tableId ?? (itemMode ? TABLE_ID_CONST.EMBEDDED.ORDER_STYLE_BROWSER : TABLE_ID_CONST.EMBEDDED.ORDER_CUSTOMER_BROWSER)"
       :data-source="rows"
       :columns="[...columns, ...references]"
       :loading="loading"
@@ -50,7 +51,7 @@
     </RecordTable>
     <div class="query-table-page">
       <a-pagination :current="page" :total="total" :page-size="size" :page-size-options="PAGE_SIZE_OPTIONS" :show-total="showTableTotal"
-        show-size-changer show-less-items show-quick-jumper :disabled="working || changed" @change="search" />
+        show-size-changer show-less-items show-quick-jumper :disabled="working || changed" @change="switchPage" />
     </div>
   </a-modal>
 </template>
@@ -72,9 +73,16 @@
   import { productionItemQuery, productionStyle, type ProductionStyle } from '/@/components/business/order/components/production-item';
   import type { Id } from '/@/types/id';
 
-  type Candidate = { id: Id; version: number; code?: string; name?: string; stage?: string; allowance?: string; extra?: string };
-  const props = defineProps<{ kind: 'item' | 'customer'; disabled: boolean; customerId?: Id }>();
-  const emit = defineEmits<{ close: []; item: [style: ProductionStyle]; customer: [row: CustomerArchiveVO] }>();
+  import { archiveColumns, archiveOptions, describeArchive, type ArchiveOption, type ArchiveRequest } from '/@/components/business/archive-options';
+
+  type Candidate = Partial<ArchiveOption> & { id: Id; stage?: string; allowance?: string; extra?: string };
+  const props = defineProps<{ kind: 'item' | 'customer' | 'archive'; disabled: boolean; customerId?: Id; request?: ArchiveRequest; label?: string }>();
+  const emit = defineEmits<{ close: []; item: [style: ProductionStyle]; customer: [row: CustomerArchiveVO]; choose: [option: ArchiveOption] }>();
+  const title = computed(() => props.label || (props.kind === 'item' ? '款号' : '客户'));
+  const archive = computed(() => props.request && describeArchive(props.request));
+  const candidates = shallowRef<ArchiveOption[]>();
+  const limited = computed(() => candidates.value && candidates.value.length >= 100 &&
+    !(props.request?.kind === 'sample' && ['color', 'size'].includes(props.request.field)));
   const user = useUserStore();
   const itemMode = props.kind === 'item';
   const view = (resource: string, key: string) => user.canViewField(resource, key);
@@ -102,7 +110,7 @@
   const session = captureSession();
   let token = 0;
   const scope = computed(() => JSON.stringify([keyword.value.trim(), stage.value, permission.value,
-    restrictCustomer.value, props.customerId, customerField.value]));
+    restrictCustomer.value, props.customerId, customerField.value, props.request]));
   const applied = ref('');
   const changed = computed(() => scope.value !== applied.value);
   const list = useRecordList(() => rows.value, {
@@ -110,8 +118,8 @@
     open: choose,
   });
   const hint = computed(() => changed.value ? '条件已变化，请查询后再带入' :
-    list.current ? '已选 ' + (list.current.name || list.current.code) : '双击或按 Enter 带入，也可单击后确认');
-  const columns = computed(() => [
+    list.current ? '已选 ' + (list.current.label || list.current.name || list.current.code) : '双击或按 Enter 带入，也可单击后确认');
+  const columns = computed(() => props.request ? archiveColumns(props.request, title.value, view) : [
     ...(canCode.value ? [{ title: itemMode ? '款号' : '客户编码', dataIndex: 'code', width: 165 }] : []),
     ...(canName.value ? [{ title: itemMode ? '款名' : '客户名称', dataIndex: 'name', width: 250 }] : []),
     ...(itemMode && stages.value.length ? [{ title: '款类', dataIndex: 'stage', width: 100 }] : []),
@@ -119,13 +127,16 @@
     ...(canFilterPermission.value ? [{ title: '下单许可', dataIndex: 'allowance', width: 110 }] : []),
   ].map(column => ({ ...column, headerQuery: 'resize' as const })));
   const references = useOrderColumns<Candidate>({
-    source: itemMode ? 'productItem' : 'customer', label: itemMode ? '款号' : '客户', slot: 'candidate',
+    source: () => props.request ? archive.value?.source : itemMode ? 'productItem' : 'customer',
+    label: title.value, slot: 'candidate',
     rows: () => rows.value, id: row => row.id, enabled: () => !props.disabled && !changed.value && !loading.value, view: 'list',
   });
 
   const current = (request: number) => token === request && !props.disabled && isCurrentSession(session);
   function enter(event: KeyboardEvent) {
-    if (!event.isComposing && event.keyCode !== 229) void search();
+    if (event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    void search();
   }
   function reset() {
     keyword.value = '';
@@ -135,9 +146,19 @@
     restrictCustomer.value = false;
     void search();
   }
+  function switchPage(next: number, count: number) {
+    if (props.disabled || working.value || changed.value || !isCurrentSession(session)) return;
+    if (!candidates.value) return search(next, count);
+    list.locate(undefined);
+    page.value = next;
+    size.value = count;
+    rows.value = candidates.value.slice((next - 1) * count, next * count);
+  }
   async function search(next = 1, count = size.value) {
     if (props.disabled || working.value || !isCurrentSession(session)) return;
     list.clear();
+    list.locate(undefined);
+    candidates.value = undefined;
     const request = ++token;
     const filter = scope.value;
     error.value = '';
@@ -145,7 +166,14 @@
     total.value = 0;
     loading.value = true;
     try {
-      if (itemMode) {
+      if (props.kind === 'archive') {
+        if (!props.request) return;
+        const result = await archiveOptions(props.request, keyword.value, next, count, view);
+        if (!current(request) || scope.value !== filter) return;
+        candidates.value = result.local ? result.rows : undefined;
+        rows.value = result.local ? result.rows.slice((next - 1) * count, next * count) : result.rows;
+        total.value = result.total;
+      } else if (itemMode) {
         const query = productionItemQuery(next, count, keyword.value, stage.value && stages.value.includes(stage.value) ? stage.value : undefined,
           canFilterPermission.value && permission.value !== 'any' ? permission.value === 'yes' : undefined,
           canFilterCustomer.value && restrictCustomer.value ? props.customerId : undefined);
@@ -186,7 +214,10 @@
     error.value = '';
     const request = ++token;
     try {
-      if (itemMode) {
+      if (props.kind === 'archive') {
+        if (!props.request || !row.label) return;
+        emit('choose', { ...row, label: row.label });
+      } else if (itemMode) {
         const { data } = await itemApi.detail(row.id);
         if (!current(request) || changed.value) return;
         if (data.id !== row.id || data.version !== row.version) return void (error.value = '款号资料有变动，请重新查询');
@@ -210,7 +241,8 @@
   }
   onMounted(() => void search());
   onBeforeUnmount(() => { token++; });
-  watch([() => props.disabled, () => props.customerId, () => user.loginStamp, () => user.permissionVersion], cancel, { flush: 'sync' });
+  watch([() => props.disabled, () => props.customerId, () => JSON.stringify(props.request), () => user.loginStamp,
+    () => user.permissionVersion, () => user.permissionsReady], cancel, { flush: 'sync' });
 </script>
 
 <style scoped>
@@ -218,4 +250,10 @@
   .keyword { flex: 1 1 190px; min-width: 120px; }
   .scope { width: 140px; }
   .query-table-page { display: flex; justify-content: flex-end; flex-wrap: wrap; margin-top: 12px; }
+  .scope-hint { margin-bottom: 8px; color: var(--ant-color-text-secondary, #626a76); }
+  @media (max-width: 560px) {
+    .filters { gap: 6px; }
+    .keyword { flex-basis: 100%; }
+    .query-table-page :deep(.ant-pagination) { display: flex; flex-wrap: wrap; row-gap: 4px; justify-content: end; }
+  }
 </style>

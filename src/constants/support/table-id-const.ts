@@ -342,6 +342,19 @@ export const TABLE_ID_CONST = {
     STOCK_PACKING_BUNDLE: 32010, // 装箱计划合并与拆分
     ORDER_STYLE_BROWSER: 32011, // 生产订单主款浏览
     ORDER_CUSTOMER_BROWSER: 32012, // 生产订单客户浏览
+    SALES_CUSTOMER_BROWSER: 32013, // 销售订单客户
+    SALES_SKU_BROWSER: 32014, // 销售订单款色尺码
+    MPS_ORDER_BROWSER: 32015, // 下达制单生产订单
+    SAMPLE_ITEM_BROWSER: 32016, // 样品与报价款号
+    SAMPLE_CUSTOMER_BROWSER: 32017, // 样品与报价客户
+    SAMPLE_FACTORY_BROWSER: 32018, // 样品加工厂
+    SAMPLE_ORDER_BROWSER: 32019, // 已审样品订单
+    SAMPLE_COLOR_BROWSER: 32020, // 样品款色
+    SAMPLE_SIZE_BROWSER: 32021, // 样品尺码
+    ORDER_FACTORY_BROWSER: 32022, // 订单加工厂
+    ORDER_SUPPLIER_BROWSER: 32023, // 申购与采购供应商
+    ORDER_FABRIC_BROWSER: 32024, // 申购与采购面料
+    ORDER_ACCESSORY_BROWSER: 32025, // 申购与采购辅料
   },
 
   /** 档案使用记录。各目标同名列含义不同，按目标模块独立保存。 */

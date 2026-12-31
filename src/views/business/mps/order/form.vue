@@ -40,18 +40,21 @@
                 <ReferenceValues v-if="key === 'productionId'" inline source="productionOrder" label="生产订单" :id="draft.productionId" :enabled="!collapsed && shown(key)" />
                 <span v-if="editable && !write(key) && key !== 'productionId'" class="blocked">无修改权限</span>
               </template>
-              <CommonSelect
-                v-else-if="key === 'productionId'"
-                :key="sourcePicker"
-                v-model:value="draft.productionId"
-                type="mpsProduction"
-                remote-search
-                :historical-labels="draft.productionId && draft.productionNo ? { [draft.productionId]: draft.productionNo } : {}"
-                :disabled="locked || !!lines.length"
-                aria-label="生产订单"
-                placeholder="搜索已审核的生产订单"
-                @option-change="chooseSource"
-              />
+              <ArchiveBrowseField v-else-if="key === 'productionId'" v-slot="{ browsing }" label="生产订单"
+                :request="{ kind: 'mps' }" :context="draft" :value="draft.productionId"
+                :disabled="locked || !!original || !!lines.length || !write('productionId')" @choose="chooseSource($event.id)">
+                <CommonSelect
+                  :key="sourcePicker"
+                  v-model:value="draft.productionId"
+                  type="mpsProduction"
+                  remote-search
+                  :historical-labels="draft.productionId && draft.productionNo ? { [draft.productionId]: draft.productionNo } : {}"
+                  :disabled="locked || !!lines.length || browsing"
+                  aria-label="生产订单"
+                  placeholder="搜索已审核的生产订单"
+                  @option-change="chooseSource"
+                />
+              </ArchiveBrowseField>
               <a-date-picker
                 v-else-if="key === 'date' || key === 'dueDate'"
                 v-model:value="draft[key]"
@@ -255,6 +258,7 @@
   />
 </template>
 <script setup lang="ts">
+  import ArchiveBrowseField from '/@/components/business/archive-browse-field.vue';
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { useProductionReferences } from '/@/components/business/mps/reference-columns';

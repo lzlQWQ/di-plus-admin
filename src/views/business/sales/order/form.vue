@@ -45,17 +45,21 @@
                 />
                 <span v-if="editable" class="blocked">无修改权限</span>
               </template>
-              <CommonSelect
-                v-else-if="key === 'customerId'"
-                type="salesOrder"
-                :params="customerParams"
-                v-model:value="draft.customerId"
-                remote-search
-                :historical-labels="labels(original?.customerId, original?.customerName)"
-                aria-label="客户"
-                placeholder="搜索客户"
-                :disabled="busy"
-              />
+              <ArchiveBrowseField v-else-if="key === 'customerId'" v-slot="{ browsing }"
+                :request="{ kind: 'sales', field: 'customerId' }" label="客户"
+                :disabled="locked || !write('customerId')" :context="draft" :value="draft.customerId" @choose="chooseCustomer">
+                <CommonSelect
+                  type="salesOrder"
+                  :params="customerParams"
+                  v-model:value="draft.customerId"
+                  @option-change="(_id?: Id, label?: string) => (draft.customerName = label)"
+                  remote-search
+                  :historical-labels="labels(original?.customerId, original?.customerName)"
+                  aria-label="客户"
+                  placeholder="搜索客户"
+                  :disabled="locked || browsing"
+                />
+              </ArchiveBrowseField>
               <a-date-picker
                 v-else-if="key === 'date' || key === 'dueDate'"
                 v-model:value="draft[key]"
@@ -156,18 +160,21 @@
               <RowCell v-else-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="lines" :editable="write('lines') && !busy" />
               <template v-else-if="view(column.dataIndex)">
                 <template v-if="column.dataIndex === 'skuId'">
-                  <CommonSelect
-                    v-if="write('skuId')"
-                    type="salesOrder"
-                    :params="skuParams"
-                    v-model:value="record.skuId"
-                    remote-search
-                    :historical-labels="labels(prior.get(record.id)?.skuId, prior.get(record.id)?.skuLabel)"
-                    @option-change="(_id?: Id, label?: string) => (record.skuLabel = label)"
-                    aria-label="款色尺码"
-                    placeholder="搜索款号或条码"
-                    :disabled="busy"
-                  />
+                  <ArchiveBrowseField v-if="write('skuId')" v-slot="{ browsing }" label="款色尺码"
+                    :request="{ kind: 'sales', field: 'skuId' }" :context="record" :value="record.skuId"
+                    :disabled="locked || !write('lines')" @choose="chooseSku(record, $event)">
+                    <CommonSelect
+                      type="salesOrder"
+                      :params="skuParams"
+                      v-model:value="record.skuId"
+                      remote-search
+                      :historical-labels="labels(prior.get(record.id)?.skuId, prior.get(record.id)?.skuLabel)"
+                      @option-change="(_id?: Id, label?: string) => (record.skuLabel = label)"
+                      aria-label="款色尺码"
+                      placeholder="搜索款号或条码"
+                      :disabled="locked || !write('lines') || browsing"
+                    />
+                  </ArchiveBrowseField>
                   <span v-else class="readonly">{{ record.skuLabel || '—' }}</span>
                 </template>
                 <span v-else-if="column.dataIndex === 'amount'" class="decimal">{{
@@ -366,6 +373,8 @@
   <StockForm v-if="withStock" ref="stock" kind="allocate" @saved="allocated" />
 </template>
 <script setup lang="ts">
+  import ArchiveBrowseField from '/@/components/business/archive-browse-field.vue';
+  import type { ArchiveOption } from '/@/components/business/archive-options';
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { nextTick, ref, computed, watch, onBeforeUnmount, inject } from 'vue';
   import { routerKey } from 'vue-router';
@@ -493,6 +502,16 @@
   );
   const canSeeCosts = computed(() => view('costs') && (!original.value || Array.isArray(original.value.costs)));
   const write = (key: string) => editable.value && (!key.startsWith('cost') || canSeeCosts.value) && canWrite(key, !original.value);
+  function chooseCustomer(option: ArchiveOption) {
+    if (!visible.value || locked.value || !write('customerId') || !isCurrentSession(session)) return;
+    draft.value.customerId = option.id;
+    draft.value.customerName = option.label;
+  }
+  function chooseSku(row: Line, option: ArchiveOption) {
+    if (!visible.value || locked.value || !write('lines') || !write('skuId') || !lines.value.includes(row) || !isCurrentSession(session)) return;
+    row.skuId = option.id;
+    row.skuLabel = option.label;
+  }
   const canQuote = computed(() => write('price') && ['customerId', 'date', 'skuId', 'po'].every(view) && canQuoteSale());
   const quoteReady = computed(() =>
     canQuote.value && selected.value.length === 1 && !!selected.value[0]?.skuId && !!draft.value.customerId && !!draft.value.date

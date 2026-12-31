@@ -202,6 +202,7 @@
         <a-form layout="vertical" class="sample-grid">
           <a-form-item v-for="key in headFields" :key="key" :label="names[key]" :required="required(key)" :data-design-field="key">
             <SampleField
+              browse
               :kind="kind"
               :row="draft"
               :field="key"
@@ -325,6 +326,7 @@
                 >
                 <SampleField
                   v-else
+                  browse
                   :kind="kind"
                   :field="column.dataIndex"
                   :parent="column.dataIndex === 'repairLineId' ? repairParent : parent"

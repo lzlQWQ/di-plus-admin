@@ -159,6 +159,9 @@ function mount() {
     'a-space',
     'a-tag',
     'a-radio',
+    'a-radio-button',
+    'a-radio-group',
+    'a-checkbox',
     'a-alert',
     'a-tabs',
     'a-tab-pane',
@@ -724,6 +727,33 @@ describe('生产制单', () => {
     await editor.showModal(undefined, id);
     expect(editor.visible).toBe(false);
     expect(api.getRequest).not.toHaveBeenCalled();
+  });
+  it('浏览生产订单与下拉共用实时来源复核、交期和可下达量，带入行后锁定来源', async () => {
+    const { editor, root, panel } = mount();
+    await editor.showModal();
+    await settle();
+    const browse = () => all(root).find(node => node.props['aria-label'] === '浏览生产订单')!;
+    const source = { id, orderNo: 'MO-001', version: 3, deliveryDate: '2999-01-01' };
+    api.getRequest.mockResolvedValueOnce({ data: [source] }).mockResolvedValueOnce({ data: {
+      ...source, version: 4, deliveryDate: '2999-01-02',
+      lines: [{ productionLineId: line.productionLineId, itemCode: 'K', itemId: '1', available: '12.00000000' }],
+    } });
+    browse().props.onClick({ stopPropagation: vi.fn() });
+    await settle();
+    const table = all(root).find(node => node.type === 'table' && node.props['custom-row'] && node.props['data-source']?.[0]?.id === id)!;
+    table.props['custom-row'](table.props['data-source'][0]).onDblclick({ target: {} });
+    await settle();
+    expect(api.getRequest).toHaveBeenCalledWith(base + '/options', { keyword: undefined, id: undefined });
+    expect(api.getRequest).toHaveBeenCalledWith(base + '/sources/' + id, { excludeId: undefined });
+    expect(panel().draft).toMatchObject({ productionId: id, productionVersion: 4, dueDate: '2999-01-02' });
+    const picker = all(root).filter(el => el.type === 'table').at(-1)!;
+    picker.props['row-selection'].onChange([line.productionLineId]);
+    await settle();
+    await click(root, '带入所选');
+    await settle();
+    expect(panel().draft.lines[0].quantity).toBe('12');
+    expect(browse().props.disabled).toBe(true);
+    expect(api.postRequest).not.toHaveBeenCalled();
   });
   it('从下拉选择生产订单时先同步主键，再预览明细并清理对应字段校验', async () => {
     const { editor, root, panel } = mount();

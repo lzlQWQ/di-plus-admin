@@ -15,6 +15,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, container, content, node, settle, type TestNode } from '/@/test-utils/renderer';
 import type { ApsPeriodVO } from '/@/api/business/aps/period/period-model';
 import { Modal } from 'ant-design-vue';
+import ArchiveBrowseField from '/@/components/business/archive-browse-field.vue';
+import { archiveOptions, describeArchive, sampleRequest, type ArchiveRequest } from '/@/components/business/archive-options';
+import { materialItemApi } from '/@/api/business/material/item/item-api';
 import { customerApi } from '/@/api/business/customer/customer-api';
 import { itemApi } from '/@/api/business/product/item/item-api';
 import type { Item } from '/@/api/business/product/item/item-model';
@@ -191,7 +194,7 @@ vi.mock('/@/api/business/basic/transport/transport-api', () => ({ basicTransport
 vi.mock('/@/api/business/customer/customer-api', () => ({ customerApi: { queryPage: vi.fn(), queryDetail: vi.fn() } }));
 vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: { detail: vi.fn(), page: vi.fn() } }));
 vi.mock('/@/api/business/material/item/item-api', () => ({
-  materialItemApi: { queryDetail: vi.fn() },
+  materialItemApi: { queryDetail: vi.fn(), queryPage: vi.fn() },
   materialAccessoryApi: { queryDetail: vi.fn() },
 }));
 vi.mock('/@/api/business/basic/covenant/covenant-api', () => ({
@@ -557,6 +560,128 @@ describe('单据边界', () => {
     expect(transitions.FINANCED).not.toContain('delete');
     expect(transitions.CLOSED).toEqual(['reopen']);
     expect(transitions.CANCELLED).toEqual(['restore']);
+  });
+});
+
+describe('业务候选浏览与原下拉联动', () => {
+  function mountField(request: ArchiveRequest) {
+    const host = styledNode('root');
+    const disabled = ref(false);
+    const owner = ref({ id: 'L1' });
+    const onChoose = vi.fn();
+    const app = formRenderer.createApp(defineComponent({
+      setup: () => () => h(ArchiveBrowseField, { label: '测试来源', request, disabled: disabled.value, context: owner.value, onChoose },
+        { default: ({ browsing }: { browsing: boolean }) => h('old-selector', { disabled: browsing }) }),
+    }));
+    app.provide(ssrContextKey, { modules: new Set() });
+    for (const [name, comp] of Object.entries(formStubs)) app.component(name, comp);
+    app.mount(host);
+    const control = () => all(host).find(el => el.props.class === 'browse-control')!;
+    const open = async () => {
+      control().props.onDblclickCapture({ target: {}, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+      await settle();
+    };
+    return { host, disabled, owner, onChoose, control, open, unmount: () => app.unmount() };
+  }
+
+  it('销售规格沿用原接口，F4 打开时下拉暂停，翻页仅使用本次结果，按 Enter 只回填一次', async () => {
+    const field = mountField({ kind: 'sales', field: 'skuId' });
+    const results = Array.from({ length: 18 }, (_, i) => ({ id: '900719925474099' + i, label: '款号' + i, color: '藏蓝', size: 'M' }));
+    getRequestMock.mockResolvedValueOnce(ok(results));
+    try {
+      const key = { key: 'F4', stopPropagation: vi.fn(), preventDefault: vi.fn() };
+      const handler = field.control().props.onKeydown;
+      if (Array.isArray(handler)) handler.forEach(fn => fn(key));
+      else handler(key);
+      await settle();
+      expect(getRequestMock).toHaveBeenCalledWith('/admin/sales/order/skuId/options', { keyword: undefined, id: undefined });
+      expect(all(field.host).find(el => el.type === 'old-selector')!.props.disabled).toBe(true);
+      const pager = all(field.host).find(el => el.type === 'a-pagination')!;
+      pager.props.onChange(2, 10);
+      await settle();
+      const table = all(field.host).find(el => el.type === 'record-table')!;
+      const row = table.props['data-source'][0];
+      expect(row).toMatchObject(results[10]);
+      const bindings = table.props['custom-row'](row);
+      const event = { target: {}, preventDefault: vi.fn(), key: 'Enter' };
+      bindings.onKeydown({ ...event, currentTarget: event.target });
+      bindings.onDblclick(event);
+      await settle();
+      expect(field.onChoose).toHaveBeenCalledTimes(1);
+      expect(field.onChoose).toHaveBeenCalledWith(expect.objectContaining(results[10]));
+      expect(all(field.host).find(el => el.type === 'old-selector')!.props.disabled).toBe(false);
+      expect(getRequestMock).toHaveBeenCalledTimes(1);
+    } finally { field.unmount(); }
+  });
+
+  it('制单候选只查可下达来源，取消后过期响应不能重新打开或回填', async () => {
+    let release!: (value: unknown) => void;
+    getRequestMock.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const field = mountField({ kind: 'mps' });
+    try {
+      await field.open();
+      expect(getRequestMock).toHaveBeenCalledWith('/admin/mps/order/options', { keyword: undefined, id: undefined });
+      all(field.host).find(el => el.type === 'a-modal')!.props.onCancel();
+      await settle();
+      release(ok([{ id: '120', orderNo: 'PO-0120', version: 1 }]));
+      await settle();
+      expect(all(field.host).some(el => el.type === 'a-modal')).toBe(false);
+      expect(field.onChoose).not.toHaveBeenCalled();
+    } finally { field.unmount(); }
+  });
+
+  it('换行、禁用与原有控件内部按钮双击均不会回填客户', async () => {
+    const field = mountField({ kind: 'sales', field: 'customerId' });
+    try {
+      field.control().props.onDblclickCapture({ target: { closest: () => true } });
+      expect(getRequestMock).not.toHaveBeenCalled();
+      getRequestMock.mockResolvedValue(ok([{ id: '10', label: '甲' }]));
+      await field.open();
+      expect(getRequestMock).toHaveBeenCalledWith('/admin/sales/order/customerId/options', { keyword: undefined, id: undefined });
+      field.owner.value = { id: 'L2' };
+      await settle();
+      expect(all(field.host).some(el => el.type === 'a-modal')).toBe(false);
+      await field.open();
+      field.disabled.value = true;
+      await settle();
+      expect(all(field.host).some(el => el.type === 'a-modal')).toBe(false);
+      expect(field.onChoose).not.toHaveBeenCalled();
+    } finally { field.unmount(); }
+  });
+
+  it('样品款色绑定当前真实主款并在文字选项内筛选，返修和无父款不走通用窗', async () => {
+    expect(sampleRequest('order', 'color')).toBeUndefined();
+    expect(sampleRequest('schedule', 'repairLineId', '81')).toBeUndefined();
+    const source = sampleRequest('order', 'color', '123')!;
+    expect(describeArchive(source).source).toBeUndefined();
+    getRequestMock.mockResolvedValueOnce(ok([{ id: '红', label: '红' }, { id: '蓝绿', label: '蓝绿' }]));
+    const result = await archiveOptions(source, '蓝', 1, 10, () => true);
+    expect(getRequestMock).toHaveBeenCalledWith('/admin/sample/order/options/color', { keyword: '蓝', parent: '123' });
+    expect(result).toEqual({ local: true, rows: [{ id: '蓝绿', label: '蓝绿' }], total: 1 });
+    expect(describeArchive(sampleRequest('order', 'styleId')!).source).toBe('productItem');
+    expect(describeArchive(sampleRequest('order', 'factoryId')!).source).toBe('partnerFactory');
+    expect(describeArchive(sampleRequest('quote', 'customerId')!).source).toBe('customer');
+  });
+
+  it('受限供应商仅按名称查询，排除停用及隐藏编码，并保留服务端分页', async () => {
+    getRequestMock.mockResolvedValueOnce(ok({ list: [{ id: '11', name: '甲', code: 'A' }, { id: '12', name: '乙', status: 0 }], total: 60 }));
+    const result = await archiveOptions({ kind: 'partner', field: 'supplier' }, '甲', 2, 20, (_, k) => k === 'name');
+    expect(getRequestMock).toHaveBeenCalledWith('/admin/partner/supplier/page', {
+      status: 1, pageNum: 2, pageSize: 20, headerFilters: [{ field: 'name', value: '甲' }],
+    });
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]).toMatchObject({ id: '11', name: '甲', label: '甲', code: undefined });
+    expect(result.total).toBe(60);
+    expect(result.local).toBe(false);
+  });
+
+  it('采购物料保持供货范围和字段可见性，面辅料表格独立', async () => {
+    const request: ArchiveRequest = { kind: 'material', fabric: true, showCode: true, showName: false, supplyArchiveId: '700' };
+    vi.mocked(materialItemApi.queryPage).mockResolvedValueOnce(ok({ list: [{ id: '11', version: 0, code: 'F01', name: '面料甲' }], total: 57 }));
+    const result = await archiveOptions(request, 'F', 3, 15, () => true);
+    expect(materialItemApi.queryPage).toHaveBeenCalledWith({ keyword: 'F', pageNum: 3, pageSize: 15, supplyArchiveId: '700', disabledFlag: false });
+    expect(result.rows[0]).toMatchObject({ label: 'F01', id: '11', name: undefined });
+    expect(describeArchive(request).tableId).not.toBe(describeArchive({ ...request, fabric: false }).tableId);
   });
 });
 

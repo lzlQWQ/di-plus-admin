@@ -13,27 +13,30 @@
     remote-search
     @option-change="(id?: string, text?: string) => emit('change', id, text)"
   />
-  <a-select
-    v-else-if="isOption(field)"
-    :value="value"
-    allow-clear
-    show-search
-    :filter-option="false"
-    :placeholder="needsParent && !parent ? '请先选择来源' : placeholder || '选择或搜索'"
-    :disabled="needsParent && !parent"
-    :loading="loading"
-    :options="choices"
-    :aria-label="label"
-    :dropdown-match-select-width="false"
-    @search="search"
-    @dropdown-visible-change="openOptions"
-    @change="pick"
-  >
-    <template #option="{ label: text, value: id }">
-      {{ text }}
-      <small v-if="optionNote?.(id)" style="display: block; white-space: normal; overflow-wrap: anywhere; max-width: min(560px, 80vw)">{{ optionNote?.(id) }}</small>
-    </template>
-  </a-select>
+  <ArchiveBrowseField v-else-if="isOption(field)" v-slot="{ browsing }" :request="browseRequest"
+    :label="label" :value="value" :context="row" :disabled="!!readonly || (needsParent && !parent)"
+    @choose="chooseOption">
+    <a-select
+      :value="value"
+      allow-clear
+      show-search
+      :filter-option="false"
+      :placeholder="needsParent && !parent ? '请先选择来源' : placeholder || '选择或搜索'"
+      :disabled="browsing || (needsParent && !parent)"
+      :loading="loading"
+      :options="choices"
+      :aria-label="label"
+      :dropdown-match-select-width="false"
+      @search="search"
+      @dropdown-visible-change="openOptions"
+      @change="pick"
+    >
+      <template #option="{ label: text, value: id }">
+        {{ text }}
+        <small v-if="optionNote?.(id)" style="display: block; white-space: normal; overflow-wrap: anywhere; max-width: min(560px, 80vw)">{{ optionNote?.(id) }}</small>
+      </template>
+    </a-select>
+  </ArchiveBrowseField>
   <a-select
     v-else-if="field === 'result'"
     :value="value"
@@ -45,6 +48,8 @@
   <a-input v-else :value="value" :aria-label="label" :inputmode="numeric.has(field) ? 'decimal' : 'text'" allow-clear @update:value="set" />
 </template>
 <script setup lang="ts">
+  import ArchiveBrowseField from '/@/components/business/archive-browse-field.vue';
+  import { sampleRequest, type ArchiveOption } from '/@/components/business/archive-options';
   import { useOptionNotes } from '/@/components/business/workforce/references';
   import { computed, effectScope, ref, shallowRef, watch, onBeforeUnmount, onDeactivated } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -54,11 +59,17 @@
   import { displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { sampleApi, isOption, labelKey, numeric, type Line, type Kind } from '/@/api/business/sample/sample-api';
-  const props = defineProps<{ kind: Kind; field: string; row: Line; label: string; placeholder?: string; parent?: string; readonly?: boolean }>();
+  const props = defineProps<{ kind: Kind; field: string; row: Line; label: string; placeholder?: string; parent?: string; readonly?: boolean; browse?: boolean }>();
   const emit = defineEmits<{ change: [value?: string, label?: string] }>();
   const value = computed(() => (props.row[props.field] == null ? undefined : String(props.row[props.field])));
   const shown = computed(() => (numeric.has(props.field) ? displayDecimal(value.value) : String(props.row[labelKey(props.field)] ?? '—')));
   const needsParent = computed(() => ['color', 'size'].includes(props.field));
+  const browseRequest = computed(() => props.browse && !props.readonly ? sampleRequest(props.kind, props.field, props.parent) : undefined);
+  function chooseOption(option: ArchiveOption) {
+    if (!browseRequest.value || props.readonly || (needsParent.value && !props.parent)) return;
+    reset();
+    emit('change', option.id, option.label);
+  }
   const repairParams = computed<CommonSelectParams | undefined>(() =>
     props.field === 'repairReviewId' || props.field === 'repairLineId' ? { repairField: props.field, repairParent: props.parent } : undefined
   );

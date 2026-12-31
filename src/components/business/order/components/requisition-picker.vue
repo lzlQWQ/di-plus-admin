@@ -36,14 +36,17 @@
         </a-radio-group>
         <a-button v-if="split && srm" :disabled="!mayPick || !chosen.length" @click="openSuppliers()">按勾选行交集选商</a-button>
         <div v-else-if="split" class="supplier">
-          <PartnerSelect
-            kind="supplier"
-            placeholder="选择统一供应商"
-            :value="batchParty?.id"
-            :label="batchParty?.name"
-            :disabled="saving || uncertain"
-            @pick="batchParty = $event"
-          />
+          <ArchiveBrowseField v-slot="{ browsing }" :request="{ kind: 'partner', field: 'supplier' }" label="统一供应商"
+            :context="current" :value="batchParty?.id" :disabled="!canBrowseParty" @choose="chooseParty($event)">
+            <PartnerSelect
+              kind="supplier"
+              placeholder="选择统一供应商"
+              :value="batchParty?.id"
+              :label="batchParty?.name"
+              :disabled="browsing || saving || uncertain"
+              @pick="batchParty = $event"
+            />
+          </ArchiveBrowseField>
         </div>
         <a-button v-if="split && !srm" :disabled="!batchParty || !chosen.length || saving || uncertain" @click="assignBatch">应用到勾选行</a-button>
       </a-space>
@@ -82,15 +85,18 @@
             :disabled="!mayPick"
             @click="openSuppliers(record)"
           >{{ record.partyName || '选择采购供应商' }} · {{ record.grade || '待复核' }}</a-button>
-          <PartnerSelect
-            v-else-if="column.dataIndex === 'partyId' && split"
-            kind="supplier"
-            :value="record.partyId"
-            :label="record.partyName"
-            :disabled="saving || uncertain"
-            placeholder="选择采购供应商"
-            @pick="assign(record, $event)"
-          />
+          <ArchiveBrowseField v-else-if="column.dataIndex === 'partyId' && split" v-slot="{ browsing }"
+            :request="{ kind: 'partner', field: 'supplier' }" label="采购供应商" :context="record" :value="record.partyId"
+            :disabled="!canBrowseParty" @choose="chooseParty($event, record)">
+            <PartnerSelect
+              kind="supplier"
+              :value="record.partyId"
+              :label="record.partyName"
+              :disabled="browsing || saving || uncertain"
+              placeholder="选择采购供应商"
+              @pick="assign(record, $event)"
+            />
+          </ArchiveBrowseField>
           <DecimalNumber
             v-else-if="column.dataIndex === 'take'"
             :value="record.take"
@@ -134,6 +140,8 @@
   <SupplierPicker v-if="visible && srm && split && canReview" ref="suppliers" @select="applySupplier" />
 </template>
 <script setup lang="ts">
+  import ArchiveBrowseField from '/@/components/business/archive-browse-field.vue';
+  import type { ArchiveOption } from '/@/components/business/archive-options';
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import ArchiveSelect from '/@/components/business/order/components/archive-select.vue';
   import { useLineItems, useOrderColumns } from '/@/components/business/order/reference-columns';
@@ -422,6 +430,14 @@
     } finally {
       if (token === seq) loading.value = false;
     }
+  }
+  const canBrowseParty = computed(() => allowed.value && split.value && !loading.value && !saving.value && !uncertain.value && !srm.value &&
+    user.hasPermission('partner:supplier:query') && user.canViewField('partnerSupplier', 'name'));
+  function chooseParty(option: ArchiveOption, row?: PurchaseChoice) {
+    if (!active() || !canBrowseParty.value || !option.name) return;
+    const supplier = { id: option.id, name: option.name };
+    if (row) assign(row, supplier);
+    else batchParty.value = supplier;
   }
   function assign(row: PurchaseChoice, supplier?: Supplier) {
     if (loading.value || saving.value || uncertain.value || !split.value || srm.value || !active() || inScope.value.get(row.id) !== row) return;

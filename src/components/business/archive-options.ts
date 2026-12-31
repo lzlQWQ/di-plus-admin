@@ -1,0 +1,143 @@
+import type { Id } from '/@/types/id';
+import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+import { salesApi } from '/@/api/business/sales/order/order-api';
+import { mpsApi } from '/@/api/business/mps/order/order-api';
+import { sampleApi, type Kind as SampleKind } from '/@/api/business/sample/sample-api';
+import { supplierApi } from '/@/api/business/partner/supplier/supplier-api';
+import { factoryApi } from '/@/api/business/partner/factory/factory-api';
+import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
+import type { OrderSource } from '/@/components/business/order/reference-columns';
+
+type SampleField = 'styleId' | 'customerId' | 'factoryId' | 'sourceId' | 'color' | 'size';
+export type ArchiveRequest =
+  | { kind: 'sales'; field: 'customerId' | 'skuId' }
+  | { kind: 'mps' }
+  | { kind: 'sample'; module: SampleKind; field: SampleField; parent?: string }
+  | { kind: 'partner'; field: 'supplier' | 'factory' }
+  | { kind: 'material'; fabric: boolean; showCode: boolean; showName: boolean; supplyArchiveId?: Id };
+
+export interface ArchiveOption {
+  id: Id;
+  label: string;
+  code?: string;
+  name?: string;
+  version?: number;
+  color?: string;
+  size?: string;
+  deliveryDate?: string;
+}
+type View = (resource: string, field: string) => boolean;
+export interface Candidates {
+  rows: ArchiveOption[];
+  total: number;
+  local: boolean;
+}
+const ids = TABLE_ID_CONST.EMBEDDED;
+const sampleTables = {
+  styleId: ids.SAMPLE_ITEM_BROWSER, customerId: ids.SAMPLE_CUSTOMER_BROWSER,
+  factoryId: ids.SAMPLE_FACTORY_BROWSER, sourceId: ids.SAMPLE_ORDER_BROWSER,
+  color: ids.SAMPLE_COLOR_BROWSER, size: ids.SAMPLE_SIZE_BROWSER,
+};
+const sampleSources: Partial<Record<SampleField, OrderSource>> = {
+  customerId: 'customer', styleId: 'productItem', factoryId: 'partnerFactory',
+};
+
+export function sampleRequest(module: SampleKind, field: string, parent?: string): ArchiveRequest | undefined {
+  if (field === 'styleId' || field === 'customerId' || field === 'factoryId' || field === 'sourceId')
+    return { kind: 'sample', module, field };
+  // 款色和尺码是文字快照，必须跟随真实父款或借用来源，不能按同名关联公共档案。
+  if ((field === 'color' || field === 'size') && parent) return { kind: 'sample', module, field, parent };
+}
+
+export function describeArchive(request: ArchiveRequest): { tableId: number; source?: OrderSource } {
+  switch (request.kind) {
+    case 'sales':
+      return request.field === 'customerId' ? { tableId: ids.SALES_CUSTOMER_BROWSER, source: 'customer' }
+        : { tableId: ids.SALES_SKU_BROWSER, source: 'productBarcode' };
+    case 'mps': return { tableId: ids.MPS_ORDER_BROWSER, source: 'productionOrder' };
+    case 'sample': return { tableId: sampleTables[request.field], source: sampleSources[request.field] };
+    case 'partner':
+      return request.field === 'factory' ? { tableId: ids.ORDER_FACTORY_BROWSER, source: 'partnerFactory' }
+        : { tableId: ids.ORDER_SUPPLIER_BROWSER, source: 'partnerSupplier' };
+    case 'material':
+      return request.fabric ? { tableId: ids.ORDER_FABRIC_BROWSER, source: 'materialItem' }
+        : { tableId: ids.ORDER_ACCESSORY_BROWSER, source: 'materialAccessory' };
+  }
+}
+
+export function archiveColumns(request: ArchiveRequest, label: string, view: View) {
+  const columns = [];
+  const column = (title: string, dataIndex: string, width: number) => ({ title, dataIndex, width, headerQuery: 'resize' as const });
+  if (request.kind === 'material') {
+    if (request.showCode) columns.push(column(label + '编码', 'code', 170));
+    if (request.showName) columns.push(column(label + '名称', 'name', 260));
+  } else if (request.kind === 'partner') {
+    if (view(request.field === 'factory' ? 'partnerFactory' : 'partnerSupplier', 'code')) columns.push(column('编码', 'code', 160));
+    columns.push(column(label + '名称', 'name', 270));
+  } else {
+    columns.push(column(label, 'label', 300));
+    if (request.kind === 'mps' && view('productionOrder', 'deliveryDate') && view('mpsOrder', 'dueDate'))
+      columns.push(column('交期', 'deliveryDate', 135));
+    if (request.kind === 'sales' && request.field === 'skuId') {
+      columns.push(column('颜色', 'color', 120), column('尺码', 'size', 110));
+    }
+  }
+  return columns;
+}
+
+function local(rows: ArchiveOption[]): Candidates {
+  const seen = new Set<Id>();
+  const visible = rows.filter(row => {
+    if (!row.id || !row.label || seen.has(row.id)) return false;
+    seen.add(row.id);
+    return true;
+  });
+  return { local: true, rows: visible, total: visible.length };
+}
+
+// 业务选项接口有独立的来源、状态与行级可见范围。仅在本次关键词返回的结果内翻页。
+export async function archiveOptions(request: ArchiveRequest, word: string, pageNum: number, pageSize: number, view: View): Promise<Candidates> {
+  const keyword = word.trim() || undefined;
+  switch (request.kind) {
+    case 'sales': {
+      const { data } = await salesApi.options(request.field, keyword);
+      return local(data.map(({ id, label, color, size }) => request.field === 'skuId' ? { id, label, color, size } : { id, label }));
+    }
+    case 'mps': {
+      const { data } = await mpsApi.sources(keyword);
+      const delivery = view('productionOrder', 'deliveryDate') && view('mpsOrder', 'dueDate');
+      return local(data.map(({ id, orderNo, version, deliveryDate }) => ({ id, version, label: orderNo, deliveryDate: delivery ? deliveryDate : undefined })));
+    }
+    case 'sample': {
+      const variant = request.field === 'color' || request.field === 'size';
+      if (variant && !request.parent) return local([]);
+      const { data } = await sampleApi(request.module).options(request.field, keyword, variant ? request.parent : undefined);
+      return local(data.filter(row => !variant || !keyword || row.label?.toLocaleLowerCase().includes(keyword.toLocaleLowerCase())));
+    }
+    case 'partner': {
+      const factory = request.field === 'factory';
+      const resource = factory ? 'partnerFactory' : 'partnerSupplier';
+      const keys = ['code', 'name', 'shortName', 'externalCode'];
+      if (!factory) keys.push('contactName', 'contactPhone', 'enterpriseTaxNumber');
+      const term = keyword && !keys.every(key => view(resource, key)) ? { headerFilters: [{ field: 'name', value: keyword }] } : { keyword };
+      const query = { pageNum, pageSize, status: 1, ...term };
+      const { data } = factory ? await factoryApi.queryPage(query) : await supplierApi.queryPage(query);
+      const rows = (data.list || []).flatMap(row => {
+        if (!row.id || !row.name || (factory && !row.code) || row.status === 0) return [];
+        const code = view(resource, 'code') ? row.code || undefined : undefined;
+        return [{ id: row.id, name: row.name, code, label: [code, row.name].filter(Boolean).join(' · ') }];
+      });
+      return { rows, local: false, total: Number(data.total) };
+    }
+    case 'material': {
+      const api = request.fabric ? materialItemApi : materialAccessoryApi;
+      const { data } = await api.queryPage({ pageNum, pageSize, keyword, disabledFlag: false, supplyArchiveId: request.supplyArchiveId });
+      const rows = (data.list || []).flatMap(row => {
+        if (!row.id || !row.code || !row.name || row.disabledFlag === true) return [];
+        const label = [request.showCode && row.code, request.showName && row.name].filter(Boolean).join(' · ');
+        return label ? [{ id: row.id, label, code: request.showCode ? row.code : undefined, name: request.showName ? row.name : undefined }] : [];
+      });
+      return { rows, local: false, total: Number(data.total) };
+    }
+  }
+}

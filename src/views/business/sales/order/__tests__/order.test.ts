@@ -173,6 +173,9 @@ function mount() {
     'a-spin',
     'a-tag',
     'a-radio',
+    'a-radio-button',
+    'a-radio-group',
+    'a-checkbox',
     'a-alert',
     'a-empty',
     'a-tabs',
@@ -265,6 +268,33 @@ const record = {
   lines: [line],
 };
 describe('销售订单', () => {
+  it('浏览客户和行规格保留来源接口与原行键，不能把规格的主款 ID 当成 SKU', async () => {
+    const { editor, root, panel } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, lines: [{ ...line }] } });
+    await editor.showModal(id);
+    await settle();
+    const choose = async (label: string, option: { id: string; label: string; itemId?: string }) => {
+      api.getRequest.mockResolvedValueOnce({ data: [option] });
+      const button = all(root).find(el => el.props['aria-label'] === '浏览' + label)!;
+      button.props.onClick({ stopPropagation: vi.fn() });
+      await settle();
+      const table = all(root).find(el => el.type === 'table' && el.props['custom-row'] &&
+        el.props['data-source']?.[0]?.id === option.id)!;
+      table.props['custom-row'](table.props['data-source'][0]).onDblclick({ target: {} });
+      await settle();
+    };
+    await choose('客户', { id: '9007199254740993200', label: '客户乙' });
+    expect(api.getRequest).toHaveBeenCalledWith(base + '/customerId/options', { keyword: undefined, id: undefined });
+    expect(panel().draft.customerId).toBe('9007199254740993200');
+    await choose('款色尺码', { id: '9007199254740993211', itemId: '112', label: '新款 · 藏蓝 · XL' });
+    expect(api.getRequest).toHaveBeenCalledWith(base + '/skuId/options', { keyword: undefined, id: undefined });
+    expect(panel().draft.lines[0]).toMatchObject({
+      id: line.id, skuId: '9007199254740993211', skuLabel: '新款 · 藏蓝 · XL', po: line.po,
+      quantity: line.quantity, rowExtensions: line.rowExtensions,
+    });
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(api.putRequest).not.toHaveBeenCalled();
+  });
   it('销售规格按真实主键投影，切换规格后停用旧回调，动态字段不进入销售草稿', async () => {
     api.dynamicResources.add('productItem');
     api.getRequest.mockResolvedValueOnce({ data: record });
