@@ -542,7 +542,7 @@
       // 只核对可见计划，不用同号记录推断另一仓库或其他部门的占用。最终唯一性由保存事务检查。
       if (sourceIssue.value || !showCandidates() || !view('status') || !doc.number) return;
       try {
-        const { data: page } = await packingApi.page({ documentNumber: doc.number, pageNum: 1, pageSize: 50 });
+        const { data: page } = await packingApi.page({ documentNumber: doc.number, pageNum: 1, pageSize: PAGE_SIZE });
         if (!current() || !showCandidates() || !view('status')) return;
         const active = activePacking(page.list, type, doc);
         if (active) {
@@ -550,7 +550,7 @@
           const number = view('number') && active.number ? ' ' + active.number : '';
           sourceIssue.value = '本单已有装箱计划' + number + '（' + stages[active.status!] + '），请从装箱列表继续办理，或先撤销原计划。';
         } else if (page.total > page.list.length) {
-          planHint.value = '仅核对了前 50 条可见计划，保存时将再次检查来源是否已占用。';
+          planHint.value = `仅核对了前 ${page.list.length} 条可见计划，保存时将再次检查来源是否已占用。`;
         }
       } catch (error) {
         if (!current()) return;

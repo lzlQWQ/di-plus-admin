@@ -172,7 +172,7 @@
     if (el.scrollTop + el.clientHeight + 32 >= el.scrollHeight) void loadOrders();
   }
   async function read(id: string) {
-    const { data } = await queryPlan({ pageNum: 1, pageSize: 1, orderId: id, accessoryFlag: accessory.value });
+    const { data } = await queryPlan({ pageNum: 1, pageSize: PAGE_SIZE, orderId: id, accessoryFlag: accessory.value });
     const current = data?.list?.[0];
     if (data?.list?.length !== 1 || !current || current.id !== id ||
       !orders.value.some(row => row.value === current.id && row.label === current.orderNo)) return;

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import PurchaseDemandPicker from '../purchase-demand-picker.vue';
+import { PAGE_SIZE } from '/@/constants/common-const';
 
 const api = vi.hoisted(() => ({ query: vi.fn(), blocked: new Set<string>(), valid: true, error: vi.fn(), warn: vi.fn() }));
 vi.mock('/@/api/business/order/order-api', () => ({
@@ -70,7 +71,7 @@ describe('采购草稿选待采购物料', () => {
     await settle();
     api.query.mockResolvedValueOnce(detail({ accessoryFlag }));
     await modal.onOk();
-    expect(api.query).toHaveBeenLastCalledWith({ pageNum: 1, pageSize: 1, orderId: head.id, accessoryFlag });
+    expect(api.query).toHaveBeenLastCalledWith({ pageNum: 1, pageSize: PAGE_SIZE, orderId: head.id, accessoryFlag });
     expect(append).toHaveBeenCalledTimes(1);
     expect(append.mock.calls[0][0]).toEqual([expect.objectContaining({
       itemId: row.itemId, sourceLineIds: row.sourceLineIds, sourceOrderVersion: 0,

@@ -61,6 +61,7 @@
   import PricingPreview from '/@/components/business/material/pricing/preview.vue';
   import { pricingAccess } from '/@/components/business/material/pricing/rules';
   import { queryPlan } from '/@/api/business/order/material-plan/material-plan-api';
+  import { PAGE_SIZE } from '/@/constants/common-const';
   import type { PlanLine, PlanOrder } from '/@/api/business/order/material-plan/material-plan-model';
   import { canPlanConsumption, canSelectConsumption, consumptionScopes, grossDemand, type ConsumptionScope } from '/@/api/business/order/material-plan/plan-consumption';
   import { useSheetColumns } from '/@/components/business/order/reference-columns';
@@ -192,7 +193,7 @@
   async function loadScopes(data: Order) {
     if (!props.plan || !data.id || !canAdjust.value) return;
     // 不继承列表的 PO、物料类别和明细筛选。按生产单取全量适用配码，再按所选用料缩小范围。
-    const { data: page } = await queryPlan({ orderId: data.id, pageNum: 1, pageSize: 1 });
+    const { data: page } = await queryPlan({ orderId: data.id, pageNum: 1, pageSize: PAGE_SIZE });
     if (page.list?.length !== 1) return;
     return consumptionScopes(data, page.list[0], props.selected || []);
   }

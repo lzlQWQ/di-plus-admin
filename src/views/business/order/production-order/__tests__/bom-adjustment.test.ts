@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import * as VueRuntime from 'vue';
 import BomAdjustment from '../components/bom-adjustment.vue';
+import { PAGE_SIZE } from '/@/constants/common-const';
 import ProductionList from '../list.vue';
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { readFileSync } from 'node:fs';
@@ -203,7 +204,7 @@ describe('生产订单用料调整与制单同步', () => {
     expect(content(root)).not.toContain('刷新制单用料');
     await click(root, '调整单耗与损耗');
     expect(api.busy).toHaveBeenLastCalledWith(true);
-    expect(api.plan).toHaveBeenCalledWith({ orderId: source.id, pageNum: 1, pageSize: 1 });
+    expect(api.plan).toHaveBeenCalledWith({ orderId: source.id, pageNum: 1, pageSize: PAGE_SIZE });
     expect(content(root)).toContain('适用 2 行 · 合计 20 件');
     await click(root, '匹配阶梯损耗');
     const match = api.preview.mock.calls[0][0];

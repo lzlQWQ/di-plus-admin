@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { click, settle } from '/@/test-utils/renderer';
 import { access, mountGrid } from './selection-grid';
 import Packing from '../packing/form.vue';
+import { PAGE_SIZE } from '/@/constants/common-const';
 import Incoming from '../incoming/form.vue';
 import Pieces from '/@/views/business/pieces/stock/form.vue';
 import Frames from '/@/components/business/supply/inbound/frame-receipts.vue';
@@ -72,7 +73,7 @@ describe('成品装箱与稽查', () => {
     api.page.mockResolvedValue({ data: { list: [plan], total: 1 } });
     const { choose, button, find } = await chooseSource();
     await choose(first);
-    expect(api.page).toHaveBeenCalledWith({ documentNumber: 'XS-18', pageNum: 1, pageSize: 50 });
+    expect(api.page).toHaveBeenCalledWith({ documentNumber: 'XS-18', pageNum: 1, pageSize: PAGE_SIZE });
     expect(button('生成装箱计划')?.disabled).toBe(true);
     expect(find('alert').some(el => el.props.message?.includes('PK-11（已挂起）'))).toBe(true);
     await choose(second);
