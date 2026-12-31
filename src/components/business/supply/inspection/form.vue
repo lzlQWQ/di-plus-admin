@@ -18,9 +18,10 @@
           <RecordSection :title="batch ? '共同信息' : '检验信息'" :hint="hint">
             <template #meta>
               <a-tag v-if="current && view('status')">{{ inspectionDisplay(current, 'status') }}</a-tag>
-              <a-tag v-if="current && !dirty && view('result') && current.result" :color="inspectionResultColor(current.result)">{{
-                current.result
-              }}</a-tag>
+              <a-tag v-if="current && !dirty && view('result') && current.result" :color="inspectionResultColor(current.result)">
+                {{ names.result }} · {{ current.result }}
+              </a-tag>
+              <a-tag v-if="labResult" :color="inspectionResultColor(labResult)">{{ names.testResult }} · {{ labResult }}</a-tag>
             </template>
             <a-form ref="form" :model="draft" layout="vertical" class="inspection-fields" :disabled="busy || capturing">
               <a-form-item
@@ -237,7 +238,8 @@
   import dayjs from 'dayjs';
   import { Modal, message, type FormInstance } from 'ant-design-vue';
   import { supplyApi, type SupplyRow, type InspectionSource, type AqlRule } from '/@/api/business/supply/supply-api';
-  import { inspectionGroups, inspectionLines, isInspectionGroup, replaceable, type InspectionGroup } from '/@/api/business/supply/quality-lines';
+  import { inspectionGroups, inspectionLines, isInspectionGroup, levelFields, measuredVerdict, replaceable, type InspectionGroup } from '/@/api/business/supply/quality-lines';
+  import { criterionAccess } from '/@/constants/business/quality/criterion/criterion-const';
   import { usePlanPreview } from './plan-preview';
   import { useInspectionSheet } from './test-sheet';
   import { printInspection } from './print-inspection';
@@ -351,7 +353,13 @@
     const timer = setTimeout(async () => {
       try {
         const { data } = await api.aql(args);
-        if (active && valid(token)) rule.value = data;
+        if (!active || !valid(token)) return;
+        if (!data || ![data.aqlSample, data.aqlAc, data.aqlRe].every(Number.isInteger) ||
+          data.aqlSample > Number(args.quantity) || data.aqlAc < 0 ||
+          data.aqlAc + 1 !== data.aqlRe || data.aqlRe > data.aqlSample) {
+          throw new Error('抽样规则的样本量或判定阈值无效');
+        }
+        rule.value = data;
       } catch (error) {
         if (!active || !valid(token)) return;
         previewFailed.value = true;
@@ -527,6 +535,19 @@
     if (checked) confirmed.value.push(group);
   }
   const dirty = computed(() => open.value && !outcome.value && (Object.keys(changes.value).length > 0 || assignKeys.value.length > 0 || batchRows.value.length > 0 || extra.dirty.value));
+  // 数量、理化各自判定。项目被裁剪或实测未获授权时，不能以其余项目推断整批合格。
+  const labResult = computed(() => {
+    if (!current.value || dirty.value || !shown('tests') || !access.lineView('tests', 'testName') || !access.lineView('tests', 'testResult')) return;
+    const tests = inspectionLines(current.value.tests);
+    if (!tests?.length) return;
+    if (tests.some(row => row.criterionId) && !['parentId', 'disabledFlag', 'accepted'].every(criterionAccess(user).view)) return;
+    for (const row of tests) {
+      const keys = levelFields.some(key => row[key]) ? levelFields : ['testMin', 'testMax', 'testValue'];
+      if (!row.testName?.trim() || !row.testResult || !keys.every(key => access.lineView('tests', key)) ||
+        measuredVerdict(row) !== row.testResult) return;
+    }
+    return tests.some(row => row.testResult === '不合格') ? '不合格' : '合格';
+  });
   const summary = computed(() =>
     meta.read.filter((key) => {
       if (meta.write.includes(key) || ['number', 'status', 'result', 'qualityPlanId'].includes(key) || Object.hasOwn(planSources, key) || !shown(key)) return false;
@@ -759,6 +780,11 @@
         tab.value = 'base';
         await nextTick();
         if (valid(token)) form.value?.scrollToField?.(issue.key, { block: 'center' });
+        return;
+      }
+      if (previewArgs.value && !rule.value) {
+        tab.value = 'base';
+        message.warning(previewFailed.value ? '请重试抽样规则预览后再保存' : '抽样规则正在匹配，请核对后再保存');
         return;
       }
       if (rule.value && displayDecimal(draft.value.sampleQuantity) !== String(rule.value.aqlSample) && write('sampleQuantity')) {

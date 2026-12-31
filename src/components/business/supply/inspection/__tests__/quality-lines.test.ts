@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { convertedRoll, exceedsTolerance, generateRolls, inspectionLines, linesIssue, replaceable, testVerdict } from '/@/api/business/supply/quality-lines';
+import { convertedRoll, exceedsTolerance, generateRolls, inspectionLines, linesIssue, measuredVerdict, replaceable, testVerdict } from '/@/api/business/supply/quality-lines';
 
 const roll = { rollNo: 'A', rollQuantity: '99999999999998.9999999999', rollRejected: '0.0000000001' };
 const second = { rollNo: 'B', rollQuantity: '0.0000000002', rollRejected: '0' };
@@ -17,6 +17,15 @@ const all = () => true;
 const check = (changes: Partial<typeof draft>) => linesIssue('FabricQuality', { ...draft, ...changes }, all);
 
 describe('逐卷检验与疵点明细', () => {
+  it('按可见实测值独立重算，不用保存结论填补缺测或覆盖不合格项', () => {
+    const row = { testResult: '合格', testMin: '2', testValue: '1.99' };
+    expect(testVerdict(row)).toBe('合格');
+    expect(measuredVerdict(row)).toBe('不合格');
+    expect(measuredVerdict({ ...row, testValue: '' })).toBeUndefined();
+    expect(measuredVerdict({ ...row, testValue: '2' })).toBe('合格');
+    expect(measuredVerdict({ testResult: '合格', levelValues: 'A,B', levelAccepted: 'A', levelActual: 'B' })).toBe('不合格');
+    expect(row.testResult).toBe('合格');
+  });
   it('选用行沿用原项目名权限，必须有版本，来源撤权后的占位不可整组覆盖', () => {
     const linked = { id:'6', criterionId:'9007199254740993341', criterionVersion:'0', testName:'牢度', testMin:'1', testValue:'1' };
     const canWrite = (line: object) => replaceable('FabricQuality','tests', JSON.stringify([line]), all, all);

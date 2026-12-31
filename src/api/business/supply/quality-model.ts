@@ -17,6 +17,7 @@ export type InspectionDraft = Record<string, string | undefined | null> & {
 export const inspectionLabels: Record<string, string> = {
   ...labels,
   number: '检验单号',
+  result: '数量判定',
   bizDate: '检验日期',
   sourceId: '来源单据 / 物料',
   sourceType: '检验来源',

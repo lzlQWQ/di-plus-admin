@@ -318,6 +318,64 @@ describe('送货前检与分项质检', () => {
     expect(content(root)).toContain('新增疵点');
     expect(inspectionAccess('FabricQuality').lineWrite('rolls', 'rollQuantity', row)).toBe(true);
   });
+  it.each(['FabricQuality', 'AccessoryQuality'] as const)('%s 数量合格不覆盖理化的不合格项，修改时隐藏旧结论', async kind => {
+    const tests = JSON.stringify([
+      { testName: '幅宽', testMin: '100', testValue: '120', testResult: '合格' },
+      { testName: '色牢度', levelValues: '甲,乙', levelAccepted: '甲', levelActual: '乙', testResult: '不合格' },
+    ]);
+    api.getRequest.mockResolvedValue({ data: { ...row, tests } });
+    const { vm, root, draft } = await mount(kind);
+    await vm.showModal(row);
+    await settle();
+    expect(content(root)).toContain('数量判定 · 合格');
+    expect(content(root)).toContain('理化判定 · 不合格');
+    draft().remark = '补充信息';
+    await settle();
+    expect(content(root)).not.toContain('理化判定 ·');
+    expect(content(root)).not.toContain('数量判定 ·');
+  });
+  it.each(['被裁剪的项目', '实测数未授权', '引用来源已撤权', '实测与判定矛盾'])('不拼凑理化结论，%s', async reason => {
+    const item = { testName: '幅宽', testMin: '100', testValue: '120', testResult: '合格' };
+    if (reason === '实测数未授权') api.denied.add('supplyFabricQuality.testValue');
+    if (reason === '引用来源已撤权') api.denied.add('quality:criterion:query');
+    const tests = JSON.stringify([item, reason === '被裁剪的项目' ? {} : {
+      ...item, testName: '长度', criterionId: '9007199254740993033', criterionVersion: '0', testValue: reason === '实测与判定矛盾' ? '33' : '110',
+    }]);
+    api.getRequest.mockResolvedValue({ data: { ...row, tests } });
+    const { vm, root } = await mount('FabricQuality');
+    await vm.showModal(row);
+    await settle();
+    expect(content(root)).toContain('数量判定 · 合格');
+    expect(content(root)).not.toContain('理化判定 ·');
+  });
+  it('AQL 新档位等待预览，失败或阈值断档不保存，重试成功再提交', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { vm, root, draft } = await mount('AccessoryQuality');
+      await vm.showModal(row);
+      api.getRequest.mockRejectedValueOnce(new Error('预览失败'))
+        .mockResolvedValueOnce({ data: { aqlSample: 5, aqlAc: 1, aqlRe: 3 } })
+        .mockResolvedValueOnce({ data: { aqlSample: 5, aqlAc: 1, aqlRe: 2 } });
+      Object.assign(draft(), { samplingLevel: 'II', qualityLevel: '2.5' });
+      await settle();
+      await click(root, '保存');
+      expect(api.warning).toHaveBeenCalledWith('抽样规则正在匹配，请核对后再保存');
+      for (let i = 0; i < 2; i++) {
+        await vi.advanceTimersByTimeAsync(300);
+        await click(root, '保存');
+        expect(api.warning).toHaveBeenLastCalledWith('请重试抽样规则预览后再保存');
+        expect(api.putRequest).not.toHaveBeenCalled();
+        await click(root, '重试');
+      }
+      await vi.advanceTimersByTimeAsync(300);
+      await click(root, '保存');
+      expect(api.putRequest).toHaveBeenCalledWith('/admin/supply/AccessoryQuality', {
+        id: row.id, version: row.version, values: { samplingLevel: 'II', qualityLevel: '2.5' },
+      }, undefined);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('AQL 规则按本批数量查询并手工带入，不将服务端计算字段作为输入', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {

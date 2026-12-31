@@ -129,7 +129,11 @@ function levelVerdict(row: InspectionLine) {
 }
 
 export function testVerdict(row: InspectionLine) {
-  if (row.testResult) return row.testResult;
+  return row.testResult || measuredVerdict(row);
+}
+
+/** 仅用有效的实测值重算，供整批结果与已保存的单项结论核对。 */
+export function measuredVerdict(row: InspectionLine) {
   if (levelFields.some(key => row[key])) return levelVerdict(row);
   const actual = measurement(row.testValue);
   const min = measurement(row.testMin);
