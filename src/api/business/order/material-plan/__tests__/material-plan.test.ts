@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { type PlanLine, groupDemand, transferLine, hasDemand } from '/@/api/business/order/material-plan/material-plan-model';
+import { canPlanConsumption, canSelectConsumption, consumptionScopes, grossDemand } from '../plan-consumption';
 import { queryPlan } from '/@/api/business/order/material-plan/material-plan-api';
 import { getRequest } from '/@/lib/axios';
 vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn() }));
@@ -38,6 +39,65 @@ const part = {
 };
 const yes = () => true;
 describe('订单物料计划', () => {
+  it('分批生成采购草稿保留来源和单耗，拒绝无权、超额、非正和精度溢出', () => {
+    expect(transferLine(part, yes, yes, '0.00000001')).toMatchObject({
+      quantity: '0.00000001', sourceLineIds: part.sourceLineIds, sourceBomId: row.sourceBomId, singleQty: row.singleQty,
+    });
+    expect(transferLine(part, yes, yes, '')).toMatchObject({ quantity: part.remainingQty });
+    expect(part.remainingQty).toBe('0.00000011');
+    for (const value of ['0.00000012', '-1', '0', '0.000000001', '1E-8', 'x']) {
+      expect(() => transferLine(part, yes, yes, value)).toThrow('本次数量');
+    }
+    expect(() => transferLine(part, yes, key => key !== 'quantity', '0.00000001')).toThrow('新增权限');
+    expect(() => transferLine({ ...part, purchaseClosed: true }, yes, yes, '0.00000001')).toThrow('需求已覆盖');
+  });
+  it('按每条配码四舍五入后汇总，兼容后端指数文本和极小数量', () => {
+    expect(grossDemand(['0.5', '0.5'], '1E-8', '0')).toBe('0.00000002');
+    expect(grossDemand(['100', '200'], '1.2', '3')).toBe('370.8');
+    expect(grossDemand(['100'], '1.2')).toBe('120');
+    expect(grossDemand(['100'], '0', '3')).toBeUndefined();
+    expect(grossDemand(['100'], '1', '-2')).toBeUndefined();
+  });
+  it('不凭原有查询权限绕过款号阶段、损耗及确认查看权', () => {
+    const denied = new Set<string>();
+    const user = {
+      permissionsReady: true, hasPermission: (key: string) => !denied.has(key),
+      canViewField: (resource: string, key: string) => !denied.has(resource + '.' + key),
+    };
+    expect(canPlanConsumption(user)).toBe(true);
+    for (const key of ['materialPlanLine.confirmed', 'productionOrderBom.lossRate', 'materialPlanLine.issuedQty', 'order:materialplan:query']) {
+      denied.add(key);
+      expect(canPlanConsumption(user)).toBe(false);
+      denied.clear();
+    }
+    denied.add('product:item:queryFormalItem');
+    denied.add('product:item:queryDesignItem');
+    expect(canPlanConsumption(user)).toBe(false);
+  });
+  it('只点一条配码时重算包含同用料的其他配码，跨单、重复、缺失和已占用一律不允许保存', () => {
+    const free = { pendingQty: '0', purchasedQty: '0', offsetQty: '0', issuedQty: '0', purchaseClosed: false, confirmed: false, approved: false };
+    const first = { ...row, ...free }, other = { ...part, ...free };
+    const order = {
+      id: row.sourceOrderId, version: 0, status: 'APPROVED',
+      productionBom: [{ id: row.sourceBomId, materialId: row.itemId, quantity: '1.2', lossRate: '3', unitName: '米', accessoryFlag: false }],
+    };
+    const plan = { id: order.id, version: 0, orderNo: row.sourceOrderNo, approved: false, partialApproved: false, lines: [first, other] };
+    expect(canSelectConsumption(plan, [first])).toBe(true);
+    expect(canSelectConsumption(plan, [{ ...first, sourceOrderVersion: 1 }])).toBe(false);
+    expect(consumptionScopes(order, plan, [first])?.get(row.sourceBomId)).toMatchObject({ pieces: ['100', '200'], quantity: '300', gross: '370.8' });
+    expect(consumptionScopes(order, plan, groupDemand([first, other]))?.size).toBe(1);
+    expect(consumptionScopes(order, { ...plan, version: 1 }, [first])).toBeUndefined();
+    expect(consumptionScopes(order, { ...plan, partialApproved: true }, [first])).toBeUndefined();
+    expect(consumptionScopes(order, { ...plan, lines: [other] }, [first])).toBeUndefined();
+    expect(consumptionScopes(order, { ...plan, lines: [first, first] }, [first])).toBeUndefined();
+    expect(consumptionScopes(order, plan, [first, first])).toBeUndefined();
+    for (const change of [
+      { sourceOrderId: '2' }, { confirmed: true }, { approved: true }, { offsetQty: '0.00000001' }, { pendingQty: '1' },
+      { issuedQty: '2' }, { purchaseClosed: true }, { plannedQty: '1' }, { purchasedQty: undefined }, { itemId: '7' }, { lossRate: '1' },
+    ]) {
+      expect(consumptionScopes(order, { ...plan, lines: [first, { ...other, ...change }] }, [first])).toBeUndefined();
+    }
+  });
   it('已审赠量按同一 BOM 精确汇总，失权不补零，也不增加可采购数量', () => {
     const first = { ...row, deliveryGiftQty: '1.0000000001' };
     const second = { ...part, deliveryGiftQty: '0.0000000002' };

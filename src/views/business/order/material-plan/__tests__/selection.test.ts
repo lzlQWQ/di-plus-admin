@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { reactive, ref } from 'vue';
+import { defineComponent, reactive, ref } from 'vue';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import List from '../list.vue';
 
-const api = vi.hoisted(() => ({ page: vi.fn(), put: vi.fn(), post: vi.fn(), success: vi.fn(), current: true }));
+const api = vi.hoisted(() => ({ page: vi.fn(), start: vi.fn(), detail: vi.fn(), adjust: vi.fn(), put: vi.fn(), post: vi.fn(), success: vi.fn(), current: true }));
 const denied = reactive(new Set<string>());
 vi.mock('/@/lib/axios', () => ({ getRequest: api.page, putRequest: api.put, postRequest: api.post }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => api.current }));
@@ -12,6 +12,7 @@ vi.mock('/@/store/modules/system/user', () => ({
     permissionsReady: true,
     hasPermission: (op: string) => !denied.has(op),
     canViewField: (module: string, field: string) => !denied.has(module + '.' + field),
+    canEditField: (module: string, field: string) => !denied.has(module + '.write.' + field),
   }),
 }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/plan', query: {} }), useRouter: () => ({}) }));
@@ -22,9 +23,23 @@ vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: () =
 vi.mock('/@/components/business/design/source-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
-vi.mock('/@/components/business/order/form.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/material/pricing/preview.vue', () => ({ default: () => null }));
+vi.mock('/@/views/business/mps/order/access', () => ({
+  useMpsAccess: () => ({ can: () => true, view: () => true, snapshotView: () => true }),
+}));
+vi.mock('/@/components/business/order/form.vue', () => ({
+  default: defineComponent({
+    setup(_, { expose }) {
+      expose({ startFromPlan: api.start, open: false });
+      return () => null;
+    },
+  }),
+}));
 vi.mock('/@/components/business/supply/list.vue', () => ({ default: () => null }));
 vi.mock('/@/api/business/order/order-api', () => ({
+  isRequisition: (kind: string) => kind.endsWith('Requisition'),
+  orderApi: () => ({ detail: api.detail }),
+  bomAdjustmentApi: { adjust: api.adjust },
   kinds: { fabricRequisition: { perm: 'req' }, fabricPurchase: { perm: 'buy' } },
 }));
 vi.mock('/@/api/business/supply/supply-meta', () => ({ configs: { Hold: { title: '库存抵扣' } } }));
@@ -39,6 +54,7 @@ const page = (approved = false, approvalRequired = true, version = 0) => {
   const lines = [
     {
       sourceOrderId: id,
+      sourceOrderVersion: version,
       sourceLineIds: ['1'],
       sourceBomId: '2',
       sourceOrderNo: 'MO-01',
@@ -53,9 +69,11 @@ const page = (approved = false, approvalRequired = true, version = 0) => {
 let cleanup: () => void;
 async function mount() {
   const app = renderer.createApp(List);
+  app.directive('privilege', {});
   for (const tag of [
     'form',
     'form-item',
+    'input-number',
     'input',
     'alert',
     'radio-group',
@@ -91,6 +109,9 @@ async function mount() {
 beforeEach(() => {
   denied.clear();
   api.current = true;
+  api.start.mockReset();
+  api.detail.mockReset();
+  api.adjust.mockReset();
   api.page.mockReset().mockImplementation(async () => page());
   api.put.mockReset().mockResolvedValue({ data: id });
   api.post.mockReset().mockResolvedValue({ data: id });
@@ -98,6 +119,68 @@ beforeEach(() => {
 afterEach(() => cleanup?.());
 
 describe('整张订单物料计划审核', () => {
+  it('单行按分批数量生成采购草稿，过量时不转单，撤销数量权限后隐藏并清空', async () => {
+    api.page.mockImplementation(async () => page(true, true, 2));
+    const { root, find, button, selectDemand } = await mount();
+    await selectDemand();
+    const input = () => find('input-number');
+    expect(input()?.placeholder).toBe('25');
+    input()!['onUpdate:value']('25.00000001');
+    await settle();
+    expect(button('直接采购')?.disabled).toBe(true);
+    expect(button('库存抵扣')?.disabled).toBe(false);
+    input()!['onUpdate:value']('1.00000001');
+    await settle();
+    expect(content(root)).toContain('本次 1.00000001 米');
+    await click(root, '直接采购');
+    expect(api.start).toHaveBeenCalledWith([expect.objectContaining({
+      sourceOrderId: id, sourceOrderVersion: 2, sourceLineIds: ['1'], sourceBomId: '2', quantity: '1.00000001',
+    })]);
+    denied.add('fabricPurchaseLineCreate.write.quantity');
+    await settle();
+    expect(button('直接采购')?.disabled).toBe(true);
+    denied.add('fabricRequisitionLineCreate.write.quantity');
+    await settle();
+    expect(input()).toBeUndefined();
+    denied.clear();
+    await settle();
+    expect(input()?.value).toBeUndefined();
+  });
+  it('调整用料保存后关闭时才重新读取需求，调整期间禁止重复开单', async () => {
+    let version = 2;
+    api.page.mockImplementation(async () => {
+      const result = page(false, false, version);
+      const order = result.data.list[0];
+      Object.assign(order, { partialApproved: false });
+      Object.assign(order.lines[0], {
+        plannedQty: version === 2 ? '25' : '26', singleQty: '1', lossRate: version === 2 ? '0' : '4', orderQty: '25',
+        purchasedQty: '0', issuedQty: '0', pendingQty: '0', offsetQty: '0', approved: false, confirmed: false, purchaseClosed: false,
+      });
+      return result;
+    });
+    api.detail.mockImplementation(async () => ({ data: {
+      id, orderNo: 'MO-01', status: 'APPROVED', version,
+      productionBom: [{ id: '2', itemId: '5', materialId: '4', materialCode: 'M1', unitName: '米',
+        accessoryFlag: false, quantity: '1', lossRate: version === 2 ? '0' : '4' }],
+    } }));
+    api.adjust.mockImplementation(async () => { version++; return { data: 1 }; });
+    const { root, button, selectDemand } = await mount();
+    expect(button('调整单耗与损耗')?.disabled).toBe(true);
+    await selectDemand();
+    await click(root, '调整单耗与损耗');
+    expect(button('直接采购')?.disabled).toBe(true);
+    const input = all(root).find(row => row.type === 'input-number' && row.props.value === '0')!;
+    input.props['onUpdate:value']('4');
+    await settle();
+    const before = api.page.mock.calls.length;
+    await click(root, '保存并刷新');
+    expect(api.adjust).toHaveBeenCalledWith({ id, version: 2, rows: [{ id: '2', lossRate: '4' }] });
+    expect(api.page.mock.calls).toHaveLength(before + 1);
+    expect(content(root)).toContain('毛需求 26 → 26 米');
+    expect(button('直接采购')?.disabled).toBe(true);
+    await click(root, '关闭');
+    expect(api.page.mock.calls.length).toBeGreaterThan(before + 1);
+  });
   it('查看明细时更新版本，同步限制申购、直采和抵扣，审核一次后刷新放行', async () => {
     api.page
       .mockResolvedValueOnce(page(false, true, 0))

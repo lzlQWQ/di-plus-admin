@@ -169,7 +169,15 @@ export function groupDemand(lines: PlanLine[]) {
   });
 }
 
-export function transferLine(row: PlanLine, canView: (key: string) => boolean, canWrite: (key: string) => boolean): Line {
+/** 分批转单只改变当前草稿的采购或申购量。保留原需求和全部来源键供服务端重新分摊。 */
+export function transferQuantity(row: PlanLine, amount?: string | null) {
+  if (amount == null || amount === '') return row.remainingQty;
+  if (!/^\d{1,12}(\.\d{1,8})?$/.test(amount) || !new Quantity(amount).gt(0) || !hasDemand(row) ||
+    new Quantity(amount).gt(row.remainingQty!)) return;
+  return amount;
+}
+
+export function transferLine(row: PlanLine, canView: (key: string) => boolean, canWrite: (key: string) => boolean, amount?: string | null): Line {
   if (
     !hasDemand(row) ||
     !row.itemId ||
@@ -182,6 +190,8 @@ export function transferLine(row: PlanLine, canView: (key: string) => boolean, c
     throw new Error('需求已覆盖或来源不完整，请刷新后重新选择');
   if (!['itemId', 'quantity', 'productionNo', 'po', 'unitName'].every((k) => canView(k) && canWrite(k)))
     throw new Error('缺少物料、数量、单位、生产单号或 PO 的明细新增权限');
+  const quantity = transferQuantity(row, amount);
+  if (!quantity) throw new Error('本次数量须大于零且不超过未覆盖量，最多 12 位整数和 8 位小数');
   const line: Line = {
     sourceOrderId: row.sourceOrderId,
     sourceBomId: row.sourceBomId,
@@ -189,7 +199,7 @@ export function transferLine(row: PlanLine, canView: (key: string) => boolean, c
     sourceLineIds: [...row.sourceLineIds],
     productionNo: row.sourceOrderNo,
     itemId: row.itemId,
-    quantity: row.remainingQty,
+    quantity,
   };
   if (canView('itemCode')) line.itemCode = row.itemCode;
   if (canView('itemName')) line.itemName = row.itemName;

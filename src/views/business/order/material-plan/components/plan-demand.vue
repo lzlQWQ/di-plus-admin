@@ -20,6 +20,13 @@
           @click="emit('review', action, list.selected)"
         >{{ actionTitle[action] }}</a-button>
       </template>
+      <BomAdjustment
+        :plan="order"
+        :selected="list.selected"
+        :blocked="loading || editing"
+        @busy="setAdjusting"
+        @reload="adjusted = true"
+      />
       <a-button v-if="hasAction('Requisition')" type="primary" :disabled="blocked || !ready('Requisition')" @click="create('Requisition')"
         >生成申购单</a-button
       >
@@ -40,6 +47,14 @@
         @update:model-value="setColumns"
         @columns-state="referenceSettingsChanged"
       />
+    </div>
+    <div v-if="canSetAmount" class="guide">
+      <label>
+        本次申购或直采数量
+        <DecimalNumber v-model:value="amount" :placeholder="displayDecimal(selected[0].remainingQty)" :disabled="blocked" />
+        {{ selected[0].unitName }}
+      </label>
+      <span>留空按未覆盖量开单。只影响本次草稿，抵扣、领料和毛需求保持原值。</span>
     </div>
     <div class="guide">
       <span v-if="warning" class="warning">{{ warning }}</span>
@@ -94,8 +109,10 @@
   import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
   import Decimal from 'decimal.js';
   import { message } from 'ant-design-vue';
-  import { type PlanAction, type PlanOrder, type PlanLine, groupDemand, hasDemand, transferLine, selectedForReview, type planReview } from '/@/api/business/order/material-plan/material-plan-model';
+  import { type PlanAction, type PlanOrder, type PlanLine, groupDemand, hasDemand, transferLine, transferQuantity, selectedForReview, type planReview } from '/@/api/business/order/material-plan/material-plan-model';
   import { kinds, isRequisition, type Kind } from '/@/api/business/order/order-api';
+  import BomAdjustment from '../../production-order/components/bom-adjustment.vue';
+  import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import OrderForm from '/@/components/business/order/form.vue';
   import SupplyList from '/@/components/business/supply/list.vue';
   import { configs } from '/@/api/business/supply/supply-meta';
@@ -130,8 +147,18 @@
     }
   });
   const editing = computed(() => creating.value || !!editor.value?.open || !!supplyKind.value);
-  const blocked = computed(() => props.loading || editing.value);
-  watch(editing, (value) => emit('busy', value), { flush: 'sync' });
+  const adjusting = ref(false);
+  const adjusted = ref(false);
+  function setAdjusting(value: boolean) {
+    adjusting.value = value;
+    // 保存后继续调整时保持原窗口，关闭时才让父表刷新并重新选单。
+    if (!value && adjusted.value) {
+      adjusted.value = false;
+      emit('saved');
+    }
+  }
+  const blocked = computed(() => props.loading || editing.value || adjusting.value);
+  watch(() => editing.value || adjusting.value, (value) => emit('busy', value), { flush: 'sync' });
   onBeforeUnmount(() => emit('busy', false));
   const sources: Record<string, [string, string]> = {
     approved: ['materialPlan', 'approved'],
@@ -286,11 +313,16 @@
       list.locate(undefined);
     }
   );
+  const amount = ref<string | null>(null);
   const preview = computed(() => {
     if (!selected.value.length || !view('remainingQty') || !view('unitName') || !selected.value.every((r) => r.unitName && hasDemand(r))) return '';
     const Quantity = Decimal.clone({ precision: 60 });
     const totals = new Map<string, Decimal>();
-    for (const r of selected.value) totals.set(r.unitName!, (totals.get(r.unitName!) || new Quantity(0)).plus(r.remainingQty!));
+    for (const r of selected.value) {
+      const quantity = transferQuantity(r, canSetAmount.value ? amount.value : null);
+      if (!quantity) return '';
+      totals.set(r.unitName!, (totals.get(r.unitName!) || new Quantity(0)).plus(quantity));
+    }
     return '本次 ' + [...totals].map(([u, n]) => n.toFixed() + ' ' + u).join('、');
   });
   type Action = 'Requisition' | 'Purchase';
@@ -312,6 +344,21 @@
     );
   }
   const hasAction = (action: Action) => permits(kind(false, action)) || permits(kind(true, action));
+  function canWriteAmount(action: Action, row: PlanLine) {
+    const key = kind(!!row.accessoryFlag, action);
+    return permits(key) && user.canViewField(key + 'Line', 'quantity') && user.canEditField(key + 'LineCreate', 'quantity');
+  }
+  const canSetAmount = computed(() => {
+    const [row] = selected.value;
+    return selected.value.length === 1 && user.permissionsReady && !props.transferWarning && !unapproved.value &&
+      row.sourceOrderId === props.order.id && row.sourceOrderVersion === props.order.version &&
+      row.accessoryFlag != null && !!row.unitName && hasDemand(row) && !!row.itemId && !!row.sourceOrderNo &&
+      ['sourceOrderNo', 'itemId', 'accessoryFlag', 'plannedQty', 'remainingQty', 'unitName', 'po'].every(view) &&
+      user.canViewField('materialPlan', 'orderNo') && (canWriteAmount('Purchase', row) || canWriteAmount('Requisition', row));
+  });
+  watch([() => props.lines, () => props.order.version, () => user.permissionVersion, () => user.fieldPermissionMap,
+    () => user.loginStamp, grouped, canSetAmount, () => selected.value.map(rowKey).join(',')],
+    () => { amount.value = null; }, { flush: 'sync' });
   const warning = computed(() => {
     const rows = selected.value;
     if (!hasAction('Purchase') && !hasAction('Requisition')) return '';
@@ -326,10 +373,13 @@
     if (rows.some((r) => r.accessoryFlag == null || !r.sourceOrderNo || !r.itemId || !r.unitName)) return '请检查订单来源、单位及物料权限。';
     if (rows.some((r) => r.accessoryFlag !== rows[0].accessoryFlag)) return '面料与辅料需分开制单，请选择同一类别。';
     if (rows.some((r) => !hasDemand(r))) return '申购、采购及抵扣仅适用于仍有未覆盖量的需求。';
+    if (canSetAmount.value && !transferQuantity(rows[0], amount.value)) return '本次数量须大于零且不超过未覆盖量，最多 12 位整数和 8 位小数。';
     return '';
   });
   function ready(action: Action) {
-    return !!columns.value.length && !!selected.value.length && !warning.value && permits(kind(!!selected.value[0].accessoryFlag, action));
+    return user.permissionsReady && !!columns.value.length && !!selected.value.length && !warning.value &&
+      selected.value.every((row) => row.sourceOrderId === props.order.id && row.sourceOrderVersion === props.order.version) &&
+      canWriteAmount(action, selected.value[0]);
   }
   async function create(action: Action) {
     if (blocked.value || !ready(action)) return;
@@ -345,10 +395,13 @@
       // 汇总保留全部需求供核对，转单只带未覆盖的生产行，不让已覆盖的 PO 再次参与分摊。
       const groups = new Set(selected.value.map((row) => row.sourceBomId));
       const demand = grouped.value ? groupDemand(included.value.filter((row) => groups.has(row.sourceBomId) && hasDemand(row))) : selected.value;
-      const lines = demand.map((row) => transferLine(row, lineView, lineWrite));
+      const quantity = canSetAmount.value ? amount.value : null;
+      const lines = demand.map((row) => transferLine(row, lineView, lineWrite, quantity));
+      const signature = () => JSON.stringify([props.order.id, props.order.version, selected.value, grouped.value, amount.value, user.permissionVersion]);
+      const before = signature();
       targetKind.value = k;
       await nextTick();
-      if (!isCurrentSession(session) || !ready(action) || !lines.length) return;
+      if (!isCurrentSession(session) || !ready(action) || !lines.length || signature() !== before) return;
       await editor.value?.startFromPlan(lines);
     } catch (e) {
       if (isCurrentSession(session)) message.warning(e instanceof Error ? e.message : '无法生成单据，请重新查询');
@@ -370,9 +423,13 @@
     display: flex;
     flex-wrap: wrap;
     gap: 4px 12px;
+    align-items: center;
     color: var(--di-secondary);
     font-size: 13px;
     line-height: 1.6;
+  }
+  .guide :deep(.ant-input-number) {
+    width: min(15rem, 48vw);
   }
   .warning,
   .pending {
