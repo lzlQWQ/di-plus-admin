@@ -643,6 +643,112 @@ describe('库存单据', () => {
       sourceLineId: r.value, quantity: r.available, ...(kind === 'sale' ? { lotId: r.lotId } : {}),
     })));
   });
+  const pricedLot = { ...sourceItem, skuId: '802', skuName: '品牌乙', po: 'PO-2', color: '藏蓝', size: 'M', take: '1' };
+  const saleLink = { value: '9007199254740993111', salesOrderId: '981', label: 'XS-22 · 第3行', skuId: '802', salesOrderPrice: '19.0000000001' };
+  async function directSale() {
+    const view = await create('sale');
+    field(view.root, 'customerId').onChange('12', { label: '样例客户' });
+    await pick(view.root, [pricedLot]);
+    field(view.root, 'salesLineId').onChange(saleLink.value, saleLink);
+    await settle();
+    return view;
+  }
+  it('直销选中真实销售行后仅展示参考价，采用后换行清空带入价，手工价保留', async () => {
+    const { root, panel } = await directSale();
+    const line = () => panel().draft.lines[0];
+    expect(content(root)).toContain('来源销售单价');
+    expect(line().price).toBeUndefined();
+    await click(root, '采用销售单价');
+    expect(line().price).toBe(saleLink.salesOrderPrice);
+    const other = { ...saleLink, value: '9007199254740993222', salesOrderPrice: '0', salesOrderPo: 'PO-2' };
+    field(root, 'salesLineId').onChange(other.value, { ...other, salesOrderPo: 'PO-1' });
+    expect(line().salesLineId).toBe(saleLink.value);
+    expect(line().price).toBe(saleLink.salesOrderPrice);
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('PO 不一致'));
+    field(root, 'salesLineId').onChange(other.value, other);
+    await settle();
+    expect(line().price).toBeUndefined();
+    await click(root, '采用销售单价');
+    expect(line().price).toBe('0');
+    field(root, 'price').onChange('88.9');
+    field(root, 'salesLineId').onChange(undefined);
+    await settle();
+    expect(line().price).toBe('88.9');
+    expect(content(root)).not.toContain('来源销售单价');
+  });
+  it('重新打开直销单时保留实际价，改绑无价来源后不重用历史参考价', async () => {
+    const { root, editor, panel } = mount('sale');
+    api.getRequest.mockResolvedValueOnce({
+      data: {
+        id: '702', version: 9, status: 'DRAFT', customerId: '12', warehouseId: '33',
+        lines: [{
+          id: '703', lotId: '901', styleId: '11', skuId: '802', po: 'PO-2', price: '9.9', quantity: '1',
+          salesLineId: saleLink.value, salesLineName: saleLink.label, salesOrderId: saleLink.salesOrderId, salesOrderPrice: saleLink.salesOrderPrice,
+        }],
+      },
+    });
+    await editor.open({ id: '702' });
+    await settle();
+    expect(content(root)).toContain('来源销售单价');
+    expect(panel().draft.lines[0].price).toBe('9.9');
+    field(root, 'salesLineId').onChange('718', { ...saleLink, value: '718', salesOrderPrice: undefined });
+    await settle();
+    expect(content(root)).not.toContain('来源销售单价');
+    expect(panel().draft.lines[0].price).toBe('9.9');
+  });
+  it('配货承接的实际出库价单独确认，保存体没有来源价、销售行或间接主键', async () => {
+    const { root, panel } = await create('sale');
+    field(root, 'customerId').onChange('12', { label: '样例客户' });
+    await settle();
+    await pick(root, [{ ...pricedLot, sourceDocumentId: '33', salesOrderPrice: '18.0000000001' }], '选择配货单');
+    expect(content(root)).toContain('来源销售单价');
+    field(root, 'price').onChange('0');
+    await settle();
+    await click(root, '采用销售单价');
+    expect(panel().draft.lines[0].price).toBe('0');
+    const confirm = api.confirm.mock.calls[0][0];
+    expect(confirm.title).toContain('替换已填出库单价');
+    confirm.onOk();
+    confirm.afterClose();
+    await settle();
+    expect(panel().draft.lines[0].price).toBe('18.0000000001');
+    await click(root, '保存草稿');
+    expect(api.postRequest.mock.calls[0][1].lines).toEqual([
+      { sourceLineId: pricedLot.value, lotId: pricedLot.lotId, quantity: '1', price: '18.0000000001' },
+    ]);
+  });
+  it.each(['sales:order:query', 'salesOrder.price', 'salesOrder.po', 'stockSale.price', 'stockSale.salesLineId', 'productBarcode.itemId'])(
+    '确认前撤销 %s 时拒绝替换，不更改已录的出库价', async (permission) => {
+      const { root, panel } = await directSale();
+      field(root, 'price').onChange('7.2');
+      await settle();
+      await click(root, '采用销售单价');
+      api.denied.add(permission);
+      api.confirm.mock.calls[0][0].onOk();
+      expect(panel().draft.lines[0].price).toBe('7.2');
+      expect(api.postRequest).not.toHaveBeenCalled();
+    });
+  it('确认期间切换到同规格另一销售行，拒绝迟到的替换', async () => {
+    const { root, panel } = await directSale();
+    field(root, 'price').onChange('5');
+    await settle();
+    await click(root, '采用销售单价');
+    field(root, 'salesLineId').onChange('788', { ...saleLink, value: '788' });
+    api.confirm.mock.calls[0][0].onOk();
+    expect(panel().draft.lines[0].price).toBe('5');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('重新核对销售单价'));
+  });
+  it('客户退货只带出库原价，配货销售来源撤权后也不展示参考价', async () => {
+    for (const kind of ['salereturn', 'sale'] as const) {
+      const { root, panel } = await create(kind);
+      if (kind === 'sale') api.denied.add('stockAllocate.salesLineId');
+      field(root, 'customerId').onChange('12', { label: '样例客户' });
+      await settle();
+      await pick(root, [{ ...pricedLot, sourceDocumentId: '33', salesOrderPrice: '18' }], kind === 'sale' ? '选择配货单' : '选择销售出库单');
+      expect(content(root)).not.toContain('来源销售单价');
+      expect(panel().draft.lines[0].price).toBe(kind === 'salereturn' ? pricedLot.price : undefined);
+    }
+  });
   it('已分规格的销售查价只保留精确匹配，不跨品牌套价', async () => {
     const { root } = await create('sale');
     field(root, 'customerId').onChange('12', { label: '样例客户' });

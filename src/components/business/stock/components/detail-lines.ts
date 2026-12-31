@@ -10,7 +10,8 @@ export function text(value: unknown) {
 // 单头和子行的主键不可互换。候选携带的单头键只做展示，单独保存，不进入草稿、复制载荷或提交体。
 const parentKeys = { salesLineId: 'salesOrderId', sourceLineId: 'sourceDocumentId', mpsLineId: 'mpsId' } as const;
 type SourceLine = keyof typeof parentKeys;
-const selectedParents = new WeakMap<Line, Partial<Record<SourceLine, { line?: string; parent?: string }>>>();
+type PickedLine = { line?: string; parent?: string; orderPrice?: string };
+const selectedParents = new WeakMap<Line, Partial<Record<SourceLine, PickedLine>>>();
 
 export function stockParentId(row: Line, field: SourceLine) {
   const line = text(row[field]);
@@ -18,6 +19,15 @@ export function stockParentId(row: Line, field: SourceLine) {
   const picked = selectedParents.get(toRaw(row))?.[field];
   if (picked) return line === picked.line ? picked.parent : undefined;
   return text(row[parentKeys[field]]);
+}
+
+// 候选价仅随当前真实销售行或配货行展示，不按 SKU 推算。重选后不得再回退到旧详情的参考价。
+export function stockSalesPrice(row: Line) {
+  if (!row.skuId || !row.lotId || !!row.sourceLineId === !!row.salesLineId) return;
+  const field = row.sourceLineId ? 'sourceLineId' : 'salesLineId';
+  if (!stockParentId(row, field)) return;
+  const picked = selectedParents.get(toRaw(row))?.[field];
+  return picked ? picked.orderPrice : text(row.salesOrderPrice);
 }
 
 export function rememberStockParent(row: Line, field: SourceLine, option?: Line) {
@@ -30,6 +40,10 @@ export function rememberStockParent(row: Line, field: SourceLine, option?: Line)
       ? option[field] === line ? stockParentId(option, field) : option.value === line ? text(option[parentKeys[field]]) : undefined
       : undefined,
   };
+  const picked = links[field];
+  if (field !== 'mpsLineId' && picked?.parent && option && option.skuId === row.skuId) {
+    picked.orderPrice = option[field] === line ? stockSalesPrice(option) : text(option.salesOrderPrice);
+  }
   selectedParents.set(raw, links);
 }
 

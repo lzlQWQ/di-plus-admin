@@ -327,6 +327,17 @@
                   @rolls="pasteRolls(record, $event)"
                   v-on="{ change: setLine.bind(null, record, column.dataIndex) }"
                 />
+                <div v-if="column.dataIndex === 'price' && orderPrice(record)" class="summary order-price">
+                  来源销售单价 {{ displayDecimal(orderPrice(record)) }} 元
+                  <a-button
+                    v-if="cellWrite(record, 'price') && text(record.price) !== orderPrice(record)"
+                    type="link"
+                    size="small"
+                    :disabled="busy"
+                    @click="useOrderPrice(record)"
+                    >采用销售单价</a-button
+                  >
+                </div>
                 <a-button
                   v-if="column.dataIndex === 'price' && quoteVisible(record)"
                   class="choose-price"
@@ -531,6 +542,7 @@
     fromLot,
     copyStockParents,
     rememberStockParent,
+    stockSalesPrice,
     choices,
     parseRolls,
     type LotChoice,
@@ -553,6 +565,7 @@
   names.quantity = quantityTitle(kind);
   if (kind === 'sale') names.receiptImage = '出库凭图';
   names.sourceLineId = kind === 'sale' ? '配货单行' : '销售出库单行';
+  if (kind === 'sale') names.price = '出库单价（元）';
   if (kind === 'frame') names.barcode = '辅料唯一码';
   if (kind === 'otherin') names.barcode = '期初条码';
   if (kind === 'salereturn') {
@@ -800,6 +813,36 @@
     if (changed.size) extra.design.queue('详情·按箱试算');
   }
   const quote = ref<{ row: Line; customerId: string; date: string; styleId: string; skuId?: string; color: string; size: string; price?: string }>();
+  // 参考价和实际出库价各走各自的授权，选用前后都按当前客户、批次与精确来源复核。
+  const adopted = new WeakMap<Line, string>();
+  function orderPrice(row: Line) {
+    if (kind !== 'sale' || !text(draft.value.customerId) || !user.hasPermission('sales:order:query')) return;
+    const price = stockSalesPrice(row);
+    if (!price || numberIssue(kind, 'price', price)) return;
+    if (!['customerId', 'lotId', 'skuId', 'po', 'price'].every((key) => canView(kind, key, row))) return;
+    if (!['status', 'number', 'customerId', 'lines', 'skuId', 'po', 'price'].every((key) => user.canViewField('salesOrder', key))) return;
+    if (row.sourceLineId
+      ? !canView(kind, 'sourceLineId', row) || !user.canViewField('stockAllocate', 'salesLineId')
+      : !canView(kind, 'salesLineId', row)) return;
+    return price;
+  }
+  function useOrderPrice(row: Line) {
+    const price = orderPrice(row);
+    if (busy.value || !price || !cellWrite(row, 'price') || text(row.price) === price) return;
+    const snapshot = () => [draft.value.customerId, draft.value.warehouseId, row.sourceLineId, row.salesLineId, row.lotId, row.skuId, row.po, row.price];
+    const previous = snapshot();
+    const apply = () => {
+      if (!isCurrentSession(session) || busy.value || !cellWrite(row, 'price') || !lines.value.includes(row)
+        || price !== orderPrice(row) || snapshot().some((value, index) => value !== previous[index])) {
+        message.warning('单据、来源或权限已变化，请重新核对销售单价');
+        return;
+      }
+      setLine(row, 'price', price);
+      if (text(row.price) === price) adopted.set(row, price);
+    };
+    if (text(row.price)) ask('确认用来源销售单价替换已填出库单价？', apply);
+    else apply();
+  }
   const salePricing = computed(() => kind === 'sale' && canQuoteSale());
   function quoteVisible(row: Line) {
     return salePricing.value && cellWrite(row, 'price') &&
@@ -942,6 +985,7 @@
       if (key === 'lotId') return 152;
       if (key === 'product') return 158;
     }
+    if (kind === 'sale' && key === 'price') return 158;
     if (key === 'unit') return 74;
     if (key === 'salesLineId') return editable.value ? 222 : 176;
     if (key === 'product' || key === 'materialBarcode') return 200;
@@ -1042,7 +1086,13 @@
   function setValue(row: Line, key: string, value?: string, option?: Option) {
     row[key] = value;
     if (key.endsWith('Id')) row[labelKey(key)] = option?.label;
-    if (key === 'salesLineId') rememberStockParent(row, key, option);
+    if (key === 'price') adopted.delete(row);
+    if (key === 'salesLineId') {
+      // 只撤掉本次明确带入且尚未被手工修改的参考价，保留原单价格和独立录入。
+      if (adopted.has(row) && adopted.get(row) === row.price && cellWrite(row, 'price')) row.price = undefined;
+      adopted.delete(row);
+      rememberStockParent(row, key, option);
+    }
   }
 
   const recommendations = ref<Record<string, Option>>({});
@@ -1144,6 +1194,10 @@
     }
     if (key === 'salesLineId' && value && (!option?.skuId || option.skuId !== row.skuId)) {
       message.warning('销售订单行与库存批次的规格不一致，请重新选择');
+      return;
+    }
+    if (kind === 'sale' && key === 'salesLineId' && value && text(option?.salesOrderPo) && option?.salesOrderPo !== row.po) {
+      message.warning('销售订单行与库存批次的 PO 不一致，请重新选择');
       return;
     }
     setValue(row, key, value, option);
@@ -2018,6 +2072,14 @@
   }
   .scanner > p.summary {
     margin-top: 8px;
+  }
+  .order-price {
+    margin-top: 4px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    button {
+      padding-inline: 0;
+    }
   }
   .choose-price {
     display: block;
