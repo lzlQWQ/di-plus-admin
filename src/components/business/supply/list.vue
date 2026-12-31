@@ -175,11 +175,12 @@
             <div v-else-if="!write(key)" class="value">{{ current ? display(current, key) : '—' }}</div>
             <EnumSelect
               v-else-if="key === 'inboundMode'"
-              v-model:value="draft[key]"
+              :value="draft[key]"
               :options="inboundModes"
+              :disabled-option="write('quantity') ? [] : ['FRAME']"
               placeholder="合格入库"
-              :disabled="busy"
-              @change="changed(key)"
+              :disabled="busy || !write('sourceId')"
+              @update:value="changeInboundMode"
             />
             <div v-else-if="key === 'mpsLineId'" class="execution-choice">
               <a-input :value="options.mpsLineId?.[0]?.label" readonly
@@ -503,8 +504,10 @@
       ? current.value ? delivery.update(current.value) : delivery.create()
       : !current.value ? can('add') && canAssignDemand.value : current.value.status === 'DRAFT' && can('update'))
   );
+  const fieldWritable = (k: string) => shown(k) && user.canEditField(resource + (current.value ? '' : 'Create'), k);
   const write = (k: string) =>
-    editable.value && shown(k) && user.canEditField(resource + (current.value ? '' : 'Create'), k) &&
+    editable.value && fieldWritable(k) &&
+    (kind !== 'Inbound' || draft.value.inboundMode !== 'FRAME' || !['inboundMode', 'sourceId'].includes(k) || fieldWritable('quantity')) &&
     ((!delivery && kind !== 'Receipt') || k !== 'demand' || user.hasPermission('order:materialplan:transfer')) &&
     (k !== 'inboundMode' || user.canEditField(resource + (current.value ? '' : 'Create'), 'sourceId')) &&
     (kind !== 'Refund' || k !== 'sourceId' || !current.value || user.canEditField(resource, 'quantity')) &&
@@ -781,10 +784,23 @@
     draft.value.mpsLineId = line.id;
     options.mpsLineId = [{ value: line.id, label: order.number, referenceKeys: { mpsLineId: { source: 'mpsOrder', id: order.id } } }];
   }
+  function changeInboundMode(mode?: string) {
+    if (kind !== 'Inbound' || busy.value || !open.value || !isCurrentSession(openingSession) || !write('inboundMode') || !write('sourceId')) return;
+    if (draft.value.inboundMode === mode) return;
+    // 单框必须按新来源的整框数量入库，进出该模式都不能沿用上个来源的数量。
+    if (mode === 'FRAME' || draft.value.inboundMode === 'FRAME') {
+      if (!write('quantity')) return;
+      delete draft.value.quantity;
+    }
+    if (mode) draft.value.inboundMode = mode;
+    else delete draft.value.inboundMode;
+    changed('inboundMode');
+  }
   function changed(k: string) {
-    if (kind === 'Inbound' && k === 'sourceId' && draft.value.inboundMode === 'FRAME') {
+    if (kind === 'Inbound' && k === 'sourceId' && draft.value.inboundMode === 'FRAME' && write('quantity')) {
       const frame = options.sourceId?.find(option => option.value === draft.value.sourceId);
-      if (frame?.remaining && write('quantity')) draft.value.quantity = frame.remaining;
+      if (frame?.remaining) draft.value.quantity = frame.remaining;
+      else delete draft.value.quantity;
     }
     // 先废弃旧候选请求，防止换源后原卷、库位或订单用料重新带回草稿。
     const clear = kind === 'Inbound' && k === 'inboundMode' ? ['sourceId', 'binId', 'materialBarcode']

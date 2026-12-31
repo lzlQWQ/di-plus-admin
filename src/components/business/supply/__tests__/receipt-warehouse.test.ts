@@ -53,7 +53,10 @@ vi.mock('/@/components/business/design/source-fields.vue', () => ({ default: () 
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: defineComponent({
   setup: (_, {attrs}) => () => h('decimal-number', attrs),
 }) }));
-vi.mock('/@/components/framework/enum-select/index.vue', () => ({ default: () => null }));
+vi.mock('/@/views/business/material/conversion/quantity.vue', () => ({ default: () => null }));
+vi.mock('/@/components/framework/enum-select/index.vue', () => ({ default: defineComponent({
+  setup: (_, { attrs }) => () => h('enum-select', attrs),
+}) }));
 vi.mock('/@/components/support/file-upload/index.vue', () => ({ default: defineComponent({
   setup: (_, { attrs }) => () => h('delivery-images', attrs),
 }) }));
@@ -485,5 +488,95 @@ describe.each(['FabricDelivery', 'AccessoryDelivery'])('采购行开 %s 送货�
     await vm.open(origin);
     expect(close).toHaveBeenCalledOnce();
     expect(api.options).not.toHaveBeenCalled();
+  });
+});
+
+describe('单框入库来源与数量联动', () => {
+  const frame = { value: '9007199254740997', label: '辅料检验单', remaining: '14.0000000001' };
+  async function ready() {
+    const panel = await mount(false, 'Inbound');
+    const mode = async (value?: string) => {
+      const input = all(panel.root).find((el) => el.type === 'enum-select' && el.props.placeholder === '合格入库')!.props;
+      input['onUpdate:value'](value);
+      input.onChange?.(value);
+      await settle();
+    };
+    await mode('FRAME');
+    api.options.mockResolvedValueOnce({ data: [frame] });
+    await panel.select('来源单据')!.onSearch('000A');
+    await settle();
+    expect(api.options).toHaveBeenCalledWith('sourceId', { keyword: '000A', parent: undefined, inboundMode: 'FRAME' });
+    await panel.change('来源单据', frame.value);
+    expect(panel.form()?.quantity).toBe(frame.remaining);
+    Object.assign(panel.form(), { materialBarcode: '000A', binId: '大库' });
+    return { ...panel, mode };
+  }
+  it('清空整框来源同步撤回带入量、框码和库位', async () => {
+    const { change, form } = await ready();
+    await change('来源单据');
+    for (const key of ['sourceId', 'quantity', 'materialBarcode', 'binId']) expect(form()[key]).toBeUndefined();
+    expect(api.save).not.toHaveBeenCalled();
+  });
+  it.each([undefined, 'UNTESTED', 'DEVIATION', 'REENTRY'])('离开整框入库切换至 %s 不夹带旧框量', async mode => {
+    const { form, mode: switchMode, change } = await ready();
+    await switchMode(mode);
+    await change('来源单据', '普通来源');
+    expect(form().sourceId).toBe('普通来源');
+    for (const key of ['quantity', 'materialBarcode', 'binId']) expect(form()[key]).toBeUndefined();
+  });
+  it('换框时只接受新候选的全量，未返回数量时不沿用旧框量', async () => {
+    const { change, form, select } = await ready();
+    const second = { value: '9007199254740999', label: '辅料检验单二', remaining: '2.03' };
+    api.options.mockResolvedValueOnce({ data: [second, { value: 'other', label: '无授权数量' }] });
+    await select('来源单据')!.onSearch('000B');
+    await settle();
+    await change('来源单据', second.value);
+    expect(form().quantity).toBe('2.03');
+    await change('来源单据', 'other');
+    expect(form().quantity).toBeUndefined();
+  });
+  it('普通入库自行填入的数量仍可在普通来源间复核调整', async () => {
+    const { form, change } = await mount(false, 'Inbound');
+    await change('来源单据', 'A');
+    form().quantity = '1.25';
+    await change('来源单据', 'B');
+    expect(form().quantity).toBe('1.25');
+  });
+  it('去掉整框方式后旧查询响应不能恢复来源候选和数量', async () => {
+    const { form, mode, select } = await ready();
+    let resolve!: (value: unknown) => void;
+    api.options.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    const request = select('来源单据')!.onSearch('000C');
+    await mode();
+    resolve({ data: [frame] });
+    await request;
+    await settle();
+    expect(select('来源单据')!.options).toEqual([]);
+    expect(form().quantity).toBeUndefined();
+  });
+  it('既有整框单无数量权限时不更换入库方式和检验单', async () => {
+    api.denied.add('supplyInbound.quantity');
+    api.detail.mockResolvedValue({ data: {
+      id: '20', status: 'DRAFT', version: 1, inboundMode: 'FRAME', sourceId: frame.value, quantity: frame.remaining,
+    } });
+    const { select, vm, root, form } = await mount(true, 'Inbound');
+    await vm.detail('20');
+    await settle();
+    expect(form()?.sourceId).toBe(frame.value);
+    expect(select('来源单据')).toBeUndefined();
+    expect(all(root).some(el => el.props.placeholder === '合格入库')).toBe(false);
+    expect(api.save).not.toHaveBeenCalled();
+  });
+  it('普通入库无数量权限时禁选整框，不影响普通入库的其他选项', async () => {
+    api.denied.add('supplyInbound.quantity');
+    api.detail.mockResolvedValue({ data: { id: '20', status: 'DRAFT', version: 1, sourceId: '100' } });
+    const { vm, root, form } = await mount(true, 'Inbound');
+    await vm.detail('20');
+    await settle();
+    const input = all(root).find(el => el.props.placeholder === '合格入库')!.props;
+    expect(input['disabled-option']).toEqual(['FRAME']);
+    input['onUpdate:value']('FRAME');
+    expect(form()?.sourceId).toBe('100');
+    expect(form()?.inboundMode).toBeUndefined();
   });
 });
