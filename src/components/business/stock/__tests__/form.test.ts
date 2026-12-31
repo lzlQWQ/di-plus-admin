@@ -30,7 +30,10 @@ const api = vi.hoisted(() => ({
   denied: new Set<string>(),
 }));
 vi.mock('/@/lib/axios', () => api);
-vi.mock('/@/api/business/basic/warehouse-rule/warehouse-rule-api', () => ({ recommendWarehouse: api.recommend }));
+vi.mock('/@/api/business/basic/warehouse-rule/warehouse-rule-api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('/@/api/business/basic/warehouse-rule/warehouse-rule-api')>(),
+  recommendWarehouse: api.recommend,
+}));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('ant-design-vue', () => ({
   message: { warning: api.warning, success: vi.fn(), info: vi.fn() },
@@ -1880,7 +1883,7 @@ describe('仓库候选', () => {
     renderVue(Entry, '../components/entry-field.vue');
     const app = renderer.createApp(Entry, { kind: 'transfer', field, warehouseFilter, label: '仓库', row: {} });
     app.provide(ssrContextKey, { modules: new Set() });
-    for (const tag of ['a-select', 'a-auto-complete', 'a-date-picker', 'a-input', 'a-checkbox']) app.component(tag, container(tag));
+    for (const tag of ['a-select', 'a-auto-complete', 'a-date-picker', 'a-input', 'a-checkbox', 'a-button']) app.component(tag, container(tag));
     const root = node('root');
     app.mount(root);
     cleanups.push(() => app.unmount());
