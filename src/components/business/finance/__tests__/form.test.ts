@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
   postRequest: vi.fn(),
   putRequest: vi.fn(),
   warning: vi.fn(),
+  success: vi.fn(),
   confirm: vi.fn(),
 
   denied: new Set<string>(),
@@ -27,13 +28,14 @@ vi.mock('/@/lib/axios', () => api);
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('ant-design-vue', () => ({
-  message: { warning: api.warning, success: vi.fn(), info: vi.fn() },
+  message: { warning: api.warning, success: api.success, info: vi.fn() },
   Modal: { confirm: api.confirm },
   theme: { useToken: () => ({ token: { value: {} } }) },
 }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
+    get permissionVersion() { return revision.value; },
     hasPermission: (permission: string) => !api.denied.has(permission),
     canViewField: (resource: string, key: string) => !api.denied.has(resource + '.' + key),
     canEditField: (resource: string, key: string) => !api.denied.has('write:' + resource + '.' + key),
@@ -139,6 +141,7 @@ renderVue(SubjectPreview, '../components/subject-preview.vue');
 renderVue(Form, '../form.vue');
 renderVue(MatchPanel, '../match-panel.vue');
 
+const revision = VueRuntime.ref(0);
 const cleanups: (() => void)[] = [];
 function mount(kind: Kind, previewOnly = false) {
   const app = renderer.createApp(Form, { kind, previewOnly });
@@ -1066,13 +1069,94 @@ describe('对账与收付核销明细', () => {
     sourceAmount: '199.83',
     sourceRemaining: '187.52',
   };
+  async function signedSources() {
+    const context = mount('receivablestatement');
+    const { editor, root, panel } = context;
+    await editor.showModal();
+    await settle();
+    const field = (label: string) => all(root).find((el) => el.props['aria-label'] === label)!.props;
+    field('往来对象')['onUpdate:value'](record.partnerId);
+    field('币种')['onUpdate:value'](record.currencyId);
+    field('汇率')['onUpdate:value'](record.exchangeRate);
+    await settle();
+    const sale = { ...origin, sourceType: 'SALE', subjectId: '201', amount: '15.34', sourceAmount: '15.34', sourceRemaining: '15.34' };
+    const credit = { ...sale, sourceType: 'SALE_RETURN', sourceLabel: 'RET#1', amount: '-15.34', sourceAmount: '-15.34', sourceRemaining: '-15.34' };
+    panel().draft.lines.push({ ...credit }, { ...sale });
+    await settle();
+    const first = { ...record, lines: [{ ...sale, id: '2016' }] };
+    const last = { ...record, id: '9007199254740993193', lines: [{ ...credit, id: '2017' }] };
+    return { ...context, first, last };
+  }
+  it('出库和退货等额时合单仍拒绝，按来源分成两张非零草稿可分别核对', async () => {
+    const { root, first, last, panel } = await signedSources();
+    await click(root, '保存草稿');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('合计不能为零'));
+    expect(api.postRequest).not.toHaveBeenCalled();
+    api.postRequest.mockResolvedValueOnce({ data: [first.id, last.id] });
+    api.getRequest.mockResolvedValueOnce({ data: first }).mockResolvedValueOnce({ data: last });
+    await click(root, '批量组单');
+    await api.confirm.mock.calls[0][0].onOk();
+    await settle();
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    expect(api.postRequest.mock.calls[0][1].lines).toMatchObject([
+      { sourceId: origin.sourceId, sourceType: 'SALE_RETURN', amount: '-15.34' },
+      { sourceId: origin.sourceId, sourceType: 'SALE', amount: '15.34' },
+    ]);
+    expect(api.getRequest).toHaveBeenCalledTimes(2);
+    expect(api.success).toHaveBeenCalledWith('已保存 2 张草稿，当前为首张');
+    expect(panel().draft).toMatchObject(first);
+  });
+  it.each(['read', 'repeat', 'amount', 'scope', 'version', 'sourceVersion', 'lineId'] as const)('组单中末张回读异常 %s 停止重复新建', async (mode) => {
+    const { root, first, last, editor } = await signedSources();
+    api.postRequest.mockResolvedValueOnce({ data: [first.id, last.id] });
+    api.getRequest.mockResolvedValueOnce({ data: first }).mockImplementationOnce(async () => {
+      if (mode === 'read') throw new Error('模拟退货回读失败');
+      if (mode === 'repeat') return { data: { ...first, id: last.id } };
+      if (mode === 'amount') last.lines[0].amount = '15.34';
+      if (mode === 'version') last.version = -1;
+      if (mode === 'sourceVersion') last.lines[0].sourceVersion++;
+      if (mode === 'lineId') last.lines[0].id = first.lines[0].id;
+      if (mode === 'scope') {
+        api.denied.add('stockSalereturn.sourceLineId');
+        revision.value++;
+        await settle();
+      }
+      return { data: last };
+    });
+    await click(root, '批量组单');
+    await api.confirm.mock.calls[0][0].onOk();
+    await settle();
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    expect(api.success).not.toHaveBeenCalled();
+    expect(content(root)).not.toContain('批量组单');
+    if (mode === 'scope') expect(editor.visible).toBe(false);
+    else expect(all(root).some(el => String(el.props.message).includes('勿重复提交'))).toBe(true);
+  });
+  it('重复来源、确认时换行和拆单后某张折算为零均不得写入', async () => {
+    const { root, panel } = await signedSources();
+    await click(root, '批量组单');
+    const confirm = api.confirm.mock.calls[0][0];
+    panel().draft.lines[1] = { ...panel().draft.lines[0] };
+    await confirm.onOk();
+    confirm.afterClose();
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('已变化'));
+    await click(root, '保存草稿');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('只能选择一次'));
+    panel().draft.lines[1].sourceId = '99';
+    all(root).find(el => el.props['aria-label'] === '汇率')!.props['onUpdate:value']('0.000001');
+    await settle();
+    await click(root, '批量组单');
+    await api.confirm.mock.calls[1][0].onOk();
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('本行单独折算'));
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
   it.each([true, false])('批量组单回填首张草稿，仅在返回完整主键时继续编辑 %s', async (complete) => {
     const kind = 'receivablestatement';
     const sourceType = config(kind).originTypes[0];
     const { editor, root, panel } = mount(kind);
     await editor.showModal();
     await settle();
-    const line = { ...origin, sourceType, amount: origin.sourceAmount, subjectId: '201' };
+    const line = { ...origin, sourceType, sourceRemaining: origin.sourceAmount, amount: origin.sourceAmount, subjectId: '201' };
     const field = (label: string) => all(root).find((el) => el.props['aria-label'] === label)!.props;
     field('往来对象')['onUpdate:value'](record.partnerId);
     field('币种')['onUpdate:value'](record.currencyId);
@@ -1089,7 +1173,9 @@ describe('对账与收付核销明细', () => {
     panel().draft.lines[1].subjectId = '201';
     const first = { ...record, number: 'AR-1007', lines: [{ ...line, id: record.lines[0].id }] };
     api.postRequest.mockResolvedValueOnce({ data: complete ? [first.id, '9007199254740993193'] : [first.id] });
-    if (complete) api.getRequest.mockResolvedValueOnce({ data: first });
+    if (complete) api.getRequest.mockResolvedValueOnce({ data: first }).mockResolvedValueOnce({ data: {
+      ...first, id: '9007199254740993193', lines: [{ ...origins[1], id: '9007199254740993194' }],
+    } });
     await settle();
     await click(root, '批量组单');
     const confirm = api.confirm.mock.calls[0][0];
@@ -1117,7 +1203,8 @@ describe('对账与收付核销明细', () => {
     } else {
       expect(api.getRequest).toHaveBeenCalledTimes(1);
       expect(content(root)).not.toContain('保存草稿');
-      expect(all(root).some((el) => String(el.props.message).includes('已保存'))).toBe(true);
+      expect(all(root).some((el) => String(el.props.message).includes('逐张核对未完成'))).toBe(true);
+      expect(api.success).not.toHaveBeenCalled();
     }
     expect(api.postRequest).toHaveBeenCalledTimes(1);
   });
@@ -1137,7 +1224,7 @@ describe('对账与收付核销明细', () => {
       field('汇率')['onUpdate:value']('1');
       if (meta.account) field(meta.fieldTitles.accountId)['onUpdate:value']('38');
       await settle();
-      api.getRequest.mockResolvedValueOnce({ data: [{ ...origin, sourceType }] });
+      api.getRequest.mockResolvedValueOnce({ data: [{ ...origin, sourceType, sourceRemaining: meta.statement ? origin.sourceAmount : origin.sourceRemaining }] });
       await click(root, '选择来源');
       await settle();
       expect(api.getRequest).toHaveBeenCalledWith(

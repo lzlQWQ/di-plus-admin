@@ -421,10 +421,12 @@ export function useFinanceAccess(kind: Kind) {
       source('stock:sale', 'stockSale', 'number', 'status', 'customerId', 'warehouseId', 'lines', 'lotId', 'quantity', 'price', 'amount');
     return (
       canReadSale &&
-      (type === 'SALE' ||
+      (type === 'SALE' || (user.canViewField('stockSale', 'styleId') &&
         source(
           'stock:salereturn',
           'stockSalereturn',
+          'sourceLineId',
+          'styleId',
           'number',
           'status',
           'customerId',
@@ -434,7 +436,7 @@ export function useFinanceAccess(kind: Kind) {
           'quantity',
           'price',
           'amount'
-        ))
+        )))
     );
   }
   function canPick(type: string, partnerType: string, creating: boolean) {
@@ -607,6 +609,12 @@ export function originIssue(line: Line, statement: boolean) {
   if (!line.sourceId || !line.sourceType || !Number.isSafeInteger(line.sourceVersion)) return '请重新选择有效来源';
   if (!line.amount || !line.sourceAmount || !line.sourceRemaining) return '缺少来源金额，请刷新后重试';
   if (statement && !new Money(line.amount).eq(line.sourceAmount)) return '须等于来源原单金额';
+  if (statement && (line.sourceType === 'SALE' || line.sourceType === 'SALE_RETURN')) {
+    if (!/^[1-9]\d*$/.test(line.sourceId) || (line.sourceVersion ?? -1) < 0) return '请重新选择有效来源';
+    const amount = new Money(line.amount);
+    if (!amount.eq(line.sourceRemaining)) return '出库或退货行已被占用，请重新选择';
+    if (line.sourceType === 'SALE_RETURN' ? amount.gte(0) : amount.lte(0)) return '销售出库应为正数，客户退货应为负数';
+  }
   if (!statement && new Money(line.amount).gt(line.sourceRemaining)) return '超过可用金额 ' + displayDecimal(line.sourceRemaining);
 }
 

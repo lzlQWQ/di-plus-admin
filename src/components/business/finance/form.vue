@@ -502,7 +502,7 @@
   import FreightEstimate from '/@/components/business/finance/freight-estimate.vue';
   import PayableReview from '/@/components/business/finance/payable-review.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
-  import { displayDecimal } from '/@/lib/decimal';
+  import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import { useUserStore } from '/@/store/modules/system/user';
 
   import CommonSelect from '/@/components/system/common-select/index.vue';
@@ -1247,7 +1247,7 @@
     message.warning((index != null ? '第 ' + (index + 1) + ' 行 ' : '') + (titles[key] ?? key) + '，' + issue);
     return undefined;
   }
-  function payload() {
+  function payload(separate = false) {
     const old = original.value;
     for (const key of meta.headers.filter(write)) {
       const text = Reflect.get(draft.value, key)?.trim();
@@ -1288,6 +1288,8 @@
     }
     if (write('lines') && (!old || draftValue(lines.value) !== draftValue(old.lines))) {
       if (!lines.value.length || lines.value.length > 500) return warn('lines', '请填写 1 至 500 行明细', 0);
+      if (separate && lines.value.length > 100) return warn('lines', '批量组单每次最多 100 条来源', 0);
+      const seen = new Set<string>();
       const submitted: Record<string, unknown>[] = [];
       for (const [i, row] of lines.value.entries()) {
         const before = row.id ? prior.value.get(row.id) : undefined;
@@ -1306,12 +1308,20 @@
         }
         const change: Record<string, unknown> = valuesChanged(row, before, meta.editableLine.filter(write));
         if (meta.linked) {
+          const source = row.sourceType + ':' + row.sourceId;
+          if (seen.has(source)) return warn('sourceId', '同一来源只能选择一次', i);
+          seen.add(source);
           if (!before || 'amount' in change || 'sourceType' in change || 'sourceId' in change) {
             if (!canShowOrigin(row) || !view('sourceAmount') || !view('sourceRemaining')) return warn('sourceId', '请检查来源权限', i);
             const invalidOrigin = originIssue(row, meta.statement);
             if (invalidOrigin) return warn('amount', invalidOrigin, i);
           }
           if (!before || 'sourceId' in change || 'sourceType' in change) change.sourceVersion = row.sourceVersion;
+        }
+        // 分单逐张折算，不能用合并后的净额替代本张草稿的校验。
+        if (separate && view('amount') && view('exchangeRate') &&
+          /^-?0\.00$/.test(amounts([row], draft.value.exchangeRate).baseAmount ?? '')) {
+          return warn('amount', '本行单独折算本币后金额为零，请检查汇率和金额', i);
         }
         submitted.push(change);
       }
@@ -1330,12 +1340,12 @@
       )
         patch.lines = submitted;
     }
-    if (view('amount') && totals.value.totalAmount === '0.00') return warn('lines', '原币合计不能为零', 0);
+    if (!separate && view('amount') && totals.value.totalAmount === '0.00') return warn('lines', '原币合计不能为零', 0);
     if (!old && draft.value.advanceSalesId && totals.value.totalAmount) {
       const limitIssue = matchIssue(totals.value.totalAmount, draft.value.advanceRemaining);
       if (limitIssue) return warn('lines', limitIssue, 0);
     }
-    if (view('amount') && view('exchangeRate') && /^-?0\.00$/.test(totals.value.baseAmount ?? ''))
+    if (!separate && view('amount') && view('exchangeRate') && /^-?0\.00$/.test(totals.value.baseAmount ?? ''))
       return warn('exchangeRate', '折算本币后金额为零，请检查汇率和明细金额');
     if (old) {
       if (!Object.keys(patch).length && !extra.dirty.value) {
@@ -1361,10 +1371,10 @@
       emit('reloadList');
     }
   }
-  async function reloadDetail(id: Id, valid: () => boolean, strictVersion = false) {
+  async function reloadDetail(id: Id, valid: () => boolean, strictVersion = false, verified?: FinanceDocument) {
     const old = original.value;
     if (!id || !can('query') || (old && old.id !== id)) throw new Error('无法确认已保存的单据');
-    const { data } = await api.detail(id);
+    const data = verified ?? (await api.detail(id)).data;
     if (!valid()) return false;
     if (!can('query') || data?.id !== id || data.version == null ||
         (old?.version != null && (data.version < old.version || (strictVersion && data.version === old.version)))) {
@@ -1428,7 +1438,12 @@
     (meta.statement || (kind === 'prepayment' && draft.value.partnerType === 'FACTORY')));
   function split() {
     if (!canSplit.value || locked.value) return;
-    ask('按来源分别建立 ' + lines.value.length + ' 张草稿？图片请在拆单后分别上传。', () => save(true));
+    const token = epoch, snapshot = draftValue(tracked.value);
+    ask('按来源分别建立 ' + lines.value.length + ' 张草稿？图片请在拆单后分别上传。', () => {
+      if (!isCurrentSession(session) || token !== epoch || !canSplit.value || locked.value) return;
+      if (snapshot !== draftValue(tracked.value)) return message.warning('本批来源或填写内容已变化，请重新确认');
+      return save(true);
+    });
   }
   // 已有行只按真实主键延续勾选。新行须在保存前后按授权字段唯一匹配，避免同金额、同科目时错选。
   function retainedKeys(record: FinanceDocument) {
@@ -1454,6 +1469,31 @@
     }
     return keys;
   }
+  // 按真实来源行核对每份草稿，不能把返回的第一张当成整批的成功依据。
+  async function readSplit(ids: Id[], current: () => boolean, snapshot: string) {
+    const expected = new Map(lines.value.map(line => [line.sourceType + ':' + line.sourceId, { ...line }]));
+    const verifiedLines = new Set<Id>();
+    let first: FinanceDocument | undefined;
+    if (expected.size !== ids.length || snapshot !== draftValue(tracked.value)) return;
+    for (const id of ids) {
+      if (!current() || !canSplit.value || !can('query')) return;
+      const { data } = await api.detail(id);
+      if (!current() || !canSplit.value || !can('query') || data?.id !== id || data.status !== 'DRAFT' ||
+        data.version == null || !Number.isSafeInteger(data.version) || data.version < 0 ||
+        data.partnerId !== draft.value.partnerId || data.partnerType !== draft.value.partnerType ||
+        data.currencyId !== draft.value.currencyId || data.lines?.length !== 1) return;
+      const row = data.lines[0], key = row.sourceType + ':' + row.sourceId;
+      const pending = expected.get(key);
+      if (!pending || !row.id || !/^[1-9]\d*$/.test(row.id) || verifiedLines.has(row.id) ||
+        !canShowOrigin(row) || !row.amount || !row.subjectId || row.subjectId !== pending.subjectId ||
+        (kind === 'receivablestatement' && row.sourceVersion !== pending.sourceVersion) ||
+        compareNumber(row.amount, pending.amount) !== 0) return;
+      verifiedLines.add(row.id);
+      expected.delete(key);
+      first ??= data;
+    }
+    return !expected.size && snapshot === draftValue(tracked.value) ? first : undefined;
+  }
   async function save(separate = false) {
     if (!editable.value || locked.value || !visible.value || !isCurrentSession(session) || (original.value && !dirty.value)) return;
     const token = epoch;
@@ -1463,19 +1503,25 @@
         collapsed.value = false;
         return;
       }
-      const body = payload();
+      const body = payload(separate);
       if (!body || !editable.value || !isCurrentSession(session)) return;
       const old = original.value;
       const current = () => token === epoch && visible.value && isCurrentSession(session);
       const restore = panel.value?.captureScroll?.();
       let id: Id | undefined;
       const count = lines.value.length;
+      const splitSnapshot = separate ? draftValue(tracked.value) : '';
+      let splitIds: Id[] | undefined;
       try {
         if (separate) {
           if (!canSplit.value || lines.value.length < 2) return;
           // 拆单按来源键顺序落单，留在接口返回的首张真实草稿，避免再次整批提交。
           const ids = (await api.review(splitAction, body))?.data;
-          if (Array.isArray(ids) && ids.length === count && new Set(ids).size === count) id = ids[0];
+          if (Array.isArray(ids) && ids.length === count && new Set(ids).size === count &&
+            ids.every(value => typeof value === 'string' && /^[1-9]\d*$/.test(value))) {
+            splitIds = ids;
+            id = ids[0];
+          }
         } else id = (await api.save(body, extra.design.actionConfig()))?.data;
       } catch (error) {
         if (current()) writeFailed(error, true);
@@ -1485,14 +1531,19 @@
       emit('reloadList', old?.id ?? id);
       try {
         if (!id) throw new Error('保存未返回单据主键');
-        if (!(await reloadDetail(id, current))) return false;
+        const verified = splitIds ? await readSplit(splitIds, current, splitSnapshot) : undefined;
+        if (!current()) return false;
+        if (separate && !verified) throw new Error('组单回执与全部来源不一致');
+        if (!(await reloadDetail(id, current, false, verified))) return false;
         await restore?.();
         if (!current()) return false;
         message.success(separate ? '已保存 ' + count + ' 张草稿，当前为首张' : '已保存草稿');
         return true;
       } catch (error) {
         if (current()) {
-          readbackIssue.value = '已保存草稿，但无法读取最新单据。请关闭后从列表重新打开。';
+          readbackIssue.value = separate
+            ? '批量组单的回执或逐张核对未完成，请按原来源到列表核对，勿重复提交。'
+            : '已保存草稿，但无法读取最新单据。请关闭后从列表重新打开。';
           checked.value = [];
           original.value = undefined;
           draft.value = {};
@@ -1500,7 +1551,7 @@
           pickedPartner.value = undefined;
           pickedCurrency.value = undefined;
           estimatedLines.value.clear();
-          errorReporter.captureError(error);
+          errorReporter.captureError(separate ? new Error('批量组单未完成逐张核对') : error);
         }
         return false;
       }

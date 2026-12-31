@@ -162,6 +162,18 @@ describe('财务页面、授权与接口', () => {
     user.denied.add((access.meta.payable ? 'partnerSupplier' : 'customer') + '.voucherSubjectId');
     expect(access.canBringSubject(doc.partnerType)).toBe(false);
   });
+  it('退货来源需能看到原出库金额和退货来源行，收回退货权限不影响直接出库', () => {
+    const { canPick } = useFinanceAccess('receivablestatement');
+    expect(canPick('SALE_RETURN', 'CUSTOMER', true)).toBe(true);
+    for (const key of ['stockSalereturn.sourceLineId', 'stockSalereturn.styleId', 'stockSale.styleId']) {
+      user.denied.add(key);
+      expect(canPick('SALE_RETURN', 'CUSTOMER', true)).toBe(false);
+      expect(canPick('SALE', 'CUSTOMER', true)).toBe(true);
+      user.denied.clear();
+    }
+    user.denied.add('stockSale.amount');
+    expect(canPick('SALE_RETURN', 'CUSTOMER', true)).toBe(false);
+  });
   it.each(linked)('%s 来源查询权限、写权限及联动字段分离', async (kind) => {
     const access = useFinanceAccess(kind);
     const { meta, view, write, canPick, missing } = access;
@@ -227,7 +239,12 @@ describe('财务页面、授权与接口', () => {
     expect(originIssue({ ...row, amount: '7.51' }, false)).toContain('超过');
     expect(originIssue({ ...row, sourceVersion: undefined }, false)).toContain('重新选择');
     expect(originIssue(row, true)).toContain('原单金额');
-    expect(originIssue({ ...row, sourceType: 'SALE_RETURN', amount: '-18.02', sourceAmount: '-18.02' }, true)).toBeUndefined();
+    const returned = { ...row, sourceType: 'SALE_RETURN', amount: '-18.02', sourceAmount: '-18.02', sourceRemaining: '-18.02' };
+    expect(originIssue(returned, true)).toBeUndefined();
+    expect(originIssue({ ...returned, sourceRemaining: '0.00' }, true)).toContain('占用');
+    expect(originIssue({ ...returned, sourceId: '00' + id }, true)).toContain('重新选择');
+    expect(originIssue({ ...returned, sourceType: 'SALE' }, true)).toContain('正数');
+    expect(originIssue({ ...returned, amount: '1', sourceAmount: '1', sourceRemaining: '1' }, true)).toContain('负数');
   });
   it('预付来源按对象、单据链字段与本位币授权分别过滤', () => {
     const { meta, canPick, missing } = useFinanceAccess('prepayment');
