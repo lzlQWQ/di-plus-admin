@@ -410,6 +410,8 @@
     Receipt: '按采购明细分批收货。保存即占用未收数量。',
     Quality: '一批可分次质检。合格部分入库，不合格部分单独退货。',
     Inbound: '选择质检合格批次和对应库位。审核后过账增加实存。',
+    Reject: '按原收货检验退回未入库的不良品。已特采或已退回的数量不能重复使用。',
+    Return: '选择原入库批次。可退量同时受库存、预留、已退数量和结算占用限制。过账扣减库存，退款需另行核对。',
     Issue: '领用已抵扣的库存时，请同时选择抵扣单。超出用量请走补料。',
     Hold: '按批次预留实存。转拨时先选原批次，再选目标订单需求和已审核的来源抵扣单。普通预留不选转拨来源。',
     Transit: '仅用于未分摊的采购行。保存后预留，到货凭抵扣单领料。加入本批可继续追加。',
@@ -511,6 +513,7 @@
     ((!delivery && kind !== 'Receipt') || k !== 'demand' || user.hasPermission('order:materialplan:transfer')) &&
     (k !== 'inboundMode' || user.canEditField(resource + (current.value ? '' : 'Create'), 'sourceId')) &&
     (kind !== 'Refund' || k !== 'sourceId' || !current.value || user.canEditField(resource, 'quantity')) &&
+    (!['Return', 'Reject'].includes(kind) || k !== 'sourceId' || (fieldWritable('quantity') && (!current.value || !!current.value.sourceId))) &&
     (k !== 'mpsLineId' || (mpsAccess.canPickExecution() && view('productionId') && (!current.value || user.canEditField(resource, 'quantity')))) &&
     (k !== 'productionId' || !draft.value.mpsLineId || user.canEditField(resource + (current.value ? '' : 'Create'), 'mpsLineId')) &&
     (canAssignDemand.value || !['sourceId','demand','mpsId','purchaseId','reservationId'].includes(k)) &&
@@ -796,7 +799,9 @@
     else delete draft.value.inboundMode;
     changed('inboundMode');
   }
-  function changed(k: string) {
+  function changed(k: string, fromOrigin = false) {
+    // 换批次后不能直接沿用旧单数量。转入新单时保留上游已核对的预填值。
+    if (!fromOrigin && ['Return', 'Reject'].includes(kind) && k === 'sourceId' && write('quantity')) delete draft.value.quantity;
     if (kind === 'Inbound' && k === 'sourceId' && draft.value.inboundMode === 'FRAME' && write('quantity')) {
       const frame = options.sourceId?.find(option => option.value === draft.value.sourceId);
       if (frame?.remaining) draft.value.quantity = frame.remaining;
@@ -1140,7 +1145,7 @@
       tab.value = tabs.value.find((item) => item.rows?.length)?.key ?? tabs.value[0]?.key ?? (traceable.value ? 'inspection' : '');
       open.value = true;
       if (origin?.deliveryId && kind === 'Receipt') void suggestWarehouse();
-      else if (origin) changed(origin.field);
+      else if (origin) changed(origin.field, true);
     } finally {
       if (id === generation) {
         cancelOpening = undefined;

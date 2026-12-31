@@ -27,7 +27,7 @@ vi.mock('/@/store/modules/system/user', () => ({
     permissionsReady: true,
     hasPermission: (key: string) => !api.denied.has(key),
     canViewField: (resource: string, key: string) => !api.denied.has(resource + '.' + key),
-    canEditField: () => true,
+    canEditField: (resource: string, key: string) => !api.denied.has(resource + '.edit.' + key),
   }),
 }));
 vi.mock('/@/components/business/design/inline', () => ({
@@ -87,6 +87,37 @@ beforeEach(() => {
 afterEach(() => {
   unmount?.();
   unmount = undefined;
+});
+
+describe('采购退货和未入库不良退货', () => {
+  const original = { ...row, sourceId: '9007199254740993051', sourceIdLabel: '原批次', quantity: '5', bizDate: '2026-12-30',
+    materialBarcode: '00083', remark: '原说明' };
+  it.each(['Return', 'Reject'])('%s 换批重新确认数量，隐藏旧条码并保留备注', async kind => {
+    const { root, vm, props } = await mount(kind);
+    api.getRequest.mockResolvedValueOnce({ data: original });
+    await vm.detail(row.id);
+    await settle();
+    expect(content(root)).toContain('00083');
+    const source = all(root).find(item => item.type === 'a-select' && item.props.value === original.sourceId)!;
+    source.props['onUpdate:value']('9007199254740993052');
+    source.props.onChange('9007199254740993052');
+    await settle();
+    const draft = props('panel').draft;
+    expect(draft.sourceId).toBe('9007199254740993052');
+    expect(draft.quantity).toBeUndefined();
+    expect(draft.remark).toBe(original.remark);
+    expect(content(root)).not.toContain('00083');
+  });
+  it.each(['Return', 'Reject'])('%s 仅有来源编辑权不能移动原批数量', async kind => {
+    api.denied.add('supply' + kind + '.edit.quantity');
+    const { root, vm, props } = await mount(kind);
+    api.getRequest.mockResolvedValueOnce({ data: original });
+    await vm.detail(row.id);
+    await settle();
+    expect(content(root)).toContain('原批次');
+    expect(props('panel').draft.quantity).toBe('5');
+    expect(all(root).some(item => item.type === 'a-select' && item.props.value === original.sourceId)).toBe(false);
+  });
 });
 
 describe('单据详情加载', () => {
