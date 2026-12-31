@@ -1,12 +1,14 @@
 <template>
-  <span v-if="readonly" class="reading">{{ display }}</span>
+  <span v-if="readonly || !visible" class="reading">{{ visible ? display : '—' }}</span>
+  <ArchiveBrowseField v-else-if="field.endsWith('Id')" v-slot="{ browsing }" :key="generation"
+    :request="request" :value="value" :context="row" :label="label" :disabled="!!missingContext || !visible"
+    @choose="choose">
   <a-select
-    v-else-if="field.endsWith('Id')"
     :value="value"
     :options="choices"
     :aria-label="label"
     :placeholder="missingContext || (field === 'skuId' && row.id && !row.skuId ? '历史未分规格' : skuHint || '请选择' + label)"
-    :disabled="!!missingContext"
+    :disabled="browsing || !!missingContext"
     :loading="loading"
     :filter-option="field === 'skuId' ? matchingSku : false"
     :dropdown-style="{ maxWidth: 'min(560px, calc(100vw - 24px))' }"
@@ -14,9 +16,9 @@
     :dropdown-match-select-width="false"
     allow-clear
     show-search
-    @dropdown-visible-change="opened"
-    @search="search"
-    @change="pick"
+    @dropdown-visible-change="opened(!browsing && $event)"
+    @search="!browsing && search($event)"
+    @change="!browsing && pick($event)"
   >
     <template #option="item">
       <span class="sku-option">{{ item.label }}</span>
@@ -30,6 +32,7 @@
       <small v-if="optionNotes.get(item.value)" class="reference-note">{{ optionNotes.get(item.value) }}</small>
     </template>
   </a-select>
+  </ArchiveBrowseField>
   <a-auto-complete
     v-else-if="['color', 'size'].includes(field)"
     :value="value"
@@ -48,7 +51,10 @@
   <a-input v-else :value="value" :aria-label="label" allow-clear @update:value="set" />
 </template>
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
+  import ArchiveBrowseField from '/@/components/business/archive-browse-field.vue';
+  import type { ArchiveOption } from '/@/components/business/archive-options';
+  import { accepts, entryRequest } from '/@/components/business/cooperation/entry-options';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { skuAccess } from '/@/components/business/product/sku/access';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -71,6 +77,11 @@
   // 此处候选依赖单据类型、来源、仓库、物料或款号，不可复用全局平铺候选。
   const props = defineProps<{ kind: Kind; row: Line; field: string; label: string; warehouse?: string; readonly?: boolean }>();
   const emit = defineEmits<{ change: [value?: string, option?: Option] }>();
+  const user = useUserStore();
+  const visible = computed(() => !props.field.endsWith('Id') || canView(props.kind, props.field));
+  const generation = ref(0);
+  const request = computed(() => props.readonly || !visible.value ? undefined :
+    entryRequest(props.kind, props.field, props.row, props.warehouse));
   const value = computed(() => text(props.row[props.field]));
   const display = computed(() => (numeric.has(props.field) ? displayDecimal(value.value) : text(props.row[labelKey(props.field)]) || '—'));
   const missingContext = computed(() => {
@@ -97,7 +108,7 @@
   );
   const loading = ref(false);
   const showing = ref(false);
-  const candidatesVisible = () => showing.value && !loading.value && !props.readonly && !missingContext.value;
+  const candidatesVisible = () => showing.value && !loading.value && visible.value && !props.readonly && !missingContext.value;
   const candidateFields = useCooperationFields<Option>({
     kind: props.kind, fields: [props.field], rows: () => items.value, view: 'list', option: true,
     visible: key => key === props.field && candidatesVisible(),
@@ -124,11 +135,17 @@
     emit('change', text(v));
   }
   function pick(v: unknown) {
-    emit(
-      'change',
-      text(v),
-      items.value.find((o) => o.value === v)
-    );
+    if (props.readonly || !visible.value || missingContext.value) return;
+    const option = items.value.find((o) => o.value === v);
+    if (v != null && (!option || (request.value && !accepts(request.value, option)))) return;
+    emit('change', text(v), option);
+  }
+  function choose(item: ArchiveOption) {
+    const choice = item.cooperation;
+    if (!request.value || !choice || missingContext.value || choice.value !== item.id || choice.label !== item.label ||
+        !accepts(request.value, choice)) return;
+    reset();
+    emit('change', choice.value, choice);
   }
   function reset() {
     showing.value = false;
@@ -147,6 +164,7 @@
     }
   }
   function search(keyword: string) {
+    if (props.readonly || !visible.value || missingContext.value) return;
     clearTimeout(timer);
     ++epoch;
     loading.value = true;
@@ -156,7 +174,7 @@
     timer = setTimeout(() => load(keyword), 240);
   }
   async function load(keyword = '') {
-    if (props.readonly || missingContext.value) return;
+    if (props.readonly || !visible.value || missingContext.value) return;
     const variant = ['color', 'size', 'skuId'].includes(props.field);
     const raw = props.field === 'stockId' && ['fabricissue', 'accessoryissue'].includes(props.kind);
     const parent = raw ? text(props.row.sourceLineId) : variant ? text(props.row.styleId) : props.field === 'mpsId' ? text(props.row.productionId) : undefined;
@@ -173,7 +191,7 @@
         batch || props.field === 'binId' ? props.warehouse : undefined,
         batch ? text(props.row.materialId) : undefined
       );
-      if (token !== epoch || !isCurrentSession(session)) return;
+      if (token !== epoch || !isCurrentSession(session) || !visible.value || props.readonly) return;
       items.value = data.filter((item) => {
         if (props.field !== 'skuId') return true;
         return (!props.row.color || item.color === props.row.color) && (!props.row.size || item.size === props.row.size);
@@ -184,8 +202,15 @@
       if (token === epoch) loading.value = false;
     }
   }
-  watch(() => [props.row, props.kind, props.field, props.warehouse, props.row.materialId, props.row.styleId, props.row.productionId, props.readonly], reset);
+  watch(() => [props.row, props.kind, props.field, props.warehouse, props.row.materialId, props.row.styleId, props.row.productionId,
+    props.row.sourceLineId, props.field === 'skuId' && props.row.color, props.field === 'skuId' && props.row.size,
+    props.readonly, visible.value], reset, { flush: 'sync' });
+  watch(() => [user.loginStamp, user.permissionVersion, user.permissionsReady], () => {
+    ++generation.value;
+    reset();
+  }, { flush: 'sync' });
   onBeforeUnmount(reset);
+  onDeactivated(reset);
   watch(skuHint, reset);
 </script>
 <style scoped>

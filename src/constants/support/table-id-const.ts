@@ -355,6 +355,21 @@ export const TABLE_ID_CONST = {
     ORDER_SUPPLIER_BROWSER: 32023, // 申购与采购供应商
     ORDER_FABRIC_BROWSER: 32024, // 申购与采购面料
     ORDER_ACCESSORY_BROWSER: 32025, // 申购与采购辅料
+    COOP_FACTORY_BROWSER: 32026, // 加工单加工厂
+    COOP_SUPPLIER_BROWSER: 32027, // 外购供应商
+    COOP_EMPLOYEE_BROWSER: 32028, // 外协跟单员
+    COOP_PROCESS_BROWSER: 32029, // 外发工序
+    COOP_CONTRACT_BROWSER: 32030, // 外协合同条款
+    COOP_PRODUCTION_BROWSER: 32031, // 加工来源生产订单
+    COOP_MPS_BROWSER: 32032, // 加工来源制单
+    COOP_SOURCE_BROWSER: 32033, // 外协来源单据
+    COOP_WAREHOUSE_BROWSER: 32034, // 外协出入库仓库
+    COOP_BIN_BROWSER: 32035, // 外协入库库位
+    COOP_CUSTOMER_BROWSER: 32036, // 加工与外购入库客户
+    COOP_STYLE_BROWSER: 32037, // 外协款号
+    COOP_MATERIAL_BROWSER: 32038, // 外协加工物料
+    COOP_SKU_BROWSER: 32039, // 外协入库款色尺码
+    COOP_STOCK_BROWSER: 32040, // 外协领用库存批次
   },
 
   /** 档案使用记录。各目标同名列含义不同，按目标模块独立保存。 */

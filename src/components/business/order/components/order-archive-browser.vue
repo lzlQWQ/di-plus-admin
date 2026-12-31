@@ -22,7 +22,7 @@
         <a-select-option value="code">客户编码</a-select-option>
       </a-select>
       <a-input v-model:value="keyword" allow-clear class="keyword" :disabled="working" :maxlength="100" autofocus
-        :placeholder="request ? '输入关键词查找' + title : itemMode ? '输入款号或款名' : customerField === 'code' ? '输入客户编码' : '输入客户名称'"
+        :placeholder="byCode ? '输入编码或名称' : request ? '输入关键词查找' + title : itemMode ? '输入款号或款名' : customerField === 'code' ? '输入客户编码' : '输入客户名称'"
         :aria-label="request ? '查找' + title : itemMode ? '查找款号或款名' : '查找客户'" @keydown.enter.stop="enter" />
       <a-select v-if="canFilterPermission" v-model:value="permission" class="scope" aria-label="下单许可" :disabled="working"
         :options="permissionOptions" @change="search()" />
@@ -74,11 +74,15 @@
   import type { Id } from '/@/types/id';
 
   import { archiveColumns, archiveOptions, describeArchive, type ArchiveOption, type ArchiveRequest } from '/@/components/business/archive-options';
+  import { codeSearch } from '/@/components/business/cooperation/entry-options';
+  import { useCooperationFields } from '/@/components/business/cooperation/references';
 
   type Candidate = Partial<ArchiveOption> & { id: Id; stage?: string; allowance?: string; extra?: string };
   const props = defineProps<{ kind: 'item' | 'customer' | 'archive'; disabled: boolean; customerId?: Id; request?: ArchiveRequest; label?: string }>();
   const emit = defineEmits<{ close: []; item: [style: ProductionStyle]; customer: [row: CustomerArchiveVO]; choose: [option: ArchiveOption] }>();
   const title = computed(() => props.label || (props.kind === 'item' ? '款号' : '客户'));
+  const cooperation = props.request?.kind === 'cooperation' ? props.request : undefined;
+  const byCode = computed(() => !!cooperation && codeSearch(cooperation));
   const archive = computed(() => props.request && describeArchive(props.request));
   const candidates = shallowRef<ArchiveOption[]>();
   const limited = computed(() => candidates.value && candidates.value.length >= 100 &&
@@ -126,17 +130,25 @@
     ...(showExtra.value ? [{ title: itemMode ? '设计号' : '简称', dataIndex: 'extra', width: 150 }] : []),
     ...(canFilterPermission.value ? [{ title: '下单许可', dataIndex: 'allowance', width: 110 }] : []),
   ].map(column => ({ ...column, headerQuery: 'resize' as const })));
-  const references = useOrderColumns<Candidate>({
+  const references = cooperation ? useCooperationFields<Candidate>({
+    kind: cooperation.module, fields: [cooperation.field], option: true, view: 'list',
+    rows: () => rows.value, subject: row => row.cooperation,
+    visible: () => !props.disabled && !changed.value && !loading.value,
+  }) : useOrderColumns<Candidate>({
     source: () => props.request ? archive.value?.source : itemMode ? 'productItem' : 'customer',
     label: title.value, slot: 'candidate',
     rows: () => rows.value, id: row => row.id, enabled: () => !props.disabled && !changed.value && !loading.value, view: 'list',
   });
 
   const current = (request: number) => token === request && !props.disabled && isCurrentSession(session);
-  function enter(event: KeyboardEvent) {
-    if (event.isComposing || event.keyCode === 229) return;
+  async function enter(event: KeyboardEvent) {
+    if (event.isComposing || event.keyCode === 229 || working.value) return;
     event.preventDefault();
-    void search();
+    const term = keyword.value.trim();
+    await search();
+    // 仅限授权接口返回的唯一精确编码。姓名、条款及模糊匹配均交由用户确认。
+    if (byCode.value && term && total.value === 1 && !changed.value && !error.value &&
+        rows.value[0]?.label?.startsWith(term + ' · ')) await choose(rows.value[0]);
   }
   function reset() {
     keyword.value = '';

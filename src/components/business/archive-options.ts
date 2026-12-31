@@ -7,9 +7,12 @@ import { supplierApi } from '/@/api/business/partner/supplier/supplier-api';
 import { factoryApi } from '/@/api/business/partner/factory/factory-api';
 import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
 import type { OrderSource } from '/@/components/business/order/reference-columns';
+import type { Option } from '/@/api/business/cooperation/cooperation-api';
+import { entryNote, entryOptions, entryTable, type CooperationRequest } from '/@/components/business/cooperation/entry-options';
 
 type SampleField = 'styleId' | 'customerId' | 'factoryId' | 'sourceId' | 'color' | 'size';
 export type ArchiveRequest =
+  | CooperationRequest
   | { kind: 'sales'; field: 'customerId' | 'skuId' }
   | { kind: 'mps' }
   | { kind: 'sample'; module: SampleKind; field: SampleField; parent?: string }
@@ -25,6 +28,8 @@ export interface ArchiveOption {
   color?: string;
   size?: string;
   deliveryDate?: string;
+  cooperation?: Option;
+  note?: string;
 }
 type View = (resource: string, field: string) => boolean;
 export interface Candidates {
@@ -51,6 +56,7 @@ export function sampleRequest(module: SampleKind, field: string, parent?: string
 
 export function describeArchive(request: ArchiveRequest): { tableId: number; source?: OrderSource } {
   switch (request.kind) {
+    case 'cooperation': return { tableId: entryTable(request.field) };
     case 'sales':
       return request.field === 'customerId' ? { tableId: ids.SALES_CUSTOMER_BROWSER, source: 'customer' }
         : { tableId: ids.SALES_SKU_BROWSER, source: 'productBarcode' };
@@ -76,6 +82,10 @@ export function archiveColumns(request: ArchiveRequest, label: string, view: Vie
     columns.push(column(label + '名称', 'name', 270));
   } else {
     columns.push(column(label, 'label', 300));
+    if (request.kind === 'cooperation') {
+      const note = entryNote(request);
+      if (note) columns.push(column(note, 'note', request.field === 'stockId' ? 140 : 220));
+    }
     if (request.kind === 'mps' && view('productionOrder', 'deliveryDate') && view('mpsOrder', 'dueDate'))
       columns.push(column('交期', 'deliveryDate', 135));
     if (request.kind === 'sales' && request.field === 'skuId') {
@@ -99,6 +109,7 @@ function local(rows: ArchiveOption[]): Candidates {
 export async function archiveOptions(request: ArchiveRequest, word: string, pageNum: number, pageSize: number, view: View): Promise<Candidates> {
   const keyword = word.trim() || undefined;
   switch (request.kind) {
+    case 'cooperation': return local(await entryOptions(request, keyword));
     case 'sales': {
       const { data } = await salesApi.options(request.field, keyword);
       return local(data.map(({ id, label, color, size }) => request.field === 'skuId' ? { id, label, color, size } : { id, label }));
