@@ -28,11 +28,12 @@
       <template v-if="issue">
         <div>
           <p>加工领料 · {{ result(plan.approveOut, plan.postOut) }}</p>
-          <span class="note">按原料类别和仓库分别生成领料单。暂不领用的行留空。分仓或分批时，选中该行后点「拆分批次」。其他用料的专供批次和会形成循环加工的批次不可选。</span>
+          <span class="note">按原料类别和仓库分别生成领料单。暂不领用的行留空。分仓或分批时点「拆分批次」。选好仓库和批次后，点「自动分配」按原行号补齐当前用料的空白数量，保留手填值。其他用料的专供批次和会形成循环加工的批次不可选。</span>
         </div>
         <div class="table-btn-block">
           <div class="table-operate-block">
             <a-button :disabled="busy || !list.single" @click="split">拆分批次</a-button>
+            <a-button :disabled="busy || !list.single" @click="allocate">自动分配</a-button>
             <a-button :disabled="busy || !list.targets.length" @click="clearPicks">清空所选</a-button>
             <a-button v-if="table?.hasQuery" :disabled="busy" @click="table.reset()">清空筛选</a-button>
           </div>
@@ -142,6 +143,7 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import EntryField from '/@/components/business/cooperation/components/entry-field.vue';
   import {
+    allocateMaterial,
     buildApproval,
     canGenerate,
     canSkipReceipt,
@@ -281,6 +283,24 @@
     reveal(index + 1);
     list.clear();
     list.locate(next.key);
+  }
+  function allocate() {
+    const row = list.single;
+    if (!row || busy.value || confirmation || !issue.value || !permitted.value || !canGenerate(job.kind, job.plan)) return;
+    if (['warehouseId', 'stockId', 'quantity', 'remaining', 'available'].some((key) => !columns.value.some((col) => col.dataIndex === key)))
+      return message.warning('请在列设置中恢复仓库、批次、用料剩余、批次可用和本次领用量');
+    if (matched.value.length !== picks.value.length) {
+      reveal(0);
+      return message.warning('已清除筛选，请核对全部领料行后再自动分配');
+    }
+    const result = allocateMaterial(plan.value, picks.value, row.raw.sourceLineId);
+    if (typeof result === 'string') return message.warning(result);
+    for (const change of result.changes) change.row.quantity = change.quantity;
+    const summary = '已为当前用料填入 ' + result.changes.length + ' 行';
+    const shortfall = result.remaining !== '0' ? '，尚缺 ' + result.remaining : '';
+    const unused = result.unused ? '，另有 ' + result.unused + ' 行未分配，请清空多余行或调整数量' : '';
+    if (shortfall || unused) message.warning(summary + shortfall + unused);
+    else message.success(summary + '，请核对后审核');
   }
   function clearPicks() {
     const targets = new Set(list.targets);

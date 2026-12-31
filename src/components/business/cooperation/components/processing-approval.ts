@@ -64,6 +64,60 @@ export function canGenerate(kind: Kind, plan: ApprovalPlan) {
 
 const Exact = Decimal.clone({ precision: 80 });
 export const maxPicks = 500;
+const pickQuantity = (value?: string): value is string =>
+  !!value && /^\d{1,18}(?:\.\d{1,8})?$/.test(value) && validQuantity(value);
+
+// 只计算当前用料已经选定的批次。先扣掉整单已填量，再按原行号补空白行，避免重复使用同一批余额。
+export function allocateMaterial(plan: ApprovalPlan, picks: readonly PickRow[], sourceLineId: string) {
+  const raw = plan.raws.find((item) => item.sourceLineId === sourceLineId);
+  if (!raw || !pickQuantity(displayDecimal(raw.quantity))) return '用料剩余量无效，请刷新用料后重选';
+  const selected = picks.filter((row) => row.raw.sourceLineId === sourceLineId);
+  const batches = new Set(selected.map((row) => row.stockId).filter((id): id is string => !!id));
+  if (!batches.size) return '请先为当前用料选择领料仓库和库存批次';
+  const lots = new Map<string, { warehouse: string; limit: Decimal; used: Decimal }>();
+  let remaining = new Exact(displayDecimal(raw.quantity));
+  for (const [index, row] of picks.entries()) {
+    const same = row.raw.sourceLineId === sourceLineId;
+    const { stockId, warehouseId, quantity } = row;
+    if (!same && (!stockId || !batches.has(stockId))) continue;
+    const prefix = '第 ' + (index + 1) + ' 行';
+    if (row.materialId !== raw.materialId || row.raw.kind !== raw.kind || (same && row.raw.quantity !== raw.quantity))
+      return prefix + '用料来源已变化，请刷新用料后重选';
+    if (!stockId && !warehouseId && !quantity) continue;
+    if (!stockId || !warehouseId) return prefix + '请选择领料仓库和库存批次';
+    const available = displayDecimal(row.available);
+    if (!pickQuantity(available)) return prefix + '批次可用量不足，请重新选择';
+    const previous = lots.get(stockId);
+    if (previous && previous.warehouse !== warehouseId) return prefix + '批次仓库不一致，请重新选择';
+    // 重选过同一批时各行快照时间可能不同。按最小可用量计算，提交仍由服务端锁后复核。
+    const limit = Exact.min(previous?.limit ?? available, available);
+    if (quantity && !pickQuantity(quantity)) return prefix + '领用量须为正数，最多 18 位整数、8 位小数';
+    const used = (previous?.used ?? new Exact(0)).plus(quantity || 0);
+    if (used.gt(limit)) return prefix + '累计领用量超过该库存批次的可用数量';
+    lots.set(stockId, { warehouse: warehouseId, limit, used });
+    if (same && quantity) remaining = remaining.minus(quantity);
+  }
+  if (remaining.isNegative()) return '已填领用量超过该用料的剩余数量，请先核对';
+  if (remaining.isZero()) return '当前用料已足量分配';
+  const changes: { row: PickRow; quantity: string }[] = [];
+  let unused = 0;
+  for (const row of selected) {
+    if (row.quantity || !row.stockId) continue;
+    const lot = lots.get(row.stockId)!;
+    const take = Exact.min(remaining, lot.limit.minus(lot.used));
+    if (take.isZero()) {
+      unused++;
+      continue;
+    }
+    changes.push({ row, quantity: take.toFixed() });
+    remaining = remaining.minus(take);
+    lot.used = lot.used.plus(take);
+  }
+  if (!changes.length) return '没有可分配的空白行，请拆分批次或重新选择可用批次';
+  if (picks.filter((row) => row.quantity).length + changes.length > maxPicks) return '一次最多领用 500 个批次';
+  return { changes, remaining: remaining.toFixed(), unused };
+}
+
 export function buildApproval(plan: ApprovalPlan, warehouse: string | undefined, picks: PickRow[], skipReceipt = false): ApprovalInput | string {
   const input: ApprovalInput = {};
   if (plan.inKind && skipReceipt) {
@@ -82,8 +136,7 @@ export function buildApproval(plan: ApprovalPlan, warehouse: string | undefined,
     if (!warehouseId && !stockId && !quantity) continue;
     const prefix = '第 ' + (index + 1) + ' 行';
     if (!warehouseId || !stockId) return prefix + '请选择领料仓库和库存批次';
-    if (!quantity || !/^\d{1,18}(?:\.\d{1,8})?$/.test(quantity) || !validQuantity(quantity))
-      return prefix + '领用量须为正数，最多 18 位整数、8 位小数';
+    if (!pickQuantity(quantity)) return prefix + '领用量须为正数，最多 18 位整数、8 位小数';
     if (!validQuantity(available)) return prefix + '批次可用量不足，请重新选择';
     const sum = (bySource.get(raw.sourceLineId) ?? new Exact(0)).plus(quantity);
     if (sum.gt(displayDecimal(raw.quantity))) return prefix + '累计领用量超过该用料的剩余数量';

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { all, click, container, node, renderer, settle } from '/@/test-utils/renderer';
 import type { ApprovalPlan, ApprovalRaw, Kind } from '/@/api/business/cooperation/cooperation-api';
 import {
+  allocateMaterial,
   ApprovalStopped,
   buildApproval,
   canGenerate,
@@ -22,6 +23,7 @@ const api = vi.hoisted(() => ({
   denied: new Set<string>(),
   live: true,
   warning: vi.fn(),
+  success: vi.fn(),
   confirm: vi.fn(),
 }));
 vi.mock('/@/lib/axios', () => api);
@@ -36,7 +38,7 @@ vi.mock('/@/store/modules/system/user', () => ({
 }));
 vi.mock('ant-design-vue', () => ({
   theme: { useToken: () => ({ token: ref({}) }) },
-  message: { warning: api.warning },
+  message: { warning: api.warning, success: api.success },
   Modal: { confirm: api.confirm },
 }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
@@ -252,6 +254,97 @@ describe('加工审核与自动单据', () => {
     expect(flow.approval.value).toBeUndefined();
     expect(api.postRequest).toHaveBeenCalledTimes(2);
   });
+  it('跨仓按原始顺序分配，只扣同批占用，保留后填的手工数量和独立来源', () => {
+    const first = { ...pick, quantity: undefined, available: '2' };
+    const second = { ...pick, key: 'b', quantity: undefined, stockId: '11', warehouseId: '4', available: '1' };
+    const manual = { ...pick, key: 'c', stockId: '12', quantity: '0.25' };
+    const another = { ...pick, key: 'd', raw: { ...raw, sourceLineId: '999999999999999999' }, available: '0.8', quantity: '0.5' };
+    const picks = [first, second, manual, another];
+    const proposal = allocateMaterial({ ...plan, raws: [raw, another.raw] }, picks, raw.sourceLineId);
+    expect(proposal).toEqual({
+      changes: [{ row: first, quantity: '0.3' }, { row: second, quantity: '0.45000001' }],
+      remaining: '0',
+      unused: 0,
+    });
+    expect(picks.map((row) => row.quantity)).toEqual([undefined, undefined, '0.25', '0.5']);
+  });
+
+  it('相同批次不会重复占用，欠量不强塞给最后一行，八位小数无损', () => {
+    const first = { ...pick, quantity: undefined, available: '1' };
+    const repeated = { ...first, key: 'again', available: '1.5' };
+    expect(allocateMaterial(plan, [first, repeated], raw.sourceLineId)).toEqual({
+      changes: [{ row: first, quantity: '1' }], remaining: '0.00000001', unused: 1,
+    });
+    const last = { ...first, key: 'last', stockId: '12', available: '1E-8' };
+    expect(allocateMaterial(plan, [first, last], raw.sourceLineId)).toEqual({
+      changes: [{ row: first, quantity: '1' }, { row: last, quantity: '0.00000001' }], remaining: '0', unused: 0,
+    });
+  });
+
+  it('超出安全整数的数量按原文计算，空库存、错误仓和已超额的手填量整组拒绝', () => {
+    const large = { ...raw, quantity: '999999999999999999.00000001' };
+    const first = { ...pick, raw: large, quantity: '999999999999999999', available: large.quantity };
+    const last = { ...first, key: 'b', quantity: undefined };
+    expect(allocateMaterial({ ...plan, raws: [large] }, [first, last], raw.sourceLineId)).toEqual({
+      changes: [{ row: last, quantity: '0.00000001' }], remaining: '0', unused: 0,
+    });
+    const blank = { ...pick, quantity: undefined };
+    expect(allocateMaterial(plan, [{ ...blank, available: undefined }], raw.sourceLineId)).toContain('可用量不足');
+    expect(allocateMaterial(plan, [blank, { ...pick, warehouseId: '4' }], raw.sourceLineId)).toContain('仓库不一致');
+    expect(allocateMaterial(plan, [blank, { ...pick, quantity: '2' }], raw.sourceLineId)).toContain('超过');
+    expect(allocateMaterial(plan, [blank, { ...pick, quantity: '0.000000001' }], raw.sourceLineId)).toContain('8 位');
+    expect(allocateMaterial(plan, [blank], '无关原料')).toContain('刷新');
+    expect(blank.quantity).toBeUndefined();
+  });
+
+  it('超过 500 批不生成局部结果，已经足量时不会覆盖已有选择', () => {
+    const used = Array.from({ length: 500 }, (_, index) => ({ ...pick, key: 'p' + index, quantity: '0.001' }));
+    expect(allocateMaterial(plan, [...used, { ...pick, quantity: undefined }], raw.sourceLineId)).toContain('500');
+    expect(allocateMaterial(plan, [{ ...pick, quantity: raw.quantity }], raw.sourceLineId)).toContain('已足量');
+  });
+
+  it('自动分配只填本次草稿，筛选后先核对全部行，重复点击不重复提交', async () => {
+    const job: ApprovalJob = { kind: 'material', plan, row: source, submit: vi.fn(), cancel: vi.fn(), reload: vi.fn() };
+    const app = renderer.createApp(Picker, { job });
+    app.provide(ssrContextKey, { modules: new Set() });
+    for (const name of ['modal', 'space', 'button', 'empty', 'typography-text', 'pagination']) app.component('a-' + name, container(name));
+    const root = node('root');
+    app.mount(root);
+    cleanups.push(() => app.unmount());
+    await settle();
+    const field = (name: string, index = 0) => all(root).filter((n) => n.type === 'entry' && n.props.field === name)[index].props;
+    const table = () => all(root).find((n) => n.type === 'table')!.props;
+    field('warehouseId').onChange('4', { label: '入库仓' });
+    field('warehouseId', 1).onChange('3', { label: '原料仓' });
+    field('stockId').onChange('9', { label: '原批', available: '0.5' });
+    table().rowSelection.onChange([field('stockId').row.key]);
+    await settle();
+    await click(root, '拆分批次');
+    field('warehouseId', 2).onChange('5', { label: '另一仓' });
+    field('stockId', 1).onChange('10', { label: '另一批', available: '2' });
+    table().rowSelection.onChange([field('stockId').row.key]);
+    await settle();
+    table().filterOut();
+    await settle();
+    await click(root, '自动分配');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('核对全部领料行'));
+    expect(field('stockId').row.quantity).toBeUndefined();
+    await click(root, '自动分配');
+    expect(field('stockId').row.quantity).toBe('0.5');
+    expect(field('stockId', 1).row.quantity).toBe('0.50000001');
+    await click(root, '自动分配');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('已足量'));
+    expect(job.submit).not.toHaveBeenCalled();
+    await click(root, '确认审核并生成');
+    expect(job.submit).toHaveBeenCalledExactlyOnceWith({
+      inWarehouseId: '4',
+      rawPicks: [
+        { sourceLineId: raw.sourceLineId, warehouseId: '3', stockId: '9', quantity: '0.5' },
+        { sourceLineId: raw.sourceLineId, warehouseId: '5', stockId: '10', quantity: '0.50000001' },
+      ],
+    });
+  });
+
   it('弹窗按原料选仓和批次，换仓需确认，拆批后提交实际数量', async () => {
     const job: ApprovalJob = { kind: 'material', plan, row: source, submit: vi.fn(), cancel: vi.fn(), reload: vi.fn() };
     const app = renderer.createApp(Picker, { job });
