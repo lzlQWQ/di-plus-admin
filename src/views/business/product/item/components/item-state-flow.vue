@@ -55,13 +55,14 @@
   import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
-  import { flowInput } from '/@/api/business/product/item/item-model';
+  import { flowInput, type ItemStage } from '/@/api/business/product/item/item-model';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import type { Id } from '/@/types/id';
 
   const props = defineProps<{
     targets: Item[];
+    stage?: ItemStage;
     blocked?: string;
     refreshTargets?: (batch: Item[], current: () => boolean, nextDesignFlag?: boolean) => Promise<Map<Id, Item> | undefined>;
     changeState?: (write: (row: Item) => Promise<unknown>, success: string, check: ItemStateCheck) => Promise<boolean | undefined>;
@@ -69,6 +70,16 @@
   const user = useUserStore();
   const view = (field: string) => user.canViewField('productItem', field);
   const permitted = (key: Action) => allowed(user, key);
+  // 详情只认已读主档，列表按入口显示方向。全部入口保留两个方向及混选原因。
+  function available(key: Action) {
+    if (!permitted(key)) return false;
+    if (key !== 'design' && key !== 'formalize') return true;
+    if (props.changeState) {
+      const flag = props.targets[0]?.designFlag;
+      return typeof flag === 'boolean' && flag === (key === 'formalize');
+    }
+    return props.stage === 'all' || props.stage === (key === 'design' ? 'formal' : 'design');
+  }
   const action = ref<Action>();
   const confirmation = computed(() => action.value ? '确认' + commands[action.value].label : '');
   const selected = shallowRef<Item[]>([]);
@@ -108,7 +119,7 @@
     if (view('parts') && rows.some((row) => row.parts?.length)) return '已有套装组成，不能转设计款';
     return '';
   }
-  const buttons = computed(() => actions.filter(permitted)
+  const buttons = computed(() => actions.filter(available)
     .map((key) => ({ key, label: commands[key].label, reason: busy.value ? '正在处理' : reason(key) })));
   const notice = computed(() => {
     if (busy.value || !action.value) return '';
@@ -118,7 +129,7 @@
     return reason(action.value);
   });
   function begin(key: Action) {
-    if (action.value || busy.value || !permitted(key) || reason(key)) return;
+    if (action.value || busy.value || !available(key) || reason(key)) return;
     session = captureSession();
     selected.value = props.targets.map((row) => ({
       id: row.id, version: row.version, code: view('code') ? row.code : undefined, name: view('name') ? row.name : undefined,
@@ -140,7 +151,7 @@
 
   async function submit() {
     const key = action.value;
-    if (!key || busy.value || !permitted(key) || notice.value || !isCurrentSession(session)) return;
+    if (!key || busy.value || !available(key) || notice.value || !isCurrentSession(session)) return;
     const snapshot = session;
     const current = () => action.value === key && session === snapshot && isCurrentSession(snapshot) && permitted(key);
     const batch = selected.value;

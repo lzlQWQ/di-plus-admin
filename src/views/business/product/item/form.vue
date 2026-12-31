@@ -845,7 +845,7 @@
   function permissionsChanged() {
     if (open.value) forgetRecord('登录或权限已变化，请重新打开款号核对。');
   }
-  watch([() => user.sessionGeneration, () => user.permissionVersion, () => user.permissionsReady], permissionsChanged, { flush: 'sync' });
+  watch([() => user.id, () => user.sessionGeneration, () => user.permissionVersion, () => user.permissionsReady], permissionsChanged, { flush: 'sync' });
   watch(() => stages.value.join(','), () => {
     if (original.value || loading.value || creatingDesign.value !== undefined) permissionsChanged();
   }, { flush: 'sync' });
@@ -895,8 +895,11 @@
       }
       fill(item, copying);
       await nextTick();
-      if(notifyOpen&&item?.id&&request===seq&&design.callable('详情','click'))void design.runHook('详情',[item.id]);
-      if (request === seq) panel.value?.resetChanges();
+      if (request !== seq || !isCurrentSession(session)) return;
+      if (notifyOpen && item?.id && design.callable('详情', 'click')) void design.runHook('详情', [item.id]);
+      panel.value?.resetChanges();
+      // 列表和跨模块链接按本次读取的阶段定位。复制、内建子款和未授权字段不改变入口。
+      if (!copying && item && !item.ownerSetId && stages.value.length && typeof item.designFlag === 'boolean') return item.designFlag;
     } catch (error) {
       if (request === seq && isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
     } finally {

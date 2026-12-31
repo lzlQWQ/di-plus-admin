@@ -147,6 +147,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
 }));
 
 const staff = reactive({
+  id: '101',
   permissionVersion: 1,
   sessionGeneration: 1,
   permissionsReady: true,
@@ -232,6 +233,7 @@ async function start(input?: Item, copying = false, initialDesignFlag?: boolean)
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  staff.id = '101';
   staff.denied.clear();
   staff.hidden.clear();
   staff.locked.clear();
@@ -656,7 +658,7 @@ describe('款号详情主档审核和阶段切换', () => {
     const { root, draft, selectTab, tab } = await start(item(), false, true);
     expect(stage(root)).toBe('正式款');
     await selectTab('materials');
-    expect(reason(root, '转正式款')).toContain('仅设计款');
+    expect(button(root, '转正式款')).toBeUndefined();
     await click(root, '转设计款');
     api.detail.mockResolvedValueOnce({ data: item({ designFlag: true, version: 8 }) });
     await click(root, '确认转设计款');
@@ -664,7 +666,7 @@ describe('款号详情主档审核和阶段切换', () => {
     expect(api.reload).toHaveBeenLastCalledWith(longId, true);
     expect(stage(root)).toBe('设计款');
     expect(tab()).toBe('materials');
-    expect(reason(root, '转设计款')).toContain('仅正式款');
+    expect(button(root, '转设计款')).toBeUndefined();
     await click(root, '转正式款');
     expect(content(root)).toContain('另行生成');
     api.detail.mockResolvedValueOnce({ data: item({ version: 9 }) });
@@ -675,6 +677,50 @@ describe('款号详情主档审核和阶段切换', () => {
     expect(tab()).toBe('materials');
     expect(draft()).toMatchObject({ code: 'KH01', version: 9 });
     expect(api.generate).not.toHaveBeenCalled();
+  });
+  it('只读详情按服务端阶段显示，未取得阶段时不猜测，复制及套装子款不切换入口', async () => {
+    staff.denied.add('product:item:update');
+    staff.denied.add('product:item:design');
+    const { root, panel, props } = await start(item({ designFlag: true }));
+    expect(stage(root)).toBe('设计款');
+    expect(button(root, '转正式款')).toBeDefined();
+    expect(button(root, '转设计款')).toBeUndefined();
+    expect(button(root, '保存')).toBeUndefined();
+    expect(props()['save-changes']).toBeUndefined();
+    api.detail.mockResolvedValueOnce(result({ designFlag: false }));
+    expect(await panel.showModal({ id: longId })).toBe(false);
+    await settle();
+    expect(stage(root)).toBe('正式款');
+    expect(button(root, '转设计款')).toBeUndefined();
+    api.detail.mockResolvedValueOnce(result());
+    expect(await panel.showModal({ id: longId })).toBeUndefined();
+    await settle();
+    expect(stage(root)).toBe('');
+    expect(button(root, '转正式款')).toBeUndefined();
+    expect(button(root, '转设计款')).toBeUndefined();
+    api.detail.mockResolvedValueOnce(result({ designFlag: true, ownerSetId: '41' }));
+    expect(await panel.showModal({ id: longId, ownerSetId: '41' })).toBeUndefined();
+    api.detail.mockResolvedValueOnce(result({ designFlag: true }));
+    expect(await panel.showModal({ id: longId }, true)).toBeUndefined();
+  });
+  it('切换账号时上一账号的详情、待确认操作和迟到读取都不能沿用', async () => {
+    const { root, panel, draft } = await start(item());
+    await click(root, '转设计款');
+    const submit = button(root, '确认转设计款')!;
+    staff.id = '102';
+    await settle();
+    expect(draft().id).toBeUndefined();
+    expect(content(root)).not.toContain('KH01');
+    await submit.props.onClick();
+    expect(api.toDesign).not.toHaveBeenCalled();
+    let finish!: (result: unknown) => void;
+    api.detail.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const pending = panel.showModal({ id: longId });
+    staff.id = '103';
+    finish(result({ designFlag: true }));
+    expect(await pending).toBeUndefined();
+    expect(draft().id).toBeUndefined();
+    expect(content(root)).not.toContain('设计款');
   });
   it('主档、动态字段和路线草稿均阻止流转，确认窗口打开后还要重新判断', async () => {
     const routeChanged = ref(false);

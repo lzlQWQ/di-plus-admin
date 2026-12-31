@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, reactive, ref, type App } from 'vue';
 import { all, click, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
 import ItemList from '../list.vue';
+import { mergeColumn, type TableColumn } from '/@/components/support/table-operator/table-column-merge';
 
 const api = vi.hoisted(() => ({
   page: vi.fn(),
@@ -26,6 +27,8 @@ const api = vi.hoisted(() => ({
   leave: vi.fn(),
   close: vi.fn(),
   opened: vi.fn(),
+  showModal: vi.fn(),
+  pictures: vi.fn(),
 }));
 vi.mock('vue', async (load) => ({ ...(await load<typeof import('vue')>()), vShow: {} }));
 vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: api }));
@@ -77,13 +80,24 @@ vi.mock('../form.vue', async () => {
     default: defineComponent({
       inheritAttrs: false,
       setup(_, { attrs, expose }) {
-        expose({ beforeLeave: api.leave, close: api.close, get open() { return api.opened(); } });
+        expose({ beforeLeave: api.leave, close: api.close, showModal: api.showModal, get open() { return api.opened(); } });
         return () => h('form-stub', attrs);
       },
     }),
   };
 });
-vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('grid') }));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
+  default: defineComponent({
+    inheritAttrs: false,
+    setup(_, { attrs, slots }) {
+      return () => {
+        const column = (attrs.columns as { dataIndex: string }[]).find(col => col.dataIndex === 'designFlag');
+        const data = (attrs['data-source'] ?? attrs.dataSource) as { designFlag?: boolean }[];
+        return h('grid', attrs, column ? data.flatMap(record => slots.bodyCell?.({ column, record, text: record.designFlag }) ?? []) : []);
+      };
+    },
+  }),
+}));
 vi.mock('/@/components/framework/record-panel/index.vue', async () => {
   const { defineComponent, h } = await import('vue');
   return {
@@ -103,7 +117,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', async () => {
 const first = '9223372036854775806';
 const second = '9223372036854775807';
 const row = (id: string, version: number, volume?: string) => ({ id, code: id === first ? 'A' : 'B', version, volume });
-type ListRow = ReturnType<typeof row> & { categoryId?: string; designDescription?: string; theme?: string; orderAllowedFlag?: boolean; orderAllowedTime?: string };
+type ListRow = ReturnType<typeof row> & { categoryId?: string; designFlag?: boolean; designDescription?: string; theme?: string; orderAllowedFlag?: boolean; orderAllowedTime?: string };
 const page = (...list: ListRow[]) => ({ data: { list, total: list.length } });
 const initial = page(row(first, 3), row(second, 7, '2.1000'));
 const staff = reactive({
@@ -112,9 +126,11 @@ const staff = reactive({
   sessionGeneration: 1,
   permissionVersion: 'a',
   writable: true,
+  pictures: false,
   hidden: new Set<string>(),
   denied: new Set<string>(),
   hasPermission(action: string) {
+    if (this.pictures && ['product:item:pictures', 'support:file:upload'].includes(action)) return !this.denied.has(action);
     return !this.denied.has(action) && [
       'product:item:query',
       'product:item:add',
@@ -134,16 +150,21 @@ const staff = reactive({
     ].includes(action);
   },
   canViewField(_: string, field: string) {
+    if (field === 'images') return this.pictures && !this.hidden.has(field);
     return !this.hidden.has(field) && ['code', 'volume', 'approvedFlag', 'designFlag', 'disabledFlag', 'quoteSubmittedFlag',
       'orderAllowedFlag', 'orderAllowedTime', 'categoryId', 'name', 'designDescription', 'theme', 'colors'].includes(field);
   },
   canEditField(_: string, field: string) {
+    if (field === 'images') return this.pictures && this.writable;
     return ['categoryId', 'volume', 'designDescription', 'theme', 'colors'].includes(field) && this.writable;
   },
 });
 let app: App<TestNode>;
 beforeEach(() => {
   staff.writable = true;
+  staff.pictures = false;
+  staff.permissionsReady = true;
+  staff.permissionVersion = 'a';
   staff.id = '101';
   staff.hidden.clear();
   staff.denied.clear();
@@ -224,6 +245,196 @@ describe('按正式款、设计款和全部进入档案', () => {
     await settle();
   };
   const initialFlag = (screen: Awaited<ReturnType<typeof mount>>) => screen.find('form-stub')[0].props['initial-design-flag'];
+  const button = (screen: Awaited<ReturnType<typeof mount>>, label: string) =>
+    screen.find('button').find(entry => content(entry).trim() === label);
+  it('各入口分别显示可执行的转款方向和复制目标，全部入口保留双向', async () => {
+    const screen = await mount();
+    expect(button(screen, '转设计款')).toBeDefined();
+    expect(button(screen, '转正式款')).toBeUndefined();
+    expect(button(screen, '复制新增正式款')).toBeDefined();
+    const old = button(screen, '转设计款')!;
+    await choose(screen, 'design');
+    expect(button(screen, '转设计款')).toBeUndefined();
+    expect(button(screen, '转正式款')).toBeDefined();
+    expect(button(screen, '新建设计款')).toBeDefined();
+    screen.grid().rowSelection.onChange([first]);
+    await settle();
+    await old.props.onClick();
+    expect(button(screen, '确认转设计款')).toBeUndefined();
+    await click(screen.root, '复制新增设计款');
+    expect(api.showModal).toHaveBeenLastCalledWith(expect.objectContaining({ id: first }), true);
+    await choose(screen, 'all');
+    expect(button(screen, '转设计款')).toBeDefined();
+    expect(button(screen, '转正式款')).toBeDefined();
+    expect(button(screen, '复制新增正式款')).toBeDefined();
+    staff.denied.add('product:item:formalize');
+    await settle();
+    expect(button(screen, '转正式款')).toBeUndefined();
+    expect(button(screen, '转设计款')).toBeDefined();
+  });
+  it('只读账号可见阶段，历史列布局保留列宽与显隐，失权后旧配置不能恢复红字', async () => {
+    staff.writable = false;
+    for (const code of ['add', 'update', 'design', 'formalize']) staff.denied.add('product:item:' + code);
+    api.page.mockResolvedValueOnce(page({ ...row(first, 3), designFlag: false }, row(second, 7)));
+    const screen = await mount();
+    expect(button(screen, '新建正式款')).toBeUndefined();
+    expect(button(screen, '转设计款')).toBeUndefined();
+    expect(screen.find('strong').map(content)).toEqual(['正式款']);
+    expect(content(screen.find('grid')[0])).toBe('正式款—');
+    const operator = () => screen.find('operator')[0].props;
+    const allowed = operator().modelValue as TableColumn[];
+    const keys = () => screen.grid().columns.map((col: TableColumn) => col.dataIndex);
+    expect(keys().indexOf('designFlag')).toBe(keys().indexOf('code') + 1);
+    const legacy = mergeColumn(allowed.map(col => ({ ...col })), [
+      { columnKey: 'code', sort: 2, width: 210, showFlag: true },
+      { columnKey: 'name', sort: 1, showFlag: false },
+    ]).newColumns.filter(col => col.showFlag);
+    operator()['onUpdate:modelValue'](legacy);
+    await settle();
+    expect(keys()).toContain('designFlag');
+    expect(keys()).not.toContain('name');
+    expect(screen.grid().columns.find((col: TableColumn) => col.dataIndex === 'code').width).toBe(210);
+    operator()['onUpdate:modelValue'](legacy.filter(col => col.dataIndex !== 'designFlag'));
+    await settle();
+    expect(screen.find('strong')).toHaveLength(0);
+    expect(switcher(screen).value).toBe('formal');
+    staff.hidden.add('designFlag');
+    await settle();
+    operator()['onUpdate:modelValue'](legacy);
+    await settle();
+    expect(keys()).not.toContain('designFlag');
+    expect(switcher(screen)).toBeUndefined();
+    expect(screen.find('strong')).toHaveLength(0);
+  });
+  it('过期表头的阶段筛排不能覆盖当前入口，导出和查询一致', async () => {
+    const screen = await mount();
+    Object.assign(screen.grid().query, {
+      designFlag: false,
+      headerFilters: [{ field: 'designFlag', value: false }, { field: 'code', value: 'A' }],
+      headerSort: { field: 'designFlag', asc: true },
+    });
+    await choose(screen, 'design');
+    const sent = api.page.mock.calls.at(-1)?.[0];
+    expect(sent).toMatchObject({ designFlag: true, headerFilters: [{ field: 'code', value: 'A' }] });
+    expect(sent).not.toHaveProperty('headerSort');
+    await click(screen.root, '导出');
+    expect(api.exportExcel).toHaveBeenCalledWith(sent);
+  });
+  it('只改变角色资料范围也清除旧选择、筛选和导出，旧页迟到不覆盖新权限结果', async () => {
+    const screen = await mount();
+    const grid = screen.grid;
+    grid().rowSelection.onChange([first]);
+    Object.assign(grid().query, { keyword: '旧范围', categoryId: '72' });
+    await settle();
+    let finishOld!: (response: unknown) => void;
+    let finishNew!: (response: unknown) => void;
+    api.page.mockReturnValueOnce(new Promise(resolve => { finishOld = resolve; }));
+    const firstRead = screen.find('operator')[0].props.refresh();
+    api.page.mockReturnValueOnce(new Promise(resolve => { finishNew = resolve; }));
+    staff.permissionVersion += '-role';
+    await settle();
+    expect(grid()['data-source']).toHaveLength(0);
+    expect(grid().rowSelection.selectedRowKeys).toEqual([]);
+    expect(button(screen, '导出')?.props.disabled).toBe(true);
+    expect(api.page.mock.calls.at(-1)?.[0]).not.toHaveProperty('keyword');
+    expect(api.page.mock.calls.at(-1)?.[0]).not.toHaveProperty('categoryId');
+    finishNew(page(row(second, 10)));
+    await settle();
+    finishOld(page(row(first, 3)));
+    await firstRead;
+    await settle();
+    expect(grid()['data-source']).toEqual([row(second, 10)]);
+    expect(grid().rowSelection.selectedRowKeys).toEqual([]);
+    await click(screen.root, '导出');
+    expect(api.exportExcel.mock.calls.at(-1)?.[0]).not.toHaveProperty('keyword');
+  });
+  it('阶段字段原本不可见，收回查询权会清掉待操作行，旧导出、复制与详情回调均失效', async () => {
+    staff.hidden.add('designFlag');
+    const screen = await mount();
+    screen.grid().rowSelection.onChange([first]);
+    await settle();
+    const old = ['导出', '复制新增', '详情'].map(label => button(screen, label)!);
+    staff.denied.add('product:item:query');
+    await settle();
+    expect(screen.find('grid')).toHaveLength(0);
+    expect(button(screen, '导出')).toBeUndefined();
+    expect(button(screen, '新建')).toBeDefined();
+    for (const action of old) await action.props.onClick();
+    expect(api.exportExcel).not.toHaveBeenCalled();
+    expect(api.showModal).not.toHaveBeenCalled();
+    staff.denied.delete('product:item:query');
+    await settle();
+    expect(screen.grid().rowSelection.selectedRowKeys).toEqual([]);
+    expect(button(screen, '详情')?.props.disabled).toBe(true);
+  });
+  it('图片导入目标及旧上传回调不会串到另一个角色的新窗口', async () => {
+    staff.pictures = true;
+    const screen = await mount();
+    const open = async (id: string) => {
+      screen.grid().rowSelection.onChange([id]);
+      await settle();
+      await click(screen.root, '批量导入图档');
+      return screen.find('upload')[0].props;
+    };
+    const old = await open(first);
+    old.onChange([{ id: '10', fileName: '旧图.png' }]);
+    await settle();
+    expect(content(screen.root)).toContain('旧图.png');
+    staff.permissionVersion += '-role';
+    await settle();
+    expect(content(screen.root)).not.toContain('旧图.png');
+    expect(screen.find('upload')).toHaveLength(0);
+    const current = await open(second);
+    old.onChange([{ id: '11', fileName: '迟到.png' }]);
+    old.onPending(true);
+    await settle();
+    expect(content(screen.root)).not.toContain('迟到.png');
+    current.onChange([{ id: '12', fileName: '新图.png' }]);
+    await settle();
+    await click(screen.root, '确认导入');
+    expect(api.pictures).toHaveBeenCalledWith([expect.objectContaining({ id: second, fileId: '12', version: 7 })]);
+  });
+  it('打开详情按新读取的实际阶段定位，全部入口和未知阶段不推断，不覆盖新角色', async () => {
+    const screen = await mount();
+    const open = async (next: boolean | undefined) => {
+      api.opened.mockReturnValue(true);
+      api.showModal.mockResolvedValueOnce(next);
+      screen.grid().rowSelection.onChange([first]);
+      await settle();
+      await click(screen.root, '详情');
+    };
+    await open(true);
+    expect(switcher(screen).value).toBe('design');
+    expect(api.page).toHaveBeenLastCalledWith(expect.objectContaining({ designFlag: true, pageNum: 1 }));
+    await open(undefined);
+    expect(switcher(screen).value).toBe('design');
+    await choose(screen, 'all');
+    await open(false);
+    expect(switcher(screen).value).toBe('all');
+    let finish!: (flag: boolean) => void;
+    api.showModal.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const pending = button(screen, '详情')!.props.onClick();
+    await settle();
+    staff.id = '102';
+    await settle();
+    finish(true);
+    await pending;
+    expect(switcher(screen).value).toBe('formal');
+  });
+  it('结果明确属于另一阶段时不展示或导出错误数据，可手动重新查询', async () => {
+    const screen = await mount();
+    api.page.mockResolvedValueOnce(page({ ...row(first, 4), designFlag: false }));
+    await choose(screen, 'design');
+    expect(screen.find('grid')).toHaveLength(0);
+    expect(screen.find('alert').some(el => el.props.message?.includes('阶段不符'))).toBe(true);
+    expect(button(screen, '导出')?.props.disabled).toBe(true);
+    await button(screen, '导出')!.props.onClick();
+    expect(api.exportExcel).not.toHaveBeenCalled();
+    api.page.mockResolvedValueOnce(page({ ...row(second, 8), designFlag: true }));
+    await screen.find('operator')[0].props.refresh();
+    await settle();
+    expect(screen.find('strong').map(content)).toEqual(['设计款']);
+  });
   it('正式款默认、设计款与全部独立查询，切换清勾选，重置保留入口，导出沿用已执行条件', async () => {
     const screen = await mount();
     expect(screen.find('radio-button').map(content)).toEqual(['正式款', '设计款', '全部']);
@@ -410,6 +621,11 @@ describe('款号列表主档审核与阶段切换', () => {
   const item = (id: string, version: number, approvedFlag = false, designFlag = false) =>
     ({ ...row(id, version), approvedFlag, designFlag, disabledFlag: false, quoteSubmittedFlag: false });
   async function browse(...list: ListRow[]) {
+    // 混选用全部入口，设计款单测从设计入口打开。默认正式入口不接受相反阶段的结果。
+    if (list.some(entry => entry.designFlag)) {
+      const stage = list.every(entry => entry.designFlag) ? 'design' : 'all';
+      vi.stubGlobal('localStorage', { getItem: () => stage, setItem: vi.fn() });
+    }
     api.page.mockResolvedValueOnce(page(...list));
     const screen = await mount();
     const select = async (...keys: string[]) => {
@@ -457,6 +673,26 @@ describe('款号列表主档审核与阶段切换', () => {
     await click(root, '确认取消下单');
     expect(api.cancelOrder).toHaveBeenCalledWith({ rows: [{ id: first, version: 4 }, { id: second, version: 8 }] });
     expect(button('允许下单')?.props.disabled).toBe(false);
+  });
+  it('全部入口跨阶段勾选反审核，回读遗漏的行，不误用当前行，只恢复可见勾选', async () => {
+    const unselected = item('33', 2, true);
+    const screen = await browse(item(first, 3, true), item(second, 7, true, true), unselected);
+    screen.grid().customRow(unselected).onClick({ detail: 1, target: {} });
+    await settle();
+    await screen.select(first, second);
+    expect(screen.grid().rowSelection.selectedRowKeys).toEqual([first, second]);
+    await click(screen.root, '款号反审核');
+    expect(content(screen.root)).toContain('本次操作 2 款');
+    api.page.mockResolvedValueOnce(page(item(second, 8, false, true), unselected));
+    api.detail.mockResolvedValueOnce({ data: item(first, 4) });
+    await click(screen.root, '确认款号反审核');
+    expect(api.batchRevoke).toHaveBeenCalledWith({ rows: [{ id: first, version: 3 }, { id: second, version: 7 }] });
+    expect(api.page.mock.calls.at(-1)?.[0]).not.toHaveProperty('designFlag');
+    expect(api.detail).toHaveBeenCalledWith(first);
+    expect(screen.grid().rowSelection.selectedRowKeys).toEqual([second]);
+    expect(screen.reason('款号反审核')).toContain('已审核款号');
+    expect(screen.button('款号审核')?.props.disabled).toBe(false);
+    expect(api.success).toHaveBeenCalledWith('款号反审核成功');
   });
   it('混选、缺失标记、停用、送审和内建款都不能提交下单许可', async () => {
     const allowed = { ...item(first, 3), orderAllowedFlag: true };
@@ -617,9 +853,14 @@ describe('款号列表主档审核与阶段切换', () => {
     expect(find('alert').some((el) => el.props.message?.includes('勿重复提交'))).toBe(true);
     expect(api.success).not.toHaveBeenCalled();
     await click(root, '关闭');
-    expect(reason('转正式款')).toContain('重新查询');
+    if (issue === '网络异常') expect(reason('转正式款')).toContain('重新查询');
+    else {
+      expect(button('转正式款')).toBeUndefined();
+      expect(reason('转设计款')).toContain('重新查询');
+    }
     api.page.mockResolvedValueOnce(page(item(first, 5, false, true)));
-    await find('operator')[0].props.refresh();
+    if (issue === '网络异常') await find('operator')[0].props.refresh();
+    else await find('radio-group')[0].props['onUpdate:value']('design');
     await settle();
     await select(first);
     expect(button('转正式款')?.props.disabled).toBe(false);
@@ -634,9 +875,10 @@ describe('款号列表主档审核与阶段切换', () => {
     staff.permissionVersion += 'x';
     await settle();
     expect(button('确认款号审核')).toBeUndefined();
+    expect(api.page).toHaveBeenCalledTimes(2);
     finish();
     await pending;
-    expect(api.page).toHaveBeenCalledOnce();
+    expect(api.page).toHaveBeenCalledTimes(2);
     expect(api.success).not.toHaveBeenCalled();
   });
 });
