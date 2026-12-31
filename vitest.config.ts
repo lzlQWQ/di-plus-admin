@@ -24,6 +24,7 @@ export default defineConfig({
         '**/components/business/finance/__tests__/form.test.ts',
         '**/components/business/finance/settlement/__tests__/form.test.ts',
         '**/components/business/notice/__tests__/form.test.ts',
+        '**/components/business/notice/__tests__/demand-picker.test.ts',
         '**/components/business/stock/__tests__/form.test.ts',
         '**/views/business/aps/workflow/__tests__/workflow.test.ts',
         '**/views/business/mps/order/__tests__/order.test.ts',

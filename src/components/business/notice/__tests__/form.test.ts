@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
 import Form from '../form.vue';
+import DemandPicker from '../demand-picker.vue';
 
 const api = vi.hoisted(() => ({
   getRequest: vi.fn(),
@@ -121,11 +122,14 @@ function renderVue(sfc: unknown, path: string) {
   }
 }
 renderVue(Form, '../form.vue');
+renderVue(DemandPicker, '../demand-picker.vue');
 
 const cleanups: (() => void)[] = [];
 function mount() {
   const app = renderer.createApp(Form, { kind: 'fabric' });
   app.directive('privilege', {});
+  app.component('a-modal', container('modal'));
+  app.component('a-input-search', container('search'));
   app.provide(ssrContextKey, { modules: new Set() });
   for (const tag of [
     'a-button',
@@ -184,7 +188,9 @@ vi.mock('../allocation.vue', () => ({
     },
   }),
 }));
-vi.mock('../demand-picker.vue', () => ({ default: container('picker') }));
+const choice = {
+  value: '12/34/56', label: 'MO01 · 第1行 · 用料1', remaining: '0.00000011', materialId: '3', materialIdLabel: '面料甲',
+};
 const base = '/admin/notice/fabric';
 const line = {
   id: '9007199254740993124',
@@ -262,6 +268,37 @@ describe('领料通知操作', () => {
     expect(panel().open).toBe(false);
     expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('不可选'));
   });
+  it('空通知切至本单已审制单后一次带回制单和需求，保存后回读原键及新版本', async () => {
+    const { editor, root, panel } = mount();
+    await editor.showModal();
+    await settle();
+    all(root).find(el => el.props['aria-label'] === '来源单')!.props.onOptionChange('12', 'MO01');
+    all(root).find(el => el.props['aria-label'] === '发料仓')!.props.onOptionChange('45', '仓库甲');
+    await settle();
+    const selected = { ...choice, remaining: '2' };
+    api.getRequest.mockResolvedValueOnce({ data: [choice] }).mockResolvedValueOnce({ data: [selected] })
+      .mockResolvedValueOnce({ data: [selected] }).mockResolvedValueOnce({ data: [{ value: '22', label: '制单甲' }] });
+    await click(root, '选择来源明细');
+    all(root).find(el => el.props['aria-label'] === '按生产制单导入需求')!.props.onOptionChange('22', '制单甲');
+    await settle();
+    const table = all(root).find(el => el.type === 'table' && el.props['data-source']?.[0]?.value === choice.value)!;
+    table.props.onRowsChange([selected]);
+    await settle();
+    await click(root, '勾选当前待领');
+    expect(panel().draft.mpsId).toBeUndefined();
+    await click(root, '带入所选');
+    expect(panel().draft).toMatchObject({ mpsId: '22', mpsIdLabel: '制单甲', lines: [{ demand: selected.value, quantity: '2' }] });
+    const date = panel().draft.date;
+    api.postRequest.mockResolvedValueOnce({ data: id });
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, date, version: 1, mpsId: '22', mpsIdLabel: '制单甲' } });
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledWith(base, {
+      date, sourceType: 'plan', sourceId: '12', warehouseId: '45', mpsId: '22', lines: [{ demand: selected.value, quantity: '2' }],
+    }, undefined);
+    expect(panel().open).toBe(true);
+    expect(panel().draft).toMatchObject({ id, version: 1, mpsId: '22', mpsIdLabel: '制单甲', lines: [{ id: line.id }] });
+    expect(panel().dirty).toBe(false);
+  });
   it('新建选择来源与仓库，带入来源明细后仅保存可写内容', async () => {
     const { editor, root, panel } = mount();
     await editor.showModal();
@@ -271,10 +308,10 @@ describe('领料通知操作', () => {
     source.props.onOptionChange('12', 'MO01');
     warehouse.props.onOptionChange('45', '仓库甲');
     await settle();
+    api.getRequest.mockResolvedValueOnce({ data: [choice] }).mockResolvedValueOnce({ data: [choice] });
     await click(root, '选择来源明细');
-    all(root)
-      .find((el) => el.type === 'picker')!
-      .props.onAdd([{ demand: line.demand, demandLabel: line.demandLabel, quantity: '0.00000011', remaining: '0.1' }]);
+    const table = all(root).find(el => el.type === 'table' && el.props['data-source']?.[0]?.value === line.demand)!;
+    table.props['custom-row'](choice).onDblclick();
     await settle();
     const date = panel().draft.date;
     expect(panel().dirty).toBe(true);

@@ -570,9 +570,16 @@
     rows.copy('lines', row, result);
     return result;
   }
-  function append(items: Line[]) {
+  function append(items: Line[], batch?: { id?: Id; label?: string }) {
+    if (!picking.value) return;
     picking.value = false;
-    if (!mayAppend.value || busy.value || !items.length || !draft.value.sourceId) return;
+    if (!mayAppend.value || locked.value || !items.length || !draft.value.sourceId || lines.value.length + items.length > 500) return;
+    // 制单与明细一并带回，取消选择不改变已填写的来源。已有行时只接受原制单。
+    if (batch) {
+      if (draft.value.sourceType !== 'plan' || sourceLocked.value || !write('mpsId') || (batch.id && !batch.label)) return;
+      setOption('mpsId', batch.id, batch.label);
+      if (draft.value.mpsId !== batch.id) return;
+    }
     reveal(lines.value.length);
     (draft.value.lines ??= []).push(...items);
     checked.value = [];
