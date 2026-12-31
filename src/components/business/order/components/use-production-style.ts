@@ -44,7 +44,11 @@ export function useProductionStyle(options: Options) {
   const main = computed(() => show.value ? selected.value || onlyStyle(draft.value.lines) : undefined);
   const label = computed(() => {
     const row = main.value;
-    if (!row) return draft.value.lines?.length && show.value ? '历史明细含不同款号' : '';
+    if (!row) {
+      const lines = draft.value.lines;
+      if (!show.value || !lines?.length) return '';
+      return lines.every(line => line.itemId) ? '历史明细含不同款号' : '款号不可见或未记录';
+    }
     return [lineView('itemCode') && row.itemCode, lineView('itemName') && row.itemName].filter(Boolean).join(' · ');
   });
   const mayAdd = computed(() => !production || (!fixed() && mayPick() && !!main.value?.itemId &&

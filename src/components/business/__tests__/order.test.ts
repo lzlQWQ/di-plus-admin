@@ -767,6 +767,22 @@ describe('订单规格只按原始货品规格主键绑定', () => {
     return { item, draft, style, first: draft.value.lines![0], second: draft.value.lines![1] };
   }
 
+  it('历史单有不可见的主款时不显示残留名称，也不误报为多款', () => {
+    const { style, draft } = setup();
+    draft.value = { id: '12', lines: [{ itemId: '71', itemName: '原款' }, { itemId: '71', itemName: '原款' }] };
+    style.reset(draft.value);
+    expect(style.label.value).toBe('原款');
+    draft.value.lines = [{ itemName: '受限款' }, { itemId: '71', itemName: '原款' }];
+    style.reset(draft.value);
+    expect(style.label.value).toBe('款号不可见或未记录');
+    draft.value.lines = [{}, {}];
+    expect(style.label.value).toBe('款号不可见或未记录');
+    draft.value.lines = [{ itemId: '71' }, { itemId: '72' }];
+    expect(style.label.value).toBe('历史明细含不同款号');
+    draft.value.lines = [];
+    expect(style.label.value).toBe('');
+  });
+
   it('相同款色码的不同 PO 可选不同规格，保留前导零和大整数主键，未选择不提交', () => {
     const { first, second, style } = setup();
     const choices = style.skuChoices(first);
