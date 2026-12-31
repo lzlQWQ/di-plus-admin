@@ -282,6 +282,7 @@
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { orderApi, type Kind, type Order } from '/@/api/business/order/order-api';
   import { queryPlan } from '/@/api/business/order/material-plan/material-plan-api';
+  import { readableDemand } from '/@/api/business/order/material-plan/plan-source';
   import { cuttingApi } from '/@/api/business/cutting/plan/plan-api';
   import type { Excess } from '/@/api/business/cutting/plan/plan-model';
   import ItemPicker from '../item-picker.vue';
@@ -509,8 +510,10 @@
   let session = captureSession();
   const valid = (id: number) =>
     id === generation && visible.value && allowed.value && isCurrentSession(session) && (mode.value === 'style' || canOrder.value);
+  const trialBalances = new Map<string, string>();
   function resetTrial() {
     generation++;
+    trialBalances.clear();
     rows.value = [];
     selection.value = [];
     notice.value = style.value ? '件数或损耗设置已变化，请重新试算' : '';
@@ -535,7 +538,7 @@
     clear();
   }
   onBeforeUnmount(close);
-  watch(() => user.permissionVersion, close);
+  watch(() => [user.loginStamp, user.permissionVersion, user.fieldPermissionMap, user.permissionsReady], close, { flush: 'sync' });
   function open(previous?: Line) {
     if (!allowed.value) return message.warning('请核对款号、用料、款色款码、面辅料单位及采购明细新增权限');
     if (!previous && props.remaining < 1) return message.warning('单据明细已满');
@@ -724,7 +727,7 @@
     let current = 0,
       unavailable = false;
     working.value = true;
-    const free = new Map<string, string>();
+    const free = trialBalances;
     const planned = new Map<string, string>();
     const checkLimit = mode.value === 'order' && !props.supplement && !previous;
     async function worker() {
@@ -863,13 +866,18 @@
         const result = await queryPlan({ pageNum: 1, pageSize: PAGE_SIZE, orderId: order.value?.id }).catch(() => undefined);
         if (!valid(seq)) return;
         const plan = result?.data.list?.[0];
-        if (!plan || plan.version !== order.value?.version) {
+        if (!plan || result?.data.list?.length !== 1 || plan.id !== order.value?.id || plan.version !== order.value?.version) {
           notice.value = '订单已变化或无法读取计划，请重新选单';
           return;
         }
-        for (const line of plan.lines || []) {
-          if (line.plannedQty != null) planned.set(line.sourceBomId + '/' + line.sourceLineIds[0], line.plannedQty);
-          if (line.remainingQty != null) free.set(line.sourceBomId + '/' + line.sourceLineIds[0], line.remainingQty);
+        try {
+          for (const line of readableDemand(plan, user)) {
+            if (line.plannedQty != null) planned.set(line.sourceBomId + '/' + line.sourceLineIds[0], line.plannedQty);
+            if (line.remainingQty != null) free.set(line.sourceBomId + '/' + line.sourceLineIds[0], line.remainingQty);
+          }
+        } catch (error) {
+          notice.value = error instanceof Error ? error.message : '请先核对需求审批和计划状态';
+          return;
         }
       }
       await Promise.all(Array.from({ length: Math.min(4, list.length) }, worker));
@@ -882,8 +890,49 @@
       if (seq === generation) working.value = false;
     }
   }
-  function append() {
-    if (!canAppend.value || !valid(generation)) return;
+  async function append() {
+    if (!canAppend.value || !valid(generation) || !style.value) return;
+    const seq = generation;
+    const item = style.value;
+    const before = chosen.value.map(row => row.key);
+    working.value = true;
+    let matched = false;
+    try {
+      // 直接款 BOM 不占订单额度，仍须复核原款的阶段、版本和启用状态。
+      const { data } = await itemApi.detail(item.id);
+      if (!valid(seq)) return;
+      matched = data?.id === item.id && canReadItem(user, data) && !data.disabledFlag &&
+        Number.isSafeInteger(item.version) && data.version === item.version;
+      // 同一版本的生产单也可能已被其他采购、申购或抵扣占用。按所选配码逐条复核。
+      if (matched && mode.value === 'order' && !props.supplement && !review.value) {
+        const source = order.value;
+        if (!source?.id) matched = false;
+        else {
+          const response = await queryPlan({ pageNum: 1, pageSize: 1, orderId: source.id });
+          if (!valid(seq)) return;
+          const latest = response.data?.list?.[0];
+          if (!latest || response.data.list.length !== 1 || latest.id !== source.id || latest.version !== source.version) matched = false;
+          else {
+            const current = new Map(readableDemand(latest, user).map(row => [row.sourceBomId + '/' + row.sourceLineIds[0], row]));
+            matched = chosen.value.every(({ line }) => !!line.sourceLineIds?.length && line.sourceLineIds.every(id => {
+              const key = line.sourceBomId + '/' + id;
+              const now = current.get(key);
+              return !!now && now.itemId === line.itemId && now.remainingQty != null && now.remainingQty === trialBalances.get(key);
+            }));
+          }
+        }
+      }
+    } catch {
+      matched = false;
+    } finally {
+      if (seq === generation) working.value = false;
+    }
+    if (!valid(seq) || !canAppend.value) return;
+    if (!matched || before.length !== chosen.value.length || chosen.value.some((row, i) => row.key !== before[i])) {
+      resetTrial();
+      notice.value = '款号、可用需求或权限已变化，或未能完成复核。请重新选择来源';
+      return;
+    }
     if (byExcess.value && (!canExcess.value || !excess.value)) return message.warning('超裁来源权限已变化，请重新选单');
     const result = chosen.value.map(({ line }) => {
       const copy: Line = {};

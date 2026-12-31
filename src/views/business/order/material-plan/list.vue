@@ -149,6 +149,7 @@
   import { useRoute, useRouter } from 'vue-router';
   import { message } from 'ant-design-vue';
   import { SearchOutlined, ReloadOutlined, LeftOutlined } from '@ant-design/icons-vue';
+  import { canReadPlanLines } from '/@/api/business/order/material-plan/plan-source';
   import { queryPlan, reviewPlan } from '/@/api/business/order/material-plan/material-plan-api';
   import { planReview, selectedForReview, type PlanAction, type PlanLine, type PlanOrder, type PlanQuery, type PlanSelection } from '/@/api/business/order/material-plan/material-plan-model';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -175,17 +176,7 @@
       user.canViewField('productionOrder', 'status')
   );
   const canDate = computed(() => user.canViewField('materialPlan', 'deliveryDate') && user.canViewField('productionOrder', 'deliveryDate'));
-  const canLines = computed(
-    () =>
-      user.canViewField('materialPlan', 'lines') &&
-      user.canViewField('productionOrder', 'lines') &&
-      user.canViewField('productionOrder', 'productionBom') &&
-      user.canViewField('materialPlanLine', 'itemId') &&
-      user.canViewField('productionOrderLine', 'itemId') &&
-      ['itemId', 'materialId', 'po', 'styleColor', 'styleSize'].every((key) => user.canViewField('productionOrderBom', key)) &&
-      user.hasPermission('product:item:query') &&
-      ['code', 'name'].every((key) => user.canViewField('productItem', key))
-  );
+  const canLines = computed(() => canReadPlanLines(user));
   const canPO = computed(() => canLines.value && user.canViewField('materialPlanLine', 'po') && user.canViewField('productionOrderLine', 'po'));
   const canType = computed(
     () => canLines.value && user.canViewField('materialPlanLine', 'accessoryFlag') && user.canViewField('productionOrderBom', 'accessoryFlag')

@@ -375,6 +375,7 @@ export const TABLE_ID_CONST = {
     CUSTOMER_BRAND_BROWSER: 32043, // 客户品牌多选
     PARTNER_COVENANT_BROWSER: 32044, // 往来档案合同条款
     PARTNER_CURRENCY_BROWSER: 32045, // 往来档案币种
+    PURCHASE_DEMAND: 32066, // 采购草稿选尚未覆盖的生产需求
   },
 
   /** 档案使用记录。各目标同名列含义不同，按目标模块独立保存。 */

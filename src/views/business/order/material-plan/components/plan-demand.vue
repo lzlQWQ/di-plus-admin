@@ -105,6 +105,7 @@
 </template>
 <script setup lang="ts">
   import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { canViewPlanLine } from '/@/api/business/order/material-plan/plan-source';
   import { useMaterialColumns } from '/@/components/business/order/reference-columns';
   import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
   import Decimal from 'decimal.js';
@@ -160,30 +161,7 @@
   const blocked = computed(() => props.loading || editing.value || adjusting.value);
   watch(() => editing.value || adjusting.value, (value) => emit('busy', value), { flush: 'sync' });
   onBeforeUnmount(() => emit('busy', false));
-  const sources: Record<string, [string, string]> = {
-    approved: ['materialPlan', 'approved'],
-    mateSource: ['productionOrderBom', 'mateSource'],
-    spareFlag: ['productionOrderBom', 'spareFlag'],
-    sourceOrderNo: ['productionOrder', 'orderNo'],
-    itemId: ['productionOrderBom', 'materialId'],
-    itemCode: ['productionOrderBom', 'materialCode'],
-    itemName: ['productionOrderBom', 'materialName'],
-    accessoryFlag: ['productionOrderBom', 'accessoryFlag'],
-    spec: ['productionOrderBom', 'specName'],
-    colorCode: ['productionOrderBom', 'colorNumber'],
-    color: ['productionOrderBom', 'colorNumber'],
-    unitName: ['productionOrderBom', 'unitName'],
-    usageName: ['productionOrderBom', 'usageName'],
-    singleQty: ['productionOrderBom', 'quantity'],
-    lossRate: ['productionOrderBom', 'lossRate'],
-    styleCode: ['productionOrderLine', 'itemCode'],
-    po: ['productionOrderLine', 'po'],
-    orderQty: ['productionOrderLine', 'quantity'],
-    orderSize: ['productionOrderLine', 'sizeName'],
-    orderColor: ['productionOrderLine', 'color'],
-    orderColorCode: ['productionOrderLine', 'colorCode'],
-  };
-  const view = (key: string) => user.canViewField('materialPlanLine', key) && (!sources[key] || user.canViewField(...sources[key]));
+  const view = (key: string) => canViewPlanLine(user, key);
   const confirmation = ref<'all' | boolean>('all');
   const canFilterConfirmation = computed(() => view('confirmed') && (props.review.confirm || props.lines.some((row) => row.confirmed)));
   const numbers = new Set(['remainingQty', 'plannedQty', 'pendingQty', 'purchasedQty', 'deliveryGiftQty', 'offsetQty', 'issuedQty', 'orderQty', 'singleQty', 'lossRate']);

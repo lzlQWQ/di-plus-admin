@@ -415,6 +415,7 @@
                 requisition ? '按申购量换算' : '按采购量换算'
               }}</a-button>
               <a-button v-if="purchase && !fixedSource && canAdd && canTransfer(kind, user, !!draft.id)" :disabled="busy" @click="picker?.open()">选申购单</a-button>
+              <a-button v-if="canDemand" :disabled="busy" @click="demandPicker?.open()">选待采购物料</a-button>
               <a-button v-if="!production && !fixedSource && canAdd && canBom" :disabled="busy" @click="reviewSource()">{{
                 fromOrderOnly ? '选生产订单' : '导入款 BOM'
               }}</a-button>
@@ -626,6 +627,16 @@
         </a-form>
         <ArchiveSummary v-if="draft.id && audit.length" :fields="audit" />
       </template>
+      <PurchaseDemandPicker
+        v-if="open && canDemand && !busy"
+        ref="demandPicker"
+        :kind="kind"
+        :editing="!!draft.id"
+        :existing="draft.lines || []"
+        :remaining="500 - (draft.lines?.filter((line: Line) => line.itemId).length || 0)"
+        :party-id="draft.partyId"
+        @append="appendDemand"
+      />
       <BomPicker
         v-if="open && !production && canBom"
         ref="bom"
@@ -983,6 +994,8 @@
     type SheetRow,
   } from './components/production-sheets';
   import BomPicker from './components/bom-picker.vue';
+  import PurchaseDemandPicker from './components/purchase-demand-picker.vue';
+  import { canPickDemand, sameDemand } from './components/purchase-demand';
   import { canPurchase, validProcessingPurchase } from '/@/components/business/cooperation/components/processing';
   import { basicCountryApi } from '/@/api/business/basic/country/country-api';
   import { basicTransportApi } from '/@/api/business/basic/transport/transport-api';
@@ -1714,6 +1727,14 @@
     productionNo: 100,
     styleCode: 160,
   };
+  const demandPicker = ref<InstanceType<typeof PurchaseDemandPicker>>();
+  const canDemand = computed(() => purchase && !fixedSource.value && canAdd.value && write('lines') &&
+    canPickDemand(user, props.kind, !!draft.value.id));
+  function appendDemand(rows: Line[]) {
+    if (!open.value || busy.value || !canDemand.value || !rows.length) return;
+    reviewing = undefined;
+    appendMaterialLines(rows);
+  }
   const bom = ref<InstanceType<typeof BomPicker>>();
   const canBom = computed(
     () => user.hasPermission('product:item:query') && ['materials', 'code', 'name'].every((k) => user.canViewField('productItem', k))
@@ -1752,6 +1773,8 @@
       if ((['spec', 'color', 'colorCode', 'unitName'] as const).some((k) => lineView(k) && previous[k] !== replacement[k] && !lineWrite(k, previous)))
         return message.warning('用料规格、颜色或单位已变化且不可修改，请另加明细核对');
       const session = captureSession();
+      const original = JSON.stringify(previous);
+      const permission = user.permissionVersion;
       Modal.confirm({
         title: '确认更新本行需求？',
         content:
@@ -1766,7 +1789,11 @@
           '。更新来源、适用款色码与用量，保留协商单价和备注。仅在保存后生效。',
         okText: '更新草稿',
         onOk() {
-          if (!isCurrentSession(session) || !editable.value || !draft.value.lines?.includes(previous) || !lineWrite('productionNo', previous)) return;
+          if (!isCurrentSession(session) || busy.value || !editable.value || !draft.value.lines?.includes(previous) ||
+            !canBom.value || !canAdd.value || permission !== user.permissionVersion || !lineWrite('productionNo', previous) ||
+            !lineWrite('quantity', previous) || original !== JSON.stringify(previous)) return;
+          if (draft.value.lines.some(line => line !== previous && sameDemand(line, replacement)))
+            return message.warning('已有相同来源的物料需求，请重新选取');
           for (const k of bindingKeys) Reflect.set(previous, k, replacement[k]);
           for (const k of [
             'quantity',
@@ -1792,22 +1819,12 @@
       });
       return;
     }
-    if (
-      rows.some(
-        (line) =>
-          line.sourceOrderId &&
-          list.some(
-            (r) =>
-              r.itemId === line.itemId &&
-              r.sourceOrderId === line.sourceOrderId &&
-              r.sourceBomId === line.sourceBomId &&
-              r.part === line.part &&
-              r.spec === line.spec &&
-              r.color === line.color &&
-              r.sourceLineIds?.some((id) => line.sourceLineIds?.includes(id))
-          )
-      )
-    )
+    appendMaterialLines(rows);
+  }
+  function appendMaterialLines(rows: Line[]) {
+    const list = (draft.value.lines ??= []);
+    // 同一原始配码不因手改部位、颜色或规格变为新的采购额度。一次带入任一冲突均不改草稿。
+    if (rows.some((line, index) => list.some(old => sameDemand(old, line)) || rows.slice(0, index).some(other => sameDemand(other, line))))
       return message.warning('已有相同来源的物料需求，请在来源与交期中核对，或分开选择 PO');
     if (list.length === 1 && !list[0].id && Object.values(list[0]).every((v) => v == null || v === '')) list.pop();
     if (list.length + rows.length > 500) return message.warning('单据明细最多 500 行');
