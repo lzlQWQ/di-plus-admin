@@ -74,6 +74,7 @@
 </template>
 
 <script setup lang="ts">
+  import { canQueryItem } from '/@/api/business/product/item/item-stage';
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { separateSources, useStandardSources } from '/@/components/business/product/sku/standard-sources';
   import { useReferenceFields } from '/@/components/business/design/reference-fields';
@@ -116,7 +117,7 @@
   const can=(action:string)=>user.hasPermission('product:label:'+action);
   const readError=ref(''), blocked=ref('');
   const canQuery=()=>user.permissionsReady && can('query') && user.hasPermission('product:barcode:query') &&
-    user.hasPermission('product:item:query') && user.canViewField('productItem','skus');
+    canQueryItem(user) && user.canViewField('productItem','skus');
   const editable=computed(()=>open.value && !loading.value && !readError.value && canQuery() && (original.value ? original.value.approved===false && can('update') : can('add')));
   const write=(key:string)=>editable.value && view(key) && user.canEditField(original.value?'productLabel':'productLabelCreate',key);
   provideRowSheet(()=>draft.value,write,()=>original.value);

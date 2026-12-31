@@ -224,12 +224,13 @@
 </template>
 
 <script setup lang="ts">
+  import { canQueryItem, canReadItem, itemStageAccess } from '/@/api/business/product/item/item-stage';
   import { treeOptionIds, useArchiveOptions } from '/@/components/business/basic/archive-reference';
   import ReferenceLabel from '/@/components/business/design/reference-label.vue';
   import { treeScrollProps } from '/@/utils/tree-select';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
-  import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
   import { message } from 'ant-design-vue';
   import { HistoryOutlined } from '@ant-design/icons-vue';
@@ -340,7 +341,17 @@
   const canQueryLogs = computed(() => userStore.hasPermission('process:operation:logQuery'));
   const canQueryDept = computed(() => userStore.hasPermission('system:department:query'));
   const canQueryProductCategory = computed(() => userStore.hasPermission('product:category:query'));
-  const canQueryProductItem = computed(() => userStore.hasPermission('product:item:query'));
+  const canQueryProductItem = computed(() => userStore.permissionsReady && canQueryItem(userStore));
+  watch(() => JSON.stringify([itemStageAccess(userStore), canQueryProductItem.value, userStore.permissionVersion,
+    userStore.canViewField('productItem', 'designFlag'), userStore.canViewField('productItem', 'code'), userStore.canViewField('productItem', 'name')]), () => {
+    itemSearchSeq++;
+    itemOptions.value = [];
+    loadingItems.value = false;
+    if (itemIdsTouched.value) {
+      draft.value.itemIds = dedupeIds(original.value?.itemIds);
+      itemIdsTouched.value = false;
+    }
+  }, { flush: 'sync' });
 
   const savedId = computed(() => original.value?.id);
 
@@ -430,7 +441,7 @@
     const ids = original.value?.itemIds ?? [];
     const names = original.value?.itemNames ?? [];
     ids.forEach((id, idx) => {
-      if (!map.has(id)) {
+      if (!map.has(id) && draft.value.itemIds?.includes(id)) {
         map.set(id, names[idx] || id);
       }
     });
@@ -486,8 +497,12 @@
   }
 
   function handleItemIdsChange(val: unknown) {
+    if (!isWritableField('itemIds') || saving.value) return;
+    const ids = dedupeIds(val);
+    const current = new Set([...(draft.value.itemIds ?? []), ...itemOptions.value.map(option => option.value)]);
+    if (ids.some(id => !current.has(id))) return;
     itemIdsTouched.value = true;
-    draft.value.itemIds = dedupeIds(val);
+    draft.value.itemIds = ids;
   }
 
   async function loadItemOptions(keyword?: string) {
@@ -501,7 +516,7 @@
       const list = Array.isArray(res.data?.list) ? res.data.list : [];
       const canViewItemCode = userStore.canViewField('productItem', 'code');
       const canViewItemName = userStore.canViewField('productItem', 'name');
-      itemOptions.value = list.map((item) => {
+      itemOptions.value = list.filter(item => canReadItem(userStore, item)).map((item) => {
         const parts = [canViewItemCode ? item.code : '', canViewItemName ? item.name : ''].filter(Boolean);
         return { value: item.id, label: parts.length ? parts.join(' · ') : item.id };
       });

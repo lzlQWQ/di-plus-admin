@@ -159,6 +159,7 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { canQueryItem } from '/@/api/business/product/item/item-stage';
   import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, ref, reactive, watch, onMounted } from 'vue';
   import { message } from 'ant-design-vue';
@@ -316,7 +317,7 @@
       if (!can(op) || !view('lines') || !view('status')) return false;
       const target = kind === 'design' ? 'sample:order:' : 'sample:quote:';
       if (op === 'item')
-        return user.hasPermission('product:item:add') && user.hasPermission('product:item:query') && user.canEditField(resource, 'styleId');
+        return user.hasPermission('product:item:add') && canQueryItem(user) && user.canEditField(resource, 'styleId');
       if (op === 'transfer' || op === 'reverse')
         return view('targetId') && user.hasPermission(target + 'query') && user.hasPermission(target + (op === 'transfer' ? 'add' : 'void'));
       if (op === 'review') return view('passed') && view('opinion');

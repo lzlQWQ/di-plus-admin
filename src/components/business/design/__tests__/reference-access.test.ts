@@ -18,7 +18,7 @@ function reader(source: Module, denied: string[] = [], only?: string[]) {
     dynamicResources: new Set<string>([modules[source].source]),
     denied: new Set(denied),
     hasPermission(code: string): boolean {
-      return !this.denied.has(code) && (only ? only.includes(code) : /:(query|inventory|detail|accountQuery)$/.test(code));
+      return !this.denied.has(code) && (only ? only.includes(code) : /:(query|queryFormalItem|queryDesignItem|inventory|detail|accountQuery)$/.test(code));
     },
     canViewField(resource: string, code: string): boolean {
       return !this.denied.has(resource + '.' + code);
@@ -27,6 +27,14 @@ function reader(source: Module, denied: string[] = [], only?: string[]) {
 }
 
 describe('引用来源和字段授权', () => {
+  it('未授两种款号范围时，不读取现款、条码、路线和用料动态引用，单权即可依服务端范围查询', () => {
+    for (const source of ['productItem', 'productBarcode', 'productItemRoute', 'supplyBom'] as const) {
+      const role = reader(source, ['product:item:queryFormalItem', 'product:item:queryDesignItem']);
+      expect(canReferenceSource(source, role)).toBe(false);
+      role.denied.delete('product:item:queryFormalItem');
+      expect(canReferenceSource(source, role)).toBe(true);
+    }
+  });
   it('逐项核验查询权、原档动态字段和权限就绪状态，排除报表组合备注及未知键', () => {
     const notes = new Set<Module>([
       'stockFinishedNote', 'stockMaterialMonthNote', 'stockMonthNote', 'stockReportNote', 'stockSummaryNote', 'stockWarningNote',

@@ -477,6 +477,9 @@ function grantProductionPerms() {
     'order:fabricrequisition:query',
     'order:fabricrequisition:add',
     'product:item:query',
+    'product:item:queryFormalItem',
+    'product:item:queryDesignItem',
+    'product:item:editFormalItem',
     'material:item:query',
     'customer:archive:query',
     'partner:supplier:query',
@@ -936,6 +939,70 @@ describe('生产主款与档案浏览', () => {
       expect(all(host).find(node => node.type === 'button' && content(node).trim() === '修改款号')!.props.disabled).toBe(true);
     } finally { unmount(); }
   });
+  it('单设计授权自动选设计款，挡住正式款回包，新建继承设计入口', async () => {
+    permState.permissions.delete('product:item:queryFormalItem');
+    permState.permissions.delete('product:item:editFormalItem');
+    permState.permissions.add('product:item:add');
+    permState.permissions.add('product:item:update');
+    const design = { ...demoStyle('D'), designFlag: true, orderAllowedFlag: false };
+    vi.mocked(itemApi.page).mockResolvedValue(ok({ list: [demoStyle('F'), design], total: 2 }));
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start();
+      await settle();
+      const table = await browseItem(host);
+      const field = all(host).find(node => node.type === 'a-radio-group')!;
+      expect(field.props).toMatchObject({ value: 'design', disabled: true });
+      field.props['onUpdate:value']('formal');
+      expect(itemApi.page).toHaveBeenLastCalledWith(expect.objectContaining({ designFlag: true }));
+      expect(table()['data-source']).toEqual([expect.objectContaining({ id: 'D', editable: true })]);
+      all(host).find(node => node.type === 'button' && content(node).trim() === '新增款号')!.props.onClick();
+      await vi.dynamicImportSettled();
+      await settle();
+      expect(all(host).find(node => node.type === 'style-form')!.props['initial-design-flag']).toBe(true);
+    } finally { unmount(); }
+  });
+  it('隐藏阶段不传阶段筛选，单查询仍拒绝越界记录，缺正式编辑权不开放修改', async () => {
+    permState.permissions.delete('product:item:queryDesignItem');
+    permState.permissions.delete('product:item:editFormalItem');
+    permState.permissions.add('product:item:update');
+    permState.hiddenFields.add('productItem.designFlag');
+    const formal = { ...demoStyle(), designFlag: undefined, orderAllowedFlag: false };
+    vi.mocked(itemApi.page).mockResolvedValue(ok({ list: [formal, { ...demoStyle('D'), designFlag: true }], total: 2 }));
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start();
+      await settle();
+      const table = await browseItem(host);
+      expect(vi.mocked(itemApi.page).mock.calls.at(-1)?.[0]).not.toHaveProperty('designFlag');
+      expect(table()['data-source']).toEqual([expect.objectContaining({ id: 'I1', editable: false, stage: undefined })]);
+      expect(all(host).some(node => node.type === 'button' && content(node).trim() === '修改款号')).toBe(false);
+    } finally { unmount(); }
+  });
+  it('无阶段查询权仍显示生产单历史款号和配码，不读取现款或复制新单', async () => {
+    permState.permissions.delete('product:item:queryDesignItem');
+    permState.permissions.delete('product:item:queryFormalItem');
+    const line = { id: 'L1', itemId: 'I1', itemCode: 'S01', itemName: '原款', quantity: '100', color: '蓝', sizeName: 'M' };
+    getRequestMock.mockResolvedValue({ data: { id: '5001', version: 4, status: 'DRAFT', lines: [line] } });
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start({ id: '5001' });
+      await settle();
+      expect(all(host).find(node => node.type === 'record-panel')!.props.draft.lines).toEqual([expect.objectContaining(line)]);
+      expect(all(host).find(node => node.props['aria-label'] === '主款号')?.props.value).toBe('S01 · 原款');
+      expect(all(host).some(node => node.type === 'button' && content(node).trim() === '浏览款号')).toBe(false);
+      expect(itemApi.page).not.toHaveBeenCalled();
+      expect(itemApi.detail).not.toHaveBeenCalled();
+    } finally { unmount(); }
+    const copy = mountForm('productionOrder');
+    try {
+      getRequestMock.mockClear();
+      await copy.formRef.value!.start({ id: '5001' }, true);
+      await settle();
+      expect(getRequestMock).not.toHaveBeenCalled();
+      expect(postRequestMock).not.toHaveBeenCalled();
+    } finally { copy.unmount(); }
+  });
   it('款号按明确布尔值核对阶段与许可，全部状态不把字符串标成正式、设计或允许下单', async () => {
     const formal = demoStyle('F');
     const design = { ...demoStyle('D'), designFlag: true, orderAllowedFlag: false };
@@ -969,7 +1036,7 @@ describe('生产主款与档案浏览', () => {
     } finally { unmount(); }
   });
 
-  it.each(['stage', 'allowance', 'action', 'field'])('确认详情遇到 %s 漂移，即使版本未变也不能带入', async drift => {
+  it.each(['stage', 'allowance', 'action', 'field', 'formalRight'])('确认详情遇到 %s 漂移，即使版本未变也不能带入', async drift => {
     let release!: (value: ReturnType<typeof ok<Item>>) => void;
     vi.mocked(itemApi.detail).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
     const { host, formRef, unmount } = mountForm('productionOrder');
@@ -978,6 +1045,7 @@ describe('生产主款与档案浏览', () => {
       await settle();
       await chooseFirstStyle(host);
       if (drift === 'action') permState.permissions.delete('product:item:query');
+      if (drift === 'formalRight') permState.permissions.delete('product:item:queryFormalItem');
       if (drift === 'field') permState.hiddenFields.add('productItem.designFlag');
       release(ok({ ...demoStyle(), designFlag: drift === 'stage', orderAllowedFlag: drift !== 'allowance' }));
       await settle();

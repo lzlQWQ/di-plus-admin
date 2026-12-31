@@ -2,7 +2,7 @@ import Decimal from 'decimal.js';
 import type { DetailRow } from '/@/components/business/design/row-columns';
 import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
 import { displayDecimal } from '/@/lib/decimal';
-import type { Item } from './item-model';
+import { canReadItem, canEditItemStage, type Item } from './item-model';
 
 export const labels = { grade: '尺寸推码', fitting: '定制量体', customer: '客户尺寸', fill: '充绒' };
 export type Group = keyof typeof labels;
@@ -95,10 +95,10 @@ type Access = Pick<
   ReturnType<typeof import('/@/store/modules/system/user').useUserStore>,
   'permissionsReady' | 'hasPermission' | 'canViewField' | 'canEditField'
 >;
-export function measureAccess(user: Access, group: Group) {
+export function measureAccess(user: Access, group: Group, item?: Pick<Item, 'designFlag'>) {
   const resource = 'productItemTech' + sectionKey(group).slice(4);
   const granted = (op: string) => user.permissionsReady && user.hasPermission('product:item:' + op);
-  const query = granted('query') && granted('techQuery') && (group !== 'customer' || user.canViewField('productItem', 'measurements'));
+  const query = canReadItem(user, item) && granted('techQuery') && (group !== 'customer' || user.canViewField('productItem', 'measurements'));
   const view = (key: Field) =>
     query &&
     keys[group].some((field) => field === key) &&
@@ -106,7 +106,7 @@ export function measureAccess(user: Access, group: Group) {
     (key !== 'styleSize' || user.canViewField('productItem', 'sizes')) &&
     (key !== 'fillWeight' || (user.canViewField(resource, 'fillArea') && user.canViewField(resource, 'fillRate')));
   const statusVisible = query && (group === 'fitting' || user.canViewField(resource, 'approvedFlag'));
-  const save = statusVisible && granted('update') && granted('techSave');
+  const save = statusVisible && canEditItemStage(user, item ?? {}) && granted('update') && granted('techSave');
   const write = (key: Field, creating: boolean) =>
     save && key !== 'fillWeight' && view(key) && user.canEditField(resource + (creating ? 'Create' : ''), key);
   const review = group !== 'fitting' && statusVisible && keys[group].every(view);

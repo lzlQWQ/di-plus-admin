@@ -4,11 +4,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { container } from '/@/test-utils/renderer';
 import List from '/@/views/business/product/application/list.vue';
 
-const access = vi.hoisted(() => ({ item: true, field: true }));
+const access = vi.hoisted(() => ({ item: true, field: true, stage: true, ready: true }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: false,
-    hasPermission: (key: string) => key === 'product:item:query' ? access.item : key === 'product:application:query',
+    hasPermission: (key: string) => key === 'product:item:query' ? access.item : key === 'product:item:queryFormalItem' ? access.stage : key === 'product:application:query',
     canViewField: () => false, canEditField: () => false,
   }),
 }));
@@ -19,7 +19,7 @@ vi.mock('/@/components/business/product/catalog', async () => {
   const { useUserStore } = await import('/@/store/modules/system/user');
   return {
     useCatalogTable: () => ({
-      user: useUserStore(), view: (key: string) => key === 'itemId' && access.field,
+      user: { ...useUserStore(), permissionsReady: access.ready }, view: (key: string) => key === 'itemId' && access.field,
       query: { pageNum: 1, pageSize: 20 }, columns: ref([]), displayRows: ref([]), refresh: vi.fn(),
       locked: ref(false), list: { selected: [], targets: [], table: {} },
     }),
@@ -42,9 +42,15 @@ vi.mock('/@/views/business/product/item/form.vue', async () => {
 });
 
 describe('款号申请列表与原款号回查', () => {
-  it.each([[true, true, true], [false, true, false], [true, false, false]])(
-    '查询权 %s，申请的目标字段权 %s，挂载回查表单 %s', async (item, field, expected) => {
-      Object.assign(access, { item, field });
+  it.each([
+    [true, true, true, true, true],
+    [false, true, true, true, false],
+    [true, false, true, true, false],
+    [true, true, false, true, false],
+    [true, true, true, false, false],
+  ])(
+    '查询权 %s，目标字段权 %s，款类查询权 %s，就绪 %s，挂载回查表单 %s', async (item, field, stage, ready, expected) => {
+      Object.assign(access, { item, field, stage, ready });
       const app = createSSRApp(List);
       for (const name of ['form', 'form-item', 'input', 'button', 'row', 'space', 'pagination', 'card', 'modal', 'alert', 'result', 'tag']) {
         app.component('a-' + name, container(name));

@@ -30,6 +30,7 @@
 </template>
 
 <script setup lang="ts">
+  import { canReadItem } from '/@/api/business/product/item/item-stage';
   import Decimal from 'decimal.js';
   import { computed, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
@@ -204,10 +205,10 @@
           }
         }
       }
-      if (props.production && styleId.value && props.itemAccess && styles.value.some((s) => s.value === styleId.value)) {
+      if (props.production && styleId.value && props.itemAccess && canReadItem(user) && styles.value.some((s) => s.value === styleId.value)) {
         const { data } = await itemApi.detail(styleId.value);
         if (!active()) return;
-        if (data.id === styleId.value) candidates.push(...styleSuggestions(data, id, view));
+        if (data.id === styleId.value && canReadItem(user, data)) candidates.push(...styleSuggestions(data, id, view));
       }
       const preview = previewFill(props.order, candidates, props.writable);
       if (preview.some((r) => r.field === 'covenantId' && r.replace)) {

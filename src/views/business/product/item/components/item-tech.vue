@@ -352,12 +352,12 @@
   const user = useUserStore();
   const design = useDesign();
   const dynamic = useRowColumns();
-  const available = computed(() => techGroups.filter((key) => techRights(user, key).visible));
+  const available = computed(() => techGroups.filter((key) => techRights(user, key, props.item).visible));
   const group = ref<TechGroup>(available.value[0] || 'consumption');
   const label = computed(() => (group.value === 'consumption' ? '配色分码' : techTitles[group.value]));
   const section = computed(() => techSection(group.value));
   const hook = computed(() => '明细·' + section.value);
-  const rights = computed(() => techRights(user, group.value));
+  const rights = computed(() => techRights(user, group.value, props.item));
   const baseColumns = computed(() =>
     techColumns(group.value).filter((c) => rights.value.view(c.key) && (c.key !== 'packPartId' || packParts.value.length > 0 || rows.value.some((r) => r.packPartId)))
   );

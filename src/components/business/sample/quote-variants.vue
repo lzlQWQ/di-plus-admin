@@ -74,6 +74,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { canQueryItem } from '/@/api/business/product/item/item-stage';
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { useSourceColumns } from '/@/components/business/workforce/references';
   import { computed, reactive, ref, watch } from 'vue';
@@ -224,7 +225,7 @@
   const user = useUserStore();
   const rowAnchors = useReferenceAnchors();
   const axes = useSourceColumns<Row>(() => rows.value, () => !!props.options && !!mode.value &&
-    user.hasPermission('sample:quote:query') && user.hasPermission('product:item:query') && user.canViewField('sampleQuote', 'styleId'), [
+    user.hasPermission('sample:quote:query') && canQueryItem(user) && user.canViewField('sampleQuote', 'styleId'), [
     { source: 'productColor', slot: 'color', label: '颜色', id: (row) => row.colorId,
       enabled: () => mode.value !== 'size' && rowAnchors.visible('color') &&
         user.canViewField('sampleQuote', 'color') && user.canViewField('productItem', 'colors') },

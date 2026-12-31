@@ -31,6 +31,7 @@ import ProcessGroupForm from '../group/form.vue';
 import ProcessOperationList from '../operation/list.vue';
 import ProcessOperationForm from '../operation/form.vue';
 import ProcessCategoryTree from '../operation/components/category-tree.vue';
+import { itemApi } from '../../../../api/business/product/item/item-api';
 import ProcessCategoryForm from '../operation/components/category-form.vue';
 import ProcessPartList from '../part/list.vue';
 import ProcessPartForm from '../part/form.vue';
@@ -1654,12 +1655,16 @@ describe('T4 工序档案管理端 4 页面单元测试', () => {
     expect(catFormExposed!.open).toBe(false);
     permState.readonlyFields.clear();
 
-    // 无编码修改权时，系统生成的编码只读回显。
+    // 仅有款号基础权限也保留原单据快照，不发起实时选款请求。
+    permState.permissions.add('product:item:query');
+    vi.mocked(itemApi.page).mockClear();
     permState.readonlyFields.add('processCategory.code');
     await catFormExposed!.showDetail('1933058779095909101');
     await settle();
     expect(catFormExposed!.open).toBe(true);
     expect(catFormExposed!.draft.name).toBe('上装工序');
+    expect(catFormExposed!.draft.itemIds).toEqual(['201']);
+    expect(itemApi.page).not.toHaveBeenCalled();
     expect(findNode(catRoot, (item) => item.props.value === 'PC01')?.props.disabled).toBe(true);
     catFormExposed!.draft.name = '上装细分';
     const id = '1933058779095909101';

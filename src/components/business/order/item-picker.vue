@@ -3,7 +3,7 @@
     :key="kind"
     :source="itemSource(kind)"
     :source-label="kind === 'productionOrder' ? '款号' : '物料'"
-    :enabled="showCode || showName"
+    :enabled="permitted && (showCode || showName)"
     :options="options"
     :value="value && label ? value : undefined"
     placeholder="输入编码或名称"
@@ -11,7 +11,7 @@
     show-search
     :filter-option="false"
     :loading="loading"
-    :disabled="disabled"
+    :disabled="disabled || !permitted"
     @search="search"
     @dropdown-visible-change="opened"
     @popup-scroll="more"
@@ -23,12 +23,19 @@
   import { itemSource } from './reference-columns';
   import ArchiveSelect from './components/archive-select.vue';
   import { PAGE_SIZE } from '/@/constants/common-const';
+  import { canReadItem, itemStageAccess, type Item } from '/@/api/business/product/item/item-model';
+  import { useUserStore } from '/@/store/modules/system/user';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
   import { isFabric, type Kind } from '/@/api/business/order/order-api';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   const props = defineProps<{ kind: Kind; showCode: boolean; showName: boolean; value?: string; label?: string; disabled: boolean; supplyArchiveId?: string }>();
   const emit = defineEmits<{ pick: [id: string, code: string, name: string] }>();
+  const user = useUserStore();
+  const permitted = computed(() => props.kind !== 'productionOrder' || canReadItem(user));
+  const stageScope = () => props.kind === 'productionOrder'
+    ? JSON.stringify([user.sessionGeneration, user.permissionVersion, permitted.value, itemStageAccess(user), user.canViewField('productItem', 'designFlag')])
+    : '';
   const rows = ref<{ value: string; label: string; code: string; name: string }[]>([]),
     loading = ref(false);
   const options = computed(() =>
@@ -42,6 +49,7 @@
     finished = false,
     timer: ReturnType<typeof setTimeout>;
   const fetchPage = async () => {
+    if (!permitted.value) return;
     const token = ++seq,
       session = captureSession();
     loading.value = true;
@@ -51,9 +59,9 @@
         props.kind === 'productionOrder'
           ? await itemApi.page(params)
           : await (isFabric(props.kind) ? materialItemApi : materialAccessoryApi).queryPage({ ...params, supplyArchiveId: props.supplyArchiveId });
-      if (token !== seq || !isCurrentSession(session)) return;
+      if (token !== seq || !isCurrentSession(session) || !permitted.value) return;
       const next = (data.list || [])
-        .filter((r) => r.code && r.name)
+        .filter((r) => r.code && r.name && (props.kind !== 'productionOrder' || canReadItem(user, r as Item)))
         .map((r) => ({
           value: r.id,
           code: r.code!,
@@ -76,6 +84,7 @@
     }
   };
   function search(term: string) {
+    if (!permitted.value) return;
     clearTimeout(timer);
     seq++;
     loading.value = true;
@@ -101,14 +110,14 @@
     }
   }
   function pick(id: string) {
-    if (props.disabled) return;
+    if (props.disabled || !permitted.value) return;
     const selected = rows.value.find((o) => o.value === id);
     if (selected) emit('pick', id, selected.code, selected.name);
   }
-  watch([() => props.supplyArchiveId, () => props.kind, () => props.showCode, () => props.showName], () => {
+  watch([stageScope, () => props.supplyArchiveId, () => props.kind, () => props.showCode, () => props.showName], () => {
     opened(false);
     rows.value = [];
-  });
+  }, { flush: 'sync' });
   onBeforeUnmount(() => {
     seq++;
     clearTimeout(timer);

@@ -1,3 +1,4 @@
+import { canQueryItem } from '/@/api/business/product/item/item-stage';
 import { useRowColumns } from '/@/components/business/design/row-columns';
 import { useInlineFields } from '/@/components/business/design/inline';
 import type { provideDesign } from '/@/components/business/design/page-design';
@@ -190,7 +191,7 @@ export function useCatalogAccess(resource: CatalogResource) {
     if (link) return canReadMaterialLink(user, resource, link);
     if (resource === 'productApplication' && key === 'quoteNumber') {
       return user.canViewField(resource, key) && user.canViewField(resource, 'itemId')
-        && user.hasPermission('product:item:query') && user.canViewField('productItem', 'code')
+        && canQueryItem(user) && user.canViewField('productItem', 'code')
         && user.canViewField('productItem', 'name') && user.hasPermission('sample:quote:query')
         && user.canViewField('sampleQuote', 'number') && user.canViewField('sampleQuote', 'styleId');
     }

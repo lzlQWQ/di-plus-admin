@@ -249,7 +249,7 @@
     active: true,
   });
   const user = useUserStore();
-  const rights = computed(() => boxRights(user));
+  const rights = computed(() => boxRights(user, props.item));
   const design = useDesign();
   const dynamic = useRowColumns();
   const hook = '明细·techBox';

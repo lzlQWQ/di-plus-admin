@@ -102,6 +102,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { canQueryItem, canReadItem } from '/@/api/business/product/item/item-stage';
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { useSourceColumns, useOptionNotes, referenceId } from '/@/components/business/workforce/references';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
@@ -138,7 +139,7 @@
   const allowed = computed(
     () =>
       user.permissionsReady &&
-      user.hasPermission('product:item:query') &&
+      canQueryItem(user) &&
       ['materials', 'colors', 'sizes'].every((k) => user.canViewField('productItem', k))
   );
   const visible = ref(false),
@@ -304,7 +305,7 @@
       const [{ data }, active] = await Promise.all([itemApi.detail(props.id), sampleApi('quote').options('materialId', undefined, props.id)]);
       const usable = new Set(active.data.map((option) => option.id));
       if (t !== token || !isCurrentSession(session)) return;
-      if (data.id !== props.id || data.disabledFlag) {
+      if (data.id !== props.id || !canReadItem(user, data) || data.disabledFlag) {
         problem.value = '款号已停用或不可访问，请核对来源后重新读取。';
         return;
       }
@@ -347,7 +348,7 @@
       try {
         const { data } = await itemApi.detail(props.id);
         if (t !== token || !isCurrentSession(session) || !allowed.value || !props.spec || props.disabled || !refresh.value) return;
-        if (data.id !== props.id || data.disabledFlag || data.version == null || data.version !== source.value.version) {
+        if (data.id !== props.id || !canReadItem(user, data) || data.disabledFlag || data.version == null || data.version !== source.value.version) {
           close();
           return message.warning('款号用料已变化，请重新选择');
         }

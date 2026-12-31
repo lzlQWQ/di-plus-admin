@@ -4,7 +4,7 @@
       <div v-if="view('parts') && item.parts?.length" class="sku-line">
         <span>套装组成</span>
         <template v-for="part in item.parts" :key="part.id">
-          <a-button v-if="part.childItemId && (!part.ownerSetId || part.ownerSetId === item.id) && user.hasPermission('product:item:query')"
+          <a-button v-if="part.childItemId && (!part.ownerSetId || part.ownerSetId === item.id) && canQueryItem(user)"
             :title="referenceText(partsSource.columns.value, part) || undefined" :disabled="locked" @click="emit('navigate', part.childItemId, part.ownerSetId ?? undefined)">
             {{ childName(part) }} × {{ part.quantity }} · {{ part.ownerSetId ? '内建子款' : '独立款' }}
           </a-button>
@@ -245,6 +245,7 @@
 </template>
 
 <script setup lang="ts">
+  import { canQueryItem, canReadItem } from '/@/api/business/product/item/item-stage';
   import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { displayDecimal } from '/@/lib/decimal';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -416,7 +417,7 @@
     source: 'productItem', label: '子款', slot: 'child', rows: () => item.value.parts ?? [],
     id: (row) => !row.ownerSetId || row.ownerSetId === item.value.id ? row.childItemId : undefined,
     enabled: () => props.active && view('parts') && view('skus') && (view('code') || view('name')) &&
-      user.hasPermission('product:item:query') && !!item.value.parts?.length,
+      canQueryItem(user) && !!item.value.parts?.length,
   });
   function retrySource() {
     if (skuSource.failed.value) void skuSource.reload();
@@ -639,7 +640,7 @@
         if (!part.id || !part.childItemId) continue;
         const child = (await itemApi.detail(part.childItemId, part.ownerSetId)).data;
         if (current !== item.value || mappingDraft.value !== draft || !mapping.value || !isCurrentSession(session)) return;
-        if (child.id !== part.childItemId || (child.ownerSetId ?? null) !== (part.ownerSetId ?? null)) {
+        if (!canReadItem(user, child) || child.id !== part.childItemId || (child.ownerSetId ?? null) !== (part.ownerSetId ?? null)) {
           needsReview.value = true;
           return;
         }
@@ -665,7 +666,7 @@
       props.blocked ||
       needsReview.value ||
       !isCurrentSession(session) ||
-      !user.hasPermission('product:item:query') ||
+      !canQueryItem(user) ||
       !view('skus') ||
       (sku && !current.skus?.includes(sku))
     )
@@ -767,7 +768,7 @@
         if (
           !isCurrentSession(session) ||
           current !== item.value ||
-          !user.hasPermission('product:item:query') ||
+          !canReadItem(user, latest) ||
           !view('skus') ||
           (barcode ? !barcodeAccess.view(key) : !view(key, 'productSku')) ||
           latest.version !== version ||

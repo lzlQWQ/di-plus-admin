@@ -145,7 +145,7 @@
   import { useSourceSelection } from '/@/components/business/source-selection';
   import { computed, reactive, ref, watch } from 'vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
-  import type { Draft, Item, ItemQuery, SetPart } from '/@/api/business/product/item/item-model';
+  import { canReadItem, canCreateItem, itemStageAccess, type Draft, type Item, type ItemQuery, type SetPart } from '/@/api/business/product/item/item-model';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -156,7 +156,7 @@
   const user = useUserStore();
   const view = (key: string) => user.canViewField('productItem', key);
   const editable = computed(() => !props.readonly && view('parts') && user.canEditField('productItem', 'parts'));
-  const seeChild = () => view('parts') && user.hasPermission('product:item:query') && (view('code') || view('name'));
+  const seeChild = () => view('parts') && canReadItem(user) && (view('code') || view('name'));
   const canReference = computed(() => editable.value && seeChild());
   // 组成行主键不等于子款号主键。尚未保存的内建子款只有名称，不能按名称关联。
   const childId = (part: SetPart) => part.childItemId !== draft.value.id && (!part.ownerSetId || part.ownerSetId === draft.value.id)
@@ -167,7 +167,7 @@
   });
   const childFields = childSource.columns;
   const keywordHint = computed(() => [view('code') && '款号', view('name') && '款名'].filter(Boolean).join(' / '));
-  const canCreateChild = computed(() => editable.value && user.hasPermission('product:item:add') && user.canEditField('productItem', 'name'));
+  const canCreateChild = computed(() => editable.value && canCreateItem(user) && user.canEditField('productItem', 'name'));
   const open = ref(false);
   const keyword = ref<string>();
   const query = reactive<ItemQuery>({ pageNum: 1, pageSize: PAGE_SIZE, setFlag: false, disabledFlag: false });
@@ -204,12 +204,12 @@
     preview: true,
     allowed: () => open.value && canReference.value,
     key: (row) => row.id,
-    version: (row) => [row.version, view('code') && row.code, view('name') && row.name],
-    eligible: (row) => !!row.id && !included.value.has(row.id) && !row.ownerSetId && row.id !== draft.value.id &&
+    version: (row) => [row.version, view('designFlag') && row.designFlag, view('code') && row.code, view('name') && row.name],
+    eligible: (row) => canReadItem(user, row) && !!row.id && !included.value.has(row.id) && !row.ownerSetId && row.id !== draft.value.id &&
       !row.setFlag && !row.disabledFlag && !!((view('code') && row.code) || (view('name') && row.name)),
     fetch: async (params) => {
       const { data } = await itemApi.page({ ...params, setFlag: false, disabledFlag: false });
-      return { total: data.total, list: data.list.filter((row) => row.id !== draft.value.id && !row.ownerSetId && !row.setFlag && !row.disabledFlag) };
+      return { total: data.total, list: data.list.filter((row) => canReadItem(user, row) && row.id !== draft.value.id && !row.ownerSetId && !row.setFlag && !row.disabledFlag) };
     },
     report: (error) => errorReporter.captureError(error),
   });
@@ -255,7 +255,7 @@
     });
   }
   function add(item?: Item) {
-    if (!editable.value || (!item && !canCreateChild.value)) return;
+    if (item ? !canReference.value || !canReadItem(user, item) : !canCreateChild.value) return;
     draft.value.parts.push({
       childItemId: item?.id,
       childCode: view('code') ? item?.code : undefined,
@@ -291,10 +291,10 @@
     open.value = false;
     selection.reset();
   }
-  watch([canReference, draft, () => draft.value.id, () => user.permissionVersion, () => user.loginStamp], () => {
+  watch([canReference, () => JSON.stringify(itemStageAccess(user)), draft, () => draft.value.id, () => user.permissionVersion, () => user.loginStamp], () => {
     checked.value = [];
     close();
-  });
+  }, { flush: 'sync' });
 </script>
 <style scoped>
   .part {

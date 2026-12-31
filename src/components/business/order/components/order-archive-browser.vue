@@ -18,7 +18,7 @@
         :sidebar="wide ? '款号分类' : undefined" :disabled="working" placeholder="全部款号分类" @change="search()" />
       <div class="results">
         <div class="filters">
-          <a-radio-group v-if="itemMode && stages.length" v-model:value="stage" :disabled="working" @change="search()">
+          <a-radio-group v-if="itemMode && stages.length" :value="stage" :disabled="working || stages.length === 1" @update:value="selectStage" @change="search()">
             <a-radio-button v-for="value in stages" :key="value" :value="value">{{ stageLabel(value) }}</a-radio-button>
           </a-radio-group>
           <a-select v-if="kind === 'customer' && canCode" v-model:value="customerField" aria-label="查找字段" :disabled="working" class="scope">
@@ -78,7 +78,7 @@
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { customerApi } from '/@/api/business/customer/customer-api';
   import type { CustomerArchiveVO } from '/@/api/business/customer/customer-model';
-  import { itemStageOptions, stageLabel, type Item, type ItemStage } from '/@/api/business/product/item/item-model';
+  import { canCreateItem, canEditItemStage, canReadItem, itemStageAccess, itemStageOptions, stageLabel, type Item, type ItemStage } from '/@/api/business/product/item/item-model';
   import { canReadPairs, productionItemQuery, productionStyle, type ProductionStyle } from '/@/components/business/order/components/production-item';
   import type { Id } from '/@/types/id';
 
@@ -103,7 +103,7 @@
     !(props.request?.kind === 'sample' && ['color', 'size'].includes(props.request.field)));
   const user = useUserStore();
   const itemMode = props.kind === 'item';
-  const rights = computed(() => itemMode && user.permissionsReady && user.hasPermission('product:item:query') ? styleAccess(user) : undefined);
+  const rights = computed(() => itemMode && canReadItem(user) ? styleAccess(user) : undefined);
   const treeVisible = computed(() => rights.value?.categoryCode || rights.value?.categoryName);
   const wide = itemMode && typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? useCategorySidebar() : ref(false);
   const categoryTree = ref<{ categoryLabels: CategoryLabels }>();
@@ -111,6 +111,9 @@
   const view = (resource: string, key: string) => user.canViewField(resource, key);
   const stages = computed(() => itemStageOptions(user));
   const stage = ref<ItemStage | undefined>(stages.value[0]);
+  function selectStage(value: ItemStage) {
+    if (active() && !working.value && stages.value.includes(value)) stage.value = value;
+  }
   const initialDesignFlag = computed(() => stages.value.length ? stage.value === 'design' : undefined);
   type ItemForm = typeof import('/@/views/business/product/item/form.vue').default;
   const editor = shallowRef<ItemForm>();
@@ -166,16 +169,19 @@
     rows: () => rows.value, id: row => row.id, enabled: () => !props.disabled && !changed.value && !loading.value && !editing.value, view: 'list',
   });
 
+  const itemReference = () => itemMode ||
+    (props.request?.kind === 'sales' && props.request.field === 'skuId') ||
+    (props.request?.kind === 'sample' && ['styleId', 'color', 'size'].includes(props.request.field));
   function authorized() {
-    if (!user.permissionsReady) return false;
-    if (itemMode) return user.hasPermission('product:item:query') && canReadPairs(view) &&
+    if (!user.permissionsReady || (itemReference() && !canReadItem(user))) return false;
+    if (itemMode) return canReadItem(user) && canReadPairs(view) &&
       view('productItem', 'code') && view('productItem', 'name') &&
       (view('productionOrderLine', 'itemCode') || view('productionOrderLine', 'itemName'));
     if (props.kind === 'customer') return user.hasPermission('customer:archive:query') && view('customer', 'name') && view('customer', 'status');
     return !!props.request;
   }
   const access = () => JSON.stringify([user.loginStamp, user.permissionVersion, user.permissionsReady, authorized(),
-    props.kind, props.request, props.customerId, itemMode && itemStageOptions(user), itemMode && styleAccess(user),
+    props.kind, props.request, props.customerId, itemReference() && itemStageAccess(user), itemMode && itemStageOptions(user), itemMode && styleAccess(user),
     itemMode && view('productItem', 'orderAllowedFlag'), canFilterCustomer.value, canCode.value, canName.value, showExtra.value]);
   const opened = access();
   let closed = false;
@@ -200,7 +206,7 @@
     return query;
   }
   function itemCandidate(row: Item, query: ReturnType<typeof itemQuery>): Candidate | undefined {
-    if (typeof row.id !== 'string' || !row.id || !row.name || !row.code || row.ownerSetId ||
+    if (!canReadItem(user, row) || typeof row.id !== 'string' || !row.id || !row.name || !row.code || row.ownerSetId ||
         (row.disabledFlag != null && row.disabledFlag !== false) || (query.categoryId && row.categoryId !== query.categoryId) ||
         (query.designFlag !== undefined && row.designFlag !== query.designFlag) ||
         (query.orderAllowedFlag !== undefined && row.orderAllowedFlag !== query.orderAllowedFlag)) return;
@@ -209,7 +215,7 @@
       stage: stages.value.length && typeof row.designFlag === 'boolean' ? stageLabel(row.designFlag ? 'design' : 'formal') : undefined,
       allowance: canFilterPermission.value && typeof row.orderAllowedFlag === 'boolean' ? row.orderAllowedFlag ? '允许下单' : '未允许下单' : undefined,
       extra: showExtra.value ? row.designNo : undefined,
-      editable: !!rights.value && editableStyle(row, rights.value),
+      editable: !!rights.value && canEditItemStage(user, row) && editableStyle(row, rights.value),
     };
   }
   async function enter(event: KeyboardEvent) {
@@ -324,7 +330,9 @@
   // 由原款号页面独立处理保存、未保存退出与授权，返回后重新查询，不自动带入。
   async function openEditor(create: boolean) {
     const row = list.current;
-    const allowed = () => create ? rights.value?.add : rights.value?.update && row?.editable && row === list.current && !changed.value;
+    const allowed = () => create
+      ? rights.value?.add && canCreateItem(user, initialDesignFlag.value)
+      : rights.value?.update && row?.editable && row === list.current && !changed.value;
     if (!active() || working.value || !allowed()) return;
     const request = ++token;
     opening.value = true;

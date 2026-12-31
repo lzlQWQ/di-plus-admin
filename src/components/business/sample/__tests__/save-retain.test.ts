@@ -107,6 +107,20 @@ const fixtures: Record<Kind, DocumentRow> = {
   wage: { employeeId: '4', lines: [{ workName: '打样', quantity: '1', price: '25.10' }] },
 };
 
+it.each(['order', 'quote'] as const)('%s 失去全部款类范围时禁止建档和更新，不清空已保存的款号关系', async (kind) => {
+  api.denied.add('product:item:queryFormalItem');
+  api.denied.add('product:item:queryDesignItem');
+  const form = mount(kind);
+  await form.start();
+  expect(form.open).toBe(false);
+  api.detail.mockResolvedValueOnce({ data: { ...fixtures[kind], id, version: 5, status: 'DRAFT' } });
+  await form.start({ id });
+  expect(form.draft.styleId).toBe('81');
+  expect(form.editable).toBe(false);
+  await form.save();
+  expect(api.save).not.toHaveBeenCalled();
+  expect(api.update).not.toHaveBeenCalled();
+});
 it.each(Object.keys(fixtures) as Kind[])('%s 内嵌新建保存不关闭来源，保留备注页并按新版本修改同一单据', async (kind) => {
   const form = mount(kind);
   await form.start();

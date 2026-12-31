@@ -1,3 +1,4 @@
+import { canQueryItem } from '/@/api/business/product/item/item-stage';
 import type { PatternResource, Group, PatternData, PatternVO, Line } from '/@/api/business/product/pattern/pattern-model';
 import type { useUserStore } from '/@/store/modules/system/user';
 
@@ -81,7 +82,7 @@ export function access(resource: PatternResource, user: PatternUser) {
     (key !== 'nodeApproved' || ['actions', 'node'].every((field) => user.canViewField(resource, field))) &&
     (!['totalSeconds', 'totalPrice'].includes(key) || ['actions', 'seconds', 'frequency'].every((field) => user.canViewField(resource, field))) &&
     (key !== 'totalPrice' || ['rate', 'rateUnit'].every((field) => user.canViewField(resource, field))) &&
-    (key !== 'itemId' || (user.hasPermission('product:item:query') && user.canViewField('productItem', 'code'))) &&
+    (key !== 'itemId' || (canQueryItem(user) && user.canViewField('productItem', 'code'))) &&
     (key !== 'bankId' || (user.hasPermission('product:craftBank:query') && user.canViewField('productCraftBank', 'name')));
   const write = (key: string, add: boolean) =>
     can(add ? 'add' : 'update') && view(key) && user.canEditField(add ? resource + 'Create' : resource, key);

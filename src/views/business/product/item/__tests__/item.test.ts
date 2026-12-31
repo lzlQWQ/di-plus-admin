@@ -7,13 +7,54 @@ import { defineComponent, h, ref, ssrContextKey } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { itemApi } from '/@/api/business/product/item/item-api';
 import { putRequest } from '/@/lib/axios';
-import { fileEditConflict, fileReviewRows } from '/@/api/business/product/item/item-model';
+import { canCreateItem, canEditItemStage, canReadItem, fileEditConflict, fileReviewRows, itemStageAccess, itemStageOptions } from '/@/api/business/product/item/item-model';
 import { buildItemInput, copyDraft, draftOf, identity, matchingChildSku, replacePhoto, skuLabel, usageTotals, materialProblem, type Draft, type Item } from '/@/api/business/product/item/item-model';
 import { useRowColumns } from '/@/components/business/design/row-columns';
 import type { provideDesign, Visible } from '/@/components/business/design/page-design';
 import { all, click, container, content, node, rendererWithTargets, settle } from '/@/test-utils/renderer';
 import ItemRelations from '../components/item-relations.vue';
 import ItemOverview from '../components/item-overview.vue';
+
+describe('款号阶段分权', () => {
+  const user = (actions: string[], visible = true) => ({
+    permissionsReady: true,
+    hasPermission: (key: string) => actions.some(action => 'product:item:' + action === key),
+    canViewField: () => visible,
+  });
+  it('基础查询或正式编辑都不能补出款类范围，撤销两权后不可查、不可建、不可编辑', () => {
+    const role = user(['query', 'add', 'update', 'editFormalItem']);
+    expect(itemStageOptions(role)).toEqual([]);
+    expect(canReadItem(role)).toBe(false);
+    expect(canCreateItem(role)).toBe(false);
+    expect(canEditItemStage(role, { designFlag: false })).toBe(false);
+    expect(canReadItem(user(['queryDesignItem']))).toBe(false);
+    expect(canCreateItem(user(['add', 'queryDesignItem']))).toBe(true);
+    expect(canCreateItem(user(['add', 'queryDesignItem']), true)).toBe(false);
+  });
+  it.each([true, false])('单权锁定范围，越界返回或未识别阶段不可选，设计款=%s', flag => {
+    const role = user(['query', 'add', flag ? 'queryDesignItem' : 'queryFormalItem']);
+    expect(itemStageOptions(role)).toEqual([flag ? 'design' : 'formal']);
+    expect(canCreateItem(role, flag)).toBe(true);
+    expect(canCreateItem(role, !flag)).toBe(false);
+    expect(canReadItem(role, { designFlag: !flag })).toBe(false);
+    expect(canReadItem(role, {})).toBe(false);
+    expect(canEditItemStage(role, { designFlag: flag })).toBe(flag);
+    const hidden = { ...role, canViewField: () => false };
+    expect(itemStageOptions(hidden)).toEqual([]);
+    expect(canReadItem(hidden, {})).toBe(true);
+    expect(canEditItemStage(hidden, {})).toBe(flag);
+    expect(canCreateItem(hidden, flag)).toBe(false);
+  });
+  it('隐藏阶段的双查询用户，不凭缺失字段推断可编辑；超级管理员仍须等待授权就绪', () => {
+    const role = user(['query', 'queryDesignItem', 'queryFormalItem'], false);
+    expect(canEditItemStage(role, {})).toBe(false);
+    expect(canEditItemStage(role, { designFlag: true })).toBe(false);
+    const admin = { ...user(['query']), administratorFlag: true };
+    expect(itemStageOptions(admin)).toEqual(['formal', 'design', 'all']);
+    expect(canEditItemStage(admin, {})).toBe(true);
+    expect(itemStageAccess({ ...admin, permissionsReady: false })).toEqual({ design: false, formal: false, editFormal: false });
+  });
+});
 
 describe('面辅料原行校验', () => {
   const row = { id: '1', materialId: '2', sourceVersion: 1 };

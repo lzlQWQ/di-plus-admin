@@ -176,6 +176,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { canQueryItem, canReadItem } from '/@/api/business/product/item/item-stage';
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { referenceId, useSourceColumns } from '/@/components/business/workforce/references';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
@@ -220,7 +221,7 @@
   const allowed = computed(
     () =>
       user.permissionsReady &&
-      ['sample:quote:query', 'sample:quote:batchCreate', 'sample:quote:add', 'product:item:query', 'customer:archive:query'].every((k) =>
+      canQueryItem(user) && ['sample:quote:query', 'sample:quote:batchCreate', 'sample:quote:add', 'customer:archive:query'].every((k) =>
         user.hasPermission(k)
       ) &&
       user.canViewField('customer', 'name') &&
@@ -538,7 +539,7 @@
   async function start() {
     if (open.value || !allowed.value || busy.value || props.disabled || !props.targets.length) return;
     if (props.targets.length > 20) return message.warning('一次最多选择 20 款');
-    if (props.targets.some((t) => t.ownerSetId || t.disabledFlag || t.version == null)) return message.warning('请选择已启用的独立款号或套装');
+    if (props.targets.some((t) => !canReadItem(user, t) || t.ownerSetId || t.disabledFlag || t.version == null)) return message.warning('请选择已启用的独立款号或套装');
     session = captureSession();
     common.value = { date: dayjs().format('YYYY-MM-DD') };
     entries.value = props.targets.map((t) => ({

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { measureAccess } from '/@/api/business/product/item/item-measure-model';
+import { boxRights } from '/@/api/business/product/item/item-packing-model';
 import type { Item } from '/@/api/business/product/item/item-model';
 import {
   canAddTech,
@@ -31,6 +33,17 @@ const item: Item = {
 };
 
 describe('款号配色、包装、洗唛及费用', () => {
+  it('正式款技术资料保存另需编辑权，包装、成品尺寸和装箱的独立审撤不受限', () => {
+    const role = { ...technical, hasPermission: (key: string) => key !== 'product:item:editFormalItem' };
+    const sheets = (designFlag: boolean) => [techRights(role, 'pack', { designFlag }),
+      measureAccess(role, 'customer', { designFlag }), boxRights(role, { designFlag })];
+    for (const sheet of sheets(false)) expect(sheet).toMatchObject({ visible: true, save: false, approve: true, revoke: true });
+    for (const sheet of sheets(true)) expect(sheet.save).toBe(true);
+    const neither = { ...technical, hasPermission: (key: string) => !key.endsWith('Item') };
+    for (const sheet of [techRights(neither, 'pack'), measureAccess(neither, 'customer'), boxRights(neither)]) {
+      expect(sheet).toMatchObject({ visible: false, save: false, approve: false, revoke: false });
+    }
+  });
   it('包装子款须有套装组成及至少一个名称字段，旧主包装仍可独立维护', () => {
     const noParts = techRights({ ...technical, canViewField: (_, key) => key !== 'parts' }, 'standard');
     expect(noParts.view('packPartId')).toBe(false);
@@ -43,7 +56,7 @@ describe('款号配色、包装、洗唛及费用', () => {
     const reviewer = {
       ...technical,
       hasPermission: (code: string) =>
-        ['product:item:query', 'product:item:techQuery', 'product:item:packApprove', 'product:item:feeRevoke'].includes(code),
+        ['product:item:query', 'product:item:queryFormalItem', 'product:item:queryDesignItem', 'product:item:techQuery', 'product:item:packApprove', 'product:item:feeRevoke'].includes(code),
     };
     expect(techRights(reviewer, 'pack')).toMatchObject({ approve: true, revoke: false, save: false });
     expect(techRights(reviewer, 'fee')).toMatchObject({ approve: false, revoke: true, save: false });

@@ -1,3 +1,4 @@
+import { canQueryItem } from '/@/api/business/product/item/item-stage';
 import type {
   MilestoneRescheduleDTO,
   Order,
@@ -96,7 +97,7 @@ export type { SheetRow };
 export type OrderSheets = Partial<Record<Sheet, SheetRow[]>>;
 export type Grant = (resource: string, key: string) => boolean;
 export function canViewBomChild(user: { hasPermission: (permission: string) => boolean; canViewField: Grant }) {
-  return user.hasPermission('product:item:query') &&
+  return canQueryItem(user) &&
     user.canViewField('productItem', 'parts') && user.canViewField('productItem', 'code') &&
     user.canViewField('productionOrderBom', 'itemId') && user.canViewField('productionOrderBom', 'childItemId');
 }

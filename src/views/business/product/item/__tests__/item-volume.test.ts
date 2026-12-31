@@ -133,6 +133,9 @@ const staff = reactive({
     if (this.pictures && ['product:item:pictures', 'support:file:upload'].includes(action)) return !this.denied.has(action);
     return !this.denied.has(action) && [
       'product:item:query',
+      'product:item:queryFormalItem',
+      'product:item:queryDesignItem',
+      'product:item:editFormalItem',
       'product:item:add',
       'product:item:batchApprove',
       'product:item:batchRevoke',
@@ -247,6 +250,33 @@ describe('按正式款、设计款和全部进入档案', () => {
   const initialFlag = (screen: Awaited<ReturnType<typeof mount>>) => screen.find('form-stub')[0].props['initial-design-flag'];
   const button = (screen: Awaited<ReturnType<typeof mount>>, label: string) =>
     screen.find('button').find(entry => content(entry).trim() === label);
+  it('单设计权不采用历史全部入口，不能伪造切换，最后一个阶段撤销后不再查单', async () => {
+    staff.denied.add('product:item:queryFormalItem');
+    vi.stubGlobal('localStorage', { getItem: () => 'all', setItem: vi.fn() });
+    api.page.mockResolvedValueOnce(page({ ...row(first, 3), designFlag: true }));
+    const screen = await mount();
+    expect(screen.find('radio-button').map(content)).toEqual(['设计款']);
+    expect(switcher(screen)).toMatchObject({ value: 'design', disabled: true });
+    expect(initialFlag(screen)).toBe(true);
+    expect(button(screen, '转正式款')).toBeUndefined();
+    expect(button(screen, '新建设计款')).toBeDefined();
+    expect(api.page).toHaveBeenCalledWith(expect.objectContaining({ designFlag: true }));
+    await choose(screen, 'formal');
+    expect(switcher(screen).value).toBe('design');
+    staff.denied.add('product:item:queryDesignItem');
+    await settle();
+    expect(api.page).toHaveBeenCalledOnce();
+    expect(screen.find('grid')).toHaveLength(0);
+    expect(button(screen, '新建')).toBeUndefined();
+  });
+  it('仅基础查询和编辑权不能默认访问全部款号', async () => {
+    staff.denied.add('product:item:queryFormalItem');
+    staff.denied.add('product:item:queryDesignItem');
+    const screen = await mount();
+    expect(api.page).not.toHaveBeenCalled();
+    expect(screen.find('grid')).toHaveLength(0);
+    expect(button(screen, '导出')).toBeUndefined();
+  });
   it('各入口分别显示可执行的转款方向和复制目标，全部入口保留双向', async () => {
     const screen = await mount();
     expect(button(screen, '转设计款')).toBeDefined();
@@ -636,6 +666,22 @@ describe('款号列表主档审核与阶段切换', () => {
     const reason = (label: string) => button(label)?.parent?.props['aria-label'];
     return { ...screen, select, button, reason };
   }
+  it('正式款编辑权仅限制正文动作，混选后移类、体积均拦截，改选设计款可恢复', async () => {
+    staff.denied.add('product:item:editFormalItem');
+    const screen = await browse(item(first, 3), item(second, 7, false, true));
+    await screen.select(first);
+    expect(screen.button('转设计款')?.props.disabled).toBe(false);
+    await screen.select(first, second);
+    for (const label of ['批量移动分类', '批量填写体积']) {
+      const command = screen.button(label)!;
+      expect(command.props.disabled).toBe(true);
+      await command.props.onClick();
+      expect(screen.panel()).toBeUndefined();
+    }
+    await screen.select(second);
+    expect(screen.button('批量填写体积')?.props.disabled).toBe(false);
+    expect(screen.button('批量移动分类')?.props.disabled).toBe(false);
+  });
   it('批量转款按目标阶段回读并保留可见勾选，未选中的款号不进入提交', async () => {
     const screen = await browse(item(first, 3), item(second, 7));
     await screen.select(first);

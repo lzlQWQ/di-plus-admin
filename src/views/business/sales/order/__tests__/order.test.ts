@@ -491,6 +491,20 @@ describe('销售订单', () => {
     expect(numberIssue('1.000000001', 'price')).toBeTruthy();
     expect(numberIssue('0.00000001', 'quantity')).toBeUndefined();
   });
+  it('失去全部款号范围保留原销售规格快照，禁止引用或导入新规格，撤回原查询权仍隐藏', () => {
+    const rights = useSalesAccess();
+    api.denied.add('product:item:queryFormalItem');
+    expect(rights.write('skuId', true)).toBe(true);
+    api.denied.add('product:item:queryDesignItem');
+    expect(rights.view('skuId')).toBe(true);
+    expect(rights.write('skuId', true)).toBe(false);
+    expect(rights.write('skuId', false)).toBe(false);
+    expect(rights.hasSources(record)).toBe(false);
+    expect(rights.allowed(record, 'approve')).toBe(false);
+    expect(rights.canImportOrder()).toBe(false);
+    api.denied.add('product:item:query');
+    expect(rights.view('skuId')).toBe(false);
+  });
   it('来源、单头行、操作和计算权限分开，对无价权隐藏金额', () => {
     const rights = useSalesAccess();
     expect(rights.allowed(record, 'approve')).toBe(true);

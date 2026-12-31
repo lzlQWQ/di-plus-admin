@@ -30,7 +30,7 @@
           <a-button :disabled="locked || !list.single" @click="list.open()">详情</a-button>
           <a-button v-if="can('withdraw') && canFlow" :disabled="locked || !pending(list.single)" @click="begin('withdraw')">撤回</a-button>
           <a-button v-if="canGenerate" :disabled="locked || !list.targets.length || !list.targets.every(pending)" @click="begin('generate')">生成款号</a-button>
-          <a-button v-if="view('itemId') && user.hasPermission('product:item:query')" :disabled="locked || !list.single?.itemId" @click="openItem">查看款号</a-button>
+          <a-button v-if="view('itemId') && canQueryItem(user)" :disabled="locked || !list.single?.itemId" @click="openItem">查看款号</a-button>
           <a-button v-if="can('delete') && canFlow" danger :disabled="locked || !list.single?.withdrawnFlag || list.single.generatedFlag !== false" @click="begin('delete')">删除</a-button>
           <CompanyTools :targets="list.targets" ref="companyTools" module="productApplication" :columns="columns" :rows="displayRows" />
         </div>
@@ -99,12 +99,13 @@
         </a-space></div>
       </template>
     </a-modal>
-    <ItemForm v-if="user.hasPermission('product:item:query') && view('itemId')" ref="itemForm" @reload-list="saved()" />
+    <ItemForm v-if="canQueryItem(user) && view('itemId')" ref="itemForm" @reload-list="saved()" />
     <CatalogForm ref="form" :navigation="list.navigation" @reload-list="saved" />
   </div>
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import { canQueryItem } from '/@/api/business/product/item/item-stage';
   import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import DictLabel from '/@/components/support/dict-label/index.vue';
@@ -175,7 +176,7 @@
   const can = (key: string) => user.hasPermission('product:application:' + key);
   const canFlow = computed(() => view('generatedFlag') && view('withdrawnFlag'));
   const canGenerate = computed(() => canFlow.value && can('generate') && view('itemId')
-    && user.hasPermission('product:item:query') && user.hasPermission('product:item:add')
+    && canQueryItem(user) && user.hasPermission('product:item:add')
     && (['name', 'unitId', 'designDescription'] as const).every(key =>
       view(key) && user.canViewField('productItem', key) && user.canEditField('productItem', key)));
   const canCategorize = computed(() => user.hasPermission('product:category:query') && user.canViewField('productCategory', 'name')

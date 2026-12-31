@@ -45,6 +45,11 @@ beforeEach(() => {
 describe('图库授权', () => {
   it('未加载及缺文件权均不展示来源', () => {
     expect(availableLibraries({ ...user, permissionsReady: false })).toEqual([]);
+    const denied = new Set(['product:item:queryFormalItem', 'product:item:queryDesignItem']);
+    const limited = { ...user, hasPermission: (key: string) => !denied.has(key) };
+    expect(availableLibraries(limited)).toEqual(['fabric', 'accessory']);
+    denied.delete('product:item:queryDesignItem');
+    expect(availableLibraries(limited)).toContain('style');
     expect(availableLibraries({ ...user, hasPermission: (key) => key !== 'support:file:query' })).toEqual([]);
   });
   it('图片组与技术资料分别复核，辅料与面料区分', () => {

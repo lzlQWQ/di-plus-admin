@@ -1,3 +1,4 @@
+import { canQueryItem } from '/@/api/business/product/item/item-stage';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 import type { CustomerPrice, PriceAction, PriceDraft, PriceEdit, PriceKind } from '/@/api/business/product/price/customer-price-api';
 import { periods } from '/@/api/business/product/sku-model';
@@ -24,7 +25,7 @@ export function validSkuVersion(value: unknown): value is number {
 }
 
 export function canQueryCustomerPrice(user: Rights, kind?: PriceKind) {
-  if (!user.permissionsReady || ![prefix + 'query', 'product:item:query', 'product:price:query', 'customer:archive:query']
+  if (!user.permissionsReady || !canQueryItem(user) || ![prefix + 'query', 'product:price:query', 'customer:archive:query']
     .every((key) => user.hasPermission(key)) || !user.canViewField('productItem', 'skus')) return false;
   const customer = user.canViewField(resource, 'customerId') && user.canViewField('customer', 'name');
   const tier = user.canViewField(resource, 'priceType') && user.canViewField('customer', 'priceType');

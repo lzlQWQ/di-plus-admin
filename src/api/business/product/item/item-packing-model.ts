@@ -1,3 +1,4 @@
+import { canReadItem, canEditItemStage, type Item } from './item-model';
 import type { DetailRow } from '/@/components/business/design/row-columns';
 import { displayDecimal } from '/@/lib/decimal';
 
@@ -41,12 +42,12 @@ type Access = Pick<
   ReturnType<typeof import('/@/store/modules/system/user').useUserStore>,
   'permissionsReady' | 'hasPermission' | 'canEditField' | 'canViewField'
 >;
-export function boxRights(user: Access) {
+export function boxRights(user: Access, item?: Pick<Item, 'designFlag'>) {
   const resource = 'productItemTechBox';
   const permit = (suffix: string) => user.hasPermission('product:item:' + suffix);
-  const query = user.permissionsReady && permit('query') && permit('techQuery');
+  const query = canReadItem(user, item) && permit('techQuery');
   const statusVisible = query && user.canViewField(resource, 'approvedFlag');
-  const save = statusVisible && permit('update') && permit('techSave');
+  const save = statusVisible && canEditItemStage(user, item ?? {}) && permit('update') && permit('techSave');
   const view = (key: BoxKey) =>
     query &&
     user.canViewField(resource, key) &&

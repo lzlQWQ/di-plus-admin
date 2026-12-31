@@ -3,13 +3,15 @@ import type { SelectOption } from '/@/types/select-option';
 import type { SessionSnapshot } from '/@/lib/session-response';
 import type { useUserStore } from '/@/store/modules/system/user';
 import { itemApi } from '/@/api/business/product/item/item-api';
-import { fieldNames, type Item, type ProductOption } from '/@/api/business/product/item/item-model';
+import { canCreateItem, fieldNames, itemStageAccess, type Item, type ProductOption } from '/@/api/business/product/item/item-model';
 import { productStyleApi } from '/@/api/business/product/style/style-api';
 import { productSizeGroupApi } from '/@/api/business/product/size-group/size-group-api';
 
 export function styleAccess(user: ReturnType<typeof useUserStore>) {
   const view = (field: string) => user.canViewField('productItem', field);
   const edit = (field: string) => view(field) && user.canEditField('productItem', field);
+  const { formal, design, editFormal } = itemStageAccess(user);
+  const editable = editFormal || (design && (!formal || view('designFlag')));
   const category = view('categoryId') && user.hasPermission('product:category:query');
   const related = (field: string, resource: string, action: string) =>
     view(field) && user.hasPermission(action) && user.canViewField(resource, 'name');
@@ -22,8 +24,8 @@ export function styleAccess(user: ReturnType<typeof useUserStore>) {
     style: related('styleId', 'productStyle', 'product:style:query'),
     wave: view('waveId'),
     sizeGroup: related('sizeGroupId', 'productSizeGroup', 'product:sizeGroup:query'),
-    add: user.hasPermission('product:item:add') && edit('name'),
-    update: user.hasPermission('product:item:update') && Object.keys(fieldNames).some(edit),
+    add: canCreateItem(user) && edit('name'),
+    update: editable && user.hasPermission('product:item:update') && Object.keys(fieldNames).some(edit),
     force: user.hasPermission('product:item:force'),
     approval: view('approvedFlag'),
     allowance: view('orderAllowedFlag'),

@@ -3,7 +3,7 @@ import { Modal, message } from 'ant-design-vue';
 import { useUserStore } from '/@/store/modules/system/user';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
 import type { CustomerArchiveVO } from '/@/api/business/customer/customer-model';
-import type { Item } from '/@/api/business/product/item/item-model';
+import { canReadItem, type Item } from '/@/api/business/product/item/item-model';
 import type { Line, Order } from '/@/api/business/order/order-api';
 import type { Suggestion } from '/@/components/business/order/components/archive-fill';
 import { defaultVariants, type ArchiveVariant } from '/@/components/business/order/components/po-grid';
@@ -35,7 +35,7 @@ export function useProductionStyle(options: Options) {
   const selected = shallowRef<Line>();
   const show = computed(() => production && view('lines') && lineView('itemId') && (lineView('itemCode') || lineView('itemName')));
   const manual = computed(() => production && !draft.value.id && !fixed());
-  const canChoose = computed(() => manual.value && show.value && mayPick() && canReadPairs(read) &&
+  const canChoose = computed(() => manual.value && show.value && mayPick() && canReadItem(user) && canReadPairs(read) &&
     ['itemId', 'quantity', 'color', 'sizeName'].every(key => lineWrite(key, {})));
   const canBrowseCustomer = computed(() => production && !fixed() && canFill('partyId') && read('customer', 'status'));
   const customerFilter = computed(() => view('partyId') && read('customer', 'name') && user.hasPermission('customer:archive:query')
@@ -46,7 +46,8 @@ export function useProductionStyle(options: Options) {
     if (!row) return draft.value.lines?.length && show.value ? '历史明细含不同款号' : '';
     return [lineView('itemCode') && row.itemCode, lineView('itemName') && row.itemName].filter(Boolean).join(' · ');
   });
-  const mayAdd = computed(() => !production || (!fixed() && !!main.value?.itemId && canReadPairs(read) &&
+  const mayAdd = computed(() => !production || (!fixed() && mayPick() && !!main.value?.itemId &&
+    canReadItem(user, styles.get(main.value.itemId)?.item) && canReadPairs(read) &&
     lineWrite('sizeName', {}) && lineWrite('color', {})));
 
   function reset(source?: Order) {
@@ -86,7 +87,7 @@ export function useProductionStyle(options: Options) {
     clearDefaults('customer');
     clearDefaults('item', 'customerStyle');
     const item = styles.get(main.value?.itemId ?? '')?.item;
-    if (item && value) fill(styleDefaults(item, value, read, false).filter(row => row.field === 'customerStyle'), 'item');
+    if (item && value && canReadItem(user, item)) fill(styleDefaults(item, value, read, false).filter(row => row.field === 'customerStyle'), 'item');
   }
   function chooseCustomer(customer: CustomerArchiveVO) {
     if (browser.value !== 'customer' || busy() || !canBrowseCustomer.value) return;
@@ -110,9 +111,10 @@ export function useProductionStyle(options: Options) {
     return row;
   }
   function choose(style?: ProductionStyle) {
-    if (busy() || !canChoose.value || (style && browser.value !== 'item')) return;
+    if (busy() || !canChoose.value || (style && (browser.value !== 'item' || !canReadItem(user, style.item)))) return;
     browser.value = undefined;
     const row = draft.value;
+    const revision = matrixRevision.value;
     const before = main.value?.itemId;
     const session = captureSession();
     const replace = !!before && before !== style?.item.id;
@@ -121,6 +123,7 @@ export function useProductionStyle(options: Options) {
     if (replace && linked()) return message.warning('请先核对并移除关联款号的订单 BOM、分码尺寸或配比方案');
     const apply = () => {
       if (busy() || !canChoose.value || !isCurrentSession(session) || row !== draft.value ||
+          revision !== matrixRevision.value || (style && !canReadItem(user, style.item)) ||
           before !== main.value?.itemId || (replace && linked())) return;
       if (replace && snapshot !== JSON.stringify(row.lines)) return message.warning('明细已变化，请重新确认换款');
       matrixRevision.value++;
@@ -148,7 +151,7 @@ export function useProductionStyle(options: Options) {
 
   // 历史草稿可保留已停用的色码，仅新增和改色码的行受当前款档案约束。
   function remember(item: Item) {
-    if (!production || fixed() || !canReadPairs(read)) return;
+    if (!production || fixed() || !mayPick() || !canReadItem(user, item) || !canReadPairs(read)) return;
     try {
       const style = productionStyle(item, read);
       styles.set(item.id, style);
@@ -160,7 +163,7 @@ export function useProductionStyle(options: Options) {
   function accepts(row: Line, sizeName?: string) {
     if (!production || fixed()) return true;
     const style = styles.get(row.itemId || '');
-    return !!style && style.accepts({ color: row.color, colorCode: row.colorCode, sizeName });
+    return !!style && canReadItem(user, style.item) && style.accepts({ color: row.color, colorCode: row.colorCode, sizeName });
   }
   function changes(initial: Order) {
     return changedVariants(draft.value.lines ?? [], initial.lines ?? []);

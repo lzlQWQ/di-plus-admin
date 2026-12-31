@@ -1,3 +1,4 @@
+import { canQueryItem } from '/@/api/business/product/item/item-stage';
 import { computed } from 'vue';
 import { useReferenceFields } from '/@/components/business/design/reference-fields';
 import { useUserStore } from '/@/store/modules/system/user';
@@ -47,7 +48,8 @@ export function itemSource(kind: Kind): 'productItem' | 'materialItem' | 'materi
 export function sourceVisible(user: Access, source: OrderSource) {
   const [permission, ...fields] = sources[source];
   if (!user.permissionsReady || !user.hasPermission(permission + ':query')) return false;
-  if (source === 'productBarcode') return user.hasPermission('product:item:query') && user.canViewField('productItem', 'skus');
+  if (source === 'productItem' && !canQueryItem(user)) return false;
+  if (source === 'productBarcode') return canQueryItem(user) && user.canViewField('productItem', 'skus');
   return fields.every(key => user.canViewField(source, key));
 }
 

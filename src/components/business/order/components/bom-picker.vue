@@ -170,6 +170,7 @@
   </a-modal>
 </template>
 <script lang="ts">
+  import { canQueryItem, canReadItem } from '/@/api/business/product/item/item-stage';
   import Decimal from 'decimal.js';
   import type { Item, StyleMaterial } from '/@/api/business/product/item/item-model';
   import type { Line } from '/@/api/business/order/order-api';
@@ -319,7 +320,7 @@
   const allowed = computed(
     () =>
       props.kind !== 'productionOrder' &&
-      user.hasPermission('product:item:query') &&
+      canQueryItem(user) &&
       ['code', 'name', 'materials', 'colors', 'sizes'].every(productView) &&
       user.hasPermission(accessory.value ? 'material:accessory:query' : 'material:item:query') &&
       ['code', 'name', 'purchaseUnitId', 'processUnitId'].every(materialView) &&
@@ -638,7 +639,7 @@
     working.value = true;
     try {
       const { data } = await itemApi.detail(id);
-      if (!valid(seq) || data.id !== id) return;
+      if (!valid(seq) || data.id !== id || !canReadItem(user, data)) return;
       if (data.disabledFlag || !data.code || !data.name) {
         notice.value = '款号不可用，请重新选择';
         return;

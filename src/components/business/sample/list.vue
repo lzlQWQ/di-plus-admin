@@ -11,7 +11,7 @@
         <a-form-item v-if="view('status')" class="query-form-item" label="状态"
           ><a-select v-model:value="status" allow-clear placeholder="全部状态" :options="statuses" @change="search"
         /></a-form-item>
-        <a-form-item v-if="!item && reference && view(reference)" class="query-form-item" :label="names[reference]"
+        <a-form-item v-if="!item && reference && view(reference) && canSelectSource(reference)" class="query-form-item" :label="names[reference]"
           ><SampleField
             :kind="kind"
             :row="criteria"
@@ -418,6 +418,7 @@
 </template>
 
 <script setup lang="ts">
+  import { canQueryItem, canReadItem, itemStageAccess } from '/@/api/business/product/item/item-stage';
   import { useReferenceAnchors, useReferenceTable } from '/@/components/business/design/reference-table';
   import { referenceId, useSourceColumns } from '/@/components/business/workforce/references';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
@@ -513,6 +514,7 @@
   if (kind === 'order') Object.assign(actions, { sendFactory: '登记送厂', cancelFactory: '撤销送厂' });
   if (kind === 'review') actions.reconsider = '复议';
   const can = (key: string) => user.permissionsReady && user.hasPermission('sample:' + kind + ':' + key);
+  const canSelectSource = (key: string) => !['styleId', 'color', 'size'].includes(key) || canQueryItem(user);
   function linked(key: string): boolean {
     const field = (name: string, code: string) => user.canViewField(name, code);
     switch (key) {
@@ -523,6 +525,7 @@
       case 'customerId':
         return user.hasPermission('customer:archive:query') && field('customer', 'name');
       case 'styleId':
+        // 已保存的单据保留原字段及查询权限，重新选款另查当前阶段。
         return user.hasPermission('product:item:query') && field('productItem', 'code') && field('productItem', 'name');
       case 'sourceId':
         return user.hasPermission('sample:order:query') && field('sampleOrder', 'number') && field('sampleOrder', 'status');
@@ -657,18 +660,20 @@
     () =>
       can('add') &&
       !props.item?.disabledFlag &&
+      (!props.item || canReadItem(user, props.item)) &&
+      canSelectSource(reference) &&
       view('status') &&
       canSaveSource.value &&
       ['lines', ...mandatory.split(' ')].every((key) => view(key) && user.canEditField(resource + 'Create', key))
   );
   const editable = computed(() =>
-    !blocked.value && can('query') &&
+    !blocked.value && can('query') && canSelectSource(reference) &&
     (original.value ? view('status') && canSaveSource.value && original.value.status === 'DRAFT' && can('update') : canCreate.value)
   );
   const required = (key: string) => mandatory.split(' ').includes(key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
   const write = (k: string) =>
     editable.value &&
-    view(k) &&
+    canSelectSource(k) && view(k) &&
     user.canEditField(resource + (original.value ? '' : 'Create'), k) &&
     (!['repairReviewId', 'repairLineId'].includes(k) || user.hasPermission('sample:review:dispatch'));
   const lines = computed(() => draft.value.lines ?? []);
@@ -847,7 +852,7 @@
     )
   );
   function allowed(r: DocumentRow | undefined, k: string) {
-    if (!r || !operations.value.includes(k)) return false;
+    if (!r || !canSelectSource(reference) || !operations.value.includes(k)) return false;
     if (k === 'approve') return r.status === 'DRAFT';
     if (k === 'void' && r.status === 'DRAFT') return true;
     if (r.status !== 'APPROVED') return false;
@@ -906,7 +911,7 @@
     return localKeys.get(r);
   }
   function change(row: Line, key: string, value?: string, label?: string) {
-    if (row[key] === value) return;
+    if (!canSelectSource(key) || row[key] === value) return;
     if (row === draft.value && lockedOrigin(key)) return;
     if (row === draft.value && kind === 'quote' && key === 'styleId') {
       if (['color', 'size'].some((k) => row[k] && !write(k))) return message.warning('当前款色或款码不可修改，无法更换款号');
@@ -953,7 +958,7 @@
         keyword: view('number') ? keyword.value : undefined,
         taskCode: kind === 'schedule' && view('taskCode') ? taskCode.value.trim() || undefined : undefined,
         status: view('status') ? status.value : undefined,
-        ...(props.item ? { styleId: props.item.id } : reference && view(reference) ? { [reference]: criteria.value[reference] } : {}),
+        ...(props.item ? { styleId: props.item.id } : reference && canSelectSource(reference) && view(reference) ? { [reference]: criteria.value[reference] } : {}),
         employeeId: filterEmployee.value ? criteria.value.employeeId : undefined,
       });
       if (token !== seq || !isCurrentSession(s)) return;
@@ -1107,7 +1112,7 @@
       if (token !== epoch || !isCurrentSession(s) || !canCreate.value) return false;
       const style = styles.data[0],
         customer = customers?.data[0];
-      if (!style) return false;
+      if (!style || style.id !== seed.styleId || !canSelectSource('styleId')) return false;
       const defaults: DocumentRow = { styleId: style.id, styleName: style.label };
       if (['quote', 'order'].includes(kind) && seed.productionOrderId && seed.productionOrderVersion != null) {
         defaults.productionOrderId = seed.productionOrderId;
@@ -1366,7 +1371,7 @@
     });
   }
   watch(
-    () => [user.permissionsReady, user.permissionVersion, user.loginStamp, user.fieldPermissionMap, props.item?.id, can('query'), can('amount'), ...keys.map(view), ...details.map(view)],
+    () => [user.permissionsReady, user.permissionVersion, user.loginStamp, user.fieldPermissionMap, JSON.stringify(itemStageAccess(user)), props.item?.id, can('query'), can('amount'), ...keys.map(view), ...details.map(view)],
     () => {
       close();
       ++columnEpoch.value;

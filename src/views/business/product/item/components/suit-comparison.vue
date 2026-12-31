@@ -63,6 +63,7 @@
   </a-card>
 </template>
 <script setup lang="ts">
+  import { canQueryItem, canReadItem } from '/@/api/business/product/item/item-stage';
   import { computed, ref, shallowRef, watch } from 'vue';
   import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
@@ -85,7 +86,7 @@
   const loaded = shallowRef<Record<string, Item | null>>({});
   type SavedPart = SetPart & { id: string; childItemId: string };
   const parts = computed(() => {
-    if (!user.hasPermission('product:item:query') || !view('parts')) return [];
+    if (!canQueryItem(user) || !view('parts')) return [];
     const retained = new Map(props.draftParts.map((row) => [row.id, row.childItemId]));
     return (props.item.parts || []).filter((part): part is SavedPart =>
       !!part.id && !!part.childItemId && retained.get(part.id) === part.childItemId &&
@@ -152,7 +153,7 @@
       const id = part.childItemId;
       void itemApi.detail(id, part.ownerSetId).then(({ data }) => {
         if (!valid || !isCurrentSession(session)) return;
-        const matches = data.id === id && (data.ownerSetId ?? null) === (part.ownerSetId ?? null);
+        const matches = canReadItem(user, data) && data.id === id && (data.ownerSetId ?? null) === (part.ownerSetId ?? null);
         loaded.value = { ...loaded.value, [id]: matches ? data : null };
       }).catch((error) => {
         if (!valid || !isCurrentSession(session) || isStaleSessionError(error)) return;

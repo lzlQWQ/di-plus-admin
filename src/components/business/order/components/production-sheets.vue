@@ -389,6 +389,7 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { canQueryItem, canReadItem } from '/@/api/business/product/item/item-stage';
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import ArchiveSelect from '/@/components/business/order/components/archive-select.vue';
   import { useSheetColumns } from '/@/components/business/order/reference-columns';
@@ -551,7 +552,7 @@
       (props.group !== 'productionBom' || canAddMaterial(false) || canAddMaterial(true))
   );
   const canBringSizes = computed(() => props.group === 'ratioPlans' && canAdd.value &&
-    user.hasPermission('product:item:query') && ['disabledFlag', 'sizes'].every((k) => user.canViewField('productItem', k)) &&
+    canQueryItem(user) && ['disabledFlag', 'sizes'].every((k) => user.canViewField('productItem', k)) &&
     user.canViewField('productItemSize', 'disabledFlag') &&
     ['color', 'sizeName', 'po'].every(lineView) && ['color', 'po'].every((k) => writable(k, {})));
   interface BrowseInput {
@@ -619,7 +620,7 @@
       async load() {
         const { data } = await itemApi.detail(item);
         return () => {
-          if (data?.id !== item || data.disabledFlag !== false) throw new Error('款号已停用或不可用');
+          if (data?.id !== item || !canReadItem(user, data) || data.disabledFlag !== false) throw new Error('款号已停用或不可用');
           const sizes = (data.sizes || []).filter(s => s.disabledFlag === false).map(s => ({ name: s.name?.trim() || '', sizeId: s.sizeId }));
           return planCandidates(item, sizes);
         };
@@ -630,7 +631,7 @@
     () =>
       canAdd.value &&
       ['measurements', 'productionBom'].includes(props.group) &&
-      user.hasPermission('product:item:query') &&
+      canQueryItem(user) &&
       user.canViewField('productItem', props.group === 'productionBom' ? 'materials' : 'measurements')
   );
   const choices = ['unitName', 'styleColor', 'styleSize', 'sizeCode', 'color', 'sizeName', 'specName', 'colorNumber'];
@@ -709,7 +710,7 @@
     try {
       const { data } = await itemApi.detail(item);
       if (!active || !isCurrentSession(session) || seq !== childGeneration || row.itemId !== item || !writable('childItemId', row)) return;
-      if (data?.id === item) children.set(item, bomChildren(data.parts ?? []));
+      if (data?.id === item && canReadItem(user, data)) children.set(item, bomChildren(data.parts ?? []));
     } catch {
       if (active && isCurrentSession(session) && seq === childGeneration) message.warning('套装组成加载失败，请重新展开选择');
     } finally {
@@ -727,8 +728,8 @@
   const pricing = pricingAccess(user);
   const canMatchLoss = (row: SheetRow) => props.group === 'productionBom' && user.canViewField('productionOrder', 'orderDate') &&
     ['itemId', 'po', 'quantity'].every(lineView) &&
-    (!row.styleColor || (user.hasPermission('product:item:query') && user.canViewField('productItem', 'colors') && lineView('color') && lineView('colorCode'))) &&
-    (!row.styleSize || (user.hasPermission('product:item:query') && user.canViewField('productItem', 'sizes') && lineView('sizeName'))) &&
+    (!row.styleColor || (canQueryItem(user) && user.canViewField('productItem', 'colors') && lineView('color') && lineView('colorCode'))) &&
+    (!row.styleSize || (canQueryItem(user) && user.canViewField('productItem', 'sizes') && lineView('sizeName'))) &&
     ['itemId', 'materialId', 'unitName', 'specName', 'colorNumber', 'lossRate', 'po', 'styleColor', 'styleSize'].every(visible) &&
     canMaterial(row) && pricing.match(false, !!row.accessoryFlag);
   let previewToken = 0;
@@ -741,7 +742,7 @@
       props.rows.includes(row) && canMatchLoss(row) && state() === snapshot;
     try {
       const style = row.styleColor || row.styleSize ? (await itemApi.detail(row.itemId)).data : undefined;
-      if (!allowed()) return;
+      if (!allowed() || (style && (style.id !== row.itemId || !canReadItem(user, style)))) return;
       const query = lossMatch(props.order, row, style);
       pricingPreview.value?.open({
         price: false, accessory: !!row.accessoryFlag, title: materialText(row), query, allowed,

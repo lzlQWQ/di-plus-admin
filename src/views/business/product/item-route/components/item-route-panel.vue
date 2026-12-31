@@ -521,6 +521,7 @@
 </template>
 
 <script setup lang="ts">
+  import { canQueryItem } from '/@/api/business/product/item/item-stage';
   import { permittedColumns } from '/@/components/business/design/company-order';
   import { useReferenceTable } from '/@/components/business/design/reference-table';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
@@ -607,7 +608,7 @@
   };
 
   // -------------------- 权限计算 --------------------
-  const canQuery = computed(() => userStore.hasPermission('product:route:query') && userStore.hasPermission('product:item:query'));
+  const canQuery = computed(() => userStore.hasPermission('product:route:query') && canQueryItem(userStore));
   const canSave = computed(() => userStore.hasPermission('product:route:save'));
   const extra = useInlineFields('productItemRoute');
   const canDelete = computed(() => userStore.hasPermission('product:route:delete'));

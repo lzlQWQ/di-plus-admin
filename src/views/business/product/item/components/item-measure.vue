@@ -311,12 +311,12 @@
   const user = useUserStore();
   const design = useDesign();
   const dynamic = useRowColumns();
-  const available = computed(() => groups.filter((key) => measureAccess(user, key).visible));
+  const available = computed(() => groups.filter((key) => measureAccess(user, key, props.item).visible));
   const group = ref<Group>(available.value[0] || 'grade');
   const label = computed(() => labels[group.value]);
   const section = computed(() => sectionKey(group.value));
   const hook = computed(() => '明细·' + section.value);
-  const rights = computed(() => measureAccess(user, group.value));
+  const rights = computed(() => measureAccess(user, group.value, props.item));
   const baseColumns = computed(() => fields(group.value).filter((c) => rights.value.view(c.key)));
   const columns = computed(() => [...baseColumns.value, ...dynamic.columns(section.value)]);
   const original = shallowRef<Sheet>();

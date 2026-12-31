@@ -659,6 +659,52 @@ describe('款号详情主档审核和阶段切换', () => {
   const button = (root: TestNode, label: string) => all(root).find((el) => el.type === 'button' && content(el).trim() === label);
   const reason = (root: TestNode, label: string) => button(root, label)?.parent?.props['aria-label'];
   const stage = (root: TestNode) => first(root, 'fields').props['stage-name'];
+  it('单设计查询默认建设计款，无法转到无权阶段；撤权时详情清空', async () => {
+    staff.denied.add('product:item:queryFormalItem');
+    staff.denied.add('product:item:editFormalItem');
+    const { root, draft, save } = await start();
+    expect(stage(root)).toBe('设计款');
+    draft().name = '春季款';
+    api.detail.mockResolvedValueOnce(result({ name: '春季款', designFlag: true }));
+    expect(await save()).toBe(true);
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ initialDesignFlag: true }));
+    expect(button(root, '转正式款')).toBeUndefined();
+    expect(button(root, '款号审核')).toBeDefined();
+    staff.denied.add('product:item:queryDesignItem');
+    await settle();
+    expect(first(root, 'result').props.title).toContain('权限');
+    expect(content(root)).not.toContain('春季款');
+  });
+  it('没有正式编辑仍可按独立权限审核、转款和允许下单，不能保存正文', async () => {
+    staff.denied.add('product:item:editFormalItem');
+    const { root, props } = await start(item({ orderAllowedFlag: false }));
+    expect(props()['save-changes'] ?? props().saveChanges).toBeUndefined();
+    for (const label of ['转设计款', '款号审核', '允许下单']) expect(button(root, label)?.props.disabled).toBe(false);
+    expect(api.update).not.toHaveBeenCalled();
+  });
+  it('单设计权拒绝载入意外返回的正式款', async () => {
+    staff.denied.add('product:item:queryFormalItem');
+    const { root } = await start(item());
+    expect(first(root, 'result').props.title).toContain('无权查看');
+    expect(content(root)).not.toContain('KH01');
+    expect(button(root, '款号审核')).toBeUndefined();
+  });
+  it('隐藏阶段的单设计可改，双查询却无正式编辑时不能猜测阶段', async () => {
+    staff.hidden.add('designFlag');
+    staff.denied.add('product:item:editFormalItem');
+    staff.denied.add('product:item:queryFormalItem');
+    const { root, props, panel } = await start(record());
+    expect(props()['save-changes'] ?? props().saveChanges).toBeTypeOf('function');
+    expect(stage(root)).toBe('');
+    staff.denied.delete('product:item:queryFormalItem');
+    await settle();
+    expect(first(root, 'result').props.title).toContain('权限');
+    api.detail.mockResolvedValueOnce(result());
+    await panel.showModal(record());
+    await settle();
+    expect(props()['save-changes'] ?? props().saveChanges).toBeUndefined();
+    expect(content(root)).not.toContain('正式款');
+  });
   it.each([true, false])('新建和复制均按打开时入口建档，后续修改不提交阶段值，设计款=%s', async (flag) => {
     const source = flag ? record({ id: '10', code: '正式来源', designFlag: false }) : undefined;
     const { root, draft, props, save, selectTab, tab } = await start(source, !!source, flag);

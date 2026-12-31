@@ -847,7 +847,7 @@
   import OrderArchiveBrowser from '/@/components/business/order/components/order-archive-browser.vue';
   import { useProductionStyle } from '/@/components/business/order/components/use-production-style';
   import { onlyStyle } from '/@/components/business/order/components/production-item';
-  import type { Item } from '/@/api/business/product/item/item-model';
+  import { canReadItem, itemStageAccess, type Item } from '/@/api/business/product/item/item-model';
   import { ref, shallowRef, computed, reactive, nextTick, watch, inject, onBeforeUnmount, toRaw } from 'vue';
   import { message, Modal, theme } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
@@ -1862,6 +1862,7 @@
     return target;
   }
   const canPick = computed(() => {
+    if (production && !canReadItem(user)) return false;
     if (!lineView('itemCode') && !lineView('itemName')) return false;
     const [resource, permission] = production
       ? ['productItem', 'product:item:query']
@@ -2572,8 +2573,9 @@
       price: undefined as string | undefined,
     };
     if (production) {
+      if (!canReadItem(user)) return detail;
       const { data } = await itemApi.detail(id);
-      if (token !== generation || revision !== style.matrixRevision.value || id !== data.id || !canPick.value || !lineView('itemId')) return detail;
+      if (token !== generation || revision !== style.matrixRevision.value || id !== data.id || !canReadItem(user, data) || !canPick.value || !lineView('itemId')) return detail;
       if (sampleSource.value) return productCatalog(data);
       const item = style.remember(data);
       if (item) return productCatalog(item);
@@ -3083,6 +3085,10 @@
   watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => user.permissionsReady, () => can('query')], () => {
     if (openingSession) close();
   }, { flush: 'sync' });
+  if (production) watch(() => JSON.stringify([itemStageAccess(user), canReadItem(user), user.canViewField('productItem', 'designFlag')]), () => {
+    for (const key in lookup) delete lookup[key];
+    style.reset(draft.value);
+  }, { flush: 'sync' });
   onBeforeUnmount(close);
   async function leave() {
     return panel.value?.requestClose();
@@ -3318,7 +3324,7 @@
           if (JSON.stringify(payload()) !== before) return invalid('草稿或权限已变化，请重新核对');
         }
         const selected = style.styles.get(id);
-        if (!selected) return invalid('无法核对款号与可用规格，请检查档案或权限');
+        if (!selected || !canReadItem(user, selected.item)) return invalid('无法核对款号与可用规格，请检查档案或权限');
         for (const line of changed) {
           if (!line.color || !line.sizeName || !selected.accepts(line)) {
             revealLines();

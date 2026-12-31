@@ -78,6 +78,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { canQueryItem } from '/@/api/business/product/item/item-stage';
   import { computed, ref, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
@@ -142,7 +143,7 @@
     !pending.value && can('apply') && create('changeReason') && (writeName.value || writeCategory.value)));
   const revokeAllowed = computed(() => (pending.value || row.value?.changeState === 'APPROVED') && can('revoke') && reviewAllowed.value);
   const mergeAllowed = computed(() => can('merge') && can('update') && can('disabled') && edit('disabledFlag') && view('name') && view('mergedIntoId')
-    && user.hasPermission('product:item:query') && user.hasPermission('product:item:update') && user.canEditField('productItem', 'materials'));
+    && canQueryItem(user) && user.hasPermission('product:item:update') && user.canEditField('productItem', 'materials'));
   const currentMergeIssue = () => materialMergeIssue(props.selected, view('disabledFlag'), pair.value);
   const mergeIssue = computed(() => open.value && mode.value === 'merge' ? currentMergeIssue() : '');
   watch(mergeIssue, (issue) => { if (issue) keep.value = undefined; });

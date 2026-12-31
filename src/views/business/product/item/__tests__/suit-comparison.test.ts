@@ -14,6 +14,7 @@ vi.mock('/@/components/business/design/reference-fields', () => import('./varian
 vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: { detail: mocks.read } }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
+    permissionsReady: true,
     get permissionVersion() { return permissionVersion.value; },
     hasPermission: (permission: string) => !mocks.denied.has(permission),
     canViewField: (resource: string, field: string) => !mocks.denied.has(field) && !mocks.denied.has(resource + '.' + field),

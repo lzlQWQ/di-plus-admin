@@ -91,6 +91,7 @@
 </template>
 
 <script setup lang="ts">
+  import { canQueryItem } from '/@/api/business/product/item/item-stage';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import ReferenceLabel from '/@/components/business/design/reference-label.vue';
   import { useReferenceOptions } from '/@/components/business/design/reference-options';
@@ -259,7 +260,7 @@
   defineExpose({ openModal });
 
   const readSource = computed(() => open.value && !loadingSources.value && (canViewItemCode.value || canViewItemName.value) &&
-    userStore.hasPermission('product:route:copy') && userStore.hasPermission('product:route:query') && userStore.hasPermission('product:item:query'));
+    userStore.hasPermission('product:route:copy') && userStore.hasPermission('product:route:query') && canQueryItem(userStore));
   const sourceFields = useReferenceOptions({
     source: 'productItem', label: '源款号', rows: () => sourceOptions.value, enabled: () => readSource.value,
   });

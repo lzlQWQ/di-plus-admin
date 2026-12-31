@@ -49,6 +49,7 @@
 </template>
 
 <script setup lang="ts">
+  import { canQueryItem } from '/@/api/business/product/item/item-stage';
   import { computed, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
@@ -71,7 +72,7 @@
   import LabelForm from '/@/views/business/product/label/form.vue';
 
   const user = useUserStore();
-  const allowed = computed(() => user.permissionsReady && ['product:label:query','product:barcode:query','product:item:query'].every(key=>user.hasPermission(key)) && user.canViewField('productItem','skus'));
+  const allowed = computed(() => user.permissionsReady && canQueryItem(user) && ['product:label:query','product:barcode:query'].every(key=>user.hasPermission(key)) && user.canViewField('productItem','skus'));
   const view = (key:string) => user.canViewField('productLabel',key);
   const query = ref<Query>({pageNum:1,pageSize:PAGE_SIZE});
   const form = shallowRef<InstanceType<typeof LabelForm>>();

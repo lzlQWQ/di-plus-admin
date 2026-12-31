@@ -1,3 +1,4 @@
+import { canQueryItem } from '/@/api/business/product/item/item-stage';
 import { computed, getCurrentInstance, isReactive, onActivated, onDeactivated, onScopeDispose, ref, shallowRef, toRaw, watch } from 'vue';
 import { getRequest } from '/@/lib/axios';
 import { captureSession, isCurrentSession, type SessionSnapshot } from '/@/lib/session-response';
@@ -58,6 +59,7 @@ type ReferenceAccess = Pick<ReturnType<typeof useUserStore>, 'permissionsReady' 
 export function canReferenceSource(input: string | undefined, user: ReferenceAccess): input is Module {
   if (!user.permissionsReady || !supported(input) || !user.dynamicResources?.has(modules[input].source)) return false;
   if (!workspaceRights(input, user).query) return false;
+  if (['productItem', 'productBarcode', 'productPrice'].includes(input) && !canQueryItem(user)) return false;
   // 仅预判空列请求也要满足的条件。记录归属、可见仓库和逐行关联由原业务服务核验。
   const can = (permission: string) => user.hasPermission(permission);
   const view = (resource: string, ...keys: string[]) => keys.every(key => user.canViewField(resource, key));
@@ -65,16 +67,16 @@ export function canReferenceSource(input: string | undefined, user: ReferenceAcc
   if (stockDocuments.has(input)) return warehouse();
   switch (input) {
     case 'productLabel':
-      return can('product:item:query') && can('product:barcode:query');
+      return canQueryItem(user) && can('product:barcode:query');
     case 'productPattern':
-      return can('product:item:query') && view('productItem', 'code') && view(input, 'itemId');
+      return canQueryItem(user) && view('productItem', 'code') && view(input, 'itemId');
     case 'productPriceRatio':
       return can('basic:warehouse:query') && can('product:category:query') &&
         view('basicWarehouse', 'name') && view('productCategory', 'name');
     case 'productItemRoute':
     case 'supplyBom':
     case 'supplySubstitute':
-      return can('product:item:query') && view('productItem', 'code', 'name');
+      return canQueryItem(user) && view('productItem', 'code', 'name');
     case 'attendanceRecord':
     case 'workpaySheet':
       return can('personnel:employee:query') && view('personnelEmployee', 'name') &&
@@ -91,7 +93,7 @@ export function canReferenceSource(input: string | undefined, user: ReferenceAcc
       return can('cutting:plan:query') && can('personnel:employee:query') && can('process:operation:query') &&
         view('personnelEmployee', 'name') && view('cuttingPlan', 'ticketNo') && view('processOperation', 'name');
     case 'cuttingPlan':
-      return can('mps:order:query') && can('order:productionorder:query') && can('product:item:query') &&
+      return can('mps:order:query') && can('order:productionorder:query') && canQueryItem(user) &&
         view(input, 'mpsLineId') && view('mpsOrder', 'number', 'status', 'productionId', 'lines', 'productionLineId', 'quantity') &&
         view('productionOrder', 'orderNo', 'status', 'adjustmentStatus', 'lines') &&
         view('productionOrderLine', 'itemId', 'quantity') && view('productItem', 'code');

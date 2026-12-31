@@ -11,6 +11,7 @@
     :dirty="!warning && (action === 'syncPeers' ? !!pendingFields.length : !!pendingColors.length)"
     :save-changes="warning ? undefined : submit" @close="cancel">
     <a-alert v-if="warning" type="warning" :message="warning" show-icon />
+    <a-alert v-else-if="stageLocked" type="warning" message="目标款号不在可编辑范围内，请调整选择。" show-icon />
     <a-alert v-else-if="orderLocked" type="warning" message="目标款号已允许下单，请先取消下单或重新选择目标。" show-icon />
     <p>已选 {{ selected.length }} 款，任一款不符合条件时整批取消。</p>
     <template v-if="action === 'syncPeers'">
@@ -85,7 +86,7 @@
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
-  import { flowInput, fieldNames, peerFields, type PeerField, type Item } from '/@/api/business/product/item/item-model';
+  import { canEditItemStage, canReadItem, flowInput, fieldNames, itemStageAccess, peerFields, type PeerField, type Item } from '/@/api/business/product/item/item-model';
   import type { Id } from '/@/types/id';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -119,6 +120,8 @@
   const available = computed(() => peerFields.filter(field => view(field) && user.canEditField('productItem', field)));
   const chosen = ref<PeerField[]>([]);
   const source = computed(() => selected.value.find(row => row.id === sourceId.value));
+  const stageLocked = computed(() => (action.value === 'generateColors' || (action.value === 'syncPeers' && !!source.value)) &&
+    selected.value.some(row => row.id !== sourceId.value && !canEditItemStage(user, row)));
   // 同步来源只读，仅检查本次实际修改的目标。
   const orderLocked = computed(() => view('orderAllowedFlag') &&
     (action.value === 'generateColors' || (action.value === 'syncPeers' && !!source.value)) &&
@@ -133,7 +136,7 @@
     chosen.value = chosen.value.includes(field) ? chosen.value.filter(key => key !== field) : [...chosen.value, field];
   }
   const actions = computed(() => (Object.keys(labels) as Action[]).filter(key => {
-    if (!user.hasPermission('product:item:query') || !user.hasPermission('product:item:' + key) || !view('approvedFlag')) return false;
+    if (!canReadItem(user) || !user.hasPermission('product:item:' + key) || !view('approvedFlag')) return false;
     if (key === 'quote' || key === 'unquote') return view('customers') && view('quoteSubmittedFlag')
       && user.hasPermission('customer:archive:query') && user.canViewField('customer', 'name')
       && user.canViewField('productItemCustomer', 'customerId');
@@ -178,7 +181,8 @@
     return note ? label + '\u3000' + note : label;
   }
   const ready = computed(() => {
-    if (locked.value || orderLocked.value || !action.value || !actions.value.includes(action.value) || props.disabled) return false;
+    if (locked.value || orderLocked.value || stageLocked.value || !action.value || !actions.value.includes(action.value) || props.disabled ||
+      selected.value.some(row => !canReadItem(user, row))) return false;
     if (action.value === 'syncPeers') return selected.value.length > 1 && !!source.value && pendingFields.value.length > 0
       && pendingFields.value.every(field => available.value.includes(field) && !!source.value?.[field]?.trim());
     if (action.value === 'generateColors') return !!pendingColors.value.length && !tooMany.value;
@@ -187,7 +191,8 @@
   });
   let session = captureSession();
   function begin(key: Action) {
-    if (!actions.value.includes(key) || action.value || busy.value || props.disabled || !props.targets.length) return;
+    if (!actions.value.includes(key) || action.value || busy.value || props.disabled || !props.targets.length ||
+        props.targets.some(row => !canReadItem(user, row))) return;
     if (key === 'syncPeers' && props.targets.length < 2) return message.warning('请至少选择两款');
     session = captureSession();
     selected.value = [...props.targets];
@@ -210,7 +215,7 @@
     busy.value = false;
     cancel();
   }
-  watch([() => user.permissionVersion, () => user.sessionGeneration, () => !action.value || actions.value.includes(action.value)],
+  watch([() => user.permissionVersion, () => user.sessionGeneration, () => JSON.stringify(itemStageAccess(user)), () => !action.value || actions.value.includes(action.value)],
     invalidate, { flush: 'sync' });
   onBeforeUnmount(invalidate);
   async function submit() {

@@ -277,7 +277,7 @@
   import ItemFields from './components/item-fields.vue';
   import ItemVariants from './components/item-variants.vue';
   import ItemRelations from './components/item-relations.vue';
-  import { canViewFileReviews, copyDraft, fileEditConflict, fileReviewRows, materialProblem, technicalGroupLocked,
+  import { canCreateItem, canEditItemStage, canReadItem, canViewFileReviews, copyDraft, fileEditConflict, fileReviewRows, itemStageAccess, materialProblem, technicalGroupLocked,
     type FileGroup, type FileReviewRow, type FileSelection } from '/@/api/business/product/item/item-model';
   import ItemTechnical from './components/item-technical.vue';
   import ItemMeasure, { measureVisible } from './components/item-measure.vue';
@@ -387,7 +387,7 @@
     return (['quote', 'order'] as const).filter(kind =>
       user.hasPermission('sample:' + kind + ':query') && user.canViewField(kind === 'quote' ? 'sampleQuote' : 'sampleOrder', 'styleId'));
   });
-  const canCopySample = computed(() => original.value && !original.value.ownerSetId && !original.value.disabledFlag &&
+  const canCopySample = computed(() => original.value && canEditItemStage(user, original.value) && !original.value.ownerSetId && !original.value.disabledFlag &&
     !original.value.approvedFlag && !original.value.quoteSubmittedFlag && !original.value.orderAllowedFlag &&
     view('materials') && edit('materials') && user.hasPermission('product:item:query') && user.hasPermission('product:item:importSample') && user.hasPermission('product:item:update') &&
     user.hasPermission('sample:order:query') && ['styleId', 'materials', 'status', 'materialId', 'spec', 'quantity', 'usageName', 'lossRate', 'lineRemark']
@@ -734,9 +734,9 @@
     version?: number; expectedDesignFlag?: boolean; verifyReview?: (row: Item) => boolean;
   };
   const retryTarget = shallowRef<Target>();
-  const canRead = () => user.permissionsReady !== false && user.hasPermission('product:item:query');
+  const canRead = () => canReadItem(user);
   function responseMatches(item: Item, target: Target) {
-    return item?.id === target.id && (item.ownerSetId ?? undefined) === (target.ownerSetId ?? undefined) &&
+    return item?.id === target.id && canReadItem(user, item) && (item.ownerSetId ?? undefined) === (target.ownerSetId ?? undefined) &&
       (target.expectedDesignFlag === undefined || item.designFlag === target.expectedDesignFlag) &&
       (!target.verifyReview || target.verifyReview(item)) &&
       Number.isInteger(item.version) && item.version >= (target.version ?? 0);
@@ -842,7 +842,7 @@
   const flowBlocked = computed(() => pendingReview.value ? '请先完成当前审核确认' : actionBlocked.value);
   async function changeState(action: (row: Item) => Promise<unknown>, success: string, check?: ItemStateCheck & { section?: boolean }) {
     const current = original.value;
-    if (!current || current.disabledFlag || dirty.value || processing.value || stale.value || !isCurrentSession(session)) return;
+    if (!current || !canReadItem(user, current) || current.disabledFlag || dirty.value || processing.value || stale.value || !isCurrentSession(session)) return;
     if (pendingReview.value && !check?.section) return;
     if (check && (actionBlocked.value || (current.ownerSetId && !check.section) || (check.before.ownerSetId ?? null) !== (current.ownerSetId ?? null) ||
       check.before.id !== current.id || check.before.version !== current.version)) return;
@@ -926,6 +926,8 @@
     const row = original.value;
     if (!row) return '';
     if (!user.hasPermission('product:item:update')) return '仅可查看款号主档，没有修改权限。';
+    if (!canEditItemStage(user, row)) return view('designFlag') && row.designFlag === false
+      ? '正式款正文只读，修改需要正式款编辑权限。' : '无法确认当前款号的编辑权限，正文只读。';
     if (row.quoteSubmittedFlag) return '报价正在送审，请先撤回送审再修改款号。';
     if (row.approvedFlag) {
       if (row.ownerSetId || row.disabledFlag) return '已审核的内建款或停用款不能强制修改。';
@@ -939,8 +941,8 @@
   });
   function allowed() {
     const row = original.value;
-    if (!row) return user.hasPermission('product:item:add');
-    if (!user.hasPermission('product:item:query') || !user.hasPermission('product:item:update') || row.quoteSubmittedFlag) return false;
+    if (!row) return canCreateItem(user, creatingDesign.value);
+    if (!canEditItemStage(user, row) || !user.hasPermission('product:item:update') || row.quoteSubmittedFlag) return false;
     // 普通保存和只改动态字段共用此入口。已审强改仍由原条件单独授权。
     if (!row.approvedFlag) return !row.orderAllowedFlag;
     return view('approvedFlag') && !row.ownerSetId && !row.disabledFlag && user.hasPermission('product:item:force');
@@ -975,6 +977,8 @@
     if (open.value) forgetRecord('登录或权限已变化，请重新打开款号核对。');
   }
   watch([() => user.id, () => user.sessionGeneration, () => user.permissionVersion, () => user.permissionsReady], permissionsChanged, { flush: 'sync' });
+  // 隐藏阶段字段时选项始终为空，仍须响应查询范围和正式款编辑权的撤回。
+  watch(() => JSON.stringify(itemStageAccess(user)), permissionsChanged, { flush: 'sync' });
   watch(() => stages.value.join(','), () => {
     if (original.value || loading.value || creatingDesign.value !== undefined) permissionsChanged();
   }, { flush: 'sync' });
@@ -994,16 +998,18 @@
   }, { flush: 'sync' });
   onBeforeUnmount(() => { seq++; });
   async function showModal(row?: Pick<Identity, 'id' | 'ownerSetId'>, copying = false,notifyOpen=false) {
-    if (locked.value || sampleSource.value || (row && !user.hasPermission('product:item:query'))) return;
+    if (locked.value || sampleSource.value || (row && !canRead())) return;
+    const creating = !row || copying;
+    const initial = creating && stages.value.length ? props.initialDesignFlag ?? (stages.value.length === 1 ? stages.value[0] === 'design' : undefined) : undefined;
     if (!row || copying) {
-      if (!user.hasPermission('product:item:add')) return;
+      if (!canCreateItem(user, initial)) return;
       const missing = (['name'] as const).filter((key) => !edit(key)).map((key) => fieldNames[key]);
       if (missing.length) {
         message.warning('缺少必填字段修改权：' + missing.join('、'));
         return;
       }
     }
-    creatingDesign.value = (!row || copying) && stages.value.length ? props.initialDesignFlag : undefined;
+    creatingDesign.value = initial;
     session = captureSession();
     const request = ++seq;
     open.value = true;
@@ -1019,9 +1025,10 @@
       const item = row ? (await itemApi.detail(row.id, row.ownerSetId)).data : undefined;
       if (request !== seq || !isCurrentSession(session)) return;
       if (row && (!item || !canRead() || !responseMatches(item, row))) {
-        message.warning('款号资料已变化或无法加载，请重新打开核对');
+        forgetRecord('款号资料已变化或当前无权查看，请重新打开核对。');
         return;
       }
+      if (creating && !canCreateItem(user, initial)) return forgetRecord('新建权限已变化，请重新打开核对。');
       fill(item, copying);
       await nextTick();
       if (request !== seq || !isCurrentSession(session)) return;

@@ -10,7 +10,7 @@
     <a-form v-if="can('query')" class="query-form" :model="query" @finish="search">
       <a-row class="query-form-row">
         <a-form-item v-if="stages.length" class="query-form-item item-stage-switch" label="款号阶段">
-          <a-radio-group aria-label="款号阶段" button-style="solid" :value="stage" :disabled="locked"
+          <a-radio-group aria-label="款号阶段" button-style="solid" :value="stage" :disabled="locked || stages.length === 1"
             @update:value="selectStage">
             <a-radio-button v-for="option in stages" :key="option" :value="option">{{ stageLabel(option) }}</a-radio-button>
           </a-radio-group>
@@ -84,18 +84,18 @@
           <a-button v-if="can('add') && can('query')" :disabled="locked || failed || !list.single" :title="'复制新增' + newStageLabel" @click="copy">复制新增{{ newStageLabel }}</a-button>
           <ItemStateFlow :targets="list.targets" :stage="stage" :blocked="flowBlocked" :refresh-targets="refreshFlow" />
           <ItemFlow :targets="list.targets" :disabled="locked || failed" :refresh-targets="refreshFlow" @changed="load" />
-          <QuoteBatch v-if="user.hasPermission('sample:quote:batchCreate')" :targets="list.targets" :disabled="locked" />
-          <a-button v-if="canMove" :disabled="locked || failed || !list.targets.length" @click="openMove">批量移动分类</a-button>
+          <QuoteBatch v-if="can('query') && user.hasPermission('sample:quote:batchCreate')" :targets="list.targets" :disabled="locked" />
+          <a-button v-if="canMove" :disabled="locked || failed || stageLocked || !list.targets.length" @click="openMove">批量移动分类</a-button>
           <a-button
             v-if="canImportPictures"
-            :disabled="locked || failed || !list.targets.length"
+            :disabled="locked || failed || stageLocked || !list.targets.length"
             @click="openPictures"
             >批量导入图档</a-button
           >
-          <a-button v-if="canWriteVolume" :disabled="locked || failed || !list.targets.length" @click="openVolumes">批量填写体积</a-button>
+          <a-button v-if="canWriteVolume" :disabled="locked || failed || stageLocked || !list.targets.length" @click="openVolumes">批量填写体积</a-button>
           <a-button v-if="can('query') && user.hasPermission('product:item:export')" :disabled="locked || failed || !applied" @click="download">导出</a-button>
           <a-button v-if="user.hasPermission('support:dataChangeLog:query')" :disabled="locked || !list.single" @click="logs">变更记录</a-button>
-          <ArchiveImport v-if="user.hasPermission('product:item:import')" target="productItem" :disabled="locked" @success="load" />
+          <ArchiveImport v-if="can('add') && user.hasPermission('product:item:import')" target="productItem" :disabled="locked" @success="load" />
           <a-button v-if="can('query')" :disabled="locked || !list.single" @click="openFromButton">详情</a-button>
           <template v-if="canStatus() && view('disabledFlag')">
             <a-button :disabled="!canChange(false)" @click="change(false)">启用</a-button>
@@ -103,7 +103,7 @@
           </template>
           <a-button v-if="can('delete')" danger :disabled="locked || !list.targets.length" @click="change('delete')">删除</a-button>
 
-          <DispatchPreview action="itemSend" resource="productItem" :record="list.single" :disabled="locked || failed" />
+          <DispatchPreview v-if="can('query')" action="itemSend" resource="productItem" :record="list.single" :disabled="locked || failed" />
           <CompanyTools :targets="list.targets" @changed="load" ref="companyTools" module="productItem" :columns="columns" :rows="rows" />
         </div>
         <div class="table-setting-block">
@@ -117,6 +117,7 @@
           />
         </div>
       </div>
+      <a-alert v-if="stageLocked && (canMove || canWriteVolume || canImportPictures)" type="info" message="选中记录中有无权编辑的款号，请调整选择后再批量修改" show-icon />
       <a-alert v-if="!can('query')" type="info" message="没有款号查询权限" show-icon />
       <a-alert v-else-if="failed" type="error" :message="loadError" show-icon />
       <template v-else>
@@ -317,7 +318,7 @@
   import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
   import { PlusOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
-  import { identity, itemStageOptions, stageLabel, type Item, type ItemQuery, type ItemStage } from '/@/api/business/product/item/item-model';
+  import { canCreateItem, canEditItemStage, canReadItem, identity, itemStageAccess, itemStageOptions, stageLabel, type Item, type ItemQuery, type ItemStage } from '/@/api/business/product/item/item-model';
   import { useCategorySidebar } from '/@/components/business/product/category-tree-select/sidebar';
   import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
@@ -387,8 +388,8 @@
   async function copy() {
     const row = list.single;
     const revision = scopeRevision.value;
-    if (!row || locked.value || failed.value || !can('query') || !can('add') || !(await leave())) return;
-    if (revision !== scopeRevision.value || locked.value || row !== list.single || !can('add')) return;
+    if (!row || locked.value || failed.value || !canReadItem(user, row) || !can('add') || !(await leave())) return;
+    if (revision !== scopeRevision.value || locked.value || row !== list.single || !canReadItem(user, row) || !can('add')) return;
     await form.value?.showModal(row, true);
   }
   function logs() {
@@ -411,8 +412,8 @@
   async function openPictures() {
     const revision = scopeRevision.value;
     const batch = [...list.targets];
-    if (!canImportPictures.value || failed.value || locked.value || !batch.length || !(await leave())) return;
-    if (revision !== scopeRevision.value || !canImportPictures.value || locked.value ||
+    if (stageLocked.value || !canImportPictures.value || failed.value || locked.value || !batch.length || !(await leave())) return;
+    if (revision !== scopeRevision.value || stageLocked.value || !canImportPictures.value || locked.value ||
       batch.length !== list.targets.length || batch.some((row, index) => row !== list.targets[index])) return;
     if (batch.length > 500) return message.warning('一次最多选择 500 个款号');
     targets.value = batch;
@@ -425,7 +426,7 @@
     if (!canImportPictures.value || busy.value || pending.value || !batchOpen.value || picturesLocked.value || !files.value.length) return;
     const revision = scopeRevision.value;
     const batch = targets.value;
-    if (files.value.some(file => !imageOptions.value.some(option => option.value === file.type))) return;
+    if (batch.some(row => !canEditItemStage(user, row)) || files.value.some(file => !imageOptions.value.some(option => option.value === file.type))) return;
     busy.value = true;
     try {
       if (files.value.some((f) => !f.id || (f.type === 4 && !f.color))) return message.warning('请选择目标款号，款色图须填写款色编码');
@@ -448,13 +449,7 @@
     }
   }
   const can = (key: 'query' | 'add' | 'update' | 'delete' | 'status') =>
-    ({
-      query: user.hasPermission('product:item:query'),
-      add: user.hasPermission('product:item:add'),
-      update: user.hasPermission('product:item:update'),
-      delete: user.hasPermission('product:item:delete'),
-      status: user.hasPermission('product:item:status'),
-    })[key];
+    key === 'add' ? canCreateItem(user) : canReadItem(user) && (key === 'query' || user.hasPermission('product:item:' + key));
   const view = (key: string) => user.canViewField('productItem', key);
   watch([canImportPictures, () => imageOptions.value.map(option => option.value).join(','), () => view('code'), () => view('name')],
     clearPictures, { flush: 'sync' });
@@ -482,11 +477,11 @@
   watch([canMove, () => user.permissionVersion, () => user.sessionGeneration], clearMove, { flush: 'sync' });
   onBeforeUnmount(clearMove);
   async function openMove() {
-    if (locked.value || failed.value || !canMove.value || !list.targets.length) return;
+    if (locked.value || failed.value || stageLocked.value || !canMove.value || !list.targets.length) return;
     const selected = [...list.targets];
     if (selected.length > 500) return message.warning('一次最多选择 500 个款号');
     const session = captureSession();
-    if (!(await leave()) || locked.value || failed.value || !canMove.value || !isCurrentSession(session)) return;
+    if (!(await leave()) || locked.value || failed.value || stageLocked.value || !canMove.value || !isCurrentSession(session)) return;
     if (list.targets.length !== selected.length || selected.some((row, index) => list.targets[index] !== row)) return;
     moveSession = session;
     moveRows.value = selected.map(({ id, version, categoryId, orderAllowedFlag }) => ({ id, version, categoryId, orderAllowedFlag }));
@@ -510,7 +505,7 @@
       // 服务端按整批事务处理，任何一行无法核对时都不得用旧版本再次移动整个批次。
       if (!result || batch.some((row) => {
         const item = result.latest.get(row.id);
-        return !item || item.categoryId !== category || !Number.isSafeInteger(item.version) || item.version < row.version ||
+        return !item || !canEditItemStage(user, item) || item.categoryId !== category || !Number.isSafeInteger(item.version) || item.version < row.version ||
           (row.categoryId !== category && item.version === row.version);
       })) {
         moveWarning.value = '分类已保存，未能核对全部款号的最新分类和版本。请关闭后重新查询，勿重复提交。';
@@ -588,11 +583,11 @@
     if (applied.value?.hasVolume != null) search();
   });
   async function openVolumes() {
-    if (locked.value || failed.value || !canWriteVolume.value || !list.targets.length) return;
+    if (locked.value || failed.value || stageLocked.value || !canWriteVolume.value || !list.targets.length) return;
     const selected = [...list.targets];
     if (selected.length > 500) return message.warning('一次最多选择 500 个款号');
     const session = captureSession();
-    if (!(await leave()) || locked.value || failed.value || !canWriteVolume.value || !isCurrentSession(session)) return;
+    if (!(await leave()) || locked.value || failed.value || stageLocked.value || !canWriteVolume.value || !isCurrentSession(session)) return;
     if (list.targets.length !== selected.length || selected.some((row, index) => list.targets[index] !== row)) return;
     volumeSession = session;
     volumeRows.value = selected.map(volumeOf);
@@ -611,7 +606,7 @@
         const row = missing.pop()!;
         try {
           const { data } = await itemApi.detail(row.id);
-          if (current() && data?.id === row.id) latest.set(row.id, data);
+          if (current() && data?.id === row.id && canReadItem(user, data)) latest.set(row.id, data);
         } catch (error) {
           if (!current() || isStaleSessionError(error)) return;
           if (readSaveFailure(error).code === 30005) denied.add(row.id);
@@ -635,7 +630,7 @@
     for (const row of batch) {
       if (row.unavailable) continue;
       const latest = result.latest.get(row.id);
-      const item = latest && volumeOf(latest);
+      const item = latest && canEditItemStage(user, latest) && volumeOf(latest);
       if (!item || !Number.isInteger(item.version) || item.version < row.version ||
           (changed.has(row.id) && (item.version === row.version || !item.value))) {
         unavailable++;
@@ -716,9 +711,10 @@
   const initialDesignFlag = computed(() => stages.value.length ? designFilter.value ?? false : undefined);
   const newStageLabel = computed(() => initialDesignFlag.value === undefined ? '' : initialDesignFlag.value ? '设计款' : '正式款');
   function setStage(value: ItemStage) {
+    if (!stages.value.includes(value)) return;
     stage.value = value;
     query.value.pageNum = 1;
-    if (!user.id || !stages.value.includes(value)) return;
+    if (!user.id) return;
     try { localStorage.setItem(stageKey(), value); } catch { /* 本次切换仍然有效 */ }
   }
   async function selectStage(value: ItemStage) {
@@ -737,7 +733,7 @@
     const source = applied.value ?? query.value;
     if (typeof nextDesignFlag !== 'boolean' || !stages.value.length) return source;
     const next = nextDesignFlag ? 'design' : 'formal';
-    if (stage.value === next) return source;
+    if (stage.value === next || !stages.value.includes(next)) return source;
     setStage(next);
     return { ...source, pageNum: 1 };
   }
@@ -862,6 +858,7 @@
       if (can('query')) return openExisting(row);
     },
   });
+  const stageLocked = computed(() => list.targets.some(row => !canEditItemStage(user, row)));
   function clearScope() {
     ++seq;
     loading.value = false;
@@ -873,7 +870,7 @@
   }
   // 角色可能只改变可查资料范围，查询动作和阶段列仍相同。先同步撤掉旧资料，再按新身份重读。
   watch([() => user.id, () => user.sessionGeneration, () => user.permissionVersion, () => user.permissionsReady,
-    () => can('query'), () => stages.value.join(',')], () => {
+    () => can('query'), () => JSON.stringify(itemStageAccess(user)), () => stages.value.join(',')], () => {
     const revision = ++scopeRevision.value;
     clearScope();
     clearPictures();
@@ -948,8 +945,8 @@
       if (!view('volume')) delete request.hasVolume;
       const { data } = await itemApi.page(request);
       if (!active()) return;
-      if (request.designFlag !== undefined && data.list.some(row =>
-        typeof row.designFlag === 'boolean' && row.designFlag !== request.designFlag)) {
+      if (data.list.some(row => !canReadItem(user, row) || (request.designFlag !== undefined &&
+        typeof row.designFlag === 'boolean' && row.designFlag !== request.designFlag))) {
         clearScope();
         failed.value = true;
         loadError.value = '返回资料与当前款号阶段不符，请重新查询';
@@ -986,7 +983,7 @@
       busy,
       label: (row) => row.code || row.name || row.id,
       async execute(row) {
-        if (!can('query') || !rows.value.includes(row)) throw new Error('记录已变化');
+        if (!canReadItem(user, row) || !rows.value.includes(row)) throw new Error('记录已变化');
         if (action === 'delete' && can('delete')) await itemApi.remove(identity(row));
         else if (action !== 'delete' && canStatus() && row.disabledFlag === !action) await itemApi.status(identity(row), action);
         else throw new Error('操作权限已变化');

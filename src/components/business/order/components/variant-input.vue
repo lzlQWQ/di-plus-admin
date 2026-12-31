@@ -21,6 +21,7 @@
 </template>
 
 <script setup lang="ts">
+  import { canQueryItem } from '/@/api/business/product/item/item-stage';
   import { computed, ref } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { useOrderColumns } from '../reference-columns';
@@ -49,7 +50,7 @@
     id: row => isSize.value ? row?.sizeId : row?.colorId,
     enabled: () => expanded.value && !props.disabled && props.field !== 'spec' &&
       props.lines.every(line => props.lineWrite(props.field, line)) &&
-      user.hasPermission('product:item:query') && user.canViewField('productItem', isSize.value ? 'sizes' : 'colors') &&
+      canQueryItem(user) && user.canViewField('productItem', isSize.value ? 'sizes' : 'colors') &&
       choices.value.some(choice => isSize.value ? !!choice.row.sizeId : !!choice.row.colorId),
   });
   function filter(input: string, option?: { label?: string }) {

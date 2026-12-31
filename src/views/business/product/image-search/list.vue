@@ -66,6 +66,7 @@
 </template>
 
 <script setup lang="ts">
+  import { itemStageAccess } from '/@/api/business/product/item/item-stage';
   import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { computed, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue';
   import { useRouter } from 'vue-router';
@@ -119,7 +120,7 @@
     resetResults();
   }
   watch(source, resetResults, { flush: 'sync' });
-  watch(() => [user.loginStamp, user.permissionVersion, available.value.join('/')], () => {
+  watch(() => [user.loginStamp, user.permissionVersion, JSON.stringify(itemStageAccess(user)), available.value.join('/')], () => {
     clear();
     if (!available.value.includes(source.value)) source.value = available.value[0] ?? 'style';
   }, { flush: 'sync' });

@@ -1,9 +1,12 @@
+import type { ItemStage } from './item-stage';
 import { draftValue } from '/@/components/framework/record-panel/draft-value';
 import { displayDecimal } from '/@/lib/decimal';
 import type { BarcodeDetails } from '/@/api/business/product/sku-model';
 import type { Id } from '/@/types/id';
 import type { PageParamModel } from '/@/api/base-model/page-param-model';
 import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+
+export { canCreateItem, canEditItemStage, canQueryItem, canReadItem, itemStageAccess, itemStageOptions, type ItemStage } from './item-stage';
 
 export interface ItemQuery extends PageParamModel {
   hasVolume?: boolean;
@@ -21,16 +24,6 @@ export interface ItemQuery extends PageParamModel {
   orderAllowedFlag?: boolean;
   designFlag?: boolean;
   orderScene?: 'PRODUCTION' | 'SAMPLE' | 'SALES';
-}
-
-export type ItemStage = 'formal' | 'design' | 'all';
-export function itemStageOptions(user: {
-  permissionsReady: boolean;
-  hasPermission: (permission: string) => boolean;
-  canViewField: (resource: string, field: string) => boolean;
-}): ItemStage[] {
-  if (!user.permissionsReady || !user.hasPermission('product:item:query') || !user.canViewField('productItem', 'designFlag')) return [];
-  return ['formal', 'design', 'all'];
 }
 
 export function stageLabel(stage: ItemStage) {

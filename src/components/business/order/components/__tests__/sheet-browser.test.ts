@@ -22,6 +22,7 @@ vi.mock('/@/lib/axios', () => ({}));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: mock.current }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
+    permissionsReady: true,
     hasPermission: (code: string) => !mock.deny.has(code),
     canViewField: (resource: string, field: string) => !mock.hidden.has(resource + '.' + field),
     canEditField: (resource: string, field: string) => !mock.readOnly.has(resource + '.' + field),
@@ -158,6 +159,25 @@ function mount(group: PickSheet, rows: SheetRow[] = [], extra: Partial<Order> = 
 }
 
 describe('生产订单浏览后按选中候选带入草稿', () => {
+  it('没有款号阶段查询权时保留原配比，不能按现款生成尺码组', async () => {
+    mock.deny.add('product:item:queryFormalItem');
+    mock.deny.add('product:item:queryDesignItem');
+    const m = mount('ratioPlans', [plan]);
+    const source = m.button('按款号生成尺码组');
+    expect(!source || source.props.disabled).toBe(true);
+    expect(mock.detail).not.toHaveBeenCalled();
+    expect(m.updated).not.toHaveBeenCalled();
+  });
+  it('只查设计款时拒绝用意外返回的正式款尺码创建新配比', async () => {
+    mock.deny.add('product:item:queryFormalItem');
+    const m = mount('ratioPlans', [plan]);
+    const row = { ...sizeSource().data, designFlag: false };
+    mock.detail.mockResolvedValueOnce({ data: row });
+    await click(m.root, '按款号生成尺码组');
+    expect(mock.detail).toHaveBeenCalledWith(item);
+    expect(m.updated).not.toHaveBeenCalled();
+    expect(m.button('带入所选')?.props.disabled ?? true).toBe(true);
+  });
   it('真实尺码键只供新候选浏览，已有配比与无来源款码不按名称补键', async () => {
     mock.detail.mockResolvedValueOnce({ data: { id: item, disabledFlag: false, sizes: [
       { id: '11', sizeId: '9027199254740998', name: 'M', disabledFlag: false },

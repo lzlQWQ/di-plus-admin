@@ -1,3 +1,4 @@
+import { canQueryItem } from '/@/api/business/product/item/item-stage';
 import type { Id } from '/@/types/id';
 
 export type Candidate = { id: Id; fileId: Id; kind: string; code?: string };
@@ -20,6 +21,7 @@ export function availableLibraries(user: Access): Library[] {
   if (!user.permissionsReady || !user.hasPermission('product:imageSearch:query') || !user.hasPermission('support:file:query')) return [];
   return (Object.keys(libraries) as Library[]).filter((key) => {
     const [, resource, field, permission] = libraries[key];
+    if (permission === 'product:item:query' && !canQueryItem(user)) return false;
     if ((key === 'paper' || key === 'pattern') && !user.hasPermission('product:item:techQuery')) return false;
     return user.hasPermission(permission) && user.canViewField(resource, field);
   });

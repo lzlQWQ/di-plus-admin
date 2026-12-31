@@ -88,6 +88,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { canQueryItem } from '/@/api/business/product/item/item-stage';
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { useSheetColumns, useOrderColumns } from '/@/components/business/order/reference-columns';
   import { computed, ref } from 'vue';
@@ -257,7 +258,7 @@
     enabled: () => !props.loading && props.group === 'ratioPlans' && props.visible('sizeName') && props.visible('itemId') &&
       rowAnchors.visible('sizeName') &&
       user.hasPermission('order:productionorder:query') && user.canViewField('productionOrder', 'ratioPlans') &&
-      user.hasPermission('product:item:query') && user.canViewField('productItem', 'sizes') &&
+      canQueryItem(user) && user.canViewField('productItem', 'sizes') &&
       filtered.value.some(entry => entry.kind === '新增' && !!entry.sizeId),
   });
 </script>

@@ -1,6 +1,6 @@
 import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
 import type { DetailRow } from '/@/components/business/design/row-columns';
-import type { Item } from './item-model';
+import { canReadItem, canEditItemStage, type Item } from './item-model';
 import { displayDecimal } from '/@/lib/decimal';
 
 export const techTitles = {
@@ -97,15 +97,14 @@ type Access = Pick<
   ReturnType<typeof import('/@/store/modules/system/user').useUserStore>,
   'permissionsReady' | 'hasPermission' | 'canEditField' | 'canViewField'
 >;
-export function techRights(user: Access, group: TechGroup) {
+export function techRights(user: Access, group: TechGroup, item?: Pick<Item, 'designFlag'>) {
   const resource = techResource(group);
   const query =
-    user.permissionsReady &&
-    user.hasPermission('product:item:query') &&
+    canReadItem(user, item) &&
     user.hasPermission('product:item:techQuery') &&
     (group !== 'consumption' || user.canViewField('productItem', 'materials'));
   const statusVisible = query && ((group !== 'fee' && group !== 'pack' && group !== 'paper') || user.canViewField(resource, 'approvedFlag'));
-  const save = statusVisible && user.hasPermission('product:item:update') && user.hasPermission('product:item:techSave');
+  const save = statusVisible && canEditItemStage(user, item ?? {}) && user.hasPermission('product:item:update') && user.hasPermission('product:item:techSave');
   const source = (key: TechKey) => {
     if (key === 'packPartId') {
       return user.canViewField('productItem', 'parts') && (user.canViewField('productItem', 'code') || user.canViewField('productItem', 'name'));

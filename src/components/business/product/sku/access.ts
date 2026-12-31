@@ -1,3 +1,4 @@
+import { canQueryItem } from '/@/api/business/product/item/item-stage';
 import { amounts, barcodeDetails, barcodeFields, dimensions, filters, labels, periods, type SkuAction, type SkuField, type SkuInput, type SkuModule, type SkuOption } from '/@/api/business/product/sku-model';
 import { displayDecimal } from '/@/lib/decimal';
 import type { useUserStore } from '/@/store/modules/system/user';
@@ -13,10 +14,10 @@ export function skuAccess(module: SkuModule, user: Rights) {
   const price = module === 'productPrice';
   const prefix = price ? 'product:price:' : 'product:barcode:';
   const can = (action: string) => user.permissionsReady && user.hasPermission(prefix + action)
-    && user.hasPermission('product:item:query') && user.canViewField('productItem', 'skus');
-  function view(key: SkuField) {
+    && canQueryItem(user) && user.canViewField('productItem', 'skus');
+  function fieldVisible(key: SkuField) {
     const field = alias[key] ?? key;
-    if (!can('query') || !user.canViewField(module, field)) return false;
+    if (!user.canViewField(module, field)) return false;
     const related = source[field];
     if (related && !user.canViewField('productItem', related)) return false;
     if (field === 'itemBrandId' && (!user.hasPermission('product:brand:query') || !user.canViewField('productBrand', 'name'))) return false;
@@ -25,6 +26,10 @@ export function skuAccess(module: SkuModule, user: Rights) {
     }
     return true;
   }
+  const view = (key: SkuField) => can('query') && fieldVisible(key);
+  // 仅用于单据已保存的规格快照。实时查询、选择和写入仍由 view 与 can 核对款类范围。
+  const snapshot = (key: SkuField) => user.permissionsReady && user.hasPermission(prefix + 'query') &&
+    user.hasPermission('product:item:query') && user.canViewField('productItem', 'skus') && fieldVisible(key);
   function write(field: SkuField, creating: boolean) {
     return can(creating ? 'add' : 'update') && view(field) && user.canEditField(module + (creating ? 'Create' : ''), field);
   }
@@ -61,7 +66,7 @@ export function skuAccess(module: SkuModule, user: Rights) {
     return row.disabledFlag === (action === 'enable');
   }
   const label = (row: SkuOption) => [...filters, ...barcodeDetails].filter(view).map((field) => row[field]).filter(Boolean).join(' · ') || '规格';
-  return { can, price, prefix, view, write, missing, locked, allowed, eligible, label };
+  return { can, price, prefix, view, snapshot, write, missing, locked, allowed, eligible, label };
 }
 
 // 只允许替换获授权的维度，避免组合选择间接覆盖只读字段。

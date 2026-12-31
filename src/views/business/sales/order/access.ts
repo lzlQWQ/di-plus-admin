@@ -113,7 +113,7 @@ export function useSalesAccess() {
       case 'customerId':
         return user.hasPermission('customer:archive:query') && user.canViewField('customer', 'name');
       case 'skuId':
-        return (['itemId', 'itemColorId', 'itemSizeId'] as const).every(sku.view);
+        return (['itemId', 'itemColorId', 'itemSizeId'] as const).every(sku.snapshot);
       case 'totalQuantity':
         return view('skuId') && view('quantity');
       case 'used':
@@ -135,6 +135,7 @@ export function useSalesAccess() {
     }
   }
   function write(field: string, creating: boolean) {
+    if (field === 'skuId' && !sku.can('query')) return false;
     if (field === 'costs' || costKeys.some((key) => key === field)) {
       const resource = meta.resource + (creating ? 'Create' : '');
       return can(creating ? 'add' : 'update') && view(field) && user.canEditField(resource, 'costs') && user.canEditField(resource, field);
@@ -147,9 +148,9 @@ export function useSalesAccess() {
   const missing = () => [...meta.required.filter((key) => !write(key, true)), ...(view('status') ? [] : ['status'])];
   const canImportOrder = () => can('import') && !missing().length && sku.view('barcode');
   const hasSources = (row: SalesOrder) =>
-    view('customerId') && !!row.customerId && view('skuId') && !!row.lines?.length && row.lines.every((line) => !!line.skuId);
+    sku.can('query') && view('customerId') && !!row.customerId && view('skuId') && !!row.lines?.length && row.lines.every((line) => !!line.skuId);
   const authorized = (op: Action | 'transfer') =>
-    can(op) && ['status', 'customerId', 'skuId'].every(view) && (op !== 'transfer' || (view('number') && view('available')))
+    sku.can('query') && can(op) && ['status', 'customerId', 'skuId'].every(view) && (op !== 'transfer' || (view('number') && view('available')))
     && (!['finance', 'unfinance'].includes(op) || (view('financeApproved') && view('totalAmount')));
   function mayReview(row: SalesOrder | undefined, op: LineAction) {
     if (!row?.id || row.version == null || !hasSources(row) || !can(op) || !authorized(baseAction[op])) return false;

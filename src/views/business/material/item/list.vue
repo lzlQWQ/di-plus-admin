@@ -328,6 +328,7 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import { canQueryItem } from '/@/api/business/product/item/item-stage';
   import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
@@ -495,7 +496,7 @@
   );
   const canSync = computed(
     () =>
-      user.hasPermission('product:item:query') &&
+      canQueryItem(user) &&
       user.hasPermission('product:item:update') &&
       (props.accessory ? user.hasPermission('material:accessory:update') : user.hasPermission('material:item:update')) &&
       user.canEditField('productItem', 'materials')

@@ -115,6 +115,7 @@
 </template>
 
 <script setup lang="ts">
+  import { canQueryItem } from '/@/api/business/product/item/item-stage';
   import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
@@ -150,7 +151,7 @@
 
   const userStore = useUserStore();
   const canQuery = computed(
-    () => userStore.hasPermission('product:route:query') && userStore.hasPermission('product:item:query')
+    () => userStore.hasPermission('product:route:query') && canQueryItem(userStore)
   );
   const canViewItemCode = computed(() => userStore.canViewField('productItem', 'code'));
   const canViewItemName = computed(() => userStore.canViewField('productItem', 'name'));

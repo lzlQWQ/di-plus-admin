@@ -24,7 +24,7 @@
   </a-modal>
 </template>
 <script lang="ts">
-  import type { Item } from '/@/api/business/product/item/item-model';
+  import { canReadItem, itemStageAccess, type Item } from '/@/api/business/product/item/item-model';
   import { useUserStore } from '/@/store/modules/system/user';
 
   export interface ItemStateCheck {
@@ -43,9 +43,12 @@
   type Action = keyof typeof commands;
   const actions = Object.keys(commands) as Action[];
   function allowed(user: ReturnType<typeof useUserStore>, key: Action) {
-    if (!user.permissionsReady || !user.hasPermission('product:item:query') || !user.hasPermission('product:item:' + key)) return false;
+    if (!canReadItem(user) || !user.hasPermission('product:item:' + key)) return false;
     const field = commands[key].field;
-    return user.canViewField('productItem', field) && (field !== 'designFlag' || user.canViewField('productItem', 'approvedFlag'));
+    if (!user.canViewField('productItem', field)) return false;
+    if (field !== 'designFlag') return true;
+    const { formal, design } = itemStageAccess(user);
+    return formal && design && user.canViewField('productItem', 'approvedFlag');
   }
   export function itemStateVisible(user: ReturnType<typeof useUserStore>) {
     return actions.some((key) => allowed(user, key));
@@ -96,6 +99,7 @@
     const rows = props.targets;
     if (props.blocked) return props.blocked;
     if (!rows.length) return '请先选择款号';
+    if (rows.some(row => !canReadItem(user, row))) return '款号范围已变化，请重新查询';
     if (rows.length > 500) return '一次最多选择 500 款';
     if (rows.some((row) => unchecked.has(row))) return '上次操作尚未核对，请先重新查询';
     if (new Set(rows.map((row) => row.id)).size !== rows.length ||
@@ -146,7 +150,8 @@
     busy.value = false;
     cancel();
   }
-  watch([() => user.permissionVersion, () => user.sessionGeneration, () => !action.value || permitted(action.value)], invalidate, { flush: 'sync' });
+  watch([() => user.permissionVersion, () => user.sessionGeneration, () => JSON.stringify(itemStageAccess(user)),
+    () => !action.value || permitted(action.value)], invalidate, { flush: 'sync' });
   onBeforeUnmount(invalidate);
 
   async function submit() {
@@ -158,7 +163,7 @@
     const targets = props.targets;
     const { label, field, value } = commands[key];
     const nextDesignFlag = field === 'designFlag' ? value : undefined;
-    const matches = (row: Item | undefined, previous: Item) => !!row && row.id === previous.id && !row.ownerSetId &&
+    const matches = (row: Item | undefined, previous: Item) => !!row && canReadItem(user, row) && row.id === previous.id && !row.ownerSetId &&
       Number.isSafeInteger(row.version) && row.version > previous.version && row[field] === value &&
       (field !== 'orderAllowedFlag' || !view('orderAllowedTime') || !!row.orderAllowedTime?.trim() === value);
     let saved = false;

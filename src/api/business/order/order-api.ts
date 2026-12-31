@@ -1,3 +1,4 @@
+import { canQueryItem } from '/@/api/business/product/item/item-stage';
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { getDownload, getRequest, postRequest, putRequest, deleteRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
@@ -16,8 +17,8 @@ export function canTransferSample(user: {
   canEditField: (resource: string, key: string) => boolean;
 }) {
   const writable = (resource: string, key: string) => user.canViewField(resource, key) && user.canEditField(resource + 'Create', key);
-  return ['sample:order:transferProduction', 'sample:order:query', 'order:productionorder:query', 'order:productionorder:add',
-    'customer:archive:query', 'product:item:query'].every((p) => user.hasPermission(p)) &&
+  return canQueryItem(user) && ['sample:order:transferProduction', 'sample:order:query', 'order:productionorder:query', 'order:productionorder:add',
+    'customer:archive:query'].every((p) => user.hasPermission(p)) &&
     ['status', 'styleId', 'customerId', 'lines', 'color', 'size', 'quantity'].every((k) => user.canViewField('sampleOrder', k)) &&
     ['code', 'name', 'colors', 'sizes'].every((k) => user.canViewField('productItem', k)) && user.canViewField('customer', 'name') &&
     ['lines', 'partyId'].every((key) => writable('productionOrder', key)) &&
