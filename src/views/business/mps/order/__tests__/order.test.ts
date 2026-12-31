@@ -734,8 +734,8 @@ describe('生产制单', () => {
     await settle();
     const browse = () => all(root).find(node => node.props['aria-label'] === '浏览生产订单')!;
     const source = { id, orderNo: 'MO-001', version: 3, deliveryDate: '2999-01-01' };
-    api.getRequest.mockResolvedValueOnce({ data: [source] }).mockResolvedValueOnce({ data: {
-      ...source, version: 4, deliveryDate: '2999-01-02',
+    api.getRequest.mockResolvedValueOnce({ data: [source] }).mockResolvedValueOnce({ data: [source] }).mockResolvedValueOnce({ data: {
+      ...source,
       lines: [{ productionLineId: line.productionLineId, itemCode: 'K', itemId: '1', available: '12.00000000' }],
     } });
     browse().props.onClick({ stopPropagation: vi.fn() });
@@ -744,8 +744,9 @@ describe('生产制单', () => {
     table.props['custom-row'](table.props['data-source'][0]).onDblclick({ target: {} });
     await settle();
     expect(api.getRequest).toHaveBeenCalledWith(base + '/options', { keyword: undefined, id: undefined });
+    expect(api.getRequest).toHaveBeenCalledWith(base + '/options', { keyword: undefined, id });
     expect(api.getRequest).toHaveBeenCalledWith(base + '/sources/' + id, { excludeId: undefined });
-    expect(panel().draft).toMatchObject({ productionId: id, productionVersion: 4, dueDate: '2999-01-02' });
+    expect(panel().draft).toMatchObject({ productionId: id, productionVersion: 3, dueDate: '2999-01-01' });
     const picker = all(root).filter(el => el.type === 'table').at(-1)!;
     picker.props['row-selection'].onChange([line.productionLineId]);
     await settle();
@@ -753,6 +754,24 @@ describe('生产制单', () => {
     await settle();
     expect(panel().draft.lines[0].quantity).toBe('12');
     expect(browse().props.disabled).toBe(true);
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+  it('浏览复核通过后明细版本再变，不能带入新版本或交期', async () => {
+    const { editor, root, panel } = mount();
+    await editor.showModal();
+    await settle();
+    const source = { id, orderNo: 'MO-001', version: 3, deliveryDate: '2999-01-01' };
+    api.getRequest.mockResolvedValueOnce({ data: [source] }).mockResolvedValueOnce({ data: [source] })
+      .mockResolvedValueOnce({ data: { ...source, version: 4, deliveryDate: '2999-01-02' } });
+    all(root).find(node => node.props['aria-label'] === '浏览生产订单')!.props.onClick({ stopPropagation: vi.fn() });
+    await settle();
+    const table = all(root).find(node => node.type === 'table' && node.props['custom-row'] && node.props['data-source']?.[0]?.id === id)!;
+    table.props['custom-row'](table.props['data-source'][0]).onDblclick({ target: {} });
+    await settle();
+    expect(api.getRequest).toHaveBeenCalledWith(base + '/sources/' + id, { excludeId: undefined });
+    expect(panel().draft.productionId).toBeUndefined();
+    expect(panel().draft.productionVersion).toBeUndefined();
+    expect(panel().draft.dueDate).toBeUndefined();
     expect(api.postRequest).not.toHaveBeenCalled();
   });
   it('从下拉选择生产订单时先同步主键，再预览明细并清理对应字段校验', async () => {

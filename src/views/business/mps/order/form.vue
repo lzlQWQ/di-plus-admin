@@ -42,7 +42,7 @@
               </template>
               <ArchiveBrowseField v-else-if="key === 'productionId'" v-slot="{ browsing }" label="生产订单"
                 :request="{ kind: 'mps' }" :context="draft" :value="draft.productionId"
-                :disabled="locked || !!original || !!lines.length || !write('productionId')" @choose="chooseSource($event.id)">
+                :disabled="locked || !!original || !!lines.length || !write('productionId')" @choose="chooseSource($event.id, $event)">
                 <CommonSelect
                   :key="sourcePicker"
                   v-model:value="draft.productionId"
@@ -52,7 +52,7 @@
                   :disabled="locked || !!lines.length || browsing"
                   aria-label="生产订单"
                   placeholder="搜索已审核的生产订单"
-                  @option-change="chooseSource"
+                  @option-change="chooseSource($event)"
                 />
               </ArchiveBrowseField>
               <a-date-picker
@@ -259,6 +259,7 @@
 </template>
 <script setup lang="ts">
   import ArchiveBrowseField from '/@/components/business/archive-browse-field.vue';
+  import type { ArchiveOption } from '/@/components/business/archive-options';
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { useProductionReferences } from '/@/components/business/mps/reference-columns';
@@ -544,14 +545,15 @@
     }
     if (!id && productionId && valid(token) && visible.value) await chooseSource(productionId);
   }
-  async function chooseSource(id?: Id) {
+  async function chooseSource(id?: Id, confirmed?: ArchiveOption) {
     if (locked.value || original.value || lines.value.length || !write('productionId')) return;
     const token = epoch;
     busy.value = true;
     try {
       const next = id ? (await api.source(id)).data : undefined;
       if (!valid(token) || !write('productionId')) return;
-      if (id && next?.id !== id) {
+      if (id && (next?.id !== id || (confirmed && (confirmed.id !== id || next.orderNo !== confirmed.label ||
+          next.version !== confirmed.version || (confirmed.deliveryDate !== undefined && next.deliveryDate !== confirmed.deliveryDate))))) {
         draft.value.productionId = source.value?.id;
         sourcePicker.value++;
         message.warning('生产订单已变化，请重新选择');

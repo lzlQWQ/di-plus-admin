@@ -69,11 +69,11 @@
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { customerApi } from '/@/api/business/customer/customer-api';
   import type { CustomerArchiveVO } from '/@/api/business/customer/customer-model';
-  import { itemStageOptions, stageLabel, type ItemStage } from '/@/api/business/product/item/item-model';
-  import { productionItemQuery, productionStyle, type ProductionStyle } from '/@/components/business/order/components/production-item';
+  import { itemStageOptions, stageLabel, type Item, type ItemStage } from '/@/api/business/product/item/item-model';
+  import { canReadPairs, productionItemQuery, productionStyle, type ProductionStyle } from '/@/components/business/order/components/production-item';
   import type { Id } from '/@/types/id';
 
-  import { archiveColumns, archiveOptions, describeArchive, type ArchiveOption, type ArchiveRequest } from '/@/components/business/archive-options';
+  import { archiveColumns, archiveOptions, confirmArchive, describeArchive, type ArchiveOption, type ArchiveRequest } from '/@/components/business/archive-options';
   import { codeSearch } from '/@/components/business/cooperation/entry-options';
   import { useCooperationFields } from '/@/components/business/cooperation/references';
 
@@ -82,7 +82,8 @@
   const emit = defineEmits<{ close: []; item: [style: ProductionStyle]; customer: [row: CustomerArchiveVO]; choose: [option: ArchiveOption] }>();
   const title = computed(() => props.label || (props.kind === 'item' ? '款号' : '客户'));
   const cooperation = props.request?.kind === 'cooperation' ? props.request : undefined;
-  const byCode = computed(() => !!cooperation && codeSearch(cooperation));
+  const byCode = computed(() => cooperation ? codeSearch(cooperation) :
+    !!props.request && 'codeSearch' in props.request && props.request.codeSearch === true);
   const archive = computed(() => props.request && describeArchive(props.request));
   const candidates = shallowRef<ArchiveOption[]>();
   const limited = computed(() => candidates.value && candidates.value.length >= 100 &&
@@ -140,15 +141,58 @@
     rows: () => rows.value, id: row => row.id, enabled: () => !props.disabled && !changed.value && !loading.value, view: 'list',
   });
 
-  const current = (request: number) => token === request && !props.disabled && isCurrentSession(session);
+  function authorized() {
+    if (!user.permissionsReady) return false;
+    if (itemMode) return user.hasPermission('product:item:query') && canReadPairs(view) &&
+      view('productItem', 'code') && view('productItem', 'name') &&
+      (view('productionOrderLine', 'itemCode') || view('productionOrderLine', 'itemName'));
+    if (props.kind === 'customer') return user.hasPermission('customer:archive:query') && view('customer', 'name') && view('customer', 'status');
+    return !!props.request;
+  }
+  const access = () => JSON.stringify([user.loginStamp, user.permissionVersion, user.permissionsReady, authorized(),
+    props.kind, props.request, props.customerId, itemMode && itemStageOptions(user),
+    itemMode && view('productItem', 'orderAllowedFlag'), canFilterCustomer.value, canCode.value, canName.value, showExtra.value]);
+  const opened = access();
+  let closed = false;
+  const active = () => !closed && !props.disabled && isCurrentSession(session) && authorized() && access() === opened;
+  const current = (request: number) => request === token && active();
+  function clearRows() {
+    list.clear();
+    list.locate(undefined);
+    candidates.value = undefined;
+    rows.value = [];
+    total.value = 0;
+  }
+  function reject(message: string) {
+    clearRows();
+    error.value = message;
+  }
+  function itemQuery(next: number, count: number) {
+    return productionItemQuery(next, count, keyword.value, stage.value && stages.value.includes(stage.value) ? stage.value : undefined,
+      canFilterPermission.value && permission.value !== 'any' ? permission.value === 'yes' : undefined,
+      canFilterCustomer.value && restrictCustomer.value ? props.customerId : undefined);
+  }
+  function itemCandidate(row: Item, query: ReturnType<typeof itemQuery>): Candidate | undefined {
+    if (typeof row.id !== 'string' || !row.id || !row.name || !row.code || row.ownerSetId ||
+        (row.disabledFlag != null && row.disabledFlag !== false) ||
+        (query.designFlag !== undefined && row.designFlag !== query.designFlag) ||
+        (query.orderAllowedFlag !== undefined && row.orderAllowedFlag !== query.orderAllowedFlag)) return;
+    return {
+      id: row.id, version: row.version, name: canName.value ? row.name : undefined, code: canCode.value ? row.code : undefined,
+      stage: stages.value.length && typeof row.designFlag === 'boolean' ? stageLabel(row.designFlag ? 'design' : 'formal') : undefined,
+      allowance: canFilterPermission.value && typeof row.orderAllowedFlag === 'boolean' ? row.orderAllowedFlag ? '允许下单' : '未允许下单' : undefined,
+      extra: showExtra.value ? row.designNo : undefined,
+    };
+  }
   async function enter(event: KeyboardEvent) {
     if (event.isComposing || event.keyCode === 229 || working.value) return;
     event.preventDefault();
     const term = keyword.value.trim();
     await search();
     // 仅限授权接口返回的唯一精确编码。姓名、条款及模糊匹配均交由用户确认。
-    if (byCode.value && term && total.value === 1 && !changed.value && !error.value &&
-        rows.value[0]?.label?.startsWith(term + ' · ')) await choose(rows.value[0]);
+    const only = rows.value[0];
+    if (byCode.value && term && total.value === 1 && rows.value.length === 1 && !changed.value && !error.value &&
+        (only.code ? only.code === term : only.label?.startsWith(term + ' · '))) await choose(only);
   }
   function reset() {
     keyword.value = '';
@@ -159,7 +203,7 @@
     void search();
   }
   function switchPage(next: number, count: number) {
-    if (props.disabled || working.value || changed.value || !isCurrentSession(session)) return;
+    if (working.value || changed.value || !active()) return;
     if (!candidates.value) return search(next, count);
     list.locate(undefined);
     page.value = next;
@@ -167,15 +211,11 @@
     rows.value = candidates.value.slice((next - 1) * count, next * count);
   }
   async function search(next = 1, count = size.value) {
-    if (props.disabled || working.value || !isCurrentSession(session)) return;
-    list.clear();
-    list.locate(undefined);
-    candidates.value = undefined;
+    if (working.value || !active()) return;
+    clearRows();
     const request = ++token;
     const filter = scope.value;
     error.value = '';
-    rows.value = [];
-    total.value = 0;
     loading.value = true;
     try {
       if (props.kind === 'archive') {
@@ -186,18 +226,10 @@
         rows.value = result.local ? result.rows.slice((next - 1) * count, next * count) : result.rows;
         total.value = result.total;
       } else if (itemMode) {
-        const query = productionItemQuery(next, count, keyword.value, stage.value && stages.value.includes(stage.value) ? stage.value : undefined,
-          canFilterPermission.value && permission.value !== 'any' ? permission.value === 'yes' : undefined,
-          canFilterCustomer.value && restrictCustomer.value ? props.customerId : undefined);
+        const query = itemQuery(next, count);
         const { data } = await itemApi.page(query);
         if (!current(request) || scope.value !== filter) return;
-        rows.value = (data.list || []).filter(row => row.id && row.name && row.code && !row.ownerSetId && row.disabledFlag !== true)
-          .map(row => ({
-            id: row.id, version: row.version, name: canName.value ? row.name : undefined, code: canCode.value ? row.code : undefined,
-            stage: stages.value.length && row.designFlag != null ? stageLabel(row.designFlag ? 'design' : 'formal') : undefined,
-            allowance: canFilterPermission.value && row.orderAllowedFlag != null ? row.orderAllowedFlag ? '允许下单' : '未允许下单' : undefined,
-            extra: showExtra.value ? row.designNo : undefined,
-          }));
+        rows.value = (data.list || []).flatMap(row => itemCandidate(row, query) ?? []);
         total.value = Number(data.total);
       } else {
         const term = keyword.value.trim();
@@ -206,7 +238,7 @@
           ...(term ? { [canCode.value ? customerField.value : 'name']: term } : {}),
         });
         if (!current(request) || scope.value !== filter) return;
-        rows.value = (data.list || []).filter(row => row.id && row.name && row.status === CUSTOMER_STATUS_ENUM.ENABLED.value)
+        rows.value = (data.list || []).filter(row => typeof row.id === 'string' && row.id && row.name && row.status === CUSTOMER_STATUS_ENUM.ENABLED.value)
           .map(row => ({ id: row.id, version: row.version, name: row.name!, code: canCode.value ? row.code ?? undefined : undefined,
             extra: showExtra.value ? row.shortName ?? undefined : undefined }));
         total.value = Number(data.total);
@@ -221,40 +253,49 @@
     }
   }
   async function choose(row?: Candidate) {
-    if (!row || !rows.value.includes(row) || props.disabled || changed.value || working.value || !isCurrentSession(session)) return;
+    if (!row || !rows.value.includes(row) || changed.value || working.value || !active()) return;
     confirming.value = true;
     error.value = '';
     const request = ++token;
     try {
       if (props.kind === 'archive') {
         if (!props.request || !row.label) return;
-        emit('choose', { ...row, label: row.label });
+        const fresh = await confirmArchive(props.request, { ...row, label: row.label }, keyword.value, page.value, size.value, view);
+        if (!current(request) || changed.value) return;
+        if (!fresh) return reject('候选资料已变化或不在当前可选范围，请重新查询');
+        emit('choose', fresh);
       } else if (itemMode) {
         const { data } = await itemApi.detail(row.id);
         if (!current(request) || changed.value) return;
-        if (data.id !== row.id || data.version !== row.version) return void (error.value = '款号资料有变动，请重新查询');
+        const fresh = itemCandidate(data, itemQuery(page.value, size.value));
+        if (!fresh || fresh.id !== row.id || fresh.version !== row.version || fresh.name !== row.name ||
+            fresh.code !== row.code || fresh.stage !== row.stage || fresh.allowance !== row.allowance)
+          return reject('款号资料有变动，请重新查询');
         emit('item', productionStyle(data, view));
       } else {
         const { data } = await customerApi.queryDetail(row.id);
         if (!current(request) || changed.value) return;
-        if (data.id !== row.id || data.version !== row.version || !data.name || data.status !== CUSTOMER_STATUS_ENUM.ENABLED.value)
-          return void (error.value = '客户资料有变动，请重新查询');
+        if (data.id !== row.id || data.version !== row.version || !data.name || data.name !== row.name ||
+            (canCode.value && (data.code ?? undefined) !== row.code) || data.status !== CUSTOMER_STATUS_ENUM.ENABLED.value)
+          return reject('客户资料有变动，请重新查询');
         emit('customer', data);
       }
-    } catch (cause) {
-      if (current(request)) error.value = cause instanceof Error ? cause.message : '无法带入，请重新核对档案与权限';
+    } catch {
+      if (current(request) && !changed.value) reject('无法带入，请重新核对档案与权限');
     } finally {
       if (current(request)) confirming.value = false;
     }
   }
   function cancel() {
+    if (closed) return;
+    closed = true;
     token++;
+    clearRows();
     emit('close');
   }
   onMounted(() => void search());
-  onBeforeUnmount(() => { token++; });
-  watch([() => props.disabled, () => props.customerId, () => JSON.stringify(props.request), () => user.loginStamp,
-    () => user.permissionVersion, () => user.permissionsReady], cancel, { flush: 'sync' });
+  onBeforeUnmount(() => { closed = true; token++; });
+  watch([() => props.disabled, access], cancel, { flush: 'sync' });
 </script>
 
 <style scoped>

@@ -16,7 +16,7 @@ import { all, container, content, node, settle, type TestNode } from '/@/test-ut
 import type { ApsPeriodVO } from '/@/api/business/aps/period/period-model';
 import { Modal } from 'ant-design-vue';
 import ArchiveBrowseField from '/@/components/business/archive-browse-field.vue';
-import { archiveOptions, describeArchive, sampleRequest, type ArchiveRequest } from '/@/components/business/archive-options';
+import { archiveOptions, confirmArchive, describeArchive, sampleRequest, type ArchiveRequest } from '/@/components/business/archive-options';
 import { materialItemApi } from '/@/api/business/material/item/item-api';
 import { customerApi } from '/@/api/business/customer/customer-api';
 import { itemApi } from '/@/api/business/product/item/item-api';
@@ -470,7 +470,7 @@ function grantProductionPerms() {
 }
 
 const demoStyle = (id = 'I1'): Item => ({
-  id, version: 6, code: 'S01', name: '衬衫', approvedFlag: false, disabledFlag: false,
+  id, version: 6, code: 'S01', name: '衬衫', approvedFlag: false, disabledFlag: false, designFlag: false, orderAllowedFlag: true,
   colors: [{ id: 'C1', code: 'BL', name: '蓝', nameEn: 'Blue', disabledFlag: false, sortOrder: 1 }],
   sizes: [{ id: 'N1', code: 'M', name: 'M', disabledFlag: false, sortOrder: 1 }],
   skus: [],
@@ -587,7 +587,7 @@ describe('业务候选浏览与原下拉联动', () => {
   it('销售规格沿用原接口，F4 打开时下拉暂停，翻页仅使用本次结果，按 Enter 只回填一次', async () => {
     const field = mountField({ kind: 'sales', field: 'skuId' });
     const results = Array.from({ length: 18 }, (_, i) => ({ id: '900719925474099' + i, label: '款号' + i, color: '藏蓝', size: 'M' }));
-    getRequestMock.mockResolvedValueOnce(ok(results));
+    getRequestMock.mockResolvedValueOnce(ok(results)).mockResolvedValueOnce(ok([results[10]]));
     try {
       const key = { key: 'F4', stopPropagation: vi.fn(), preventDefault: vi.fn() };
       const handler = field.control().props.onKeydown;
@@ -610,10 +610,38 @@ describe('业务候选浏览与原下拉联动', () => {
       expect(field.onChoose).toHaveBeenCalledTimes(1);
       expect(field.onChoose).toHaveBeenCalledWith(expect.objectContaining(results[10]));
       expect(all(field.host).find(el => el.type === 'old-selector')!.props.disabled).toBe(false);
-      expect(getRequestMock).toHaveBeenCalledTimes(1);
+      expect(getRequestMock).toHaveBeenCalledTimes(2);
+      expect(getRequestMock).toHaveBeenLastCalledWith('/admin/sales/order/skuId/options', { keyword: undefined, id: results[10].id });
     } finally { field.unmount(); }
   });
 
+  it.each([
+    ['同名不同人', { id: '9007199254740993112', label: '同名客户' }],
+    ['改名', { id: '9007199254740993111', label: '新名称' }],
+    ['停用', { id: '9007199254740993111', label: '同名客户', disabledFlag: true }],
+  ] as const)('销售客户复核发生%s，禁止沿用旧行或按名称替换', async (_, replacement) => {
+    const field = mountField({ kind: 'sales', field: 'customerId' });
+    const initial = { id: '9007199254740993111', label: '同名客户' };
+    getRequestMock.mockResolvedValueOnce(ok([initial])).mockResolvedValueOnce(ok([replacement]));
+    try {
+      await field.open();
+      await chooseBrowserRow(field.host);
+      expect(getRequestMock).toHaveBeenLastCalledWith('/admin/sales/order/customerId/options', { id: initial.id, keyword: undefined });
+      expect(field.onChoose).not.toHaveBeenCalled();
+      expect(all(field.host).find(el => el.type === 'record-table')!.props['data-source']).toEqual([]);
+    } finally { field.unmount(); }
+  });
+  it('制单精确重查同一来源的版本，换版不再交给下游带入', async () => {
+    const source = { id: '501', version: 7, orderNo: 'M-501' };
+    getRequestMock.mockResolvedValueOnce(ok([source])).mockResolvedValueOnce(ok([{ ...source, version: 8 }]));
+    const field = mountField({ kind: 'mps' });
+    try {
+      await field.open();
+      await chooseBrowserRow(field.host);
+      expect(getRequestMock).toHaveBeenLastCalledWith('/admin/mps/order/options', { id: source.id, keyword: undefined });
+      expect(field.onChoose).not.toHaveBeenCalled();
+    } finally { field.unmount(); }
+  });
   it('制单候选只查可下达来源，取消后过期响应不能重新打开或回填', async () => {
     let release!: (value: unknown) => void;
     getRequestMock.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
@@ -658,6 +686,9 @@ describe('业务候选浏览与原下拉联动', () => {
     const result = await archiveOptions(source, '蓝', 1, 10, () => true);
     expect(getRequestMock).toHaveBeenCalledWith('/admin/sample/order/options/color', { keyword: '蓝', parent: '123' });
     expect(result).toEqual({ local: true, rows: [{ id: '蓝绿', label: '蓝绿' }], total: 1 });
+    getRequestMock.mockResolvedValueOnce(ok([{ id: '蓝', label: '蓝' }]));
+    expect(await confirmArchive(source, result.rows[0], '蓝', 1, 10, () => true)).toBeUndefined();
+    expect(getRequestMock).toHaveBeenLastCalledWith('/admin/sample/order/options/color', { keyword: '蓝', parent: '123' });
     expect(describeArchive(sampleRequest('order', 'styleId')!).source).toBe('productItem');
     expect(describeArchive(sampleRequest('order', 'factoryId')!).source).toBe('partnerFactory');
     expect(describeArchive(sampleRequest('quote', 'customerId')!).source).toBe('customer');
@@ -681,6 +712,9 @@ describe('业务候选浏览与原下拉联动', () => {
     const result = await archiveOptions(request, 'F', 3, 15, () => true);
     expect(materialItemApi.queryPage).toHaveBeenCalledWith({ keyword: 'F', pageNum: 3, pageSize: 15, supplyArchiveId: '700', disabledFlag: false });
     expect(result.rows[0]).toMatchObject({ label: 'F01', id: '11', name: undefined });
+    vi.mocked(materialItemApi.queryPage).mockResolvedValueOnce(ok({ list: [{ id: '11', version: 1, code: 'F01', name: '面料甲' }], total: 57 }));
+    expect(await confirmArchive(request, result.rows[0], 'F', 3, 15, () => true)).toBeUndefined();
+    expect(materialItemApi.queryPage).toHaveBeenLastCalledWith({ keyword: 'F', pageNum: 3, pageSize: 15, supplyArchiveId: '700', disabledFlag: false });
     expect(describeArchive(request).tableId).not.toBe(describeArchive({ ...request, fabric: false }).tableId);
   });
 });
@@ -739,6 +773,56 @@ describe('生产主款与档案浏览', () => {
     expect(limited).toEqual([]);
   });
 
+  it('款号按明确布尔值核对阶段与许可，全部状态不把字符串标成正式、设计或允许下单', async () => {
+    const formal = demoStyle('F');
+    const design = { ...demoStyle('D'), designFlag: true, orderAllowedFlag: false };
+    const invalid = { ...demoStyle('X'), designFlag: 'false', orderAllowedFlag: '1' } as unknown as Item;
+    const missing = { ...demoStyle('Z'), designFlag: undefined, orderAllowedFlag: undefined };
+    vi.mocked(itemApi.page).mockResolvedValue(ok({ list: [formal, design, invalid, missing], total: 4 }));
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start();
+      await settle();
+      all(host).find(node => node.type === 'button' && content(node).trim() === '浏览款号')!.props.onClick();
+      await settle();
+      const rows = () => all(host).find(node => node.type === 'record-table' && node.props['custom-row'])!.props['data-source'];
+      const change = async (type: string, value: string) => {
+        const field = all(host).find(node => node.type === type && (type === 'a-radio-group' || node.props['aria-label'] === '下单许可'))!;
+        field.props['onUpdate:value'](value);
+        await field.props.onChange();
+        await settle();
+      };
+      expect(rows()).toEqual([expect.objectContaining({ id: 'F', stage: '正式款', allowance: '允许下单' })]);
+      await change('a-radio-group', 'design');
+      expect(rows()).toEqual([expect.objectContaining({ id: 'D', stage: '设计款', allowance: '未允许下单' })]);
+      await change('a-radio-group', 'all');
+      expect(rows()).toHaveLength(4);
+      for (const row of rows().slice(2)) expect(row).toMatchObject({ stage: undefined, allowance: undefined });
+      await change('a-select', 'no');
+      expect(itemApi.page).toHaveBeenLastCalledWith(expect.objectContaining({ orderAllowedFlag: false }));
+      expect(rows()).toEqual([expect.objectContaining({ id: 'D' })]);
+      await change('a-select', 'yes');
+      expect(rows()).toEqual([expect.objectContaining({ id: 'F' })]);
+    } finally { unmount(); }
+  });
+
+  it.each(['stage', 'allowance', 'action', 'field'])('确认详情遇到 %s 漂移，即使版本未变也不能带入', async drift => {
+    let release!: (value: ReturnType<typeof ok<Item>>) => void;
+    vi.mocked(itemApi.detail).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start();
+      await settle();
+      await chooseFirstStyle(host);
+      if (drift === 'action') permState.permissions.delete('product:item:query');
+      if (drift === 'field') permState.hiddenFields.add('productItem.designFlag');
+      release(ok({ ...demoStyle(), designFlag: drift === 'stage', orderAllowedFlag: drift !== 'allowance' }));
+      await settle();
+      expect(all(host).find(node => node.type === 'record-panel')!.props.draft.lines).toEqual([]);
+      expect(postRequestMock).not.toHaveBeenCalled();
+    } finally { unmount(); }
+  });
+
   it('浏览时无阶段和许可查看权不发送筛选字段，翻页后取消不写入草稿', async () => {
     permState.hiddenFields.add('productItem.designFlag');
     permState.hiddenFields.add('productItem.orderAllowedFlag');
@@ -754,6 +838,9 @@ describe('生产主款与档案浏览', () => {
       await pager.props.onChange(2, 10);
       await settle();
       expect(itemApi.page).toHaveBeenLastCalledWith({ pageNum: 2, pageSize: 10, disabledFlag: false, orderScene: 'PRODUCTION' });
+      const table = all(host).find(node => node.type === 'record-table' && node.props['custom-row'])!;
+      expect(table.props['data-source'][0]).toMatchObject({ stage: undefined, allowance: undefined });
+      expect(table.props.columns.some((col: { dataIndex: string }) => ['stage', 'allowance'].includes(col.dataIndex))).toBe(false);
       all(host).find(node => node.type === 'a-modal' && node.props.title === '浏览款号')!.props.onCancel();
       await settle();
       expect(all(host).find(node => node.type === 'record-panel')!.props.draft.lines).toEqual([]);

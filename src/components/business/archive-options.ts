@@ -1,3 +1,4 @@
+import isEqual from 'lodash/isEqual';
 import type { Id } from '/@/types/id';
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { salesApi } from '/@/api/business/sales/order/order-api';
@@ -24,6 +25,7 @@ export interface ArchiveOption {
   label: string;
   code?: string;
   name?: string;
+  itemId?: Id;
   version?: number;
   color?: string;
   size?: string;
@@ -95,29 +97,34 @@ export function archiveColumns(request: ArchiveRequest, label: string, view: Vie
   return columns;
 }
 
+function selectable(row: object) {
+  return !('disabledFlag' in row) || row.disabledFlag === false;
+}
+function validRows(rows: ArchiveOption[]) {
+  const counts = new Map<Id, number>();
+  for (const row of rows) counts.set(row.id, (counts.get(row.id) ?? 0) + 1);
+  return rows.filter(row => typeof row.id === 'string' && row.id.trim() && row.id === row.id.trim() &&
+    typeof row.label === 'string' && row.label.trim() && counts.get(row.id) === 1 && selectable(row.cooperation ?? row));
+}
 function local(rows: ArchiveOption[]): Candidates {
-  const seen = new Set<Id>();
-  const visible = rows.filter(row => {
-    if (!row.id || !row.label || seen.has(row.id)) return false;
-    seen.add(row.id);
-    return true;
-  });
+  const visible = validRows(rows);
   return { local: true, rows: visible, total: visible.length };
 }
 
 // 业务选项接口有独立的来源、状态与行级可见范围。仅在本次关键词返回的结果内翻页。
-export async function archiveOptions(request: ArchiveRequest, word: string, pageNum: number, pageSize: number, view: View): Promise<Candidates> {
+export async function archiveOptions(request: ArchiveRequest, word: string, pageNum: number, pageSize: number, view: View, exactId?: Id): Promise<Candidates> {
   const keyword = word.trim() || undefined;
   switch (request.kind) {
     case 'cooperation': return local(await entryOptions(request, keyword));
     case 'sales': {
-      const { data } = await salesApi.options(request.field, keyword);
-      return local(data.map(({ id, label, color, size }) => request.field === 'skuId' ? { id, label, color, size } : { id, label }));
+      const { data } = await salesApi.options(request.field, exactId ? undefined : keyword, exactId);
+      return local(data.filter(selectable).map(({ id, label, itemId, color, size }) =>
+        request.field === 'skuId' ? { id, label, itemId, color, size } : { id, label }));
     }
     case 'mps': {
-      const { data } = await mpsApi.sources(keyword);
+      const { data } = await mpsApi.sources(exactId ? undefined : keyword, exactId);
       const delivery = view('productionOrder', 'deliveryDate') && view('mpsOrder', 'dueDate');
-      return local(data.map(({ id, orderNo, version, deliveryDate }) => ({ id, version, label: orderNo, deliveryDate: delivery ? deliveryDate : undefined })));
+      return local(data.filter(selectable).map(({ id, orderNo, version, deliveryDate }) => ({ id, version, label: orderNo, deliveryDate: delivery ? deliveryDate : undefined })));
     }
     case 'sample': {
       const variant = request.field === 'color' || request.field === 'size';
@@ -134,21 +141,28 @@ export async function archiveOptions(request: ArchiveRequest, word: string, page
       const query = { pageNum, pageSize, status: 1, ...term };
       const { data } = factory ? await factoryApi.queryPage(query) : await supplierApi.queryPage(query);
       const rows = (data.list || []).flatMap(row => {
-        if (!row.id || !row.name || (factory && !row.code) || row.status === 0) return [];
+        if (!row.id || !row.name || (factory && !row.code) || (row.status != null && row.status !== 1) || !selectable(row)) return [];
         const code = view(resource, 'code') ? row.code || undefined : undefined;
-        return [{ id: row.id, name: row.name, code, label: [code, row.name].filter(Boolean).join(' · ') }];
+        return [{ id: row.id, version: row.version, name: row.name, code, label: [code, row.name].filter(Boolean).join(' · ') }];
       });
-      return { rows, local: false, total: Number(data.total) };
+      return { rows: validRows(rows), local: false, total: Number(data.total) };
     }
     case 'material': {
       const api = request.fabric ? materialItemApi : materialAccessoryApi;
       const { data } = await api.queryPage({ pageNum, pageSize, keyword, disabledFlag: false, supplyArchiveId: request.supplyArchiveId });
       const rows = (data.list || []).flatMap(row => {
-        if (!row.id || !row.code || !row.name || row.disabledFlag === true) return [];
+        if (!row.id || !row.code || !row.name || (row.disabledFlag != null && row.disabledFlag !== false)) return [];
         const label = [request.showCode && row.code, request.showName && row.name].filter(Boolean).join(' · ');
-        return label ? [{ id: row.id, label, code: request.showCode ? row.code : undefined, name: request.showName ? row.name : undefined }] : [];
+        return label ? [{ id: row.id, version: row.version, label, code: request.showCode ? row.code : undefined, name: request.showName ? row.name : undefined }] : [];
       });
-      return { rows, local: false, total: Number(data.total) };
+      return { rows: validRows(rows), local: false, total: Number(data.total) };
     }
   }
+}
+
+// 仅通过本次业务入口复核。没有精确主键接口时，仍沿用原关键词、来源约束和当前页。
+export async function confirmArchive(request: ArchiveRequest, row: ArchiveOption, word: string, pageNum: number, pageSize: number, view: View) {
+  const result = await archiveOptions(request, word, pageNum, pageSize, view, row.id);
+  const found = result.rows.filter(candidate => candidate.id === row.id);
+  if (found.length === 1 && isEqual(row, found[0])) return found[0];
 }

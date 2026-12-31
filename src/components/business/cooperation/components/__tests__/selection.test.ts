@@ -99,10 +99,50 @@ describe('外协加工、物料加工与入库候选', () => {
     api.get.mockResolvedValueOnce({ data: [factory, { value: '100', label: 'F-007 · 第二厂' }] })
     await ui.enter('F-007')
     expect(ui.onChange).not.toHaveBeenCalled()
+    api.get.mockResolvedValueOnce({ data: [{ value: '100', label: 'F-007 · 第二厂' }] })
     const select = ui.doubleClick(1)
     select(); select()
     await settle()
     expect(ui.onChange).toHaveBeenCalledExactlyOnceWith('100', { value: '100', label: 'F-007 · 第二厂' })
+  })
+  it.each([
+    ['同名不同主键', [{ ...factory, value: '23' }]],
+    ['同一主键改名', [{ ...factory, label: 'F-007 · 新厂' }]],
+    ['停用', [{ ...factory, disabledFlag: true }]],
+    ['重复主键', [factory, factory]],
+    ['超出范围', []],
+  ] as const)('确认时%s不带入，旧行清空，需重新查询', async (_, data) => {
+    const ui = mount()
+    await ui.open()
+    api.get.mockResolvedValueOnce({ data })
+    ui.doubleClick()()
+    await settle()
+    expect(api.get).toHaveBeenCalledTimes(2)
+    expect(ui.table()['data-source']).toEqual([])
+    expect(ui.onChange).not.toHaveBeenCalled()
+  })
+  it.each(['version', 'account', 'revoke', 'replace', 'cancel'])('复核中发生 %s，迟到结果不影响再次打开的候选或原草稿', async state => {
+    const ui = mount()
+    await ui.open()
+    let resolve!: (result: { data: Option[] }) => void
+    api.get.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    ui.doubleClick()()
+    await settle()
+    if (state === 'version') user.permissionVersion = 'after'
+    if (state === 'account') user.loginStamp = 'other'
+    if (state === 'replace') ui.row.value = { id: '23' }
+    if (state === 'revoke') denied.add('partner:factory:query')
+    if (state === 'cancel') ui.find('a-modal')!.props.onCancel()
+    await settle()
+    expect(ui.find('a-modal')).toBeUndefined()
+    denied.clear()
+    await settle()
+    api.get.mockResolvedValueOnce({ data: [{ ...factory, value: '45' }] })
+    await ui.open()
+    resolve({ data: [factory] })
+    await settle()
+    expect(ui.table()['data-source'][0].id).toBe('45')
+    expect(ui.onChange).not.toHaveBeenCalled()
   })
   it.each(['partner:factory:query', 'partnerFactory.code', 'partnerFactory.name', 'cooperationProcess.factoryId'])(
     '%s 失权立刻清除窗口、历史标签和原下拉，恢复后只用新候选', async permission => {

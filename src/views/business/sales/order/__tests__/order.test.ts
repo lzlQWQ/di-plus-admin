@@ -274,7 +274,7 @@ describe('销售订单', () => {
     await editor.showModal(id);
     await settle();
     const choose = async (label: string, option: { id: string; label: string; itemId?: string }) => {
-      api.getRequest.mockResolvedValueOnce({ data: [option] });
+      api.getRequest.mockResolvedValueOnce({ data: [option] }).mockResolvedValueOnce({ data: [option] });
       const button = all(root).find(el => el.props['aria-label'] === '浏览' + label)!;
       button.props.onClick({ stopPropagation: vi.fn() });
       await settle();
@@ -282,6 +282,7 @@ describe('销售订单', () => {
         el.props['data-source']?.[0]?.id === option.id)!;
       table.props['custom-row'](table.props['data-source'][0]).onDblclick({ target: {} });
       await settle();
+      expect(api.getRequest).toHaveBeenCalledWith(base + (label === '客户' ? '/customerId/options' : '/skuId/options'), { keyword: undefined, id: option.id });
     };
     await choose('客户', { id: '9007199254740993200', label: '客户乙' });
     expect(api.getRequest).toHaveBeenCalledWith(base + '/customerId/options', { keyword: undefined, id: undefined });
