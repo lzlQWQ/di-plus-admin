@@ -58,7 +58,8 @@ describe.each(['FabricDelivery', 'AccessoryDelivery'])('%s 分批签收的入库
     await settle();
     api.postRequest.mockResolvedValueOnce({ data: id });
     api.getRequest.mockResolvedValueOnce({ data: { ...row, quantity: '3', version: 6 } });
-    const submit = props['save-changes'];
+    expect(props['save-changes']).toBeUndefined();
+    const submit = all(root).find((entry) => entry.type === 'button' && entry.props.type === 'primary')!.props.onClick;
     await click(root, '确定');
     expect(api.getRequest).toHaveBeenCalledWith(base + row.id);
     expect(api.postRequest).toHaveBeenCalledWith(base + 'delivery-splits', {

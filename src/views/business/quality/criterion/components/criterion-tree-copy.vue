@@ -9,8 +9,6 @@
     :dirty="ready && !!draft.name.trim()"
     :change-labels="{ name: '新根名称' }"
     :tracking-ready="ready || copied"
-    :save-changes="ready ? save : undefined"
-    save-label="复制整树"
     @close="close"
   >
     <a-alert v-if="failed" :message="failed" type="warning" show-icon />

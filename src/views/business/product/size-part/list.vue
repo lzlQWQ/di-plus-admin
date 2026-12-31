@@ -547,9 +547,9 @@
     return rows.value.find((item) => item.id === id);
   }
 
-  async function guardBeforeSwitch(): Promise<boolean> {
+  async function guardBeforeSwitch(destination = '切换'): Promise<boolean> {
     if (selectedCategoryId.value && matrixRef.value) {
-      return matrixRef.value.confirmLeaveIfDirty();
+      return matrixRef.value.confirmLeaveIfDirty(destination);
     }
     if (detailFormRef.value?.open) {
       return detailFormRef.value.requestClose();
@@ -586,7 +586,7 @@
 
   async function applyExtensionFilter(value?: string) {
     // 字段条件会触发子矩阵重载，必须在确认放弃草稿后才能写入。
-    if (!(await guardBeforeSwitch())) return;
+    if (!(await guardBeforeSwitch('刷新'))) return;
     extensionFilter.value = value;
     if (selectedCategoryId.value) {
       appliedFilter.code = query.code?.trim() || undefined;
@@ -599,7 +599,7 @@
   }
 
   async function handleReset() {
-    if (!(await guardBeforeSwitch())) return;
+    if (!(await guardBeforeSwitch('重置'))) return;
     extensionFilter.value = undefined;
     const currentPageSize = query.pageSize;
     query.code = undefined;
@@ -707,7 +707,7 @@
       !action.items.every(({ id, version }, index) => id === targets[index].id && version === targets[index].version)) return;
     preparingMove = true;
     try {
-      if (!(await guardBeforeSwitch()) || !action.valid()) return;
+      if (!(await guardBeforeSwitch('移动')) || !action.valid()) return;
       moveSourceRows.value = [...targets];
       moveTargetCategoryId.value = undefined;
       moveAction.value = action;

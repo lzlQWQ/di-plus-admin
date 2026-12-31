@@ -55,7 +55,7 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
+  import { computed, h, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { basicDeliveryAddressApi } from '/@/api/business/basic/delivery-address/delivery-address-api';
   import type { CustomerShippingRow } from '/@/api/business/customer/customer-model';
@@ -182,12 +182,23 @@
 
   function syncAddress() {
     const value = preferred.value;
+    const original = props.legacy;
     if (!value || !props.syncAllowed || props.busy) return;
     const apply = () => {
-      if (mounted && !props.busy && props.syncAllowed && preferred.value === value) emit('syncAddress', value);
+      if (mounted && !props.busy && props.syncAllowed && preferred.value === value && props.legacy === original) emit('syncAddress', value);
     };
-    if (!props.legacy) return apply();
-    Modal.confirm({ title: '用默认收货地址覆盖联系资料中的原收货地址？', onOk: apply });
+    if (!original) return apply();
+    Modal.confirm({
+      title: '替换联系资料中的收货地址？',
+      content: h('div', { style: { overflowWrap: 'anywhere' } }, [
+        h('p', '原地址：' + original),
+        h('p', '新地址：' + value),
+        '保存客户档案后生效。',
+      ]),
+      okText: '替换地址',
+      cancelText: '取消',
+      onOk: apply,
+    });
   }
 </script>
 

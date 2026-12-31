@@ -62,7 +62,7 @@
               </a-space>
             </a-form-item>
             <a-form-item class="query-form-item">
-              <QuickFilter module="partnerSupplier" :value="extensionFilter" @apply="(value?: string) => { extensionFilter = value; handleSearch(); }" />
+              <QuickFilter module="partnerSupplier" :value="extensionFilter" @apply="applyExtensionFilter" />
             </a-form-item>
         </a-row>
         </a-form>
@@ -438,7 +438,7 @@
     saving: boolean;
     openCreate: (categoryId?: Id | null) => Promise<void>;
     openDetail: (id: Id, tab?: string) => Promise<void>;
-    requestClose: () => Promise<boolean>;
+    requestClose: (destination?: string) => Promise<boolean>;
     close: () => void;
   }>();
   const importRef = ref<{ open: (mode: SupplierImportMode) => void }>();
@@ -797,23 +797,28 @@
   }
 
   /** 切换筛选、重置、翻页或左侧分类树前统一守护未保存表单抽屉 */
-  async function leaveEditor(): Promise<boolean> {
+  async function leaveEditor(destination = '刷新'): Promise<boolean> {
     if (formRef.value?.open) {
-      const closed = await formRef.value.requestClose();
+      const closed = await formRef.value.requestClose(destination);
       if (!closed) return false;
     }
     return true;
   }
 
   async function handleSearch() {
+    await applyExtensionFilter(extensionFilter.value);
+  }
+
+  async function applyExtensionFilter(value?: string) {
     if (!(await leaveEditor())) return;
+    extensionFilter.value = value;
     query.pageNum = 1;
     void requestRefresh();
   }
 
   async function handleReset() {
+    if (!(await leaveEditor('重置'))) return;
     extensionFilter.value = undefined;
-    if (!(await leaveEditor())) return;
     query.pageNum = 1;
     query.keyword = undefined;
     query.supplierType = undefined;
@@ -828,14 +833,14 @@
   }
 
   async function handlePageChange(pageNum: number, pageSize: number) {
-    if (!(await leaveEditor())) return;
+    if (!(await leaveEditor('翻页'))) return;
     query.pageNum = pageNum;
     query.pageSize = pageSize;
     void requestRefresh();
   }
 
   async function handleCategorySelect(payload: { id: Id | null }) {
-    if (!(await leaveEditor())) return;
+    if (!(await leaveEditor('切换'))) return;
     query.categoryId = payload.id ?? undefined;
     query.pageNum = 1;
     void requestRefresh();

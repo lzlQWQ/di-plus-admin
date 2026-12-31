@@ -116,8 +116,8 @@ describe('批次详情授权和状态流转', () => {
     expect(by('tab-pane').map((item) => item.props.tab)).toContain('待同步');
     expect(api.importBatch).not.toHaveBeenCalled();
   });
-  it('面板提交路径同样保留刚登记的批次，回填版本异常时停留并阻止重发', async () => {
-    const { by } = await mount();
+  it('预检登记批次后回填版本异常时停留并阻止重发', async () => {
+    const { by, button } = await mount();
     api.precheck.mockClear().mockResolvedValueOnce({ data: { ...saved, objectType: 'RECONCILE', version: undefined } });
     by('input')[0].props['onUpdate:value']('M-1');
     by('enum')[0].props['onUpdate:value']('YIZHI');
@@ -126,7 +126,8 @@ describe('批次详情授权和状态流转', () => {
     await settle();
     by('textarea')[0].props['onUpdate:value']('源业务键\t源更新时间\t仅整档状态\t原分类别名\n0001\t2026-12-29 10:00:00\t是\t网纱');
     await settle();
-    const submit = by('panel')[0].props['save-changes'];
+    expect(by('panel')[0].props['save-changes']).toBeUndefined();
+    const submit = button('预检并查看差异')!.props.onClick;
     expect(await submit()).toBe(false);
     await settle();
     expect(by('panel')[0].props.open).toBe(true);

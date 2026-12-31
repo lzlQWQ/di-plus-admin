@@ -16,8 +16,6 @@
     :busy="saving"
     :draft="draft"
     :dirty="readbackIssue ? false : undefined"
-    :save-changes="readbackIssue ? undefined : save"
-    :save-label="payableLabels[action]"
     @close="dismiss"
   >
     <a-alert v-if="readbackIssue" type="warning" show-icon :message="readbackIssue" />

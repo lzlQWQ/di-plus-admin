@@ -3,6 +3,7 @@
   <a-modal
     v-if="visible"
     :open="visible"
+    :mask-closable="false"
     :width="860"
     :title="title"
     :ok-text="'追加所选（' + picked.size + '）'"
@@ -67,7 +68,8 @@
           <a-button :disabled="loading || (!reviewing && !picked.size)" @click="toggleReview">
             {{ reviewing ? '返回候选' : '查看已选（' + picked.size + '）' }}
           </a-button>
-          <a-button :disabled="loading || !picked.size" @click="picked.clear()">清空已选</a-button>
+          <a-button v-if="cleared" :disabled="loading || cleared.size > remaining" @click="undoClear">撤销清空（{{ cleared.size }}）</a-button>
+          <a-button v-else :disabled="loading || !picked.size" @click="clearPicked">清空已选（{{ picked.size }}）</a-button>
           <a-button v-if="reviewing && detailTable?.hasQuery" @click="reveal(0)">清除筛选与排序</a-button>
           <span class="note" role="status">已选 {{ picked.size }} 行，可追加 {{ remaining }} 行</span>
         </template>
@@ -150,6 +152,16 @@
   const total = ref(0);
   const libraryTotal = (value: number) => '工艺库共 ' + value + ' 条';
   const picked = reactive(new Map<string, Suggestion>());
+  const cleared = shallowRef<Map<string, Suggestion>>();
+  function clearPicked() {
+    cleared.value = new Map(picked);
+    picked.clear();
+  }
+  function undoClear() {
+    if (!cleared.value || !visible.value || !allowed.value || !isCurrentSession(session) || cleared.value.size > remaining.value) return;
+    cleared.value.forEach((row, key) => picked.set(key, row));
+    cleared.value = undefined;
+  }
   const displayed = computed(() => (reviewing.value ? [...picked.values()] : rows.value));
   const optionWidth = { minWidth: 'min(440px, calc(100vw - 24px))', maxWidth: 'calc(100vw - 24px)' };
   const categorySource = useReferenceFields({
@@ -234,6 +246,7 @@
       if (additions.length && picked.size - removals.length + additions.length > remaining.value) {
         return message.warning('最多还可追加 ' + remaining.value + ' 行，请减少选择');
       }
+      if (additions.length) cleared.value = undefined;
       for (const row of removals) picked.delete(keyOf(row));
       for (const row of additions) picked.set(keyOf(row), row);
     },
@@ -250,6 +263,7 @@
     rows.value = [];
     pageRows.value = [];
     picked.clear();
+    cleared.value = undefined;
     categories.value = [];
     keys.clear();
     reviewing.value = false;

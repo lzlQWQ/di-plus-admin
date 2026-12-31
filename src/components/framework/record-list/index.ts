@@ -37,6 +37,7 @@ interface Options<T> {
 export interface RecordNavigation {
   position?: string;
   recordKey?: Key;
+  readonly destination?: string;
   previous?: () => void;
   next?: () => void;
 }
@@ -265,7 +266,8 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
       if (pending === task) clearOpening();
     }
   }
-  async function select(row: T | undefined, explicit = false) {
+  let destination: string | undefined;
+  async function select(row: T | undefined, explicit = false, intent = '切换') {
     if (!row || disabled()) return;
     const targetKey = key(row);
     if (targetKey == null) return;
@@ -277,10 +279,12 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
     const show = explicit || isOpen();
     if (show && pending && opening.value === targetKey) return;
     if (options.beforeLeave && (show || !isCurrent(row))) {
+      destination = intent;
       switching.value = true;
       try {
         if (!(await options.beforeLeave(target))) return;
       } finally {
+        destination = undefined;
         switching.value = false;
       }
       // 保存可能触发重新分页并替换对象。只允许切到原目标对应的最新可见记录。
@@ -297,11 +301,17 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
       const row = rows.value[index + offset];
       return index >= 0 && row
         ? () => {
-            void open(row);
+            void select(row, true, offset < 0 ? '上一条' : '下一条');
           }
         : undefined;
     };
-    return { position: index < 0 ? undefined : `${index + 1} / ${rows.value.length}`, recordKey: currentKey.value, previous: neighbor(-1), next: neighbor(1) };
+    return {
+      get destination() { return destination; },
+      position: index < 0 ? undefined : `${index + 1} / ${rows.value.length}`,
+      recordKey: currentKey.value,
+      previous: neighbor(-1),
+      next: neighbor(1),
+    };
   });
   function customRow(row: T, index = 0) {
     const active = isCurrent(row);

@@ -423,7 +423,8 @@ describe('询价办理窗口', () => {
           finish = resolve;
         })
     );
-    const save = find('panel').props['save-changes'];
+    expect(find('panel').props['save-changes']).toBeUndefined();
+    const save = all(root).find((node) => content(node) === '确认审批' && node.props.onClick)!.props.onClick;
     const first = save();
     await save();
     expect(post).toHaveBeenCalledTimes(1);
@@ -481,7 +482,10 @@ describe('询价办理窗口', () => {
     await change();
     expect(find('modal').props.title).toContain('放弃已填写的采购价草稿');
     expect(find('panel').props.busy).toBe(true);
-    await find('panel').props['save-changes']();
+    expect(find('panel').props['save-changes']).toBeUndefined();
+    const confirm = all(root).find((node) => content(node) === '确认审批' && node.props.onClick)!;
+    expect(confirm.props.disabled).toBe(true);
+    await confirm.props.onClick();
     expect(post).not.toHaveBeenCalled();
     await click(root, '继续编辑');
     expect(choice().props.value).toBe(1);

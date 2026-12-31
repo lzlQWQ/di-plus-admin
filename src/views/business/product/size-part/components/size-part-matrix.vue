@@ -364,7 +364,8 @@
   import { useMatrixFields } from '/@/components/business/design/matrix-fields';
   import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import Decimal from 'decimal.js';
-  import { Modal, message } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
+  import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import {
     ArrowDownOutlined,
     ArrowUpOutlined,
@@ -1207,25 +1208,24 @@
     return true;
   }
 
-  function confirmLeaveIfDirty(): Promise<boolean> {
-    if (saving.value || uploadingRowKey.value) return Promise.resolve(false);
-    if (!isDirty.value) return Promise.resolve(true);
-    return new Promise<boolean>((resolve) => {
-      Modal.confirm({
-        title: '存在未保存的尺码矩阵修改',
-        content: '离开或刷新将放弃当前尚未保存的新增、修改或待删除标记，是否继续？',
-        okText: '放弃修改',
-        okType: 'danger',
-        cancelText: '继续编辑',
-        onOk: () => resolve(true),
-        onCancel: () => resolve(false),
-      });
-    });
+  async function confirmLeaveIfDirty(destination = '切换'): Promise<boolean> {
+    if (saving.value || uploadingRowKey.value) return false;
+    if (!isDirty.value) return true;
+    if (locked.value) return false;
+    const session = captureSession();
+    const seq = loadSeq;
+    const canSave = canAnySave.value && !blocked.value && !['启用', '停用', '移动'].includes(destination);
+    const choice = await confirmChanges(['当前分类的尺寸部位矩阵'], canSave, '保存', destination);
+    if (!mounted || !isCurrentSession(session) || seq !== loadSeq || locked.value || uploadingRowKey.value || choice === 'stay') return false;
+    if (choice === 'save') return canSave && (await handleSaveBatch());
+    return true;
   }
 
   async function handleReloadWithGuard() {
-    if (!(await confirmLeaveIfDirty())) return;
-    await loadMatrix();
+    const seq = loadSeq;
+    if (!(await confirmLeaveIfDirty('刷新'))) return;
+    // 整分类保存成功后已重新加载。
+    if (seq === loadSeq) await loadMatrix();
   }
 
   function handleAddRow() {
@@ -1497,7 +1497,7 @@
   async function handleChangeStatus(status: number) {
     const allowed = status === 1 ? canEnable.value && canBatchEnable.value : canDisable.value && canBatchDisable.value;
     if (!allowed || operating.value || !savedActionTargets.value.length) return;
-    if (!(await confirmLeaveIfDirty())) return;
+    if (!(await confirmLeaveIfDirty(status === 1 ? '启用' : '停用'))) return;
     const items: ProductSizePartTargetDTO[] = savedActionTargets.value.map((row) => ({ id: row.id, version: row.version }));
     const session = captureSession();
     operating.value = true;

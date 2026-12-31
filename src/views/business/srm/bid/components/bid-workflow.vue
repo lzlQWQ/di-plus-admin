@@ -103,8 +103,6 @@
       :tracking-ready="!!action"
       :draft="tracked"
       :change-labels="action === 'quote' ? entryLabels : labels"
-      :save-changes="submitted ? undefined : submit"
-      :save-label="caption"
       @close="cancel"
     >
       <template v-if="submitted">

@@ -31,8 +31,8 @@
       if (body && roleList.value?.selectRoleId === saved.roleId) body.scrollTop = top;
     });
   }
-  const beforeSwitch = () => settings.value?.requestLeave() ?? true;
-  if (inject(matchedRouteKey, null)) onBeforeRouteLeave(beforeSwitch);
+  const beforeSwitch = (name?: string) => settings.value?.requestLeave(name) ?? true;
+  if (inject(matchedRouteKey, null)) onBeforeRouteLeave(() => beforeSwitch());
   provide(
     'selectRoleId',
     computed(() => roleList.value?.selectRoleId)

@@ -101,7 +101,7 @@
           <a-button :disabled="busy || uploading" @click="close">{{ !writable || (contract && !changed) ? '关闭' : '取消' }}</a-button>
           <a-button v-if="registered && allowed" type="primary" :disabled="busy" @click="nextDeposit">登记下一笔</a-button>
           <a-button v-else-if="writable" type="primary" :loading="busy" :disabled="!ready" @click="save">{{
-            operation === 'reverseDeposit' ? '确认撤销' : '保存'
+            operation === 'reverseDeposit' ? '确认撤销' : operations[operation]
           }}</a-button>
         </a-space>
       </div>
@@ -112,7 +112,7 @@
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { computed, ref } from 'vue';
-  import { message } from 'ant-design-vue';
+  import { message, Modal } from 'ant-design-vue';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import { useProjectSave } from '/@/views/business/project/use-project-save';
   import { useProjectReference } from '/@/views/business/project/use-project-reference';
@@ -205,7 +205,7 @@
     contractNo.value = '';
     resetDeposit();
   }
-  function close() {
+  function reset() {
     if (busy.value || uploading.value) return;
     end();
     operation.value = '';
@@ -231,6 +231,23 @@
     }
     return true;
   }
+  function close() {
+    if (busy.value || uploading.value) return;
+    const dirty = contract.value ? changed.value : operation.value === 'deposit' && (amount.value || date.value || proof.value);
+    if (!writable.value || !dirty) return reset();
+    const token = generation.value;
+    Modal.confirm({
+      title: '放弃本次填写的内容？',
+      content: contract.value ? '关闭后，本次修改的合同信息将丢失。' : '关闭后，需要重新填写退回信息并选择凭证。',
+      cancelText: '继续填写',
+      okText: '放弃填写',
+      okType: 'danger',
+      autoFocusButton: 'cancel',
+      onOk: () => {
+        if (token === generation.value && !busy.value && !uploading.value) reset();
+      },
+    });
+  }
   function showModal(action: string, detail: Project) {
     if (!props.allowed.includes(action) || busy.value || uploading.value) return;
     if (action === 'contract' && !contractLines(detail).length) return message.warning('当前项目没有可登记合同的中标标段');
@@ -238,7 +255,7 @@
     if (action === 'reverseDeposit' && !detail.depositReturns?.some((entry) => !entry.reversed)) return message.warning('没有可撤销的退回记录');
     clear();
     operation.value = action;
-    if (!readable()) return close();
+    if (!readable()) return reset();
     active = begin();
     fill(detail);
   }

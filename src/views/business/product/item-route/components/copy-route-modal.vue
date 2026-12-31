@@ -100,7 +100,7 @@
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { useUserStore } from '/@/store/modules/system/user';
   import { itemRouteApi } from '/@/api/business/product/item-route/item-route-api';
-  import type { ProductItemRouteItemSummaryVO } from '/@/api/business/product/item-route/item-route-model';
+  import type { ProductItemRouteDetailVO, ProductItemRouteItemSummaryVO } from '/@/api/business/product/item-route/item-route-model';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
 
@@ -116,7 +116,8 @@
   const coverFlag = ref(false);
   const targetItemId = ref<Id>('');
   const targetHeaderVersion = ref(0);
-  const hasExistingRoutes = ref(false);
+  const targetRouteCount = ref(0);
+  const targetLabel = ref('');
   const sourceItems = ref<ProductItemRouteItemSummaryVO[]>([]);
 
   let searchSeq = 0;
@@ -125,14 +126,15 @@
   const canViewItemCode = computed(() => userStore.canViewField('productItem', 'code'));
   const canViewItemName = computed(() => userStore.canViewField('productItem', 'name'));
 
+  function itemLabel(code?: string | null, name?: string | null) {
+    return [canViewItemCode.value && code, canViewItemName.value && name].filter(Boolean).join(' · ');
+  }
+
   const sourceOptions = computed(() =>
     sourceItems.value
       .filter((item) => item.id !== targetItemId.value)
       .map((item) => {
-        const parts: string[] = [];
-        if (canViewItemCode.value && item.code) parts.push(item.code);
-        if (canViewItemName.value && item.name) parts.push(item.name);
-        const label = parts.length ? parts.join(' · ') : `款号(${item.id})`;
+        const label = itemLabel(item.code, item.name) || '未显示款号';
         const countSuffix = item.routeCount !== undefined && item.routeCount !== null ? `（${item.routeCount} 条路线）` : '';
         return { value: item.id, label: label + countSuffix };
       })
@@ -151,6 +153,7 @@
       });
       if (seq !== searchSeq || !isCurrentSession(session)) return;
       sourceItems.value = (res.data?.list || []).filter((item) => item.id !== targetItemId.value);
+      if (!sourceItems.value.some((item) => item.id === sourceItemId.value)) sourceItemId.value = undefined;
     } catch (error) {
       if (seq === searchSeq && isCurrentSession(session) && !isStaleSessionError(error)) {
         errorReporter.captureError(error);
@@ -167,11 +170,13 @@
     }, 250);
   }
 
-  function openModal(itemId: Id, headerVersion: number, existingRoutes: boolean) {
+  function openModal(item: ProductItemRouteDetailVO) {
     if (submitting.value) return;
-    targetItemId.value = itemId;
-    targetHeaderVersion.value = headerVersion;
-    hasExistingRoutes.value = existingRoutes;
+    targetItemId.value = item.itemId;
+    targetLabel.value = itemLabel(item.itemCode, item.itemName);
+    targetHeaderVersion.value = item.header?.version ?? 0;
+    targetRouteCount.value = item.routes?.length ?? 0;
+    sourceItems.value = [];
     sourceItemId.value = undefined;
     coverFlag.value = false;
     sourceCode.value = '';
@@ -200,11 +205,14 @@
         settled = true;
         resolve(value);
       };
+      const source = sourceItems.value.find((item) => item.id === sourceItemId.value);
+      const label = itemLabel(source?.code, source?.name);
+      const from = label ? `「${label}」` : '所选源款';
+      const to = targetLabel.value ? `「${targetLabel.value}」` : '当前目标款';
       Modal.confirm({
-        title: '确认覆盖目标款工艺路线？',
-        content:
-          '当前目标款号已存在工艺路线，选择“覆盖”将软删除目标款现有全部工艺路线后再复制源款路线（服务端将独立校验被清空非空字段的修改权限）。确定继续吗？',
-        okText: '确认覆盖',
+        title: `用${from}的工艺路线替换${to}的全部路线？`,
+        content: `目标款现有的 ${targetRouteCount.value} 条路线将被全部替换。源款色编码在目标款中找不到匹配时，对应的成衣颜色将留空。`,
+        okText: '覆盖目标路线',
         cancelText: '取消',
         okType: 'danger',
         centered: true,
@@ -232,7 +240,7 @@
     const current = () => open.value && isCurrentSession(session) && targetItemId.value === input.targetItemId;
     submitting.value = true;
     try {
-      if (input.coverFlag && hasExistingRoutes.value && !(await confirmOverwrite())) return;
+      if (input.coverFlag && targetRouteCount.value && !(await confirmOverwrite())) return;
       if (!current() || !userStore.hasPermission('product:route:copy')) return;
       await itemRouteApi.copy(input);
       if (!current()) return;

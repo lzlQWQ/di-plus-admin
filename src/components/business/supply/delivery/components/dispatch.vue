@@ -7,8 +7,6 @@
     :dirty="dirty"
     :tracking-ready="!!record && !loading"
     :busy="busy"
-    :save-changes="outcome ? undefined : save"
-    :save-label="deliveryActionsText[action]"
     @close="close"
   >
     <a-spin v-if="loading" />

@@ -1249,7 +1249,7 @@
       posting.value = false;
     }
   }
-  async function requestClose() {
+  async function requestClose(destination = '切换') {
     if (saving.value) return false;
     if (!dirty.value) return true;
     const seq = request,
@@ -1257,7 +1257,7 @@
       canSave = editable.value;
     prompting.value = true;
     try {
-      const choice = await confirmChanges([techTitles[group.value]], canSave);
+      const choice = await confirmChanges([techTitles[group.value]], canSave, '保存', destination);
       if (seq !== request || !isCurrentSession(session) || choice === 'stay') return false;
       if (choice === 'discard' && original.value) {
         apply(original.value);
@@ -1273,7 +1273,7 @@
     if (target !== group.value && available.value.includes(target) && (await requestClose())) group.value = target;
   }
   async function reload() {
-    if (!busy.value && (await requestClose())) await load(true);
+    if (!busy.value && (await requestClose('刷新'))) await load(true);
   }
   watch([browserAllowed, () => user.permissionVersion], ([allowed, version], [, old]) => {
     if (browser.value && (!allowed || version !== old)) closeBrowser();

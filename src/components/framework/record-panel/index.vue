@@ -134,7 +134,7 @@
       draft?: object;
       changeLabels?: Record<string, string>;
       saveChanges?: () => unknown;
-      beforeClose?: () => boolean | Promise<boolean>;
+      beforeClose?: (destination: string) => boolean | Promise<boolean>;
       saveLabel?: string;
       trackingReady?: boolean;
       showOk?: boolean;
@@ -225,7 +225,8 @@
     event.preventDefault();
     event.returnValue = true;
   }
-  async function requestClose() {
+  async function requestClose(intent?: string | Event) {
+    const destination = typeof intent === 'string' ? intent : props.navigation?.destination || (props.page ? '返回' : '关闭');
     if (!visible.value) return true;
     if (root.value && stack[stack.length - 1] !== root.value) return false;
     if (locked.value) return false;
@@ -233,7 +234,7 @@
       asking.value = true;
       const node = root.value;
       try {
-        const allow = await props.beforeClose();
+        const allow = await props.beforeClose(destination);
         if (!allow || node !== root.value || props.busy || props.confirmLoading) return false;
       } finally {
         asking.value = false;
@@ -244,14 +245,14 @@
       const node = root.value;
       try {
         const labels = collectChangedLabels();
-        const decision = await confirmChanges(labels, !!props.saveChanges, props.saveLabel);
+        const decision = await confirmChanges(labels, !!props.saveChanges, props.saveLabel, destination);
         if (decision === 'stay' || node !== root.value || props.busy || props.confirmLoading) return false;
         if (decision === 'save') {
           if (!props.saveChanges) return false;
           const result = await props.saveChanges();
           await nextTick();
           if (!visible.value) return true;
-          // 仅此处是用户明确选择“保存并退出”。普通保存留在原记录，失败或回填中绝不离开。
+          // 仅此处是用户明确选择保存后离开。普通保存留在原记录，失败或回填中绝不离开。
           if (result === false || node !== root.value || stack[stack.length - 1] !== node || !props.trackingReady
               || hasChanges.value || props.busy || props.confirmLoading) return false;
         }
@@ -423,7 +424,7 @@
       previous = document.activeElement as HTMLElement;
       element = el;
       stack.push(el);
-      guards.set(el, requestClose);
+      guards.set(el, () => requestClose('离开'));
       updateBackground();
       window.addEventListener('resize', resize);
       window.addEventListener('beforeunload', beforeUnload);
@@ -706,9 +707,19 @@
   }
   .record-change-actions {
     justify-content: flex-end;
+    gap: 12px;
     margin-top: 24px;
   }
-  .record-change-actions > :first-child {
-    margin-right: auto;
+  .record-change-list strong {
+    overflow-wrap: anywhere;
+  }
+  .record-change-list summary {
+    cursor: pointer;
+    color: var(--di-link);
+  }
+  @media (max-width: 400px) {
+    .record-change-actions > .ant-btn {
+      flex: 1 1 100%;
+    }
   }
 </style>

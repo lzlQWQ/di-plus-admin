@@ -9,7 +9,7 @@
     :draft="tracked"
     :change-labels="labels"
     :tracking-ready="!editable || extra.ready.value"
-    :save-changes="editable ? save : undefined"
+    :save-changes="original && (editable) ? save : undefined"
     :save-label="original ? '保存' : '保存并指派'"
     @close="reset"
   >

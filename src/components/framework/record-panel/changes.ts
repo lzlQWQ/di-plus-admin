@@ -1,3 +1,4 @@
+import { CloseOutlined } from '@ant-design/icons-vue';
 import { h } from 'vue';
 import { Button, Modal } from 'ant-design-vue';
 
@@ -15,7 +16,19 @@ export function changedKeys(before: ReturnType<typeof snapshot>, draft: object) 
   return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((key) => before[key] !== after[key]);
 }
 
-export function confirmChanges(labels: string[], canSave: boolean, action = '保存'): Promise<LeaveDecision> {
+export function confirmChanges(labels: string[], canSave: boolean, action = '保存', destination = '关闭', scope = ''): Promise<LeaveDecision> {
+  const switching = destination === '上一条' || destination === '下一条';
+  const verb = switching ? '切换' : destination;
+  const target = switching ? '切换到' + destination : destination === '返回' ? '返回列表' : destination;
+  const names = [...new Set(labels.map((name) => name.replace(/[：:*\s]+$/g, '')).filter(Boolean))];
+  const tags = names.map((name) => h('strong', name));
+  const summary = tags.slice(0, 3);
+  if (tags.length > 3) {
+    summary.push(h('details', [
+      h('summary', '查看其余 ' + (tags.length - 3) + ' 项'),
+      h('div', { class: 'record-change-list' }, tags.slice(3)),
+    ]));
+  }
   return new Promise((resolve) => {
     let decision: LeaveDecision = 'stay';
     const choose = (choice: LeaveDecision) => {
@@ -23,22 +36,31 @@ export function confirmChanges(labels: string[], canSave: boolean, action = '保
       modal.destroy();
     };
     const modal = Modal.confirm({
-      title: canSave ? '有未保存的修改，是否' + action + '？' : '有未保存的修改，确定放弃吗？',
+      title: canSave ? '是否' + (action === '保存' ? '保存修改' : action) + '后' + target + '？' : '放弃本次修改并' + target + '？',
       centered: true,
       width: 488,
       maskClosable: false,
-      content: h('div', [
-        h('div', '放弃后，以下修改将丢失。'),
-        h(
-          'div',
-          { class: 'record-change-list' },
-          (labels.length ? labels : ['当前记录']).map((label) => h('strong', label))
-        ),
+      keyboard: true,
+      closable: true,
+      autoFocusButton: null,
+      closeIcon: h(CloseOutlined, { title: '继续编辑' }),
+      content: h('div', {
+        onVnodeMounted({ el }) {
+          const button = (el as HTMLElement).closest('.ant-modal-content')?.querySelector<HTMLButtonElement>('.ant-modal-close');
+          if (!button) return;
+          button.setAttribute('aria-label', '继续编辑');
+          requestAnimationFrame(() => button.isConnected && button.focus({ preventScroll: true }));
+        },
+      }, [
+        h('div', scope || (canSave ? '不保存就' + target + '，本次修改将丢失。' : '放弃后，本次修改将丢失。')),
+        summary.length ? h('div', { class: 'record-change-list' }, summary) : null,
       ]),
-      footer: h('div', { class: 'record-change-actions' }, [
-        h(Button, { danger: true, type: 'text', onClick: () => choose('discard') }, () => '放弃修改'),
+      footer: h('div', { class: 'record-change-actions' }, canSave ? [
+        h(Button, { onClick: () => choose('discard') }, () => '不保存并' + verb),
+        h(Button, { type: 'primary', onClick: () => choose('save') }, () => action + '并' + verb),
+      ] : [
         h(Button, { onClick: () => choose('stay') }, () => '继续编辑'),
-        canSave && h(Button, { type: 'primary', onClick: () => choose('save') }, () => action + '并退出'),
+        h(Button, { onClick: () => choose('discard') }, () => '放弃并' + verb),
       ]),
       afterClose: () => resolve(decision),
     });

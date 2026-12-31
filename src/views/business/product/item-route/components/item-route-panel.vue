@@ -1344,10 +1344,10 @@
   async function handleOpenCopy() {
     if (loadFailed.value || !detail.value || isAudited.value || busy.value) return;
     if (hasUnsavedChanges()) {
-      const ok = await requestClose();
+      const ok = await requestClose('继续');
       if (!ok) return;
     }
-    copyModal.value?.openModal(detail.value.itemId, detail.value.header?.version ?? 0, originalRows.value.length > 0);
+    copyModal.value?.openModal(detail.value);
   }
 
   async function handleAudit() {
@@ -1398,7 +1398,7 @@
 
   async function handleManualRefresh() {
     if (hasUnsavedChanges()) {
-      const ok = await requestClose();
+      const ok = await requestClose('刷新');
       if (!ok) return;
     }
     await reload();
@@ -1416,13 +1416,13 @@
    * 统一离开/关闭/切换检查钩子（供独立页面切款及款号详情全部退出路径调用）。
    * 返回 true 表示可继续离开；返回 false 表示中止离开并保留当前现场。
    */
-  async function requestClose(): Promise<boolean> {
+  async function requestClose(destination = '切换'): Promise<boolean> {
     if (busy.value) return false;
     if (!hasUnsavedChanges()) return true;
     const { changedFields } = computeDiff();
     if (extra.dirty.value) changedFields.push('动态字段');
     const labels = changedFields.length ? changedFields.map((label) => `款工艺路线 · ${label}`) : ['款工艺路线'];
-    const decision = await confirmChanges(labels, !loadFailed.value && canSave.value && !isAudited.value, '保存工艺路线');
+    const decision = await confirmChanges(labels, !loadFailed.value && canSave.value && !isAudited.value, '保存工艺路线', destination);
     if (decision === 'stay') return false;
     if (decision === 'discard') {
       resetToBaseline();

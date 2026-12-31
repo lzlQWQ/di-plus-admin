@@ -10,7 +10,7 @@
     :busy="saving || uploading"
     :tracking-ready="!loading && !failed"
     :save-label="saveLabel"
-    :save-changes="canSave && !uploading ? save : undefined"
+    :save-changes="!action && mode !== 'CHANGE' && (canSave && !uploading) ? save : undefined"
     @close="close"
   >
     <a-spin :spinning="loading" :tip="loading ? '正在加载' + title : undefined">

@@ -613,7 +613,8 @@ it.each(['缺少主键', '回读失败', '主键不匹配'])('创建已成功但
   if (failure === '缺少主键') share.create.mockResolvedValueOnce({ data: undefined });
   if (failure === '回读失败') share.detail.mockRejectedValueOnce({ code: 30005 });
   if (failure === '主键不匹配') share.detail.mockResolvedValueOnce({ data: { ...sheet, id: '10' } });
-  const save = find('panel').props['save-changes'];
+  expect(find('panel').props['save-changes']).toBeUndefined();
+  const save = all(find('panel')).find((x) => x.type === 'a-button' && content(x).trim() === '生成待摊单')!.props.onClick;
   expect(await save()).toBe(false);
   await settle();
   expect(find('panel').props.open).toBe(true);

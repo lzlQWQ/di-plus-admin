@@ -665,7 +665,7 @@
       },
     });
   }
-  async function requestClose() {
+  async function requestClose(destination = '切换') {
     if (saving.value) return false;
     if (!dirty.value) return true;
     const seq = request,
@@ -673,7 +673,7 @@
       canSave = editable.value;
     prompting.value = true;
     try {
-      const choice = await confirmChanges(['包装模板与箱规'], canSave);
+      const choice = await confirmChanges(['包装模板与箱规'], canSave, '保存', destination);
       if (seq !== request || !isCurrentSession(session) || choice === 'stay') return false;
       if (choice === 'discard' && original.value) {
         apply(original.value);
@@ -685,7 +685,7 @@
     return save();
   }
   async function reload() {
-    if (!busy.value && (await requestClose())) await load(true);
+    if (!busy.value && (await requestClose('刷新'))) await load(true);
   }
   watchSheetSource(props, user, () => 'box', () => rights.value.visible, () => dirty.value || saving.value, load);
   onBeforeUnmount(() => {

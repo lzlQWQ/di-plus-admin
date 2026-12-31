@@ -16,7 +16,8 @@
     :title="panelTitle"
     :navigation="original ? navigation : undefined"
     :dirty="dirty"
-    :save-changes="activeTab === 'basic' && hasWritableBasic && canSubmitBasic && !childrenDirty ? handleSaveBasic : undefined"
+    :before-close="closeChildren"
+    :save-changes="activeTab === 'basic' && hasWritableBasic && canSubmitBasic && extra.ready.value && !childrenDirty ? handleSaveBasic : undefined"
     :busy="saving || detailLoading || refreshingChild || childrenBusy"
     @close="close"
   >
@@ -2216,16 +2217,16 @@
     }
   }
 
-  async function requestClose(): Promise<boolean> {
+  async function requestClose(destination?: string | Event): Promise<boolean> {
+    return !open.value || !!(await panelRef.value?.requestClose(destination));
+  }
+
+  async function closeChildren(): Promise<boolean> {
     if (saving.value || refreshingChild.value) return false;
     if (profileForm.value?.open && !(await profileForm.value.requestClose())) return false;
     if (accountManageRef.value && !(await accountManageRef.value.requestClose())) {
       return false;
     }
-    if (refreshingChild.value) return false;
-    if (panelRef.value) return panelRef.value.requestClose();
-    if (dirty.value) return false;
-    close();
     return true;
   }
 

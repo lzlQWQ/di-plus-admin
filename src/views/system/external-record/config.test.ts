@@ -738,7 +738,7 @@ describe('管理端外部已办记录', () => {
     nodes('a-radio-group')[0].props['onUpdate:value']('latest');
     await settle();
     await click(root, '核对后继续编辑');
-    expect(confirm).toHaveBeenCalledWith(['外部明细'], false);
+    expect(confirm).toHaveBeenCalledWith(['外部明细'], false, '保存', '继续', '以下修改将被最新记录替换，其他输入会保留。');
     expect(content(root)).toContain('2.01');
     confirm.mockResolvedValueOnce('discard');
     await click(root, '核对后继续编辑');

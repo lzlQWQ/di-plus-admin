@@ -7,9 +7,7 @@
 <template>
   <RecordPanel
     ref="panel"
-    save-label="发送消息"
     :draft="form"
-    :save-changes="!result && userStore.hasPermission('system:message:send') ? onSubmit : undefined"
     title="发送消息"
     :open="visibleFlag"
     @cancel="onClose"

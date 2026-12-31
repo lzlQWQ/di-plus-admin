@@ -839,6 +839,7 @@
   import { useReferenceOptions } from '/@/components/business/design/reference-options';
   import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
+  import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import {
     ArrowDownOutlined,
     ArrowUpOutlined,
@@ -1148,30 +1149,46 @@
   const childHasChanges = computed(() => childDraftDirty.value || childExtDirty.value);
   const hasRightDirty = computed(() => rowExtDirty.value || calcHasChanges.value || childHasChanges.value);
 
-  async function confirmDiscardRightDraft(): Promise<boolean> {
+  async function confirmRightDraft(destination = '切换'): Promise<boolean> {
     if (!hasRightDirty.value) return true;
-    return await new Promise<boolean>((resolve) => {
-      Modal.confirm({
-        title: '当前流程存在未保存的明细改动',
-        content: '切换或刷新将放弃未保存的流程明细、推算或子流程草稿，是否继续？',
-        okText: '放弃并继续',
-        cancelText: '留在此处',
-        onOk: () => resolve(true),
-        onCancel: () => resolve(false),
-      });
-    });
+    if (rightBusy.value) return false;
+    const session = captureSession();
+    const seq = rightSeq;
+    const labels: string[] = [];
+    let save: (() => Promise<void>) | undefined;
+    if (rowExtDirty.value) {
+      labels.push('流程节点动态列');
+      if (canRowUpdate.value) save = handleSaveRowExtensions;
+    }
+    if (calcHasChanges.value) {
+      labels.push('推算设置');
+      if (canCalcSave.value) save = handleSaveCalculations;
+    }
+    if (childHasChanges.value) {
+      labels.push('子流程');
+      if (canChildSave.value) save = handleSaveChildren;
+    }
+    // 任一分区保存后会重载整页明细，不能用它代替多个分区的保存。
+    if (labels.length !== 1 || rightFailed.value) save = undefined;
+    const choice = await confirmChanges(labels, !!save, '保存', destination);
+    if (seq !== rightSeq || !isCurrentSession(session) || rightBusy.value) return false;
+    if (choice === 'discard') return true;
+    if (choice !== 'save' || !save) return false;
+    const id = activeWorkflow.value?.id;
+    await save();
+    return isCurrentSession(session) && activeWorkflow.value?.id === id && !rightFailed.value && !hasRightDirty.value;
   }
 
-  async function guardLeftLeave(): Promise<boolean> {
+  async function guardLeftLeave(destination = '刷新'): Promise<boolean> {
     const formOk = (await formRef.value?.requestClose()) ?? true;
     if (!formOk) return false;
-    return await confirmDiscardRightDraft();
+    return confirmRightDraft(destination);
   }
 
   const list = useRecordList<ApsWorkflowVO>(() => workflows.value, {
     key: (row) => row.id,
     disabled: () => leftLocked.value || leftFailed.value || !canQuery.value,
-    beforeLeave: () => guardLeftLeave(),
+    beforeLeave: () => guardLeftLeave('切换'),
     open: (row) => canQuery.value ? formRef.value?.showModal(row.id) : undefined,
   });
 
@@ -1364,7 +1381,7 @@
   }
 
   async function handleReset(): Promise<void> {
-    if (!(await guardLeftLeave())) return;
+    if (!(await guardLeftLeave('重置'))) return;
     query.pageNum = 1;
     query.name = undefined;
     query.orderType = undefined;
@@ -1382,7 +1399,7 @@
   }
 
   async function handlePageChange(page: number, pageSize: number): Promise<void> {
-    if (!(await guardLeftLeave())) return;
+    if (!(await guardLeftLeave('翻页'))) return;
     query.pageNum = page;
     query.pageSize = pageSize;
     void loadPage();
@@ -2029,7 +2046,7 @@
       (activeTab.value === 'calculations' && calcHasChanges.value) ||
       (activeTab.value === 'children' && childHasChanges.value);
     if (leavingDirty) {
-      if (!(await confirmDiscardRightDraft())) return;
+      if (!(await confirmRightDraft())) return;
       if (activeTab.value === 'rows') {
         allRows.value = cloneRows(baselineRows.value);
       } else if (activeTab.value === 'calculations') {
@@ -2044,13 +2061,13 @@
 
   async function handleSubParentChange(nextParentId: Id): Promise<void> {
     if (nextParentId === selectedSubParentId.value) return;
-    if (childHasChanges.value && !(await confirmDiscardRightDraft())) return;
+    if (childHasChanges.value && !(await confirmRightDraft())) return;
     selectedSubParentId.value = nextParentId;
     syncChildDraftFromParent();
   }
 
   async function handleOpenSubProcessFromGraph(row: { id: Id }): Promise<void> {
-    if (childHasChanges.value && !(await confirmDiscardRightDraft())) return;
+    if (childHasChanges.value && !(await confirmRightDraft())) return;
     selectedSubParentId.value = row.id;
     syncChildDraftFromParent();
     activeTab.value = 'children';
@@ -2059,7 +2076,7 @@
   // ==================== 推算设置与生成默认推算（含缺必填动态字段补填弹窗） ====================
   async function handleCalcStartTypeChange(val: number | undefined): Promise<void> {
     if (val === calcFilter.startType) return;
-    if (calcHasChanges.value && !(await confirmDiscardRightDraft())) return;
+    if (calcHasChanges.value && !(await confirmRightDraft())) return;
     calcFilter.startType = val;
     if (val !== 1) calcFilter.startRowId = undefined;
     void loadCalculations();
@@ -2067,7 +2084,7 @@
 
   async function handleCalcStartRowChange(val: Id | undefined): Promise<void> {
     if (val === calcFilter.startRowId) return;
-    if (calcHasChanges.value && !(await confirmDiscardRightDraft())) return;
+    if (calcHasChanges.value && !(await confirmRightDraft())) return;
     calcFilter.startRowId = val;
     void loadCalculations();
   }

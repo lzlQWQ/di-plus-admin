@@ -32,7 +32,7 @@
       @query-change="search"
     />
     <div v-if="!failed" class="query-table-page">
-      <span class="record-count">{{ list.current ? '已选 1 条' : '请选择一条记录' }}</span>
+      <span class="record-count" role="status">{{ list.current ? '已选：' + list.current.number : '请选择一条记录' }}</span>
       <a-pagination
         :current="query.pageNum"
         :page-size="query.pageSize"
@@ -48,7 +48,7 @@
     <template #footer
       ><a-space style="display: flex"
         ><a-button @click="emit('cancel')">取消</a-button
-        ><a-button type="primary" :disabled="loading || !list.current" @click="choose(list.current)">确定</a-button></a-space
+        ><a-button type="primary" :disabled="loading || !list.current" @click="choose(list.current)">选用此单</a-button></a-space
       ></template
     >
   </a-modal>

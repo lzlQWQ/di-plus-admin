@@ -7,8 +7,6 @@
     :tracking-ready="!loading"
     :busy="busy || confirming"
     :draft="draft"
-    :save-changes="canSubmit && preview ? submit : undefined"
-    save-label="提交评估"
     :change-labels="{ items: '项目分值及说明', remark: '评价备注', extensions: '动态字段', opinion: '办理意见' }"
     @close="close"
   >

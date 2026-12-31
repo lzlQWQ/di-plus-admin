@@ -445,7 +445,7 @@ describe('款号工艺说明与尺寸引用', () => {
     ok();
     expect(model.measurements.length).toBe(0);
   });
-  it('单次与跨页超限均不截断或误追加，清空勾选不影响已保存草稿', async () => {
+  it('单次与跨页超限均不截断或误追加，清空勾选后可撤销且不影响已保存草稿', async () => {
     mocks.page.mockImplementation(({ pageNum }) => Promise.resolve(craftPage(pageNum)));
     const draft = draftOf();
     draft.crafts.push(...Array.from({ length: 499 }, (_, index) => ({ position: '工艺' + index, instruction: '手工' })));
@@ -459,8 +459,12 @@ describe('款号工艺说明与尺寸引用', () => {
     await settle();
     await pick(modal(), 0);
     expect(modal().props['ok-text']).toBe('追加所选（1）');
-    await click(modal(), '清空已选');
+    await click(modal(), '清空已选（1）');
     expect(modal().props['ok-text']).toBe('追加所选（0）');
+    expect(model.crafts).toHaveLength(499);
+    await click(modal(), '撤销清空（1）');
+    await click(modal(), '查看已选（1）');
+    expect(rows(modal()).map((row) => content(cell(row, 'name')))).toEqual(['工艺1']);
     expect(model.crafts).toHaveLength(499);
   });
   it('撤销来源查询权、会话失效或取消后不再接收在途结果', async () => {

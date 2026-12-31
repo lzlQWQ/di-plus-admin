@@ -6,7 +6,7 @@
     :closable="!saving"
     :mask-closable="false"
     :keyboard="!saving"
-    @cancel="close"
+    @cancel="requestClose"
   >
     <a-space direction="vertical" class="bundle" :size="14">
       <a-alert
@@ -38,7 +38,7 @@
     </a-space>
     <template #footer>
       <a-space class="actions">
-        <a-button :disabled="saving" @click="close">{{ uncertain ? '关闭' : '取消' }}</a-button>
+        <a-button :disabled="saving" @click="requestClose">{{ uncertain ? '关闭' : '取消' }}</a-button>
         <a-button type="primary" :danger="!combining" :disabled="!codes.length || uncertain" :loading="saving" @click="submit">
           {{ combining ? '确认合箱并过账' : '确认解除并冲销' }}
         </a-button>
@@ -50,7 +50,7 @@
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { computed, ref, watch } from 'vue';
-  import { message } from 'ant-design-vue';
+  import { message, Modal } from 'ant-design-vue';
   import { packingApi } from '/@/api/business/stock/packing/packing-api';
   import { bundleEligible, scanList, type BundleAction, type Plan } from '/@/api/business/stock/packing/packing-model';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -89,6 +89,22 @@
   const scans = ref('');
   const codes = computed(() => scanList(scans.value));
   let generation = 0;
+  function requestClose() {
+    if (saving.value) return;
+    if (uncertain.value || !codes.value.length) return close();
+    const token = generation;
+    Modal.confirm({
+      title: '放弃本次扫码？',
+      content: '已扫 ' + codes.value.length + ' 个' + (combining.value ? '内箱码' : '外箱码') + '，放弃后需要重新扫码。',
+      cancelText: '继续扫码',
+      okText: '放弃扫码',
+      okType: 'danger',
+      autoFocusButton: 'cancel',
+      onOk: () => {
+        if (token === generation && !saving.value) close();
+      },
+    });
+  }
   function close() {
     generation++;
     plans.value = [];

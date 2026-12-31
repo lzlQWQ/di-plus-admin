@@ -1,7 +1,7 @@
 import type { Id } from '/@/types/id';
 
 export interface ArchivePanel {
-  requestClose: () => Promise<boolean>;
+  requestClose: (destination?: string | Event) => Promise<boolean>;
   captureScroll?: () => () => Promise<void>;
   resetChanges?: () => void;
 }

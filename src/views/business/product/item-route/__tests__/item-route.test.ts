@@ -13,6 +13,7 @@ import { defineComponent, h, ref, ssrContextKey } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { advanceSession } from '/@/lib/session-response';
 import { errorReporter } from '/@/lib/error-reporter';
+import { Modal } from 'ant-design-vue';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import {
   buildRouteSavePayload,
@@ -676,7 +677,7 @@ describe('款工艺路线面板权限、汇率联动与受控预览', () => {
       expect(m.panelRef.value.hasUnsavedChanges()).toBe(true);
       confirmChangesMock.mockResolvedValueOnce('stay');
       expect(await m.panelRef.value.requestClose()).toBe(false);
-      expect(confirmChangesMock).toHaveBeenCalledWith(expect.any(Array), false, '保存工艺路线');
+      expect(confirmChangesMock).toHaveBeenCalledWith(expect.any(Array), false, '保存工艺路线', '切换');
       expect(routeApiMock.save).toHaveBeenCalledOnce();
       expect(messageMock.success).not.toHaveBeenCalled();
     } finally {
@@ -705,7 +706,7 @@ describe('款工艺路线面板权限、汇率联动与受控预览', () => {
       confirmChangesMock.mockResolvedValueOnce('save');
       expect(await m.panelRef.value.requestClose()).toBe(true);
       await settle();
-      expect(confirmChangesMock).toHaveBeenCalledWith(expect.any(Array), true, '保存工艺路线');
+      expect(confirmChangesMock).toHaveBeenCalledWith(expect.any(Array), true, '保存工艺路线', '切换');
       expect(routeApiMock.save).toHaveBeenCalledTimes(2);
       expect(routeApiMock.save).toHaveBeenLastCalledWith({
         itemId: '880001', headerVersion: 3, rows: [{ id: '910001', version: 2, remark: '已修正' }],
@@ -1152,9 +1153,29 @@ describe('复制工艺弹窗（CopyRouteModal）源款号独立查询契约', ()
     return { root, modalRef, unmount: () => app.unmount() };
   }
 
+  it('覆盖前显示源款、目标款和被替换数量，隐藏无权查看的款名，取消不提交', async () => {
+    permState.hiddenFields.add('productItem.name');
+    const { root, modalRef, unmount } = mountCopyModal();
+    modalRef.value.openModal({ itemId: '880001', itemCode: 'ST-2026-01', itemName: '目标款名', header: { version: 2 }, routes: [{}, {}] });
+    await settle();
+    all(root).find((n) => n.type === 'select-box')!.props.onSelect('880009');
+    all(root).find((n) => n.type === 'a-radio-group')!.props['onUpdate:value'](true);
+    await settle();
+    const pending = click(root, '确定复制');
+    const [confirm] = vi.mocked(Modal.confirm).mock.calls[0];
+    expect(confirm.title).toContain('ST-2026-09');
+    expect(confirm.title).toContain('ST-2026-01');
+    expect(confirm.title).not.toMatch(/源外套|目标款名/);
+    expect(confirm.content).toContain('2 条路线');
+    confirm.onCancel?.();
+    await pending;
+    expect(routeApiMock.copy).not.toHaveBeenCalled();
+    unmount();
+  });
+
   it('复用 PAGE_SIZE 且将源款号编码与源款号名称独立传入查询，并按字段查看权裁剪输入框', async () => {
     const { root, modalRef, unmount } = mountCopyModal();
-    modalRef.value.openModal('880001', 2, true);
+    modalRef.value.openModal({ itemId: '880001', header: { version: 2 }, routes: [{}] });
     await settle();
 
     expect(routeApiMock.queryItemPage).toHaveBeenCalledWith({
@@ -1194,7 +1215,7 @@ describe('复制工艺弹窗（CopyRouteModal）源款号独立查询契约', ()
     // 撤销 productItem.name 查看权 -> 隐藏名称输入框且不传 name
     permState.hiddenFields.add('productItem.name');
     const m2 = mountCopyModal();
-    m2.modalRef.value.openModal('880001', 2, false);
+    m2.modalRef.value.openModal({ itemId: '880001', header: { version: 2 }, routes: [] });
     await settle();
     expect(all(m2.root).some((n) => n.type === 'input' && n.props.placeholder === '输入源款号编码')).toBe(true);
     expect(all(m2.root).some((n) => n.type === 'input' && n.props.placeholder === '输入源款号名称')).toBe(false);

@@ -10,8 +10,6 @@
     :draft="draft"
     :dirty="dirty"
     :change-labels="labels"
-    :save-changes="editable ? submit : undefined"
-    save-label="提交调整"
     @close="reset"
   >
     <a-alert v-if="submitIssue" type="warning" show-icon :message="submitIssue" />

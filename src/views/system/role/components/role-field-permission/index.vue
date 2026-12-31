@@ -171,7 +171,7 @@
     if (!hasChanges.value) return loadRoleFields(role);
     const request = fieldRequestSeq;
     const snapshot = captureSession(userStore.getToken);
-    const decision = await confirmChanges(['字段权限'], canEdit.value && !conflictBlocked.value);
+    const decision = await confirmChanges(['字段权限'], canEdit.value && !conflictBlocked.value, '保存', '刷新');
     if (request !== fieldRequestSeq || saving.value || !isCurrentSession(snapshot, userStore.getToken)) return;
     if (decision === 'discard') return loadRoleFields(role);
     if (decision === 'save') return saveRoleFields();

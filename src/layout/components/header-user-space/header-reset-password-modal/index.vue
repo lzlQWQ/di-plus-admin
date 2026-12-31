@@ -5,10 +5,8 @@
     :open="visible"
     title="修改密码"
     :draft="{ oldPassword: !!form.oldPassword, newPassword: !!form.newPassword, confirmPwd: !!form.confirmPwd }"
-    save-label="修改密码"
-    :save-changes="updatePwd"
     show-ok
-    ok-text="确认"
+    ok-text="修改密码"
     :busy="saving"
     @ok="updatePwd"
     @close="cancelModal"

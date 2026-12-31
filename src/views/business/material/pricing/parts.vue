@@ -111,7 +111,8 @@
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, reactive, ref, shallowRef, nextTick, onMounted, onBeforeUnmount } from 'vue';
   import { captureScroll } from '/@/components/framework/record-panel/scroll';
-  import { message, Modal } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
+  import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import Decimal from 'decimal.js';
   import { materialPricingApi as api } from '/@/api/business/material/pricing/pricing-api';
   import type { MaterialPricingVO, PartKind, PricingPart } from '/@/api/business/material/pricing/pricing-model';
@@ -334,10 +335,13 @@
       }
     }
   });
-  function close() {
+  async function close() {
     if (saving.value) return;
     if (!dirty.value) return emit('close');
-    Modal.confirm({ title: '放弃未保存的报价分项修改？', onOk: () => emit('close') });
+    const decision = await confirmChanges(['采购报价分项'], editable.value && !busy.value);
+    if (!mounted || !isCurrentSession(session) || saving.value) return;
+    if (decision === 'discard') emit('close');
+    else if (decision === 'save' && (await save())) emit('close');
   }
   async function save() {
     if (!mounted || !editable.value || busy.value || !dirty.value || !isCurrentSession(session)) return;
@@ -390,6 +394,7 @@
       emit('saved', document.id);
       await nextTick();
       if (current() && !blocked.value) await restore().catch((error) => errorReporter.captureError(error));
+      return current() && !blocked.value;
     } catch (error) {
       if (!current()) return;
       const { code } = readSaveFailure(error);

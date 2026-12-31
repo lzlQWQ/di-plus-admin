@@ -9,7 +9,7 @@
     :dirty="dirty"
     :change-labels="labels"
     :tracking-ready="ready"
-    :save-changes="writable && ready && !uncertain ? save : undefined"
+    :save-changes="!creating && (writable && ready && !uncertain) ? save : undefined"
     :save-label="creating ? '设置工作周' : '保存'"
     @close="close"
   >

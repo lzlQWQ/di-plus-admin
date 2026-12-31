@@ -143,7 +143,7 @@
       },
     });
   }
-  async function requestLeave() {
+  async function requestLeave(targetName?: string) {
     if (busy.value || applying.value) return false;
     leaving.value = true;
     const role = roleId.value;
@@ -153,9 +153,14 @@
       if (members.value && !(await members.value.requestLeave())) return false;
       const pending = pendingPanels();
       if (!pending.length) return current();
+      const canSave = pending.every((item) => item.panel && !item.panel.conflictBlocked && has(item.action));
+      const target = targetName ? '即将切换到「' + targetName + '」。' : '';
       const decision = await confirmChanges(
         pending.map((item) => item.label),
-        pending.every((item) => item.panel && !item.panel.conflictBlocked && has(item.action))
+        canSave,
+        '保存',
+        targetName ? '切换' : '离开',
+        target + (canSave ? '' : '权限已变化或不可编辑，无法直接保存。') + '未保存的权限修改将丢失。'
       );
       if (decision === 'stay' || !current()) return false;
       for (const { panel, action } of pending) {

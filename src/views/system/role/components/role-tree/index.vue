@@ -291,7 +291,7 @@
     if (!dirty.value) return load();
     const request = sequence;
     const snapshot = captureSession(user.getToken);
-    const decision = await confirmChanges(['功能权限'], editable.value);
+    const decision = await confirmChanges(['功能权限'], editable.value, '保存', '刷新');
     if (request !== sequence || saving.value || !isCurrentSession(snapshot, user.getToken)) return;
     if (decision === 'discard') return load();
     if (decision === 'save') return save();

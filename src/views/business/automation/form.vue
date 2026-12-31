@@ -8,8 +8,6 @@
     :draft="draft"
     :dirty="!blocked && !!changes.length"
     :change-labels="labels"
-    :save-changes="canSave ? save : undefined"
-    save-label="保存并生效"
     @close="clear"
   >
     <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />

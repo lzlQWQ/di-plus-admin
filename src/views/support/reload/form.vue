@@ -2,12 +2,10 @@
 <template>
   <RecordPanel
     ref="panel"
-    save-label="确认执行"
     :draft="form"
-    :save-changes="!unverified && user.hasPermission('support:reload:update') ? submitOnce : undefined"
     :busy="submitting"
     :open="visible"
-    title="执行Reload"
+    title="执行热加载"
     @cancel="onClose"
   >
     <a-alert v-if="unverified" type="warning" show-icon message="执行结果待核对，请关闭后核实执行记录，勿重复操作。" />
@@ -19,7 +17,7 @@
     <template #footer="{ close: requestClose }">
       <a-space>
         <a-button @click="requestClose">取消</a-button>
-        <a-button v-if="$privilege('support:reload:update')" type="primary" :disabled="unverified" :loading="submitting" @click="submitOnce">确认</a-button>
+        <a-button v-if="$privilege('support:reload:update')" type="primary" :disabled="unverified" :loading="submitting" @click="submitOnce">执行热加载</a-button>
       </a-space>
     </template>
   </RecordPanel>
@@ -34,7 +32,6 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { Loading } from '/@/components/framework/loading'; // emit
   const emit = defineEmits(['refresh']);
-  const user = useUserStore();
   const panel = ref<InstanceType<typeof RecordPanel>>();
   defineExpose({ showModal, requestClose: () => panel.value?.requestClose() }); // ----------------------- 表单 隐藏 与 显示 ------------------------
   // 是否展示
@@ -92,7 +89,7 @@
         try {
           await reloadApi.execute(form);
           if (!current()) return;
-          message.success('reload成功');
+          message.success('热加载成功');
           emit('refresh');
           onClose();
         } catch (error) {

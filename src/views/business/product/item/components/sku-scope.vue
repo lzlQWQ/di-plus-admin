@@ -8,8 +8,6 @@
     :draft="{ manual, rowExtensions: defaults.rowExtensions }"
     :dirty="savedWithoutReadback || !current ? false : undefined"
     :change-labels="{ manual: '外部条码', rowExtensions: '新增规格动态列' }"
-    :save-changes="canSubmit ? submit : undefined"
-    :save-label="generating ? '生成所选规格' : '更新所选价格'"
     @update:open="close"
   >
     <div class="scope-body">

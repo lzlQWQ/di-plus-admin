@@ -146,8 +146,7 @@ describe.each(['单号', '热加载'] as const)('%s 操作与打开面板时的�
 
   it.each(['timeout', 30004, 30038])('结果未知（%s）时禁止从原按钮或离开确认重复提交', async (reason) => {
     const { submit, request, find, primary } = await open(kind);
-    const leaveSave = find('panel')!.props['save-changes'];
-    if (kind === '热加载') expect(leaveSave).toBeTypeOf('function');
+    expect(find('panel')!.props['save-changes']).toBeUndefined();
     request.mockRejectedValueOnce(reason === 'timeout' ? new Error('timeout') : { data: { code: reason } });
     await Promise.all([submit(), submit()]);
     await settle();
@@ -156,7 +155,6 @@ describe.each(['单号', '热加载'] as const)('%s 操作与打开面板时的�
     expect(find('form')!.props.disabled).toBe(true);
     expect(find('panel')!.props['save-changes']).toBeUndefined();
     await submit();
-    await leaveSave?.();
     expect(request).toHaveBeenCalledOnce();
     expect(api.validate).toHaveBeenCalledOnce();
     expect(api.report).toHaveBeenCalledOnce();

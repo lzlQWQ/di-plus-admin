@@ -503,22 +503,27 @@ describe('未保存变更', () => {
     ]);
   });
   it.each([
-    ['stay', 1],
+    ['stay', -1],
     ['discard', 0],
-    ['save', 2],
-  ] as const)('三选确认 %s', async (choice, index) => {
+    ['save', 1],
+  ] as const)('离开确认 %s', async (choice, index) => {
     modal.confirm.mockImplementationOnce(({ afterClose }) => ({ destroy: afterClose }));
-    const response = confirmChanges(['款名'], true);
+    const response = confirmChanges(['款名*'], true, '保存', '返回');
     const args = modal.confirm.mock.lastCall![0];
     expect(args.maskClosable).toBe(false);
-    args.footer.children[index].props.onClick();
+    expect(args.closable).toBe(true);
+    expect(args.title).toBe('是否保存修改后返回列表？');
+    expect(args.footer.children).toHaveLength(2);
+    expect(args.content.children[1].children[0].children).toBe('款名');
+    if (index === -1) args.afterClose();
+    else args.footer.children[index].props.onClick();
     expect(await response).toBe(choice);
   });
 
   it('无写权时不提供保存，关闭提示框默认继续留在原记录', async () => {
     const response = confirmChanges(['数量'], false);
     const args = modal.confirm.mock.lastCall![0];
-    expect(args.footer.children[2]).toBeFalsy();
+    expect(args.footer.children).toHaveLength(2);
     args.afterClose();
     expect(await response).toBe('stay');
   });
@@ -579,7 +584,7 @@ describe('未保存变更', () => {
     const args = modal.confirm.mock.lastCall![0];
     const strongLabels = args.content.children[1].children.map((vnode: { children: string }) => vnode.children);
     expect(strongLabels).toEqual(['款名']);
-    args.footer.children[1].props.onClick(); // 继续编辑
+    args.afterClose(); // 关闭提示，继续编辑
     expect(await stayPromise).toBe(false);
     expect(open.value).toBe(true);
 
@@ -594,7 +599,7 @@ describe('未保存变更', () => {
     expect(saveChanges).not.toHaveBeenCalled();
   });
 
-  it('普通保存确认回填后留在原窗，明确选择保存并退出才触发一次关闭', async () => {
+  it('普通保存确认回填后留在原窗，明确选择保存并关闭才触发一次关闭', async () => {
     const saveChanges = vi.fn(async () => {
       await nextTick();
       form.panelRef.value!.resetChanges();
@@ -610,14 +615,14 @@ describe('未保存变更', () => {
     modal.confirm.mockImplementationOnce(({ afterClose }) => ({ destroy: afterClose }));
     const leaving = form.panelRef.value!.requestClose();
     await nextTick();
-    modal.confirm.mock.lastCall![0].footer.children[2].props.onClick();
+    modal.confirm.mock.lastCall![0].footer.children[1].props.onClick();
     expect(await leaving).toBe(true);
     expect(saveChanges).toHaveBeenCalledTimes(2);
     expect(form.open.value).toBe(false);
     expect(form.closed).toHaveBeenCalledOnce();
   });
 
-  it('保存并退出遇到未通过校验或回读异常仍保留现场', async () => {
+  it('保存并关闭遇到未通过校验或回读异常仍保留现场', async () => {
     const saveChanges = vi.fn(async () => undefined as boolean | undefined);
     const form = mountRecordPanel({ draft: { name: '原值' }, saveChanges });
     await nextTick();
@@ -632,7 +637,7 @@ describe('未保存变更', () => {
       }
       const leaving = form.panelRef.value!.requestClose();
       await nextTick();
-      modal.confirm.mock.lastCall![0].footer.children[2].props.onClick();
+      modal.confirm.mock.lastCall![0].footer.children[1].props.onClick();
       expect(await leaving).toBe(false);
       expect(form.open.value).toBe(true);
       expect(form.closed).not.toHaveBeenCalled();

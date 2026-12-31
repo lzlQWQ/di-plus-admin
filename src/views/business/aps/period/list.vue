@@ -317,10 +317,11 @@
                   <div class="table-operate-block">
                     <a-select
                       option-label-prop="label"
-                      v-model:value="selectedSubParentWfRowId"
+                      :value="selectedSubParentWfRowId"
+                      :disabled="rightBusy"
                       style="width: 210px"
                       placeholder="选择子流程父节点"
-                      @change="syncSubProcessDraft"
+                      @change="(val: unknown) => handleSubParentChange(val as Id)"
                     >
                       <a-select-option v-for="r in subProcessRows" :key="r.workflowRowId" :value="r.workflowRowId" :label="r.nodeName || r.workflowRowId">
                         {{ r.nodeName || r.workflowRowId }}
@@ -553,7 +554,8 @@
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
-  import { Modal, message } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
+  import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import {
     DeleteOutlined,
     EditOutlined,
@@ -764,30 +766,43 @@
   const hasSubDirty = computed(() => subDraftDirty.value || childExtDirty.value);
   const hasRightDirty = computed(() => rowExtDirty.value || hasSubDirty.value);
 
-  async function confirmDiscardRightDraft(): Promise<boolean> {
+  async function confirmRightDraft(destination = '切换', childOnly = false): Promise<boolean> {
     if (!hasRightDirty.value) return true;
-    return await new Promise<boolean>((resolve) => {
-      Modal.confirm({
-        title: '当前周期存在未保存的明细改动',
-        content: '切换或刷新将放弃未保存的子流程或动态列草稿，是否继续？',
-        okText: '放弃并继续',
-        cancelText: '留在此处',
-        onOk: () => resolve(true),
-        onCancel: () => resolve(false),
-      });
-    });
+    if (rightBusy.value) return false;
+    const session = captureSession();
+    const seq = rightSeq;
+    const labels: string[] = [];
+    let save: (() => Promise<void>) | undefined;
+    if (!childOnly && rowExtDirty.value) {
+      labels.push('周期节点动态列');
+      if (canRowUpdate.value) save = handleSaveRowExtensions;
+    }
+    if (hasSubDirty.value) {
+      labels.push('周期子流程');
+      if (canChildUpdate.value && !rowExtDirty.value) save = handleSaveSubProcess;
+    }
+    if (isDisabledActive.value || activePeriod.value?.workflowVersion == null) save = undefined;
+    // 任一分区保存后会重载整页明细，不能用它代替多个分区的保存。
+    if (labels.length !== 1 || rightFailed.value) save = undefined;
+    const choice = await confirmChanges(labels, !!save, '保存', destination);
+    if (seq !== rightSeq || !isCurrentSession(session) || rightBusy.value) return false;
+    if (choice === 'discard') return true;
+    if (choice !== 'save' || !save) return false;
+    const id = activePeriod.value?.id;
+    await save();
+    return isCurrentSession(session) && activePeriod.value?.id === id && !rightFailed.value && !hasRightDirty.value;
   }
 
-  async function guardLeftReload(): Promise<boolean> {
+  async function guardLeftReload(destination = '刷新'): Promise<boolean> {
     const formOk = (await formRef.value?.requestClose()) ?? true;
     if (!formOk) return false;
-    return await confirmDiscardRightDraft();
+    return confirmRightDraft(destination);
   }
 
   const list = useRecordList<ApsPeriodVO>(() => periods.value, {
     key: (row) => row.id,
     disabled: () => leftLocked.value || leftFailed.value || !canQuery.value,
-    beforeLeave: guardLeftReload,
+    beforeLeave: () => guardLeftReload('切换'),
     open: (row) => canQuery.value ? formRef.value?.showModal(row.id) : undefined,
   });
 
@@ -1296,7 +1311,7 @@
   }
 
   async function handleReset(): Promise<void> {
-    if (!(await guardLeftReload())) return;
+    if (!(await guardLeftReload('重置'))) return;
     query.pageNum = 1;
     query.name = undefined;
     query.orderType = undefined;
@@ -1315,7 +1330,7 @@
   }
 
   async function handlePageChange(page: number, pageSize: number): Promise<void> {
-    if (!(await guardLeftReload())) return;
+    if (!(await guardLeftReload('翻页'))) return;
     query.pageNum = page;
     query.pageSize = pageSize;
     await loadPage();
@@ -1439,10 +1454,16 @@
     if (hit) openRowModal(hit);
   }
 
-  function handleOpenSubProcessFromGraph(node: WorkflowGraphNode): void {
-    selectedSubParentWfRowId.value = node.id;
-    activeTab.value = 'children';
+  async function handleSubParentChange(id: Id): Promise<boolean> {
+    if (id === selectedSubParentWfRowId.value) return true;
+    if (hasSubDirty.value && !(await confirmRightDraft('切换', true))) return false;
+    selectedSubParentWfRowId.value = id;
     syncSubProcessDraft();
+    return true;
+  }
+
+  async function handleOpenSubProcessFromGraph(node: WorkflowGraphNode) {
+    if (await handleSubParentChange(node.id)) activeTab.value = 'children';
   }
 
   function customDetailRow(record: ApsPeriodRowVO) {

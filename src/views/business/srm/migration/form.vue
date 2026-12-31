@@ -9,8 +9,6 @@
     :draft="draft"
     :dirty="dirty"
     :change-labels="labels"
-    :save-changes="canPrecheck ? precheck : undefined"
-    save-label="登记并预检"
     @close="close"
   >
     <a-skeleton v-if="loading" active />

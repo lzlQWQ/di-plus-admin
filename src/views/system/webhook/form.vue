@@ -190,6 +190,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import DocCode from '/@/views/system/openapi/components/doc-code.vue';
@@ -308,30 +309,49 @@
   onBeforeUnmount(clear);
   const requestClose = () => panel.value?.requestClose() ?? true;
   function applyTemplate(section?: string) {
+    if (busy.value || !can('mapping') || subscription.value) return;
+    const next = template(options.value?.sources ?? [], section);
+    if (draftValue(next) === draftValue(mapping.value)) return;
     const turn = seq;
+    const apply = () => {
+      if (turn === seq && !busy.value && can('mapping') && !subscription.value) mapping.value = next;
+    };
+    if (!mapping.value.length) return apply();
     Modal.confirm({
       title: '用样例替换当前映射？',
-      onOk: () => {
-        if (turn !== seq || !can('mapping') || subscription.value) return;
-        mapping.value = template(options.value?.sources ?? [], section);
-      },
+      content: '当前 JSON 映射将被全部替换，保存配置后生效。',
+      okText: '替换映射',
+      cancelText: '取消',
+      onOk: apply,
     });
   }
   function switchResource(value: string) {
+    if (busy.value || current.value || fixed.value || value === resource.value || !baseline.value) return;
     const turn = seq;
+    const apply = () => {
+      if (turn === seq) return show(undefined, undefined, value);
+    };
+    const changed = (['name', 'category', 'address', 'headers', 'mapping', 'allowOpen', 'sourceAppId'] as const)
+      .filter((key) => draftValue(draft[key]) !== draftValue(baseline.value?.[key]))
+      .map((key) => labels[key]);
+    if (!changed.length) return apply();
     Modal.confirm({
-      title: '切换模块将重置当前配置，继续吗？',
-      onOk: () => {
-        if (turn === seq) return show(undefined, undefined, value);
-      },
+      title: '重置当前配置并切换模块？',
+      content: '切换后将丢失以下修改：' + changed.join('、') + '。',
+      okText: '重置并切换',
+      cancelText: '取消',
+      onOk: apply,
     });
   }
   // 新建时切换来源必须明确清空旧目的地址和凭据，取消则完整保留原草稿。
-  function switchDestination(apply: () => void) {
-    if (!address.value.trim() && !headers.value.length) return apply();
+  function switchDestination(apply: () => void, target: string) {
+    const cleared = [address.value.trim() && labels.address, headers.value.length && labels.headers].filter(Boolean);
+    if (!cleared.length) return apply();
     const turn = seq;
     Modal.confirm({
-      title: '切换订阅将清空接收地址和请求头，继续吗？',
+      title: '切换' + target + '将清空' + cleared.join('和') + '，继续吗？',
+      okText: '清空并切换',
+      cancelText: '取消',
       onOk: () => {
         if (turn !== seq || current.value || busy.value) return;
         address.value = '';
@@ -349,7 +369,7 @@
       sourceAppId.value = '';
       allowOpen.value = false;
     };
-    if (localChange.value || isLocalChange(next)) return switchDestination(apply);
+    if (localChange.value || isLocalChange(next)) return switchDestination(apply, '订阅');
     apply();
   }
   function changeRecipient(value: string) {
@@ -357,7 +377,7 @@
     const apply = () => {
       sourceAppId.value = value;
     };
-    if (sourceAppId.value) return switchDestination(apply);
+    if (sourceAppId.value) return switchDestination(apply, '来源应用');
     apply();
   }
   function subscribe(first?: HookOperation) {

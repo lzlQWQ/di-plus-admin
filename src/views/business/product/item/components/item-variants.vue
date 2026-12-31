@@ -307,7 +307,10 @@
       customCell(row: Record<string, unknown> & { id?: string }) {
         const prior = originals.value.get(row.id) as Record<string, unknown> | undefined;
         const changed = !prior || draftValue(prior[dataIndex]) !== draftValue(row[dataIndex]);
-        return changed ? { 'data-record-cell': title.replace(' *', '') } : {};
+        if (!changed) return {};
+        const code = prior?.code || row.code;
+        const label = title.replace(/\s*\*$/, '');
+        return { 'data-record-cell': code ? code + ' · ' + label : label };
       },
     });
   }

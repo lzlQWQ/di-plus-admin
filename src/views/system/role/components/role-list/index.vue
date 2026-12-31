@@ -62,7 +62,7 @@
     roleCode?: string;
     remark?: string;
   }
-  const props = defineProps<{ beforeSwitch?: () => boolean | Promise<boolean>; resumeRoleId?: Id }>();
+  const props = defineProps<{ beforeSwitch?: (name: string) => boolean | Promise<boolean>; resumeRoleId?: Id }>();
   const emit = defineEmits<{ unavailable: [] }>();
   const roleTable = ref<{ $el: HTMLElement }>();
   const user = useUserStore();
@@ -104,7 +104,7 @@
   async function confirmSwitch(role: Role) {
     if (role.id === selectRoleId.value || !props.beforeSwitch) return true;
     const snapshot = captureSession(user.getToken);
-    return (await props.beforeSwitch()) && isCurrentSession(snapshot, user.getToken);
+    return (await props.beforeSwitch(role.roleName)) && isCurrentSession(snapshot, user.getToken);
   }
   let roleListRequestSeq = 0;
   onBeforeUnmount(() => { roleListRequestSeq++; });

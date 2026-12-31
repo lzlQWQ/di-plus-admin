@@ -7,7 +7,7 @@
     :draft="draft"
     :dirty="dirty"
     :change-labels="scheduleLabels"
-    :save-changes="!outcome && (moving ? mayShift : days.length) ? save : undefined"
+    :save-changes="!outcome && !moving && days.length ? save : undefined"
     :save-label="moving ? '确认顺延' : '生成草稿'"
     @close="close"
   >

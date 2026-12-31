@@ -9,8 +9,6 @@
     :tracking-ready="!loading && (!blocked || batchComplete)"
     :draft="tracked"
     :change-labels="labels"
-    :save-changes="(isRequest || canUpdate) && !blocked ? submit : undefined"
-    :save-label="isRequest ? submitLabel : '保存'"
     @close="close"
   >
     <a-spin :spinning="loading" :tip="mode === 'APPLICATION' ? '正在读取申请记录' : '正在读取供方资料'">

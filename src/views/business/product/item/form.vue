@@ -227,7 +227,7 @@
   import ItemRoutePanel from '/@/views/business/product/item-route/components/item-route-panel.vue';
 
   const emit = defineEmits<{ reloadList: [id?: string] }>();
-  defineProps<{ navigation?: RecordNavigation }>();
+  const props = defineProps<{ navigation?: RecordNavigation }>();
   const user = useUserStore();
   import { useRowColumns } from '/@/components/business/design/row-columns';
   const rowColumns=useRowColumns();
@@ -453,29 +453,30 @@
       ? key
       : 'base';
   }
-  async function leaveTech() {
+  async function leaveTech(destination = '切换') {
     for (const child of techPanels()) {
-      if (child?.saving || (child?.hasUnsavedChanges() && !(await child.requestClose()))) return false;
+      if (child?.saving || (child?.hasUnsavedChanges() && !(await child.requestClose(destination)))) return false;
     }
     return true;
   }
-  async function beforeClosePanel() {
+  async function beforeClosePanel(destination: string) {
     if (sampleSource.value) return false;
-    if (!(await leaveTech())) return false;
+    if (!(await leaveTech(destination))) return false;
     if (routePanel.value?.hasUnsavedChanges()) {
-      return await routePanel.value.requestClose();
+      return await routePanel.value.requestClose(destination);
     }
     return true;
   }
   async function beforeLeave() {
+    const destination = props.navigation?.destination || '切换';
     if (locked.value || sampleSource.value) return false;
-    if (!(await leaveTech())) return false;
+    if (!(await leaveTech(destination))) return false;
     if (routePanel.value?.hasUnsavedChanges()) {
-      const ok = await routePanel.value.requestClose();
+      const ok = await routePanel.value.requestClose(destination);
       if (!ok) return false;
     }
     if (!dirty.value) return true;
-    return (await panel.value?.requestClose()) ?? false;
+    return (await panel.value?.requestClose(destination)) ?? false;
   }
   // 独立款的返回路径只用于导航，不作为归属传给服务端。
   const fromSet = ref<{ id: string; section: string }>();

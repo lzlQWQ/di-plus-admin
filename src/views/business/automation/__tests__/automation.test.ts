@@ -401,12 +401,13 @@ it('保存并生效留在当前分组，以服务端回填值和新版本继续�
   const revised = items.map((entry) => entry.code === 'payType' ? { ...entry, value: '月结' } : entry);
   mock.update.mockResolvedValueOnce({ data: { version: 13, items: revised } })
     .mockResolvedValueOnce({ data: { version: 17, items: revised.map((entry) => entry.code === 'loss' ? { ...entry, value: '2.5' } : entry) } });
-  const { edit, change, control, group, save, find, rows } = await mount();
+  const { edit, change, control, group, save, find, rows, root } = await mount();
   await edit();
   await group('采购');
   change('付款方式', '原付款');
   await settle();
-  const submit = find('panel')['save-changes'];
+  expect(find('panel')['save-changes']).toBeUndefined();
+  const submit = all(root).find((el) => el.type === 'button' && content(el) === '保存并生效')!.props.onClick;
   await save();
   expect(find('panel').dirty).toBe(false);
   expect(control('付款方式').value).toBe('月结');

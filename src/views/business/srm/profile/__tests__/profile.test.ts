@@ -790,7 +790,7 @@ describe('供方准入与资料变更', () => {
       expect(await vm.requestClose()).toBe(false);
       await vm.showModal(2, 'DETAIL', ['56']);
       await button('提交变更并生效').props.onClick();
-      await panel().props['save-changes']();
+      expect(panel().props['save-changes']).toBeUndefined();
       expect(mocks.get).toHaveBeenCalledTimes(1);
       expect(mocks.post).not.toHaveBeenCalled();
       uploads[index].props.onChange([{ id: 'file' + index }]);

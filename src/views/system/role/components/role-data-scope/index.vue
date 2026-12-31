@@ -100,7 +100,7 @@
     if (!hasChanges.value) return getDataScope();
     const request = scopeRequestSeq;
     const snapshot = captureSession(userStore.getToken);
-    const decision = await confirmChanges(['数据范围'], canEdit.value && !conflictBlocked.value);
+    const decision = await confirmChanges(['数据范围'], canEdit.value && !conflictBlocked.value, '保存', '刷新');
     if (request !== scopeRequestSeq || saving.value || !isCurrentSession(snapshot, userStore.getToken)) return;
     if (decision === 'discard') return getDataScope();
     if (decision === 'save') return updateDataScope();

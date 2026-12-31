@@ -9,7 +9,7 @@
     :draft="tracked"
     :change-labels="titles"
     :tracking-ready="!savedIssue && extra.ready.value"
-    :save-changes="savedIssue ? undefined : editable || confirming || generating ? save : undefined"
+    :save-changes="!savedIssue && !confirming && !generating && editable ? save : undefined"
     :save-label="saveLabel"
     @close="reset"
   >

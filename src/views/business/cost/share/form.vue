@@ -8,8 +8,6 @@
     :dirty="dirty"
     :draft="draft"
     :change-labels="labels"
-    :save-changes="dirty ? save : undefined"
-    :save-label="button"
     :tracking-ready="ready"
     @close="opened = false"
   >

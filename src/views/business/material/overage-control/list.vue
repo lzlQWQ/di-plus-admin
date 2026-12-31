@@ -932,7 +932,8 @@
     const decision = await confirmChanges(
       changedFields.length ? changedFields : ['物料超数控制规则'],
       canSave.value,
-      '保存规则'
+      '保存规则',
+      '继续'
     );
     if (decision === 'stay') return false;
     if (decision === 'discard') {

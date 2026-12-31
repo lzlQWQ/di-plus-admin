@@ -5,8 +5,6 @@
     :open="visible"
     title="意见反馈"
     :draft="form"
-    save-label="提交反馈"
-    :save-changes="!result && user.hasPermission('support:feedback:add') ? submit : undefined"
     :busy="saving"
     @close="hide"
   >

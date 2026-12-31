@@ -9,6 +9,8 @@ const api = vi.hoisted(() => ({
   parts: vi.fn(), updateParts: vi.fn(), queryOptions: vi.fn(), queryDetail: vi.fn(), restore: vi.fn(async () => {}),
 }));
 vi.mock('/@/components/framework/record-panel/scroll', () => ({ captureScroll: () => api.restore }));
+const confirmChanges = vi.hoisted(() => vi.fn());
+vi.mock('/@/components/framework/record-panel/changes', () => ({ confirmChanges }));
 vi.mock('/@/api/business/material/pricing/pricing-api', () => ({ materialPricingApi: api }));
 vi.mock('/@/api/business/process/outsource/outsource-api', () => ({ processOutsourceApi: api }));
 
@@ -52,28 +54,33 @@ it('按类别、工序与分项金额查排，新增加工定位到工序。取�
   expect(rows()).toHaveLength(3);
   expect(rows()[0].name).toBe('精梳棉');
   expect(controls.focus).toHaveBeenCalledWith(expect.anything(), 'new-1', 'processId', true);
+  confirmChanges.mockResolvedValueOnce('stay').mockResolvedValueOnce('discard');
   await click(root, '关闭');
-  expect(controls.confirm).toHaveBeenCalledOnce();
+  expect(confirmChanges).toHaveBeenCalledWith(['采购报价分项'], true);
   expect(onClose).not.toHaveBeenCalled();
   expect(rows()).toHaveLength(3);
-  controls.confirm.mock.calls[0][0].onOk();
+  await click(root, '关闭');
   expect(onClose).toHaveBeenCalledOnce();
   expect(api.updateParts).not.toHaveBeenCalled();
 });
 
-it('校验回到被筛掉的新行，改选工序后按新标签搜索，筛选外的原行仍按原序提交', async () => {
-  const { root, filter, rows, edit } = await open();
+it('保存并关闭时校验回到被筛掉的新行，修正后筛选外的原行仍按原序提交', async () => {
+  const onClose = vi.fn();
+  const { root, filter, rows, edit } = await open(onClose);
+  confirmChanges.mockResolvedValue('save');
   await click(root, '新增加工');
   await filter('factoryId', '南厂');
-  await click(root, '保存分项');
+  await click(root, '关闭');
+  expect(onClose).not.toHaveBeenCalled();
   expect(api.updateParts).not.toHaveBeenCalled();
   expect(controls.focus).toHaveBeenLastCalledWith(expect.anything(), 'new-1', 'processId', true);
   await edit('processId', '888', 2);
   await edit('price', '0', 2);
   await filter('processId', '水洗');
   expect(rows()).toHaveLength(1);
-  await click(root, '保存分项');
+  await click(root, '关闭');
   await settle();
+  expect(onClose).toHaveBeenCalledOnce();
   expect(api.updateParts.mock.calls[0][0]).toEqual({
     id: '8',
     version: 1,

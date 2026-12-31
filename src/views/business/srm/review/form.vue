@@ -9,8 +9,6 @@
     :dirty="dirty"
     :draft="{ reason, extensions: extra.patch.value }"
     :change-labels="{ reason: '保持依据', extensions: '动态字段' }"
-    :save-changes="editable ? save : undefined"
-    save-label="保持原评分"
   >
     <a-skeleton v-if="busyLoading" active />
     <a-alert v-else-if="warning" type="warning" show-icon :message="warning" />

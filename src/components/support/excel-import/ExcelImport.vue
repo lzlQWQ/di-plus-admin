@@ -10,7 +10,7 @@
           button-text="选择或替换文件"
           :max-size="10"
           :max-upload-size="1"
-          :disabled="busy"
+          :disabled="busy || uncertain"
           :upload-handler="selectFile"
         />
         <span class="import-file-name">{{ selectedFile?.name || '未选择文件' }}</span>
@@ -119,14 +119,17 @@
     uncertain.value = false;
     page.value = 1;
   }
-  function confirmDiscard(): Promise<boolean> {
+  function confirmReplace(): Promise<boolean> {
     if (!selectedFile.value && !allRows.value.length) return Promise.resolve(true);
     return new Promise((resolve) =>
       Modal.confirm({
-        title: '放弃本次导入？',
-        content: '文件和未保存的修改将被清除，关闭后无法恢复。',
+        title: '更换导入文件？',
+        content: '更换文件将清除本次导入的修改，电脑上的原始文件不受影响。',
+        okText: '更换文件',
+        cancelText: '保留当前文件',
         onOk: () => resolve(true),
         onCancel: () => resolve(false),
+        afterClose: () => resolve(false),
       })
     );
   }
@@ -136,7 +139,7 @@
     clear();
   }
   async function selectFile(file: File) {
-    if (busy.value || !(await confirmDiscard())) return;
+    if (busy.value || uncertain.value || !(await confirmReplace()) || disposed || !visible.value) return;
     clear();
     selectedFile.value = file;
   }

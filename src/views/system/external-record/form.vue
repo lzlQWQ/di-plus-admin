@@ -523,7 +523,7 @@
     if (!result || !data || result.pending || result.unmatched || data.withdrawn || busy.value || !authorized(request)) return;
     confirming.value = true;
     try {
-      if (result.discarded.length && (await confirmChanges(result.discarded, false)) !== 'discard') return;
+      if (result.discarded.length && (await confirmChanges(result.discarded, false, '保存', '继续', '以下修改将被最新记录替换，其他输入会保留。')) !== 'discard') return;
       if (!authorized(request)) return;
       // 用最新资料重建变更基准，再放回选择保留的输入。保存始终由用户单独触发。
       record.value = data;

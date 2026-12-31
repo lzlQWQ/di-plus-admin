@@ -906,9 +906,15 @@
     const targets = isEnable ? enableTargets.value : disableTargets.value;
     if (!targets.length || actionSubmitting.value) return;
     const actionLabel = isEnable ? '启用' : '停用';
+    const selected = list.selected.length;
+    const sameStatus = list.selected.filter((row) => row.status === targetStatus).length;
+    const unknown = selected - targets.length - sameStatus;
+    const reason = (sameStatus ? `，跳过 ${sameStatus} 家已${actionLabel}的加工厂` : '') + (unknown ? `，另有 ${unknown} 家状态不明，已跳过` : '');
     Modal.confirm({
-      title: `确认批量${actionLabel}加工厂？`,
-      content: `即将${actionLabel} ${targets.length} 条符合前置状态的加工厂记录（不会修改其收款账户状态）。`,
+      title: `确认${actionLabel} ${targets.length} 家加工厂？`,
+      content: `已选 ${selected} 家，将${actionLabel} ${targets.length} 家${reason}。收款账户状态不变。`,
+      okText: `${actionLabel} ${targets.length} 家`,
+      cancelText: '取消',
       onOk: async () => {
         if (actionSubmitting.value || !canEdit('status') || !(isEnable ? canEnable.value : canDisable.value)) return;
         if (canSeeAdmission.value && targets.some((row) => row.admitted !== false)) return;

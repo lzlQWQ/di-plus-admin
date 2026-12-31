@@ -221,10 +221,10 @@
     itemColumns.value = permittedColumns(nextColumns, (c) => allowed.has(c.dataIndex));
   }
 
-  async function ensureRightClean(): Promise<boolean> {
+  async function ensureRightClean(destination: string): Promise<boolean> {
     if (routePanel.value?.saving) return false;
     if (!routePanel.value?.hasUnsavedChanges()) return true;
-    return await routePanel.value.requestClose();
+    return await routePanel.value.requestClose(destination);
   }
 
   async function loadItemPage(retain = false) {
@@ -267,14 +267,14 @@
   }
 
   async function handleSearch() {
-    if (!(await ensureRightClean())) return;
+    if (!(await ensureRightClean('查询'))) return;
     query.pageNum = 1;
     await loadItemPage();
   }
 
   async function handleReset() {
     extensionFilter.value = undefined;
-    if (!(await ensureRightClean())) return;
+    if (!(await ensureRightClean('重置'))) return;
     query.code = undefined;
     query.name = undefined;
     query.categoryId = undefined;
@@ -286,7 +286,7 @@
   }
 
   async function handlePageChange(pageNum: number, pageSize: number) {
-    if (!(await ensureRightClean())) return;
+    if (!(await ensureRightClean('翻页'))) return;
     query.pageNum = pageNum;
     query.pageSize = pageSize;
     await loadItemPage();
@@ -294,7 +294,7 @@
 
   async function handleSelectItem(row: ProductItemRouteItemSummaryVO) {
     if (selectedItemId.value === row.id) return;
-    if (!(await ensureRightClean())) return;
+    if (!(await ensureRightClean('切换'))) return;
     selectedItemId.value = row.id;
   }
 
