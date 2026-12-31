@@ -67,11 +67,87 @@ export interface ItemImage extends Partial<Identity> {
   file?: UploadPreviewFile;
   imageType: number;
   sortOrder: number;
+  readonly approvedFlag?: boolean;
 }
+export type FileGroup = 'images' | 'attachments';
+export interface FileReviewKey {
+  imageId?: Id;
+  fileId: Id;
+  version: number;
+}
+export interface FileReviewRow extends FileReviewKey {
+  readonly approvedFlag: boolean;
+}
+export interface FileSelection {
+  checked: ReadonlySet<Id>;
+  disabled: boolean;
+  toggle: (fileId: Id, checked: boolean) => void;
+}
+
+export function canViewFileReviews(user: {
+  permissionsReady?: boolean;
+  hasPermission: (permission: string) => boolean;
+  canViewField: (resource: string, field: string) => boolean;
+}, group: FileGroup) {
+  return user.permissionsReady !== false && user.hasPermission('product:item:query') && user.canViewField('productItem', group) &&
+    user.canViewField(group === 'images' ? 'productItemImage' : 'productItemAttachment', 'approvedFlag');
+}
+
+/** 使用持久化关联定位，附件状态的返回顺序和预览权限均不影响匹配。缺项或重复时不猜测。 */
+export function fileReviewRows(item: Partial<Item>, group: FileGroup): Map<Id, FileReviewRow> | undefined {
+  const rows = new Map<Id, FileReviewRow>();
+  const validId = (value?: Id): value is Id => typeof value === 'string' && /^[1-9]\d*$/.test(value);
+  const validVersion = (value?: number): value is number => value != null && Number.isInteger(value) && value >= 0;
+  if (group === 'images') {
+    const ids = new Set<Id>();
+    for (const { id, fileId, version, approvedFlag } of item.images ?? []) {
+      if (!validId(id) || !validId(fileId) || !validVersion(version) || typeof approvedFlag !== 'boolean' ||
+          rows.has(fileId) || ids.has(id)) return;
+      ids.add(id);
+      rows.set(fileId, { imageId: id, fileId, version, approvedFlag });
+    }
+  } else {
+    const reviews = item.attachmentReviews ?? [];
+    const byId = new Map(reviews.map((entry) => [entry.fileId, entry]));
+    if (reviews.length !== byId.size || reviews.length !== (item.attachments?.length ?? 0)) return;
+    for (const fileId of item.attachments ?? []) {
+      const row = byId.get(fileId);
+      if (!validId(fileId) || rows.has(fileId) || !row || !validVersion(row.version) || typeof row.approvedFlag !== 'boolean') return;
+      rows.set(fileId, { fileId, version: row.version, approvedFlag: row.approvedFlag });
+    }
+  }
+  return rows;
+}
+
+/** 以详情原值核对已审行。可增删未审行，但保留下来的旧行不能跨越已审行。 */
+export function fileEditConflict(original: Item, draft: Draft, group: FileGroup) {
+  const imageFields = ({ id, version, fileId, imageType, sortOrder }: ItemImage) => ({ id, version, fileId, imageType, sortOrder });
+  const images = group === 'images';
+  const before = images ? (original.images ?? []).map(imageFields) : original.attachments ?? [];
+  const after = images ? draft.images.map(imageFields) : draft.attachments;
+  if (draftValue(before) === draftValue(after)) return false;
+  if (original[`${group}ApprovedFlag`]) return true;
+  const oldIds = images ? (original.images ?? []).map(row => row.fileId) : original.attachments ?? [];
+  const newIds = images ? draft.images.map(row => row.fileId) : draft.attachments;
+  const approved = images ? original.images : original.attachmentReviews;
+  for (const row of approved ?? []) {
+    if (!row.approvedFlag) continue;
+    const oldIndex = oldIds.indexOf(row.fileId);
+    const newIndex = newIds.indexOf(row.fileId);
+    if (oldIndex < 0 || newIndex < 0 || newIndex !== newIds.lastIndexOf(row.fileId)) return true;
+    if (images && draftValue(before[oldIndex]) !== draftValue(after[newIndex])) return true;
+    if (newIds.some((id, index) => oldIds.includes(id) && (oldIds.indexOf(id) < oldIndex) !== (index < newIndex))) return true;
+    // 图片还会按排序号落库，不能仅对比当前数组次序。同序号的创建时间及主键由服务端最终复核。
+    if (images && draft.images.some((image, index) => oldIds.includes(image.fileId) &&
+        (index < newIndex ? image.sortOrder > draft.images[newIndex].sortOrder : image.sortOrder < draft.images[newIndex].sortOrder))) return true;
+  }
+  return false;
+}
+
 // 替换图片会建立新的附件关系。只保留未改动行的关联 ID 和版本。
 export function replacePhoto(images: ItemImage[], type: number, row?: ItemImage, file?: UploadPreviewFile): ItemImage[] {
   const index = row ? images.indexOf(row) : images.length;
-  if (index < 0 || (file && !file.id) || (row && file?.id === row.fileId)) return images;
+  if (index < 0 || row?.approvedFlag || (file && !file.id) || (row && file?.id === row.fileId)) return images;
   const next = images.slice();
   if (file?.id) {
     const sortOrder = row?.sortOrder ?? 1 + Math.max(0, ...images.filter((img) => img.imageType === type).map((img) => img.sortOrder));
@@ -267,6 +343,7 @@ export interface Item extends ItemFields, Identity {
   crafts?: { position?: string; instruction?: string }[];
   attachments?: string[];
   attachmentFiles?: UploadPreviewFile[];
+  readonly attachmentReviews?: ReadonlyArray<Omit<FileReviewRow, 'imageId'>>;
   factories?: ItemFactory[];
   materials?: StyleMaterial[];
   brands?: ItemBrand[];
@@ -373,7 +450,7 @@ export function copyDraft(source: Item, writable: FieldCheck): Draft {
   const {
     orderAllowedFlag: _allowed, orderAllowedTime: _time, approvedFlag: _approved,
     measurementsApprovedFlag: _measurements, craftsApprovedFlag: _crafts,
-    designFlag: _design, quoteSubmittedFlag: _submitted, ...business
+    designFlag: _design, quoteSubmittedFlag: _submitted, attachmentReviews: _reviews, ...business
   } = source;
   const copy = draftOf(structuredClone(business));
   // 主表扩展值由 design.reset 按当前授权和布局带入，业务草稿不保留第二份未裁剪原值。
@@ -398,6 +475,7 @@ export function copyDraft(source: Item, writable: FieldCheck): Draft {
   delete copy.partsApprovedFlag;
   delete copy.imagesApprovedFlag;
   delete copy.attachmentsApprovedFlag;
+  copy.images = copy.images.map(({ approvedFlag: _approved, ...image }) => image);
   for (const row of copy.materials) {
     delete row.confirmation;
     if (!writable('alternateColor', 'productMaterialConfirmation')) delete row.alternateColor;
@@ -553,6 +631,7 @@ export function buildItemInput(draft: Draft, original: Item | undefined, edit: F
   const before = details(draftOf(original), edit, canStatus, original);
   for (const key of Object.keys(next) as (keyof typeof next)[]) {
     if (!edit(key) || technicalGroupLocked(original, key)) continue;
+    if (original && (key === 'images' || key === 'attachments') && fileEditConflict(original, draft, key)) continue;
     if (prepare && !['images','attachments'].includes(key)) {
       const clean=[...next[key]] as object[];
       prepare(key,draft,original,clean);

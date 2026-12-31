@@ -7,6 +7,7 @@ import { defineComponent, h, ref, ssrContextKey } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { itemApi } from '/@/api/business/product/item/item-api';
 import { putRequest } from '/@/lib/axios';
+import { fileEditConflict, fileReviewRows } from '/@/api/business/product/item/item-model';
 import { buildItemInput, copyDraft, draftOf, identity, matchingChildSku, replacePhoto, skuLabel, usageTotals, materialProblem, type Draft, type Item } from '/@/api/business/product/item/item-model';
 import { useRowColumns } from '/@/components/business/design/row-columns';
 import type { provideDesign, Visible } from '/@/components/business/design/page-design';
@@ -102,6 +103,77 @@ const item: Item = {
 };
 
 describe('款号编辑契约', () => {
+  it('按行审核只传主档和文件关联身份，技术附件不带图片主键和审核结果', async () => {
+    const fileId = '9223372036854775771', imageId = '9223372036854775772', ownerSetId = '9223372036854775773';
+    const input = { ...item, ownerSetId, rows: [{ fileId, imageId, version: 0, approvedFlag: true, file: { id: fileId } }] };
+    await itemApi.imagesRowApprove(input);
+    await itemApi.imagesRowRevoke(input);
+    await itemApi.attachmentsRowApprove(input);
+    await itemApi.attachmentsRowRevoke(input);
+    const image = { ...identity(input), rows: [{ fileId, imageId, version: 0 }] };
+    const attachment = { ...identity(input), rows: [{ fileId, version: 0 }] };
+    expect(putRequest).toHaveBeenNthCalledWith(1, '/admin/product/item/images/rows/approve', image);
+    expect(putRequest).toHaveBeenNthCalledWith(2, '/admin/product/item/images/rows/revoke', image);
+    expect(putRequest).toHaveBeenNthCalledWith(3, '/admin/product/item/attachments/rows/approve', attachment);
+    expect(putRequest).toHaveBeenNthCalledWith(4, '/admin/product/item/attachments/rows/revoke', attachment);
+  });
+  it('新增、复制、普通保存不上传审核状态，原件及已有行的排序与版本保留', () => {
+    const source = {
+      ...item, imagesApprovedFlag: false, attachmentsApprovedFlag: false,
+      images: [{ id: '123', version: 5, fileId: '451', imageType: 3, sortOrder: 9, approvedFlag: true }],
+      attachments: ['501'], attachmentReviews: [{ fileId: '501', version: 7, approvedFlag: true }],
+    };
+    const copy = copyDraft(source, allow);
+    expect(copy).not.toHaveProperty('attachmentReviews');
+    expect(copy.images).toEqual([{ fileId: '451', imageType: 3, sortOrder: 9 }]);
+    expect(copy.attachments).toEqual(['501']);
+    expect(JSON.stringify(buildItemInput(copy, undefined, allow, true))).not.toMatch(/approvedFlag|attachmentReviews|imagesApprovedFlag/);
+    expect(replacePhoto(source.images, 3, source.images[0])).toBe(source.images);
+    expect(replacePhoto(source.images, 3, source.images[0], { id: '452' })).toBe(source.images);
+    const draft = draftOf(structuredClone(source));
+    draft.images = replacePhoto(draft.images, 3, undefined, { id: '452' });
+    draft.attachments.push('502');
+    const input = buildItemInput(draft, source, allow, true);
+    expect(input).toEqual({ ...identity(source), attachments: ['501', '502'], images: [
+      { id: '123', version: 5, fileId: '451', imageType: 3, sortOrder: 9 }, { fileId: '452', imageType: 3, sortOrder: 10 },
+    ] });
+    expect(source.images[0].approvedFlag).toBe(true);
+  });
+  it('未知、重复和错配的文件关系不能参与审核', () => {
+    const image = { fileId: '4', id: '6', imageType: 1, sortOrder: 2, approvedFlag: false, version: 0 };
+    const review = { fileId: '4', approvedFlag: false, version: 0 };
+    expect(fileReviewRows({ images: [image] }, 'images')?.get('4')?.imageId).toBe('6');
+    for (const wrong of [{ id: undefined }, { version: -1 }, { approvedFlag: undefined }, { fileId: '' }]) {
+      expect(fileReviewRows({ images: [{ ...image, ...wrong }] }, 'images')).toBeUndefined();
+    }
+    expect(fileReviewRows({ images: [image, { ...image, fileId: '5' }] }, 'images')).toBeUndefined();
+    expect(fileReviewRows({ images: [image, { ...image, id: '7' }] }, 'images')).toBeUndefined();
+    expect(fileReviewRows({ attachments: ['5'], attachmentReviews: [review] }, 'attachments')).toBeUndefined();
+    expect(fileReviewRows({ attachments: ['4', '5'], attachmentReviews: [review, review] }, 'attachments')).toBeUndefined();
+  });
+  it('不能在已审行两侧交换原有行或修改用途和排序，允许移除未审前行', () => {
+    const ids = ['41', '42', '43'];
+    const source = { ...item, attachments: ids, images: ids.map((fileId, index) => ({
+      fileId, id: '7' + index, imageType: 3, sortOrder: index + 4, version: 0, approvedFlag: index === 1,
+    })), attachmentReviews: ids.map((fileId, index) => ({ fileId, version: 0, approvedFlag: index === 1 })) };
+    const draft = draftOf(structuredClone(source));
+    draft.images.reverse();
+    draft.attachments.reverse();
+    expect(fileEditConflict(source, draft, 'images')).toBe(true);
+    expect(fileEditConflict(source, draft, 'attachments')).toBe(true);
+    expect(buildItemInput(draft, source, allow, true)).toEqual({});
+    draft.images = structuredClone(source.images);
+    draft.images[0].sortOrder = 10;
+    expect(fileEditConflict(source, draft, 'images')).toBe(true);
+    draft.images = source.images.slice(1);
+    draft.attachments = ids.slice(1);
+    expect(fileEditConflict(source, draft, 'images')).toBe(false);
+    expect(fileEditConflict(source, draft, 'attachments')).toBe(false);
+    for (const altered of [{ imageType: 2 }, { sortOrder: 2 }, { id: '99' }, { version: 2 }, { fileId: '99' }]) {
+      draft.images[0] = { ...source.images[1], ...altered };
+      expect(fileEditConflict(source, draft, 'images')).toBe(true);
+    }
+  });
   it('尺寸表、工艺说明独立审核与反审核仅提交主键、版本和所属套装', async () => {
     const child = { ...item, ownerSetId: '9223372036854775701', craftsApprovedFlag: true, measurementsApprovedFlag: true };
     await itemApi.measurementsApprove(item);
@@ -485,6 +557,40 @@ describe('款号主客户与分客户款号（B22）', () => {
     panel.unmount();
     return value;
   }
+  it('款图页按真实关联勾选，已审行禁换图和删除，未审核行保持可编辑', async () => {
+    permState.permissions.add('product:item:query');
+    const photos = ['32', '33'].map((fileId, index) => ({ fileId, file: { id: fileId }, id: '41' + index,
+      version: 0, imageType: 3, sortOrder: index + 1, approvedFlag: index === 0 }));
+    const original = { ...item, images: photos, imagesApprovedFlag: false };
+    const draft = draftOf(structuredClone(original));
+    const host = node('photos');
+    const toggle = vi.fn();
+    const panel = mountWithStubs(ItemOverview, { existing: true, active: false, original, modelValue: draft, photoHost: host,
+      readonly: false, selection: { checked: new Set(['32']), disabled: false, toggle } });
+    await settle();
+    const entries = all(host).filter(el => el.type === 'product-photo' && el.props.file);
+    expect(entries.map(el => el.props.editable)).toEqual([false, true]);
+    entries[0].props.onChange({ id: '77' });
+    expect(draft.images[0].fileId).toBe('32');
+    const checks = all(host).filter(el => el.type === 'checkbox');
+    expect(checks.map(el => el.props.checked)).toEqual([true, false]);
+    checks[1].props.onClick();
+    expect(toggle).toHaveBeenCalledWith('33', true);
+    entries[1].props.onChange();
+    expect(draft.images.map(row => row.fileId)).toEqual(['32']);
+    panel.unmount();
+  });
+  it('缺组状态权仍可看获权行审核情况，概览亦锁住已审图', async () => {
+    permState.permissions.add('product:item:query');
+    permState.hiddenFields.add('productItem.imagesApprovedFlag');
+    const original = { ...item, images: [{ id: '32', fileId: '61', version: 0, imageType: 1, sortOrder: 1, approvedFlag: true }] };
+    const panel = mountWithStubs(ItemOverview, { existing: true, original, modelValue: draftOf(original), readonly: false });
+    await settle();
+    expect(content(panel.root)).toContain('已审核');
+    expect(all(panel.root).find(el => el.type === 'product-photo' && el.props.label === '正面')?.props.editable).toBe(false);
+    expect(all(panel.root).find(el => el.type === 'checkbox')).toBeUndefined();
+    panel.unmount();
+  });
 
   it('品牌与客户读取来源主键，关联行号不作来源，展示不改变草稿和提交内容', async () => {
     const modelValue = draftOf(structuredClone(withCustomers));

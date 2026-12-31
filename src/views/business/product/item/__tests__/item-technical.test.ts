@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, reactive, ref } from 'vue';
 import { all, click, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
-import { draftOf, type Draft } from '/@/api/business/product/item/item-model';
+import { draftOf, type Draft, type FileSelection, type Item } from '/@/api/business/product/item/item-model';
 import { designKey, type provideDesign } from '/@/components/business/design/page-design';
 import ItemTechnical from '/@/views/business/product/item/components/item-technical.vue';
 
@@ -66,11 +66,11 @@ async function pick(parent: TestNode, ...indices: number[]) {
   table(parent)['row-selection'].onChange(indices.map((index) => ids[index]));
   await settle();
 }
-function mount(fields = ['measurements'], readonly = false, draft: Draft = draftOf()) {
+function mount(fields = ['measurements'], readonly = false, draft: Draft = draftOf(), original?: Item, selection?: FileSelection) {
   const root = node('root');
   const model = reactive(draft);
   const pending = vi.fn();
-  const app = renderer.createApp(ItemTechnical, { modelValue: model, fields, readonly, onPending: pending });
+  const app = renderer.createApp(ItemTechnical, { modelValue: model, fields, readonly, original, selection, onPending: pending });
   app.provide(designKey, {
     rowFields: ref([
       {
@@ -80,7 +80,7 @@ function mount(fields = ['measurements'], readonly = false, draft: Draft = draft
       },
     ]),
   } as unknown as ReturnType<typeof provideDesign>);
-  for (const name of ['space', 'card', 'button', 'modal', 'select', 'input-number', 'textarea', 'popconfirm', 'pagination', 'alert', 'spin', 'input-search'])
+  for (const name of ['space', 'card', 'button', 'modal', 'select', 'input-number', 'textarea', 'popconfirm', 'pagination', 'alert', 'spin', 'input-search', 'tag', 'checkbox'])
     app.component('a-' + name, container(name));
   app.component(
     'a-table',
@@ -339,6 +339,48 @@ describe('款号尺寸与工艺整表', () => {
     expect(model.attachments).toEqual(ids);
     expect(model.attachmentFiles).toEqual(files);
     expect(pending).not.toHaveBeenCalled();
+  });
+  it('同名附件用文件主键匹配状态，无预览的行仍有勾选，增删未审核附件保留其余顺序', async () => {
+    const ids = ['9223372036854775751', '9223372036854775752', '9223372036854775753'];
+    const saved = { id: '743', version: 5, attachments: ids, attachmentsApprovedFlag: false,
+      attachmentFiles: ids.slice(0, 2).map(id => ({ id, fileName: '同名.pdf' })).reverse(),
+      attachmentReviews: ids.map((fileId, i) => ({ fileId, version: i, approvedFlag: i !== 0 })).reverse(),
+    };
+    const toggle = vi.fn();
+    const { root, model } = mount(['attachments'], false, draftOf(structuredClone(saved)), saved,
+      { checked: new Set([ids[1]]), disabled: false, toggle });
+    const checks = nodes(root, 'checkbox');
+    expect(checks.map(el => content(el).trim())).toEqual(['未审核', '已审核', '已审核']);
+    expect(checks.map(el => el.props.checked)).toEqual([false, true, false]);
+    checks[2].props['onUpdate:checked'](true);
+    expect(toggle).toHaveBeenCalledWith(ids[2], true);
+    expect(nodes(root, 'button').map(el => el.props['aria-label'])).toEqual(['移除技术附件 1']);
+    expect(content(root)).toContain('技术附件 3');
+    const upload = nodes(root, 'upload').at(-1)!.props;
+    expect(upload['max-upload-size']).toBe(17);
+    upload.onChange([{ id: ids[2] }]);
+    expect(model.attachments).toEqual(ids);
+    upload.onChange([{ id: '444' }]);
+    await settle();
+    expect(model.attachments).toEqual([...ids, '444']);
+    await click(root, '移除');
+    expect(model.attachments).toEqual([ids[1], ids[2], '444']);
+    expect(model.attachmentFiles?.map(file => file.id)).toEqual([ids[1], '444']);
+    expect(nodes(root, 'button')).toHaveLength(0);
+    expect(saved.attachments).toEqual(ids);
+  });
+  it('没有行状态查看权时保留原附件编辑权限，整组审核独立限制编辑', async () => {
+    access.hidden.add('approvedFlag');
+    const saved = { id: '743', version: 5, attachments: ['21'], attachmentFiles: [{ id: '21' }] };
+    const { root, model } = mount(['attachments'], false, draftOf(saved));
+    expect(nodes(root, 'tag')).toHaveLength(0);
+    expect(nodes(root, 'button')).toHaveLength(1);
+    const remove = first(root, 'button').props.onClick;
+    model.attachmentsApprovedFlag = true;
+    await settle();
+    expect(nodes(root, 'button')).toHaveLength(0);
+    remove();
+    expect(model.attachments).toEqual(['21']);
   });
   it('技术附件仍按原上传授权回传文件 ID，权限撤销不覆盖先前关联', async () => {
     const { root, model, pending } = mount(['attachments']);

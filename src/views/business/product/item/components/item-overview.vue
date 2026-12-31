@@ -2,16 +2,24 @@
   <section class="item-overview" aria-label="款号概览">
     <Teleport :to="photoHost || 'body'" :disabled="!photoHost">
     <div v-if="view('images')" class="photos" data-change-field="images">
-      <ProductPhoto
-        v-for="(slot, index) in slots"
-        :key="slot.key"
-        :label="slot.title"
-        :width="photoHost ? 160 : slot.row && index === 0 ? 124 : slots.length > 3 ? 76 : 94"
-        :file="slot.row?.file"
-        :editable="editable"
-        @pending="emit('pending', $event)"
-        @change="changePhoto(slot.type, slot.row, $event)"
-      />
+      <div v-for="(slot, index) in slots" :key="slot.key" class="photo-entry">
+        <ProductPhoto
+          :label="slot.title"
+          :width="photoHost ? 160 : slot.row && index === 0 ? 124 : slots.length > 3 ? 76 : 94"
+          :file="slot.row?.file"
+          :editable="canEditPhoto(slot.row)"
+          @pending="emit('pending', $event)"
+          @change="changePhoto(slot.type, slot.row, $event)"
+        />
+        <template v-if="slot.row?.id && showStatus">
+          <a-checkbox v-if="selection && photoHost" :checked="selection.checked.has(slot.row.fileId)"
+            :disabled="selection.disabled || !reviews?.has(slot.row.fileId)" :aria-label="'选择' + slot.title"
+            @update:checked="selection.toggle(slot.row.fileId, $event)">
+            {{ status(slot.row) }}
+          </a-checkbox>
+          <a-tag v-else :color="reviews?.get(slot.row.fileId)?.approvedFlag ? 'green' : undefined">{{ status(slot.row) }}</a-tag>
+        </template>
+      </div>
     </div>
     </Teleport>
     <div v-if="existing" class="identity">
@@ -61,7 +69,8 @@
   import { computed } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import {
-    fieldNames, replacePhoto, type Draft, type ItemBrand, type ItemColor, type ItemCustomer, type ItemImage, type ItemSize, type StyleMaterial,
+    canViewFileReviews, fileReviewRows, fieldNames, replacePhoto, type Draft, type Item, type FileSelection,
+    type ItemBrand, type ItemColor, type ItemCustomer, type ItemImage, type ItemSize, type StyleMaterial,
   } from '/@/api/business/product/item/item-model';
   import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { referenceText, useItemColors, useItemSizes } from './variant-reference';
@@ -69,7 +78,9 @@
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import { ITEM_IMAGES } from '/@/constants/business/product/item/item-const';
 
-  const props = withDefaults(defineProps<{ readonly: boolean; existing: boolean; photoHost?: HTMLElement; active?: boolean }>(), { active: true });
+  const props = withDefaults(defineProps<{
+    readonly: boolean; existing: boolean; photoHost?: HTMLElement; active?: boolean; original?: Item; selection?: FileSelection;
+  }>(), { active: true });
   const emit = defineEmits<{ pending: [busy: boolean] }>();
   const draft = defineModel<Draft>({ required: true });
   const user = useUserStore();
@@ -124,7 +135,20 @@
     const price = displayDecimal(source.purchasePrice);
     return source.purchaseUnit && user.canViewField('materialItem', 'purchaseUnitId') ? price + ' / ' + source.purchaseUnit : price;
   });
-  const editable = computed(() => !props.readonly && !draft.value.imagesApprovedFlag && view('images') && user.canEditField('productItem', 'images'));
+  const source = computed(() => props.original ?? draft.value);
+  const showStatus = computed(() => props.existing && canViewFileReviews(user, 'images'));
+  const reviews = computed(() => showStatus.value ? fileReviewRows(source.value, 'images') : undefined);
+  function status(row: ItemImage) {
+    const saved = reviews.value?.get(row.fileId);
+    return saved && saved.imageId === row.id ? (saved.approvedFlag ? '已审核' : '未审核') : '待核对';
+  }
+  const editable = computed(() => !props.readonly && !source.value.imagesApprovedFlag && view('images') && user.canEditField('productItem', 'images'));
+  function canEditPhoto(row?: ItemImage) {
+    if (!editable.value) return false;
+    if (!row?.id || !showStatus.value) return true;
+    const saved = reviews.value?.get(row.fileId);
+    return !!saved && saved.imageId === row.id && !saved.approvedFlag;
+  }
   const slots = computed(() => {
     const images = draft.value.images;
     return ITEM_IMAGES.flatMap(({ type, title, limit }) => {
@@ -142,7 +166,7 @@
     }).sort((a, b) => Number(!!b.row) - Number(!!a.row));
   });
   function changePhoto(type: number, row?: ItemImage, file?: UploadPreviewFile) {
-    if (editable.value) draft.value.images = replacePhoto(draft.value.images, type, row, file);
+    if (canEditPhoto(row)) draft.value.images = replacePhoto(draft.value.images, type, row, file);
   }
   const facts = computed(() => {
     const item = draft.value;
@@ -187,6 +211,12 @@
     flex-wrap: wrap;
     overflow-x: auto;
     padding: 0 6px 4px 0;
+  }
+  .photo-entry {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    :deep(.ant-tag) { margin-inline-end: 0; }
   }
   .identity {
     flex: 1;

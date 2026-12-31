@@ -4,10 +4,15 @@ import { getDownload, getRequest, postRequest, putRequest, deleteRequest } from 
 import type { Id } from '/@/types/id';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
-import type { ItemFlowInput, Item, ItemInput, ItemQuery, Identity, Combination, Mapping, ProductOption, OptionInput, Sku } from './item-model';
+import type { ItemFlowInput, Item, ItemInput, ItemQuery, Identity, Combination, Mapping, ProductOption, OptionInput, Sku, FileReviewKey } from './item-model';
 import { identity } from './item-model';
 
 type Result<T = void> = Promise<ResponseModel<T>>;
+type FileReviewInput = Identity & { rows: FileReviewKey[] };
+function reviewBody(input: FileReviewInput, images: boolean) {
+  const rows = input.rows.map(({ imageId, fileId, version }) => images ? { imageId, fileId, version } : { fileId, version });
+  return { ...identity(input), rows };
+}
 export const itemApi = {
   volumes: (rows: { id: Id; version: number; volume: string }[]) => putRequest('/admin/product/item/volumes', { rows }) as unknown as Result,
   formalize: (input: ItemFlowInput) => putRequest('/admin/product/item/formalizations', input) as unknown as Result,
@@ -46,6 +51,10 @@ export const itemApi = {
     putRequest('/admin/product/item/attachments/approve', { id, version, ownerSetId }) as unknown as Result,
   attachmentsRevoke: ( { id, version, ownerSetId }: Identity) =>
     putRequest('/admin/product/item/attachments/revoke', { id, version, ownerSetId }) as unknown as Result,
+  imagesRowApprove: (input: FileReviewInput) => putRequest('/admin/product/item/images/rows/approve', reviewBody(input, true)) as unknown as Result,
+  imagesRowRevoke: (input: FileReviewInput) => putRequest('/admin/product/item/images/rows/revoke', reviewBody(input, true)) as unknown as Result,
+  attachmentsRowApprove: (input: FileReviewInput) => putRequest('/admin/product/item/attachments/rows/approve', reviewBody(input, false)) as unknown as Result,
+  attachmentsRowRevoke: (input: FileReviewInput) => putRequest('/admin/product/item/attachments/rows/revoke', reviewBody(input, false)) as unknown as Result,
   measurementsApprove: (row: Identity) => putRequest('/admin/product/item/measurements/approve', identity(row)) as unknown as Result,
   measurementsRevoke: (row: Identity) => putRequest('/admin/product/item/measurements/revoke', identity(row)) as unknown as Result,
   craftsApprove: (row: Identity) => putRequest('/admin/product/item/crafts/approve', identity(row)) as unknown as Result,

@@ -1,8 +1,8 @@
 import { TableOperator } from '/@/test-utils/reference-layout';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, reactive, ref, watch } from 'vue';
-import { all, click, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
-import type { Draft, Item } from '/@/api/business/product/item/item-model';
+import { all, click, container, content, node, rendererWithTargets, settle, type TestNode } from '/@/test-utils/renderer';
+import type { Draft, FileSelection, Item } from '/@/api/business/product/item/item-model';
 import type { Visible } from '/@/components/business/design/page-design';
 import { savedRows } from '../components/saved-position';
 import ItemForm from '../form.vue';
@@ -19,6 +19,12 @@ const api = vi.hoisted(() => ({
   measurementsRevoke: vi.fn(),
   craftsApprove: vi.fn(),
   craftsRevoke: vi.fn(),
+  imagesRowApprove: vi.fn(),
+  imagesRowRevoke: vi.fn(),
+  attachmentsRowApprove: vi.fn(),
+  attachmentsRowRevoke: vi.fn(),
+  imagesApprove: vi.fn(),
+  attachmentsApprove: vi.fn(),
   imagesRevoke: vi.fn(),
   partsRevoke: vi.fn(),
   attachmentsRevoke: vi.fn(),
@@ -88,7 +94,9 @@ vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: Tabl
 vi.mock('/@/components/framework/enable-switch/index.vue', () => ({ default: 'switch' }));
 vi.mock('/@/components/framework/record-list/record-preview.vue', () => ({ default: 'preview' }));
 vi.mock('../components/item-overview.vue', () => ({ default: 'overview' }));
-vi.mock('../components/item-fields.vue', () => ({ default: 'fields' }));
+vi.mock('../components/item-fields.vue', () => ({
+  default: defineComponent({ setup: (_, { slots }) => () => h('fields', slots.adjacent?.()) }),
+}));
 vi.mock('../components/item-variants.vue', () => ({ default: 'variants' }));
 vi.mock('../components/item-factories.vue', () => ({ default: 'factories' }));
 vi.mock('../components/item-relations.vue', () => ({ default: 'relations' }));
@@ -158,8 +166,8 @@ const staff = reactive({
   hasPermission(permission: string) {
     return !this.denied.has(permission);
   },
-  canViewField(_resource: string, field: string) {
-    return !this.hidden.has(field);
+  canViewField(resource: string, field: string) {
+    return !this.hidden.has(field) && !this.hidden.has(resource + '.' + field);
   },
   canEditField(_resource: string, field: string) {
     return !this.locked.has(field) && !this.hidden.has(field);
@@ -189,7 +197,7 @@ let unmount: () => void;
 const first = (root: TestNode, tag: string) => all(root).find((el) => el.type === tag)!;
 async function start(input?: Item, copying = false, initialDesignFlag?: boolean) {
   const root = node('root');
-  const app = renderer.createApp(ItemForm, { onReloadList: api.reload, initialDesignFlag });
+  const app = rendererWithTargets(new Map([['body', node('body')]])).createApp(ItemForm, { onReloadList: api.reload, initialDesignFlag });
   for (const tag of [
     'alert',
     'tooltip',
@@ -250,6 +258,197 @@ beforeEach(() => {
   api.map.mockResolvedValue({ data: undefined });
 });
 afterEach(() => unmount?.());
+
+describe('款图与技术附件按行审核', () => {
+  const ids = ['9223372036854775789', '9223372036854775790'];
+  const ownerSetId = '9223372036854775785';
+  const files = (version = 7, approvedFlag = false, extra: Partial<Item> = {}) => record({
+    version, ownerSetId, imagesApprovedFlag: false, attachmentsApprovedFlag: false,
+    images: ids.map((fileId, i) => ({ id: '91' + i, fileId, imageType: 3, version: version - 7 + i, sortOrder: i + 1, approvedFlag })),
+    attachments: ids,
+    attachmentReviews: ids.map((fileId, i) => ({ fileId, version: version - 7 + i, approvedFlag })).reverse(),
+    ...extra,
+  });
+  const selection = (root: TestNode): FileSelection => all(root).find(el => ['overview', 'technical'].includes(el.type) && el.props.selection)!.props.selection;
+  const button = (root: TestNode, label: string) => all(root).find(el => el.type === 'button' && content(el).trim() === label);
+  it.each([['images', '款图'], ['attachments', '技术附件']] as const)('%s 已审送审主档上的审批员能连续审核与反审核，勾选和页签保留', async (key, label) => {
+    staff.denied.add('product:item:update');
+    staff.locked.add(key);
+    const status = { approvedFlag: true, orderAllowedFlag: true, quoteSubmittedFlag: true };
+    const { root, panel, selectTab, tab, draft, props } = await start(files(7, false, status));
+    await selectTab(key);
+    expect(button(root, label + '审核')).toBeUndefined();
+    expect(button(root, '审核所选' + label)?.props.disabled).toBe(true);
+    for (const id of ids) selection(root).toggle(id, true);
+    selection(root).toggle(ids[0], true);
+    selection(root).toggle('999', true);
+    await settle();
+    expect(button(root, '反审核所选' + label)?.props.disabled).toBe(true);
+    await click(root, '审核所选' + label);
+    expect(content(root)).toContain('共 2');
+    expect(await panel.beforeLeave()).toBe(false);
+    await selectTab('base');
+    expect(tab()).toBe(key);
+    api.detail.mockResolvedValueOnce({ data: files(8, true, status) });
+    await click(root, '确认审核所选' + label);
+    const request = (version: number) => ({ id: longId, version, ownerSetId, rows: ids.map((fileId, i) => ({
+      ...(key === 'images' ? { imageId: '91' + i } : {}), fileId, version: version - 7 + i,
+    })) });
+    expect(api[`${key}RowApprove`]).toHaveBeenCalledWith(request(7));
+    expect(api.detail).toHaveBeenLastCalledWith(longId, ownerSetId);
+    expect(api.reload).toHaveBeenCalledWith(ownerSetId);
+    expect(draft().version).toBe(8);
+    expect(selection(root).checked).toEqual(new Set(ids));
+    await click(root, '反审核所选' + label);
+    api.detail.mockResolvedValueOnce({ data: files(9, false, status) });
+    await click(root, '确认反审核所选' + label);
+    expect(api[`${key}RowRevoke`]).toHaveBeenCalledWith(request(8));
+    expect(tab()).toBe(key);
+    expect(props().open).toBe(true);
+    expect(draft().version).toBe(9);
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.force).not.toHaveBeenCalled();
+  });
+  it('整组已审先撤整组，整组操作同步全部行，原先无行权限仍能整组审核', async () => {
+    const { root, selectTab, draft } = await start(files(7, true, { imagesApprovedFlag: true }));
+    await selectTab('images');
+    expect(selection(root).disabled).toBe(true);
+    expect(content(root)).toContain('请先撤销整组审核');
+    await click(root, '款图撤审');
+    expect(content(root)).toContain('包含未勾选的明细');
+    api.detail.mockResolvedValueOnce({ data: files(8) });
+    await click(root, '确认款图撤审');
+    expect(api.imagesRevoke).toHaveBeenCalledWith({ id: longId, version: 7, ownerSetId });
+    expect(selection(root).disabled).toBe(false);
+    staff.hidden.add('productItemImage.approvedFlag');
+    await settle();
+    expect(button(root, '审核所选款图')).toBeUndefined();
+    await click(root, '款图审核');
+    const hidden = files(9, false, { imagesApprovedFlag: true });
+    hidden.images = hidden.images!.map(({ approvedFlag: _hidden, ...row }) => row);
+    api.detail.mockResolvedValueOnce({ data: hidden });
+    await click(root, '确认款图审核');
+    expect(draft().version).toBe(9);
+  });
+  it('停用主档和不完整的行状态不能提交，复制后不继承已审核的行身份', async () => {
+    const { root, selectTab, panel, draft } = await start(files(7, false, { disabledFlag: true }));
+    await selectTab('attachments');
+    expect(selection(root).disabled).toBe(true);
+    expect(content(root)).toContain('停用款号不能审核');
+    api.detail.mockResolvedValueOnce({ data: files(8, false, { attachmentReviews: [] }) });
+    await panel.showModal({ id: longId, ownerSetId });
+    await selectTab('attachments');
+    expect(selection(root).disabled).toBe(true);
+    expect(content(root)).toContain('明细状态不完整');
+    api.detail.mockResolvedValueOnce({ data: files(9, true) });
+    await panel.showModal({ id: longId, ownerSetId }, true);
+    await selectTab('images');
+    expect(button(root, '审核所选款图')).toBeUndefined();
+    expect(draft().attachmentReviews).toBeUndefined();
+    expect(draft().images[0]).not.toHaveProperty('approvedFlag');
+    expect(draft().images[0]).not.toHaveProperty('id');
+  });
+  it('提交后等待回读期间避免重复提交，撤权后旧响应不回填', async () => {
+    const { root, selectTab, draft, panel } = await start(files());
+    await selectTab('attachments');
+    selection(root).toggle(ids[0], true);
+    await settle();
+    await click(root, '审核所选技术附件');
+    let resolve!: (response: { data: Item }) => void;
+    api.detail.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    const submit = button(root, '确认审核所选技术附件')!;
+    const request = submit.props.onClick();
+    await settle();
+    await submit.props.onClick();
+    expect(panel.busy).toBe(true);
+    expect(api.attachmentsRowApprove).toHaveBeenCalledTimes(1);
+    expect(api.attachmentsRowApprove).toHaveBeenCalledWith({ id: longId, version: 7, ownerSetId, rows: [{ fileId: ids[0], version: 0 }] });
+    staff.permissionVersion++;
+    resolve({ data: files(8, true) });
+    await request;
+    await settle();
+    expect(draft().id).toBeUndefined();
+    expect(api.success).not.toHaveBeenCalled();
+    expect(button(root, '确认审核所选技术附件')).toBeUndefined();
+  });
+  it('禁止未保存附件、混合状态、外组选择，权限变更清理待确认的旧操作', async () => {
+    const row = files();
+    row.images![1] = { ...row.images![1], approvedFlag: true };
+    const { root, draft, selectTab, panel } = await start(row);
+    await selectTab('images');
+    const previous = selection(root);
+    ids.forEach(id => previous.toggle(id, true));
+    await settle();
+    expect(content(root)).toContain('请分别选择');
+    expect(button(root, '审核所选款图')?.props.disabled).toBe(true);
+    await selectTab('attachments');
+    previous.toggle(ids[1], true);
+    expect(selection(root).checked.size).toBe(0);
+    selection(root).toggle(ids[0], true);
+    await settle();
+    design.patch.value = { ext_note: ['待保存'] };
+    await settle();
+    expect(button(root, '审核所选技术附件')?.props.disabled).toBe(true);
+    design.patch.value = {};
+    await settle();
+    await click(root, '审核所选技术附件');
+    const oldConfirm = button(root, '确认审核所选技术附件')!;
+    draft().attachments.push('998');
+    await settle();
+    await oldConfirm.props.onClick();
+    expect(api.attachmentsRowApprove).not.toHaveBeenCalled();
+    draft().attachments.pop();
+    staff.denied.add('product:item:attachmentsRowApprove');
+    await settle();
+    expect(button(root, '确认审核所选技术附件')).toBeUndefined();
+    await oldConfirm.props.onClick();
+    expect(api.attachmentsRowApprove).not.toHaveBeenCalled();
+    expect(await panel.beforeLeave()).toBe(true);
+    staff.hidden.add('attachmentsApprovedFlag');
+    await settle();
+    expect(button(root, '反审核所选技术附件')).toBeUndefined();
+  });
+  it('业务失败保留原选择，回读行版本、关联或状态不符时只允许再次读取', async () => {
+    const { root, selectTab, draft } = await start(files());
+    await selectTab('images');
+    selection(root).toggle(ids[0], true);
+    await settle();
+    await click(root, '审核所选款图');
+    api.imagesRowApprove.mockRejectedValueOnce({ code: 30001 });
+    await click(root, '确认审核所选款图');
+    expect(selection(root).checked.has(ids[0])).toBe(true);
+    api.detail.mockResolvedValueOnce({ data: files(7, true, { version: 8 }) });
+    await click(root, '确认审核所选款图');
+    expect(button(root, '确认审核所选款图')).toBeUndefined();
+    expect(draft().version).toBe(7);
+    expect(selection(root).disabled).toBe(true);
+    const other = files(8, true);
+    other.images![0].id = '888';
+    for (const data of [other, files(8), files(8, true, { imagesApprovedFlag: true })]) {
+      api.detail.mockResolvedValueOnce({ data });
+      await click(root, '重新读取');
+      expect(draft().version).toBe(7);
+    }
+    api.detail.mockResolvedValueOnce({ data: files(8, true) });
+    await click(root, '重新读取');
+    expect(draft().version).toBe(8);
+    expect(api.imagesRowApprove).toHaveBeenCalledTimes(2);
+  });
+  it.each([true, false])('主档已审 %s 时不能删除锁定行，允许保留锁定行后修改其他字段', async (approvedFlag) => {
+    const row = files(7, true, { approvedFlag, ownerSetId: undefined });
+    const { draft, save, tab } = await start(row);
+    draft().name = '已调整';
+    draft().attachments.shift();
+    await save();
+    expect(tab()).toBe('attachments');
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.force).not.toHaveBeenCalled();
+    draft().attachments.unshift(ids[0]);
+    api.detail.mockResolvedValueOnce({ data: { ...row, version: 8, name: '已调整' } });
+    await save();
+    expect(approvedFlag ? api.force : api.update).toHaveBeenCalledWith({ id: longId, version: 7, name: '已调整' });
+  });
+});
 
 describe('尺寸表和工艺说明独立审核', () => {
   const tech = (more: Partial<Item> = {}) => record({

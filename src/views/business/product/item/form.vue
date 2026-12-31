@@ -36,6 +36,15 @@
         </a-alert>
         <a-alert v-else-if="stale" type="warning" show-icon message="记录已变化或保存结果未知。请核对修改，关闭后重新查询，避免重复提交。" />
         <a-alert v-else-if="editNotice" type="info" show-icon :message="editNotice" />
+        <a-space v-if="filePanel && filePanel.actions.length" wrap class="file-actions">
+          <span>{{ filePanel.title }}已选 {{ selectedFiles.length }} {{ filePanel.unit }}</span>
+          <a-button v-for="action in filePanel.actions" :key="action.command" :disabled="!!fileBlocked(action.approve) || !!pendingReview"
+            :title="fileBlocked(action.approve) || undefined" :data-design-button="action.label" @click="reviewFiles(action.approve)">
+            {{ action.label }}
+          </a-button>
+          <a-button v-if="selectedFiles.length" type="link" :disabled="locked" @click="checkedFiles = new Set()">清空选择</a-button>
+          <span v-if="fileHint && !busy" role="status">{{ fileHint }}</span>
+        </a-space>
         <a-tabs :active-key="tab" @change="changeTab" :destroy-inactive-tab-pane="false" class="item-tabs">
           <a-tab-pane key="base" tab="基本信息">
             <div class="narrow-links">
@@ -55,7 +64,9 @@
                     <ItemVariants ref="variants" :active="tab === 'base' || tab === 'variants'" :blocked="dirty || stale || locked" :compact="tab !== 'variants'" @expand="toggleVariants" v-model="draft" :original="original" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
                   </Teleport>
                   <a-card v-if="view('images') || original" class="item-overview-card" size="small" title="款号概览">
-                    <ItemOverview :active="tab === 'base'" :photo-host="tab === 'images' ? photoHost : undefined" v-model="draft" :readonly="readonly || busy || stale" :existing="!!original" @pending="pendingPhoto" />
+                    <ItemOverview :active="tab === 'base'" :photo-host="tab === 'images' ? photoHost : undefined" v-model="draft"
+                      :original="original" :selection="tab === 'images' ? fileSelection : undefined"
+                      :readonly="readonly || busy || stale || !!pendingReview" :existing="!!original" @pending="pendingPhoto" />
                   </a-card>
                 </template>
               </ItemFields>
@@ -113,7 +124,8 @@
           </a-tab-pane>
           <a-tab-pane v-for="section in techSections" :key="section.key" :tab="section.title">
             <ItemTechnical ref="technicalPanels" :original="original" :retaining="busy" :fields="section.fields" v-model="draft"
-              :readonly="readonly || busy || stale || (section.key === 'attachments' && !!original?.attachmentsApprovedFlag)" @pending="pendingPhoto" />
+              :selection="tab === 'attachments' && section.key === tab ? fileSelection : undefined"
+              :readonly="readonly || busy || stale || !!pendingReview || (section.key === 'attachments' && !!original?.attachmentsApprovedFlag)" @pending="pendingPhoto" />
           </a-tab-pane>
           <a-tab-pane v-if="original && !original.ownerSetId && measureVisible()" key="measure" tab="尺寸与充绒">
             <ItemMeasure :active="tab === 'measure'" ref="measurePanel" :capture-scroll="captureScroll" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
@@ -171,13 +183,33 @@
         <a-checkbox v-model:checked="clearLoss" :disabled="sampleLocked || !sampleOptions.length">清空本次回拷的损耗率</a-checkbox>
       </a-space>
     </a-modal>
-    <a-modal v-if="pendingReview && review?.permitted" open :title="'确认' + review.label" :width="440"
+    <a-modal v-if="pendingReview?.files && filePanel && pendingFileAction" open :title="'确认' + pendingFileAction.label" :width="440"
+      :mask-closable="false" :closable="!busy" :keyboard="!busy" @cancel="cancelReview">
+      <p class="review-subject">
+        确认{{ pendingFileAction.approve ? '审核' : '反审核' }}<template v-if="view('code') && original?.code">【{{ original.code }}】</template>
+        <template v-else>当前款号的</template>所选{{ filePanel.title }}（共 {{ pendingReview.files.length }} {{ filePanel.unit }}）？
+      </p>
+      <p>{{ pendingFileAction.approve ? '已审核行将锁定。' : '反审核后仍需具备编辑权限才能修改。' }}本次不改变整组审核状态。</p>
+      <a-alert v-if="fileBlocked(pendingFileAction.approve) && !busy" type="warning" :message="fileBlocked(pendingFileAction.approve)" show-icon />
+      <template #footer>
+        <div style="text-align: left">
+          <a-space>
+            <a-button :disabled="busy" @click="cancelReview">取消</a-button>
+            <a-button type="primary" :loading="busy" :disabled="!!fileBlocked(pendingFileAction.approve)" @click="submitFiles">
+              确认{{ pendingFileAction.label }}
+            </a-button>
+          </a-space>
+        </div>
+      </template>
+    </a-modal>
+    <a-modal v-if="pendingReview && !pendingReview.files && review?.permitted" open :title="'确认' + review.label" :width="440"
       :mask-closable="false" :closable="!busy" :keyboard="!busy" @cancel="cancelReview">
       <p class="review-subject">
         确认{{ review.approved ? '反审核' : '审核' }}<template v-if="view('code') && original?.code">【{{ original.code }}】</template>
         <template v-else>当前款号的</template>{{ review.title }}（共 {{ review.count }} {{ review.unit }}）？
       </p>
       <p v-if="!review.count">本组历史明细为空。本次只解除审核锁，不会新增或恢复明细。</p>
+      <p v-else-if="review.files">本次会{{ review.approved ? '反审核' : '审核' }}全部{{ review.title }}，包含未勾选的明细。</p>
       <p v-else>{{ review.approved ? '反审核后，仍须具备款号和明细的编辑权限才能修改。' : '审核后，本组明细和动态字段将锁定。' }}</p>
       <a-alert v-if="reviewBlocked && !busy" type="warning" :message="reviewBlocked" show-icon />
       <template #footer>
@@ -245,7 +277,8 @@
   import ItemFields from './components/item-fields.vue';
   import ItemVariants from './components/item-variants.vue';
   import ItemRelations from './components/item-relations.vue';
-  import { copyDraft, materialProblem, technicalGroupLocked } from '/@/api/business/product/item/item-model';
+  import { canViewFileReviews, copyDraft, fileEditConflict, fileReviewRows, materialProblem, technicalGroupLocked,
+    type FileGroup, type FileReviewRow, type FileSelection } from '/@/api/business/product/item/item-model';
   import ItemTechnical from './components/item-technical.vue';
   import ItemMeasure, { measureVisible } from './components/item-measure.vue';
   import ItemPacking, { packingVisible } from './components/item-packing.vue';
@@ -327,7 +360,7 @@
   }
   const samplePanels = ref<InstanceType<typeof SampleList>[]>([]);
   const sampleOpen = computed(() => samplePanels.value.some(sheet => sheet.locked));
-  const pendingReview = shallowRef<{ row: Item; command: string }>();
+  const pendingReview = shallowRef<{ row: Item; command: string; files?: FileReviewRow[] }>();
   const processing = computed(() => !!uploads.value || busy.value || !!specs.value?.locked || sampleOpen.value || techPanels().some((child) => child?.saving));
   const locked = computed(() => !!pendingReview.value || processing.value);
   const stale = ref(false);
@@ -577,8 +610,88 @@
     const unit = group === 'images' ? '张' : group === 'attachments' ? '份' : '行';
     const permitted = user.permissionsReady !== false && (technical || edit(group)) &&
       user.hasPermission('product:item:query') && user.hasPermission('product:item:' + command);
-    return { flag, technical, title, approved, command, label, count: row[group]?.length ?? 0, unit, permitted };
+    const files: FileGroup | undefined = group === 'images' || group === 'attachments' ? group : undefined;
+    return { flag, files, technical, title, approved, command, label, count: row[group]?.length ?? 0, unit, permitted };
   });
+  const checkedFiles = shallowRef(new Set<string>());
+  const filePanel = computed(() => {
+    const group = review.value?.files;
+    const row = original.value;
+    if (!group || !row || !review.value || !canViewFileReviews(user, group)) return;
+    const { title, unit, approved } = review.value;
+    const actions = [true, false].map(approve => ({
+      command: `${group}Row${approve ? 'Approve' : 'Revoke'}` as const, approve,
+      label: (approve ? '审核所选' : '反审核所选') + title,
+    })).filter(action => user.hasPermission('product:item:' + action.command));
+    return { group, row, title, unit, approved, actions, rows: fileReviewRows(row, group) };
+  });
+  const selectedFiles = computed(() => [...(filePanel.value?.rows?.values() ?? [])].filter(row => checkedFiles.value.has(row.fileId)));
+  const fileHint = computed(() => {
+    const panel = filePanel.value;
+    if (!panel) return '';
+    if (actionBlocked.value) return actionBlocked.value;
+    if (panel.row.disabledFlag) return '停用款号不能审核或反审核';
+    if (panel.approved) return '请先撤销整组审核';
+    if (!panel.rows) return '明细状态不完整，请重新读取款号';
+    if (!panel.rows.size) return '请先添加并保存' + panel.title;
+    if (!selectedFiles.value.length) return '请勾选已保存的' + panel.title;
+    if (selectedFiles.value.some(row => row.approvedFlag !== selectedFiles.value[0].approvedFlag)) return '请分别选择已审核或未审核的明细';
+    if (!panel.actions.some(action => action.approve !== selectedFiles.value[0].approvedFlag)) return '所选明细没有可用的操作';
+    return '';
+  });
+  const fileSelection = computed<FileSelection | undefined>(() => {
+    const panel = filePanel.value;
+    if (!panel?.actions.length) return;
+    const disabled = !!actionBlocked.value || !!pendingReview.value || !!panel.row.disabledFlag || panel.approved || !panel.rows;
+    return {
+      disabled, checked: checkedFiles.value,
+      toggle(fileId, checked) {
+        if (disabled || locked.value || actionBlocked.value || filePanel.value !== panel || !panel.rows?.has(fileId)) return;
+        const next = new Set(checkedFiles.value);
+        if (checked) next.add(fileId);
+        else next.delete(fileId);
+        checkedFiles.value = next;
+      },
+    };
+  });
+  function fileBlocked(approve: boolean) {
+    const panel = filePanel.value;
+    if (!panel?.actions.some(action => action.approve === approve)) return '当前没有操作权限';
+    if (fileHint.value) return fileHint.value;
+    const rows = selectedFiles.value;
+    if (rows.length !== checkedFiles.value.size || !rows.length || rows.some(row => row.approvedFlag === approve)) {
+      return approve ? '请选择未审核的明细' : '请选择已审核的明细';
+    }
+    return '';
+  }
+  const pendingFileAction = computed(() => filePanel.value?.actions.find(action => action.command === pendingReview.value?.command));
+  function reviewFiles(approve: boolean) {
+    const panel = filePanel.value;
+    const action = panel?.actions.find(entry => entry.approve === approve);
+    if (!panel || !action || locked.value || fileBlocked(approve) || !isCurrentSession(session)) return;
+    pendingReview.value = { row: panel.row, command: action.command, files: selectedFiles.value.map(row => ({ ...row })) };
+  }
+  function verifyFiles(row: Item, group: FileGroup, previous: FileReviewRow[], approve: boolean, whole: boolean) {
+    const current = fileReviewRows(row, group);
+    return !!current && (!whole || current.size === previous.length) && previous.every(before => {
+      const next = current.get(before.fileId);
+      return next && next.imageId === before.imageId && next.approvedFlag === approve && next.version > before.version;
+    });
+  }
+  async function submitFiles() {
+    const pending = pendingReview.value;
+    const panel = filePanel.value;
+    const action = pendingFileAction.value;
+    if (!pending?.files || pending.row !== original.value || !panel || !action || fileBlocked(action.approve) ||
+        draftValue(pending.files) !== draftValue(selectedFiles.value)) return;
+    const files = pending.files;
+    const rows = files.map(({ approvedFlag: _status, ...key }) => key);
+    const done = await changeState((row) => itemApi[action.command]({ ...identity(row), rows }), action.label + '成功', {
+      before: pending.row, section: true, verify: row => row[`${panel.group}ApprovedFlag`] === false &&
+        verifyFiles(row, panel.group, files, action.approve, false),
+    });
+    if (done !== undefined && pendingReview.value === pending) pendingReview.value = undefined;
+  }
   const reviewBlocked = computed(() => {
     const target = review.value;
     if (!target?.permitted) return '当前没有操作权限';
@@ -590,8 +703,8 @@
   async function reviewSection() {
     const target = review.value;
     if (!target?.permitted || reviewBlocked.value || !original.value || pendingReview.value) return;
-    // 技术组逐次确认。原三组保留有明细时的操作，历史空组解除审核锁前补充确认。
-    if (target.technical || !target.count) pendingReview.value = { row: original.value, command: target.command };
+    // 图片、附件的整组操作会同步每行状态，明确确认范围后再执行。
+    if (target.technical || target.files || !target.count) pendingReview.value = { row: original.value, command: target.command };
     else await changeState((row) => itemApi[target.command](identity(row)), target.label + '成功');
   }
   function cancelReview() {
@@ -602,8 +715,11 @@
     const target = review.value;
     if (!pending || pending.row !== original.value || !target?.permitted ||
       target.command !== pending.command || reviewBlocked.value) return;
+    const group = target.files;
+    const files = group && canViewFileReviews(user, group) ? fileReviewRows(pending.row, group) : undefined;
     const done = await changeState((row) => itemApi[target.command](identity(row)), target.label + '成功', {
-      before: pending.row, section: true, verify: (row) => row[target.flag] === !target.approved,
+      before: pending.row, section: true, verify: (row) => row[target.flag] === !target.approved &&
+        (!group || !files || verifyFiles(row, group, [...files.values()], !target.approved, true)),
     });
     if (done !== undefined && pendingReview.value === pending) pendingReview.value = undefined;
   }
@@ -781,7 +897,19 @@
   const refreshSaved = () => refreshRecord(true);
   const tab = ref('base');
   watch(() => review.value?.permitted && review.value.command, (command) => {
-    if (pendingReview.value?.command !== command) pendingReview.value = undefined;
+    if (!pendingReview.value?.files && pendingReview.value?.command !== command) pendingReview.value = undefined;
+  });
+  watch(filePanel, (panel, previous) => {
+    if (pendingReview.value?.files && !pendingFileAction.value) pendingReview.value = undefined;
+    const keep = new Set<string>();
+    if (panel && previous && panel.group === previous.group && panel.row.id === previous.row.id &&
+        panel.row.ownerSetId === previous.row.ownerSetId && panel.actions.length && !panel.approved) {
+      for (const id of checkedFiles.value) {
+        const current = panel.rows?.get(id);
+        if (current && previous.rows?.get(id)?.imageId === current.imageId) keep.add(id);
+      }
+    }
+    checkedFiles.value = keep;
   });
   const title = computed(() =>
     !ready.value ? '款号档案' : !original.value ? (readbackNotice.value ? '款号档案' : '新建款号') : '款号档案' + (view('code') && original.value.code ? ' · ' + original.value.code : '')
@@ -820,6 +948,7 @@
   function clearRecord() {
     ++seq;
     pendingReview.value = undefined;
+    checkedFiles.value = new Set();
     loading.value = false;
     busy.value = false;
     ready.value = false;
@@ -947,6 +1076,13 @@
       if (new Set(customerIds).size !== customerIds.length) return invalid('relations', '关联客户不能重复');
       if (user.canViewField('productItemCustomer', 'primaryFlag') && d.customers.filter((row) => row.primaryFlag).length !== 1)
         return invalid('relations', '已选客户须指定且仅指定一个主客户');
+    }
+    if (original.value) {
+      for (const group of ['images', 'attachments'] as const) {
+        if (edit(group) && fileEditConflict(original.value, d, group)) {
+          return invalid(group, '已审核的' + (group === 'images' ? '款图' : '技术附件') + '不能移除、替换或重排，请先反审核');
+        }
+      }
     }
     if (edit('parts') && d.parts.some((row) => !row.childItemId && !row.childName?.trim())) return invalid('parts', '内建子款须填写款名');
     return true;
