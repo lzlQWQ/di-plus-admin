@@ -15,6 +15,7 @@ vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurren
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: report } }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
+    permissionsReady: true,
     hasPermission: () => access.query,
     canViewField: (resource: string, field: string) => !access.hidden.has(resource + '.' + field),
     canEditField: (resource: string, field: string) => !access.denied.has(resource + '.' + field),
@@ -75,7 +76,7 @@ function mount(item: Item = original, disabled = false) {
   const choose = async (id: string | undefined = '200', clear = false) => {
     await settle();
     const value = clear ? undefined : id;
-    find('group')!['onUpdate:value'](value);
+    // CommonSelect 自己将底层 change 转成选值更新和带标签的 option-change。
     find('group')!.onChange(value);
     await settle();
   };

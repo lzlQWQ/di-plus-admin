@@ -7,11 +7,11 @@ import SampleField from '../field.vue';
 
 vi.mock('/@/lib/axios', () => ({ postRequest: vi.fn() }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
-const calendar = vi.hoisted(() => ({ allowed: true }));
+const calendar = vi.hoisted(() => ({ allowed: true, schedule: false }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
-    hasPermission: (key: string) => key === 'basic:workday:query',
+    hasPermission: (key: string) => key === 'basic:workday:query' || (key === 'sample:schedule:query' && calendar.schedule),
     canViewField: (module: string, field: string) => module === 'workday' && (field === 'day' || calendar.allowed),
   }),
 }));
@@ -36,6 +36,7 @@ afterEach(() => {
   cleanups.splice(0).forEach((cleanup) => cleanup());
   vi.clearAllMocks();
   calendar.allowed = true;
+  calendar.schedule = false;
 });
 function mount(component: typeof ReviewEvidence | typeof SchedulePlan | typeof SampleField, props: Record<string, unknown>) {
   const root = node('root');
@@ -132,7 +133,18 @@ describe('返修操作', () => {
     await click(limited.root, '自动排程');
     expect(limited.find('radio-group')).toBeUndefined();
   });
+  it('无排期查询权限时不能展开或加载返修行', async () => {
+    const onChange = vi.fn();
+    const { find } = mount(SampleField, { kind: 'schedule', row: {}, field: 'repairLineId', label: '返修意见', parent: '12', onChange });
+    await settle();
+    expect(find('select').props.disabled).toBe(true);
+    find('select').props.onDropdownVisibleChange(true);
+    await settle();
+    expect(lookup).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+  });
   it('大批量带入的返修行按需查询，选择同时带入字符串关联键与可见名称', async () => {
+    calendar.schedule = true;
     const onChange = vi.fn();
     lookup.mockResolvedValueOnce([{ value: '9012381238123812351', label: '左袖 · 偏短' }]);
     const { find } = mount(SampleField, { kind: 'schedule', row: {}, field: 'repairLineId', label: '返修意见', parent: '12', onChange });

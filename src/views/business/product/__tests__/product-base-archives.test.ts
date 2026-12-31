@@ -540,7 +540,7 @@ afterEach(() => {
 });
 
 it('打印单保存后带回单号、明细主键和最新版本，第二次保存只更新同一单据', async () => {
-  for (const key of ['label:query', 'label:add', 'label:update', 'label:clear', 'barcode:query', 'item:query']) {
+  for (const key of ['label:query', 'label:add', 'label:update', 'label:clear', 'barcode:query', 'item:query', 'item:queryFormalItem']) {
     permState.permissions.add('product:' + key);
   }
   const sheet = {

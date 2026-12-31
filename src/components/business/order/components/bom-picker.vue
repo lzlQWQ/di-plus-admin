@@ -908,7 +908,7 @@
         const source = order.value;
         if (!source?.id) matched = false;
         else {
-          const response = await queryPlan({ pageNum: 1, pageSize: 1, orderId: source.id });
+          const response = await queryPlan({ pageNum: 1, pageSize: PAGE_SIZE, orderId: source.id });
           if (!valid(seq)) return;
           const latest = response.data?.list?.[0];
           if (!latest || response.data.list.length !== 1 || latest.id !== source.id || latest.version !== source.version) matched = false;
