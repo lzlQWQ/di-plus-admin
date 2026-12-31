@@ -96,8 +96,12 @@ export interface CommonSelectParams extends Pick<NoticeOptionQuery, 'id' | 'sour
   requireMainRow?: boolean;
 }
 
-async function sampleOptions(field: 'employeeId' | 'warehouseId', { keyword, selectedId }: CommonSelectParams = {}) {
+// 只有分两次读取的下拉需要在请求间复查原会话和原选中键。守卫在组件内传入，不是业务参数。
+type StillCurrent = () => boolean;
+
+async function sampleOptions(field: 'employeeId' | 'warehouseId', { keyword, selectedId }: CommonSelectParams = {}, current?: StillCurrent) {
   const { data } = await mpsSampleApi.options(field, { keyword });
+  if (current && !current()) return [];
   if (!selectedId || data.some(option => option.value === selectedId)) return data;
   // 精确复核历史关联只返回一个候选，不能取代可供改选的完整搜索结果。
   const { data: selected } = await mpsSampleApi.options(field, { selectedId });
@@ -106,11 +110,12 @@ async function sampleOptions(field: 'employeeId' | 'warehouseId', { keyword, sel
 
 /** 平铺远程候选的统一加载入口。 */
 export const COMMON_SELECT_LOADER_MAP = {
-  schedule: async (params?: CommonSelectParams) => {
+  schedule: async (params?: CommonSelectParams, current?: StillCurrent) => {
     const { scheduleField: field, scheduleFactoryId, keyword, selectedId } = params ?? {};
     if (!field || (field === 'lineId' && !scheduleFactoryId)) return [];
     const api = supplyApi('Schedule');
     const { data } = await api.options(field, { keyword, parent: field === 'lineId' ? scheduleFactoryId : undefined });
+    if (current && !current()) return [];
     // 从生产订单带入时，按生产明细主键单独复核，不用订单号或行号猜测。
     if (field === 'productionId' && selectedId && !data.some((row) => row.value === selectedId)) {
       const selected = await api.options(field, { parent: selectedId });
@@ -118,8 +123,9 @@ export const COMMON_SELECT_LOADER_MAP = {
     }
     return data;
   },
-  taskProduction: async ({ keyword, selectedId }: CommonSelectParams = {}) => {
+  taskProduction: async ({ keyword, selectedId }: CommonSelectParams = {}, current?: StillCurrent) => {
     const { data } = await taskApi.options(keyword);
+    if (current && !current()) return [];
     const options = data.map(({ id, orderNo }) => ({ value: id, label: orderNo }));
     if (selectedId && !options.some((entry) => entry.value === selectedId)) {
       const { data: selected } = await taskApi.options(undefined, selectedId);
@@ -128,11 +134,12 @@ export const COMMON_SELECT_LOADER_MAP = {
     }
     return options;
   },
-  mpsSampleEmployee: (params?: CommonSelectParams) => sampleOptions('employeeId', params),
-  mpsSampleWarehouse: (params?: CommonSelectParams) => sampleOptions('warehouseId', params),
-  mpsProduction: async (params?: CommonSelectParams) => {
+  mpsSampleEmployee: (params?: CommonSelectParams, current?: StillCurrent) => sampleOptions('employeeId', params, current),
+  mpsSampleWarehouse: (params?: CommonSelectParams, current?: StillCurrent) => sampleOptions('warehouseId', params, current),
+  mpsProduction: async (params?: CommonSelectParams, current?: StillCurrent) => {
     const { keyword, selectedId } = params ?? {};
     const { data } = await mpsApi.sources(keyword);
+    if (current && !current()) return [];
     const options = data.map(({ id, orderNo }) => ({ value: id, label: orderNo }));
     // 当前单据可能不在首屏，精确回显不能限制关键字检索。
     if (selectedId && !options.some((entry) => entry.value === selectedId)) {
@@ -155,10 +162,11 @@ export const COMMON_SELECT_LOADER_MAP = {
     const { data } = await sampleApi('schedule').options(params.repairField, params.keyword, params.repairParent);
     return data.map(({ id, label }) => ({ value: id, label }));
   },
-  salesOrder: async (params?: CommonSelectParams) => {
+  salesOrder: async (params?: CommonSelectParams, current?: StillCurrent) => {
     if (!params?.salesField) return [];
     // 按主键回显与模糊搜索分开。直接附带主键会让替换客户或规格时始终只能选回原值。
     const { data } = await salesApi.options(params.salesField, params.keyword);
+    if (current && !current()) return [];
     const options = data.map(({ id, label }) => ({ value: id, label }));
     if (params.selectedId && !options.some((item) => item.value === params.selectedId)) {
       const { data: selected } = await salesApi.options(params.salesField, undefined, params.selectedId);

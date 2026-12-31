@@ -15,7 +15,11 @@ import { COMMON_SELECT_LOADER_MAP, excludeOptions } from '/@/components/system/c
 
 const business = vi.hoisted(() => ({ inspection: vi.fn(), finance: vi.fn(), month: vi.fn() }));
 const production = vi.hoisted(() => ({ sources: vi.fn(), notice: vi.fn(), materialMonth: vi.fn() }));
+const linked = vi.hoisted(() => ({ sample: vi.fn(), sales: vi.fn(), tasks: vi.fn() }));
 vi.mock('/@/lib/axios', () => ({}));
+vi.mock('/@/api/business/mps/sample/sample-api', () => ({ mpsSampleApi: { options: linked.sample } }));
+vi.mock('/@/api/business/sales/order/order-api', () => ({ salesApi: { options: linked.sales } }));
+vi.mock('/@/api/business/tasks/tasks-api', () => ({ taskApi: { options: linked.tasks } }));
 vi.mock('/@/api/business/mps/order/order-api', () => ({ mpsApi: { sources: production.sources } }));
 vi.mock('/@/api/business/notice/notice-api', () => ({
   noticeApi: (kind: string) => ({ options: (params: unknown) => production.notice(kind, params) }),
@@ -48,6 +52,31 @@ vi.mock('/@/api/system/user-group/user-group-api', () => ({ userGroupApi: { quer
 beforeEach(() => vi.clearAllMocks());
 
 describe('通用下拉加载与排除', () => {
+  it.each(['mpsSampleEmployee', 'mpsSampleWarehouse'] as const)('%s 只补入同一授权上下文的精确选中项', async (type) => {
+    const field = type === 'mpsSampleEmployee' ? 'employeeId' : 'warehouseId';
+    const selectedId = '9223372036854775807';
+    const first = { value: '7', label: '当前候选' };
+    const selected = { value: selectedId, label: '当前已选' };
+    linked.sample.mockResolvedValueOnce({ data: [first] }).mockResolvedValueOnce({ data: [first, selected] });
+    const params = { keyword: '候选', selectedId };
+    expect(await COMMON_SELECT_LOADER_MAP[type](params, () => true)).toEqual([first, selected]);
+    expect(linked.sample).toHaveBeenNthCalledWith(1, field, { keyword: '候选' });
+    expect(linked.sample).toHaveBeenNthCalledWith(2, field, { selectedId });
+    linked.sample.mockResolvedValueOnce({ data: [first] });
+    expect(await COMMON_SELECT_LOADER_MAP[type](params, () => false)).toEqual([]);
+    expect(linked.sample).toHaveBeenCalledTimes(3);
+  });
+  it('主查询后撤权或切换单据时，不再用旧选中键发出二次精确查询', async () => {
+    const params = { keyword: '候选', selectedId: '9223372036854775807' };
+    const stale = () => false;
+    const result = { data: [{ id: '7', orderNo: 'MO-7', label: '候选', value: '7' }] };
+    for (const api of [linked.tasks, production.sources, business.inspection, linked.sales]) api.mockResolvedValueOnce(result);
+    expect(await COMMON_SELECT_LOADER_MAP.taskProduction(params, stale)).toEqual([]);
+    expect(await COMMON_SELECT_LOADER_MAP.mpsProduction(params, stale)).toEqual([]);
+    expect(await COMMON_SELECT_LOADER_MAP.schedule({ ...params, scheduleField: 'productionId' }, stale)).toEqual([]);
+    expect(await COMMON_SELECT_LOADER_MAP.salesOrder({ ...params, salesField: 'customerId' }, stale)).toEqual([]);
+    for (const api of [linked.tasks, production.sources, business.inspection, linked.sales]) expect(api).toHaveBeenCalledOnce();
+  });
   it('制单来源分别检索候选和已选生产单，仅回填精确匹配的单号', async () => {
     const selectedId = '9007199254740993002';
     const first = { id: '7', orderNo: 'MO-7' };

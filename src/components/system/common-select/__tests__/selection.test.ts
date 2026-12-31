@@ -12,6 +12,11 @@ vi.mock('../loaders', () => ({
     fabricQualityInspector: vi.fn().mockResolvedValue([]),
     notice: vi.fn().mockResolvedValue([]),
     mpsProduction: vi.fn().mockResolvedValue([]),
+    mpsSampleEmployee: vi.fn().mockResolvedValue([]),
+    mpsSampleWarehouse: vi.fn().mockResolvedValue([]),
+    ruleDepartment: vi.fn().mockResolvedValue([]),
+    deliverySupplier: vi.fn().mockResolvedValue([]),
+    freightSupplier: vi.fn().mockResolvedValue([]),
     stockMaterialMonthWarehouse: vi.fn().mockResolvedValue([]),
     customer: vi.fn().mockResolvedValue([]),
     basicCompany: vi.fn().mockResolvedValue([]),
@@ -40,9 +45,20 @@ const reading = ref(false);
 const allowed = ref(true);
 const sourceAvailable = ref(true);
 const denied = ref(new Set<string>());
+const initial = () => ({
+  id: '81', loginStamp: 'A', departmentId: '3', permissionVersion: '1',
+  permissionsReady: true, permissionRefreshing: false, fieldPermissionMap: new Map<string, boolean>(),
+});
+const profile = reactive(initial());
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
-    permissionsReady: true,
+    get id() { return profile.id; },
+    get loginStamp() { return profile.loginStamp; },
+    get departmentId() { return profile.departmentId; },
+    get permissionVersion() { return profile.permissionVersion; },
+    get fieldPermissionMap() { return profile.fieldPermissionMap; },
+    get permissionsReady() { return profile.permissionsReady; },
+    get permissionRefreshing() { return profile.permissionRefreshing; },
     hasPermission: (permission: string) => !denied.value.has(permission),
     canViewField: (resource: string, key: string) => !denied.value.has(resource + '.' + key),
   }),
@@ -71,6 +87,7 @@ afterEach(() => {
   reading.value = failed.value = false;
   allowed.value = sourceAvailable.value = true;
   denied.value.clear();
+  Object.assign(profile, initial());
   vi.clearAllMocks();
 });
 
@@ -178,6 +195,7 @@ describe('通用下拉单选和多选', () => {
     expect(hidden.select().props.options).toEqual([{ value: id, label: '—', disabled: true }]);
   });
   it('单选沿用字符串值，清空发出undefined', async () => {
+    vi.mocked(COMMON_SELECT_LOADER_MAP.department).mockResolvedValueOnce([{ value: '8', label: '部门乙' }]);
     const view = await mount();
     expect(COMMON_SELECT_LOADER_MAP.department).toHaveBeenCalledOnce();
     expect(view.select().props.value).toBe('90071992547409999');
@@ -189,6 +207,7 @@ describe('通用下拉单选和多选', () => {
   });
 
   it('多选回显字符串数组，选择和清空都发出数组', async () => {
+    vi.mocked(COMMON_SELECT_LOADER_MAP.user).mockResolvedValueOnce([{ value: '8', label: '成员乙' }]);
     const view = await mount(true, ['90071992547409999'], 'user');
     expect(COMMON_SELECT_LOADER_MAP.user).toHaveBeenCalledOnce();
     expect(view.select().props).toMatchObject({ mode: 'multiple', value: ['90071992547409999'] });
@@ -245,7 +264,7 @@ it('缺失候选、历史文字或候选名称等于主键时都不直出主键'
   expect(invalid.select().props.options).toEqual([{ value: id, label: '—' }]);
 });
 
-it('旧式接单公司历史名称按原关联键绑定，换序、移除和增加未知项不会串位', async () => {
+it('旧式接单公司历史名称按原关联键绑定，换序与移除不会串位，未知项不能由旧点击加入', async () => {
   const view = await mount(true, ['8', '9'], 'basicCompany', false, undefined, '锦色、青禾');
   view.select().props.onChange(['9', '8']);
   await settle();
@@ -255,10 +274,11 @@ it('旧式接单公司历史名称按原关联键绑定，换序、移除和增�
   ]);
   view.select().props.onChange(['9', '7']);
   await settle();
-  expect(view.select().props.options).toEqual([
-    { value: '9', label: '青禾（已失效）', disabled: false },
-    { value: '7', label: '—', disabled: false },
-  ]);
+  expect(view.update).toHaveBeenCalledTimes(1);
+  expect(view.select().props.value).toEqual(['9', '8']);
+  view.select().props.onChange(['9']);
+  await settle();
+  expect(view.select().props.options).toEqual([{ value: '9', label: '青禾（已失效）', disabled: false }]);
 });
 
 it('远程多选仅回显当前勾选的授权名称，检索失败时清除旧候选及跨页缓存', async () => {
@@ -335,6 +355,288 @@ async function mountReferences(
   };
   return { root, select, inspect, element, start, query, change, update, optionChange };
 }
+
+describe('通用下拉权限和在途候选', () => {
+  it.each([
+    ['mpsSampleEmployee', 'system:user:query'],
+    ['mpsSampleEmployee', 'mps:sample:query'],
+    ['mpsSampleEmployee', 'systemUser.realName'],
+    ['mpsSampleEmployee', 'mpsSample.employeeId'],
+    ['mpsSampleWarehouse', 'mps:sample:query'],
+    ['mpsSampleWarehouse', 'stock:otherout:query'],
+    ['mpsSampleWarehouse', 'basic:warehouse:query'],
+    ['mpsSampleWarehouse', 'mpsSample.warehouseId'],
+    ['ruleDepartment', 'system:department:query'],
+    ['deliverySupplier', 'partner:supplieraddress:query'],
+    ['deliverySupplier', 'partnerSupplierAddress.supplierId'],
+    ['freightSupplier', 'basic:freight:query'],
+    ['freightSupplier', 'partnerSupplier.name'],
+    ['mpsProduction', 'mps:order:transfer'],
+    ['stockMaterialMonthWarehouse', 'supply:inbound:inventory'],
+    ['fabricQualityInspector', 'supplyFabricQuality.inspectorId'],
+    ['fabricQualitySource', 'supply:fabricquality:transfer'],
+  ] as const)('%s 缺少 %s 时选项不加载且已失效的点击无效', async (type, permission) => {
+    denied.value.add(permission);
+    const view = await mount(false, '8', type, true, { '8': '失效名称' });
+    const loader = vi.mocked(COMMON_SELECT_LOADER_MAP[type]);
+    expect(loader).not.toHaveBeenCalled();
+    expect(view.select().props.disabled).toBe(true);
+    expect(view.select().props.options).toEqual([{ value: '8', label: '—', disabled: true }]);
+    const old = view.select().props.onChange;
+    denied.value.delete(permission);
+    await settle();
+    expect(loader).toHaveBeenCalledOnce();
+    old(undefined);
+    expect(view.update).not.toHaveBeenCalled();
+  });
+  it('人员查询换代时先终止旧选中项的后续读取，按新授权重新取人', async () => {
+    const loader = vi.mocked(COMMON_SELECT_LOADER_MAP.mpsSampleEmployee);
+    const view = await mount(false, '8', 'mpsSampleEmployee', true);
+    const [params, current] = loader.mock.calls[0];
+    expect(params).toEqual({ keyword: '', selectedId: '8' });
+    expect(current?.()).toBe(true);
+    profile.permissionVersion = '2';
+    expect(current?.()).toBe(false);
+    await settle();
+    expect(loader).toHaveBeenCalledTimes(2);
+    expect(loader.mock.calls[1][1]?.()).toBe(true);
+    expect(view.change).not.toHaveBeenCalled();
+  });
+  it('搜索未返回时宿主切换到列表已有的人员，旧人员的补查失效', async () => {
+    const loader = vi.mocked(COMMON_SELECT_LOADER_MAP.mpsSampleEmployee);
+    const selected = ref('8');
+    let finish!: (options: Candidate[]) => void;
+    loader.mockResolvedValueOnce([{ value: '8', label: '甲' }, { value: '9', label: '乙' }])
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce([{ value: '9', label: '乙' }]);
+    const root = node('root');
+    const app = renderer.createApp(defineComponent({
+      setup: () => () => h(CommonSelect, { type: 'mpsSampleEmployee', value: selected.value, remoteSearch: true }),
+    }));
+    app.component('a-select', container('select'));
+    app.component('a-popover', container('popover'));
+    app.mount(root);
+    cleanups.push(() => app.unmount());
+    const select = () => all(root).find((item) => item.type === 'select')!;
+    await settle();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      select().props.onSearch('乙');
+      vi.advanceTimersByTime(260);
+      await settle();
+      const current = loader.mock.calls[1][1];
+      expect(current?.()).toBe(true);
+      selected.value = '9';
+      await settle();
+      expect(current?.()).toBe(false);
+      expect(loader.mock.calls[2][0]).toEqual({ keyword: '乙', selectedId: '9' });
+      finish([{ value: '8', label: '旧结果' }]);
+      await settle();
+      expect(select().props.options).toEqual([{ value: '9', label: '乙' }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('在新的一页可用后，旧页的搜索与选中事件不触发新查询或修改', async () => {
+    const loader = vi.mocked(COMMON_SELECT_LOADER_MAP.department);
+    loader.mockResolvedValueOnce([{ value: '8', label: '第一页' }]).mockResolvedValueOnce([{ value: '9', label: '第二页' }]);
+    const view = await mount(false, '8', 'department', true);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { onSearch, onChange } = view.select().props;
+      onSearch('第二页');
+      vi.advanceTimersByTime(260);
+      await settle();
+      onSearch('第一轮迟到');
+      onChange('9');
+      vi.advanceTimersByTime(260);
+      await settle();
+      expect(loader).toHaveBeenCalledTimes(2);
+      expect(view.change).not.toHaveBeenCalled();
+      view.select().props.onChange('9');
+      expect(view.update).toHaveBeenCalledExactlyOnceWith('9');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('重试中的下拉反复展开不会同时占用多次相同查询', async () => {
+    const loader = vi.mocked(COMMON_SELECT_LOADER_MAP.department);
+    let finish!: (options: Candidate[]) => void;
+    loader.mockRejectedValueOnce(new Error('加载失败')).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const view = await mount();
+    view.select().props.onDropdownVisibleChange(true);
+    view.select().props.onDropdownVisibleChange(false);
+    view.select().props.onDropdownVisibleChange(true);
+    expect(loader).toHaveBeenCalledTimes(2);
+    finish([{ value: '8', label: '新候选' }]);
+    await settle();
+    expect(view.select().props.options[0].label).toBe('新候选');
+  });
+  it('同一岗位缩小范围后清掉候选、已选和浮层名称，保留宿主主键，当前授权回读后才可切换', async () => {
+    const view = await mountReferences([{ value: '8', label: '原客户' }, { value: '9', label: '原候选' }]);
+    await view.inspect(true);
+    expect(content(view.root)).toContain('原客户');
+    const stale = view.select().onChange;
+    const loader = vi.mocked(COMMON_SELECT_LOADER_MAP.customer);
+    let finish!: (options: Candidate[]) => void;
+    loader.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    profile.permissionVersion = '2';
+    stale('9');
+    await settle();
+    expect(view.select().value).toBe('8');
+    expect(view.select().options).toEqual([{ value: '8', label: '—', disabled: true }]);
+    expect(view.element('popover')).toBeUndefined();
+    expect(view.select().title).toBeUndefined();
+    expect(fields[0].rows()).toEqual([]);
+    finish([{ value: '9', label: '当前候选' }]);
+    await settle();
+    expect(loader).toHaveBeenCalledTimes(2);
+    stale('9');
+    view.select().onChange('42');
+    expect(view.change).not.toHaveBeenCalled();
+    expect(view.update).not.toHaveBeenCalled();
+    expect(view.optionChange).not.toHaveBeenCalled();
+    view.select().onChange('9');
+    expect(view.update).toHaveBeenCalledExactlyOnceWith('9');
+    expect(view.optionChange).toHaveBeenCalledExactlyOnceWith('9', '当前候选');
+  });
+  it('范围切换时撤销再恢复，第一轮迟到的同键响应和旧点击都不能复用', async () => {
+    const loader = vi.mocked(COMMON_SELECT_LOADER_MAP.customer);
+    const view = await mountReferences([{ value: '8', label: '第一轮' }]);
+    const previous = view.select().onChange;
+    let finish!: (options: Candidate[]) => void;
+    loader.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    profile.departmentId = '4';
+    await settle();
+    loader.mockResolvedValueOnce([{ value: '8', label: '已恢复' }, { value: '9', label: '允许新选' }]);
+    denied.value.add('customer:archive:query');
+    profile.departmentId = '3';
+    denied.value.delete('customer:archive:query');
+    await settle();
+    finish([{ value: '8', label: '迟到' }]);
+    await settle();
+    expect(view.select().options.map((item: Candidate) => item.label)).toEqual(['已恢复', '允许新选']);
+    previous('9');
+    expect(view.update).not.toHaveBeenCalled();
+    expect(loader).toHaveBeenCalledTimes(3);
+  });
+  it('没有来源查询权和权限同步中均不读，不用历史文字恢复；换账号不沿用旧选中键', async () => {
+    const loader = vi.mocked(COMMON_SELECT_LOADER_MAP.customer);
+    denied.value.add('customer:archive:query');
+    const view = await mount(false, '8', 'customer', true, { '8': '原名称' });
+    expect(view.select().props.disabled).toBe(true);
+    expect(view.select().props.options).toEqual([{ value: '8', label: '—', disabled: true }]);
+    view.select().props.onDropdownVisibleChange(true);
+    denied.value.delete('customer:archive:query');
+    profile.permissionRefreshing = true;
+    await settle();
+    expect(loader).not.toHaveBeenCalled();
+    loader.mockResolvedValueOnce([{ value: '8', label: '核实后名称' }]);
+    profile.permissionVersion = '2';
+    profile.permissionRefreshing = false;
+    await settle();
+    expect(view.select().props.options).toEqual([{ value: '8', label: '核实后名称' }]);
+    profile.id = '82';
+    profile.loginStamp = 'B';
+    await settle();
+    expect(view.select().props.options).toEqual([{ value: '8', label: '—', disabled: true }]);
+    view.select().props.onChange(undefined);
+    expect(view.update).not.toHaveBeenCalled();
+    expect(loader).toHaveBeenCalledTimes(1);
+  });
+  it('多选撤权后清除历史、跨页缓存和潜在失效项，保留原始顺序，重授后只接受当前新增项', async () => {
+    const loader = vi.mocked(COMMON_SELECT_LOADER_MAP.schedule);
+    loader.mockResolvedValueOnce([{ value: '8', label: '第一页' }]).mockResolvedValueOnce([{ value: '9', label: '第二页' }]);
+    const view = await mount(true, ['8', '9', '10'], 'schedule', true, { '10': '停用名称' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      view.select().props.onSearch('下一页');
+      vi.advanceTimersByTime(260);
+      await settle();
+      expect(view.select().props.options.map((item: Candidate) => item.label)).toEqual(['第二页', '第一页', '停用名称']);
+      const old = view.select().props;
+      old.onSearch('旧条件');
+      profile.permissionsReady = false;
+      await settle();
+      old.onSearch('重发');
+      old.onChange([]);
+      vi.advanceTimersByTime(260);
+      await settle();
+      expect(loader).toHaveBeenCalledTimes(2);
+      expect(view.select().props.options.map((item: Candidate) => item.label)).toEqual(['—', '—', '—']);
+      expect(view.select().props.value).toEqual(['8', '9', '10']);
+      loader.mockResolvedValueOnce([{ value: '9', label: '已核第二页' }, { value: '11', label: '新项' }]);
+      profile.permissionsReady = true;
+      await settle();
+      expect(loader).toHaveBeenLastCalledWith({ keyword: '', selectedId: undefined });
+      expect(view.select().props.options.map((item: Candidate) => item.label)).toEqual(['已核第二页', '新项', '—', '—']);
+      old.onChange(['11']);
+      view.select().props.onChange(['9', '12']);
+      expect(view.update).not.toHaveBeenCalled();
+      view.select().props.onChange(['10', '9', '11']);
+      expect(view.update).toHaveBeenCalledExactlyOnceWith(['10', '9', '11']);
+      view.select().props.onChange([]);
+      expect(view.change).toHaveBeenLastCalledWith([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('切页期间不接受旧点击，查询失败和撤权重授都不能从字符串历史标签恢复姓名', async () => {
+    const loader = vi.mocked(COMMON_SELECT_LOADER_MAP.department);
+    loader.mockResolvedValueOnce([{ value: '9', label: '旧候选' }]).mockRejectedValueOnce(new Error('未能复核'));
+    const view = await mount(false, '8', 'department', true, undefined, '历史名称');
+    expect(view.select().props.options[1].label).toContain('历史名称');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const stale = view.select().props.onChange;
+      view.select().props.onSearch('查询');
+      stale('9');
+      profile.permissionVersion = '2';
+      await settle();
+      vi.advanceTimersByTime(280);
+      await settle();
+      expect(loader).toHaveBeenCalledTimes(2);
+      expect(view.select().props.options).toEqual([{ value: '8', label: '—', disabled: true }]);
+      loader.mockResolvedValueOnce([{ value: '9', label: '现候选' }]);
+      view.select().props.onDropdownVisibleChange(true);
+      await settle();
+      stale('9');
+      expect(view.update).not.toHaveBeenCalled();
+      view.select().props.onChange('9');
+      expect(view.change).toHaveBeenCalledExactlyOnceWith('9');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('权限表换代、旧命中停用或排除、选择器卸载后的回调均不写入', async () => {
+    const view = await mountReferences([{ value: '8', label: '旧项' }], { excluded: ['11'] });
+    const loader = vi.mocked(COMMON_SELECT_LOADER_MAP.customer);
+    const candidates: Candidate[] = [
+      { value: '9', label: '停用', disabled: true },
+      { value: '11', label: '排除' },
+      { value: '14', label: '新项' },
+    ];
+    loader.mockResolvedValueOnce(candidates);
+    profile.fieldPermissionMap = new Map();
+    await settle();
+    const events = view.select();
+    events.onChange('9');
+    events.onChange('11');
+    events.onChange('8');
+    expect(view.change).not.toHaveBeenCalled();
+    let reject!: (error: Error) => void;
+    loader.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    profile.permissionVersion = '3';
+    await settle();
+    cleanups.pop()!();
+    reject(new Error('旧请求'));
+    events.onChange('14');
+    await settle();
+    expect(errorReporter.captureError).not.toHaveBeenCalled();
+    expect(view.update).not.toHaveBeenCalled();
+    expect(view.change).not.toHaveBeenCalled();
+  });
+});
 
 describe('共享候选与已选档案只读展示', () => {
   it('单条候选转为已选时即使来源主键集合相同也重新核实动态值', async () => {
@@ -606,16 +908,23 @@ describe('共享候选与已选档案只读展示', () => {
       type: 'salesOrder', params: { salesField: 'costMaterialId' },
     });
     await view.inspect(true);
+    const loader = vi.mocked(COMMON_SELECT_LOADER_MAP.salesOrder);
+    loader.mockResolvedValueOnce([{ value: '8', label: '已核辅料' }]);
     for (const key of ['materialItem.code', 'materialItem.name', 'material:item:query']) {
       denied.value = new Set([key]);
       await settle();
+      expect(view.select().options[0].label).toBe('已核辅料');
+      await view.inspect(true);
       expect(fields.map(field => field.source())).toEqual([undefined, 'materialAccessory']);
       expect(fields.map(field => field.enabled())).toEqual([false, true]);
       expect(content(view.root)).toContain('色组8');
     }
+    loader.mockResolvedValueOnce([{ value: '8', label: '已核面料' }]);
     for (const key of ['materialAccessory.code', 'materialAccessory.name', 'material:accessory:query']) {
       denied.value = new Set([key]);
       await settle();
+      expect(view.select().options[0].label).toBe('已核面料');
+      await view.inspect(true);
       expect(fields.map(field => field.source())).toEqual(['materialItem', undefined]);
       expect(fields.map(field => field.enabled())).toEqual([true, false]);
     }
@@ -627,6 +936,7 @@ describe('共享候选与已选档案只读展示', () => {
     denied.value = new Set(['salesOrder.costs']);
     await settle();
     expect(fields.every(field => !field.source())).toBe(true);
+    expect(loader).toHaveBeenCalledTimes(3);
   });
 
   it('面料采购检验分别读采购头和确切的物料关联，选中和提交保留采购行与原始标签', async () => {
@@ -669,7 +979,13 @@ describe('共享候选与已选档案只读展示', () => {
     await settle();
     expect(fields.every(field => !field.enabled())).toBe(true);
     expect(content(view.root)).not.toContain('色组52');
+    expect(view.select().disabled).toBe(true);
+    expect(view.select().options).toEqual([{ value: '8', label: '—', disabled: true }]);
     denied.value.clear();
+    await settle();
+    expect(view.select().disabled).toBe(false);
+    expect(COMMON_SELECT_LOADER_MAP.accessoryQualitySource).toHaveBeenCalledTimes(2);
+    expect(content(view.root)).not.toContain('色组52');
     const invalid = ['0', '-5', ' 4', '03', '1.2', '9223372036854775808', 24 as unknown as string];
     const rows: Candidate[] = [
       { value: '1', label: '无关联', materialId: '25' },

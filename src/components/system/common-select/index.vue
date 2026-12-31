@@ -2,10 +2,11 @@
   <span class="common-select-shell" :style="[{ width }, $attrs.style as StyleValue]">
     <a-select
       v-bind="$attrs"
-      v-model:value="selectValue"
+      :key="contextRevision"
+      :value="selectValue"
       :allow-clear="true"
       :mode="multiple ? 'multiple' : undefined"
-      :disabled="disabled"
+      :disabled="disabled || !canLoad"
       :filter-option="remoteSearch ? false : filterByLabel"
       :loading="loading"
       :options="visibleOptions"
@@ -17,11 +18,11 @@
       :show-search="true"
       :size="size"
       style="width: 100%; min-width: 0; flex: 1 1 auto"
-      @change="handleChange"
-      @search="handleSearch"
-      @dropdown-visible-change="handleDropdownVisibleChange"
-      @focus="focused = true"
-      @blur="focused = false"
+      @change="events.change"
+      @search="events.search"
+      @dropdown-visible-change="events.dropdown"
+      @focus="events.focus"
+      @blur="events.blur"
     >
       <template v-if="canInspect && dropdownOpen" #option="entry">
         <span v-candidate="entry.value" class="reference-option" :title="candidateTitle(entry.value, entry.label) || entry.label">
@@ -32,7 +33,8 @@
     </a-select>
     <a-popover
       v-if="inspectable"
-      v-model:open="inspectorOpen"
+      :open="inspectorOpen"
+      @update:open="events.inspect"
       placement="bottomRight"
       trigger="click"
       :destroy-tooltip-on-hide="true"
@@ -81,7 +83,10 @@
 <script setup lang="ts">
   import type { DefaultOptionType, SelectValue } from 'ant-design-vue/es/select';
   import { computed, getCurrentInstance, onMounted, onBeforeUnmount, ref, shallowReactive, shallowRef, watch, type CSSProperties, type ObjectDirective, type StyleValue } from 'vue';
+  import { modules } from '/@/components/business/design/modules';
   import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import { skuAccess } from '/@/components/business/product/sku/access';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { inspectionAccess } from '/@/api/business/supply/quality-model';
   import { useUserStore } from '/@/store/modules/system/user';
   import { COMMON_SELECT_LOADER_MAP, excludeOptions, type CommonSelectType, type CommonSelectParams } from './loaders';
@@ -134,8 +139,12 @@
   const searchKeyword = ref('');
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let requestGeneration = 0;
+  let disposed = false;
+  const contextRevision = ref(0);
   onBeforeUnmount(() => {
+    disposed = true;
     clearTimeout(searchTimer);
+    stopDetailsFocus();
     requestGeneration += 1;
   });
   function handleSearch(value: string) {
@@ -143,6 +152,7 @@
     searchKeyword.value = value.slice(0, 100);
     clearTimeout(searchTimer);
     requestGeneration += 1;
+    loading.value = true;
     searchTimer = setTimeout(() => void loadOptions(), 250);
   }
   const loadFailed = ref(false);
@@ -159,6 +169,8 @@
     'accessoryQualityInspector',
     'stockMonthWarehouse',
     'stockMaterialMonthWarehouse',
+    'mpsSampleEmployee',
+    'mpsSampleWarehouse',
     'mpsProduction',
     'dispatchJob',
     'dispatchInspection',
@@ -194,9 +206,10 @@
     selectedLabels.value = labels;
   }
   function missingLabel(value: Id) {
-    const saved = displayLabel(value, props.historicalLabels?.[value]);
+    if (!canLoad.value) return '—';
+    const saved = allowHistory.value ? displayLabel(value, props.historicalLabels?.[value]) : undefined;
     if (paged.value) return saved || selectedLabels.value.get(value) || '—';
-    const label = props.historicalLabels ? saved : originalLabels.value.get(value);
+    const label = props.historicalLabels ? saved : allowHistory.value ? originalLabels.value.get(value) : undefined;
     if (!label || loading.value || loadFailed.value) return label || '—';
     return label + (props.historicalLabels ? '（已停用）' : '（已失效）');
   }
@@ -243,6 +256,69 @@
   const secondarySource = computed(() => authorizedSource(
     accessoryReference(props.type, props.params) ?? inspectionMaterialReference(props.type, props.params)
   ));
+  // 业务选项不依赖动态资源开关。切到不同登录身份后，旧表单不能携带原值代新用户查询。
+  const owner = { id: user.id, stamp: user.loginStamp };
+  const reportPermissions: Partial<Record<CommonSelectType, string>> = {
+    stockToolWarehouse: 'stock:tool:query',
+    stockConsumeWarehouse: 'stock:consume:query',
+    stockFinishedWarehouse: 'stock:finished:query',
+    stockSummaryWarehouse: 'stock:summary:query',
+    stockReportWarehouse: 'stock:report:query',
+    stockWarningWarehouse: 'stock:warning:query',
+    stockIncomingWarehouse: 'stock:incoming:query',
+  };
+  const canLoad = computed(() => {
+    if (!user.permissionsReady || user.permissionRefreshing || owner.id !== user.id || owner.stamp !== user.loginStamp) return false;
+    const can = (key: string) => user.hasPermission(key);
+    const view = (resource: string, key: string) => user.canViewField(resource, key);
+    const { type, params } = props;
+    if (type === 'user') return can('system:user:query') && (view('systemUser', 'realName') || view('systemUser', 'departmentId'));
+    if (type === 'userGroup') return can('system:userGroup:query') || can('coupon:user:grant');
+    if (type === 'processOutsourceFactoryType') return can('process:outsource:query');
+    if (type === 'mpsSampleEmployee') {
+      return can('mps:sample:query') && view('mpsSample', 'employeeId') && can('system:user:query') && view('systemUser', 'realName');
+    }
+    if (type === 'mpsSampleWarehouse') {
+      return can('mps:sample:query') && view('mpsSample', 'warehouseId') && can('stock:otherout:query') && can('basic:warehouse:query');
+    }
+    if (inspectionKind(type)) return !!referenceSource.value;
+    if (type === 'fabricQualityInspector' || type === 'accessoryQualityInspector') {
+      const access = inspectionAccess(type === 'fabricQualityInspector' ? 'FabricQuality' : 'AccessoryQuality');
+      return access.can('transfer') && access.viewForSource('inspectorId', 'RECEIPT');
+    }
+    if (type === 'palletWarehouse' || type === 'palletLocation') {
+      if (!can('basic:pallet:query') || !can('basic:warehouse:query')) return false;
+    }
+    if (type === 'ruleDepartment') return can('basic:warehouseRule:query') && can('system:department:query');
+    if ((type === 'ruleCategory' || type === 'ruleWarehouse') && !can('basic:warehouseRule:query')) return false;
+    if (type === 'deliverySupplier' || type === 'freightSupplier') {
+      const host = type === 'deliverySupplier' ? 'partnerSupplierAddress' : 'basicFreight';
+      if (!can(modules[host].permission + ':query') || !view(host, 'supplierId') || !view('partnerSupplier', 'name')) return false;
+    }
+    const report = reportPermissions[type];
+    if (report && !can(report)) return false;
+    if (type === 'stockMaterialMonthWarehouse' && (!can('stock:materialMonth:query') || !can('supply:inbound:inventory'))) return false;
+    if (type === 'stockMonthWarehouse' && (!can('stock:month:query') || !can('stock:finished:query') || !can('product:item:query'))) return false;
+    if (type === 'mpsProduction' && !['mps:order:query', 'mps:order:add', 'mps:order:transfer', 'order:productionorder:transfer'].every(can)) return false;
+    if (type === 'taskProduction' && !['order:task:query', 'order:task:add', 'order:task:assign'].every(can)) return false;
+    if (type === 'schedule' && !can('supply:schedule:query')) return false;
+    if (type === 'notice' && params.kind && !can('notice:' + params.kind + ':query')) return false;
+    if (type === 'finance' && params.financeKind && !can('finance:' + params.financeKind + ':query')) return false;
+    if (type === 'sampleRepair' && !can('sample:schedule:query')) return false;
+    if (type === 'salesOrder') {
+      if (!can('sales:order:query') || (params.salesField && !view('salesOrder', params.salesField))) return false;
+      if (accessoryReference(type, params)) return !!(referenceSource.value || secondarySource.value);
+      if (params.salesField === 'customerId' && !view('customer', 'name')) return false;
+      if (params.salesField === 'skuId') {
+        const sku = skuAccess('productBarcode', user);
+        return view('salesOrder', 'lines') && (['itemId', 'itemColorId', 'itemSizeId'] as const).every(sku.view);
+      }
+    }
+    const source = selectReference(type, params);
+    return !source || can(modules[source].permission + ':query');
+  });
+  const allowHistory = ref(canLoad.value);
+
   function dropdownStyle(attrs: Record<string, unknown>): CSSProperties | undefined {
     const style = (attrs['dropdown-style'] ?? attrs.dropdownStyle) as CSSProperties | undefined;
     if (!dropdownOpen.value || !canInspect.value) return style;
@@ -428,11 +504,39 @@
 
   // 查询条件均为标量。比对快照，避免父表单每次重绘时的新对象触发重复请求。
   const queryContext = computed(() => JSON.stringify([props.type, props.remoteSearch, props.params]));
+  function revokeOptions() {
+    ++requestGeneration;
+    ++contextRevision.value;
+    clearTimeout(searchTimer);
+    stopDetailsFocus();
+    inspectorOpen.value = dropdownOpen.value = focused.value = false;
+    candidates.clear();
+    settledCandidates.value = [];
+    searchKeyword.value = '';
+    options.value = [];
+    selectedLabels.value = new Map();
+    loading.value = loadFailed.value = false;
+  }
+  // 范围缩小可能只换版本，权限点和当前选中键都没变。先同步移除旧名称和浮层，再合并重查。
+  // 已存业务主键仍由宿主管理，不从下拉的空响应推断用户要求清空。
+  const costSources = () => accessoryReference(props.type, props.params)
+    ? [referenceSource.value, secondarySource.value].join(',')
+    : undefined;
+  watch([() => captureSession().generation, () => user.loginStamp, () => user.id, () => user.departmentId, () => user.permissionVersion, costSources,
+    () => user.fieldPermissionMap, () => user.permissionsReady, () => user.permissionRefreshing, canLoad], () => {
+    allowHistory.value = false;
+    originalLabels.value = new Map();
+    revokeOptions();
+  }, { flush: 'sync' });
+  watch([queryContext, () => props.multiple], () => {
+    revokeOptions();
+    selectValue.value = normalizeValue(props.value);
+  }, { flush: 'sync' });
   watch([queryContext, () => props.historicalLabel, () => props.multiple], () => {
     // 旧接口用顿号拼接多选历史名称。按原始键绑定一次，删除或重排后不能再按当前位置猜测。
     const labels = new Map<Id, string>();
     const source = props.historicalLabel;
-    if (source && props.type !== 'user') {
+    if (allowHistory.value && source && props.type !== 'user') {
       const original = normalizeValue(props.value);
       const ids = Array.isArray(original) ? original : original ? [original] : [];
       const names = props.multiple ? source.split('、') : [source];
@@ -446,23 +550,19 @@
     originalLabels.value = labels;
   }, { immediate: true });
   watch(
-    [queryContext, () => props.value, () => props.multiple],
-    ([context], [previous]) => {
-      selectValue.value = normalizeValue(props.value);
+    [contextRevision, () => props.value, () => props.multiple],
+    ([context, value, multiple], [previous, old, wasMultiple]) => {
+      const selectedBefore = selectValue.value;
+      if (value !== old || multiple !== wasMultiple) selectValue.value = normalizeValue(props.value);
       if (context !== previous) {
-        // 切换单据或上游关联后，旧上下文的候选和缓存名称均不能继续使用。
-        clearTimeout(searchTimer);
-        inspectorOpen.value = false;
-        searchKeyword.value = '';
-        options.value = [];
-        selectedLabels.value = new Map();
-        void loadOptions();
+        if (props.type !== 'sampleRepair') void loadOptions();
       } else if (
         props.remoteSearch &&
         props.type !== 'sampleRepair' &&
-        typeof selectValue.value === 'string' &&
-        !options.value.some((item) => item.value === selectValue.value)
+        ((!multiple && loading.value && selectedBefore !== selectValue.value) ||
+          (typeof selectValue.value === 'string' && !options.value.some((item) => item.value === selectValue.value)))
       ) {
+        clearTimeout(searchTimer);
         void loadOptions();
       }
     }
@@ -474,23 +574,27 @@
   });
 
   async function loadOptions(): Promise<void> {
+    if (disposed || !canLoad.value) return;
+    const session = captureSession();
+    if (!isCurrentSession(session)) return;
     const generation = ++requestGeneration;
+    const current = () => generation === requestGeneration && !disposed && canLoad.value && isCurrentSession(session);
     loading.value = true;
     try {
       const loader = COMMON_SELECT_LOADER_MAP[props.type];
-      const data = await loader(
-        props.remoteSearch
-          ? { ...props.params, keyword: searchKeyword.value, selectedId: typeof selectValue.value === 'string' ? selectValue.value : undefined }
-          : props.params
-      );
-      if (generation !== requestGeneration) return;
+      const params = props.remoteSearch
+        ? { ...props.params, keyword: searchKeyword.value, selectedId: typeof selectValue.value === 'string' ? selectValue.value : undefined }
+        : props.params;
+      const recheck = params.selectedId && ['schedule', 'taskProduction', 'mpsProduction', 'mpsSampleEmployee', 'mpsSampleWarehouse', 'salesOrder'].includes(props.type);
+      const data = recheck ? await loader(params, current) : await loader(params);
+      if (!current()) return;
       // 候选接口使用字符串主键；保留响应值，不重复格式化。
       options.value = (data ?? []) as CommonSelectOption[];
       optionRevision.value++;
       rememberLabels();
       loadFailed.value = false;
     } catch (error) {
-      if (generation === requestGeneration) {
+      if (current()) {
         loadFailed.value = true;
         options.value = [];
         selectedLabels.value = new Map();
@@ -504,13 +608,35 @@
   function handleDropdownVisibleChange(open: boolean): void {
     dropdownOpen.value = open;
     if (open) inspectorOpen.value = false;
-    if (open && (loadFailed.value || (props.type === 'sampleRepair' && !loading.value && !options.value.length))) {
+    if (open && !loading.value && (loadFailed.value || (props.type === 'sampleRepair' && !options.value.length))) {
       void loadOptions();
     }
   }
 
+  // 旧下拉的点击和搜索也可能晚到。即使重新授权后返回同一个主键，仍只接受本次候选的事件。
+  const events = computed(() => {
+    const revision = contextRevision.value;
+    const page = optionRevision.value;
+    const session = captureSession();
+    const active = () => !disposed && revision === contextRevision.value && page === optionRevision.value && canLoad.value && isCurrentSession(session);
+    return {
+      change: (value: SelectValue) => {
+        if (active() && !props.disabled && !loading.value) handleChange(value);
+      },
+      search: (keyword: string) => { if (active() && !props.disabled) handleSearch(keyword); },
+      dropdown: (open: boolean) => { if (active()) handleDropdownVisibleChange(open); },
+      focus: () => { if (active()) focused.value = true; },
+      blur: () => { if (active()) focused.value = false; },
+      inspect: (open: boolean) => { if (active() && inspectable.value) inspectorOpen.value = open; },
+    };
+  });
   function handleChange(value: SelectValue): void {
     const selectedId = normalizeValue(value as IdInput | IdInput[] | undefined);
+    // 多选可以移除或重排已保存的停用值。新增项和单选值只能来自当前可选列表。
+    const ids = Array.isArray(selectedId) ? selectedId : selectedId == null ? [] : [selectedId];
+    const retained = new Set(props.multiple ? selectedIds.value : []);
+    if (new Set(ids).size !== ids.length || ids.some((id) => !retained.has(id) && (props.excludeValues.includes(id) ||
+      !options.value.some((row) => row.value === id && !row.disabled && row.label !== '—' && displayLabel(id, row.label)?.trim())))) return;
     selectValue.value = selectedId;
     emit('update:value', selectedId);
     emit('change', selectedId);
