@@ -5,6 +5,7 @@ import type { Id } from '/@/types/id';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
 import type { ItemFlowInput, Item, ItemInput, ItemQuery, Identity, Combination, Mapping, ProductOption, OptionInput, Sku } from './item-model';
+import { identity } from './item-model';
 
 type Result<T = void> = Promise<ResponseModel<T>>;
 export const itemApi = {
@@ -45,6 +46,10 @@ export const itemApi = {
     putRequest('/admin/product/item/attachments/approve', { id, version, ownerSetId }) as unknown as Result,
   attachmentsRevoke: ( { id, version, ownerSetId }: Identity) =>
     putRequest('/admin/product/item/attachments/revoke', { id, version, ownerSetId }) as unknown as Result,
+  measurementsApprove: (row: Identity) => putRequest('/admin/product/item/measurements/approve', identity(row)) as unknown as Result,
+  measurementsRevoke: (row: Identity) => putRequest('/admin/product/item/measurements/revoke', identity(row)) as unknown as Result,
+  craftsApprove: (row: Identity) => putRequest('/admin/product/item/crafts/approve', identity(row)) as unknown as Result,
+  craftsRevoke: (row: Identity) => putRequest('/admin/product/item/crafts/revoke', identity(row)) as unknown as Result,
   materialApprove: ( { id, version, ownerSetId }: Identity, lineIds: Id[]) =>
     putRequest('/admin/product/item/material/approve', { id, version, ownerSetId, lineIds }) as unknown as Result,
   materialRevoke: ( { id, version, ownerSetId }: Identity, lineIds: Id[]) =>

@@ -114,6 +114,46 @@ function mount(fields = ['measurements'], readonly = false, draft: Draft = draft
 }
 
 describe('款号尺寸与工艺整表', () => {
+  it('已审核尺寸表禁用标准值、动态字段和批量操作，工艺说明仍可编辑', async () => {
+    const { root, sheet } = mount(['measurements', 'crafts'], false, draftOf({
+      id: '101', version: 1, measurementsApprovedFlag: true, craftsApprovedFlag: false,
+      measurements: [{ position: '肩宽', length: '40' }],
+    }));
+    const area = sheet('measurements');
+    expect(first(area, 'input-number').props.disabled).toBe(true);
+    expect(first(area, 'extension').props.disabled).toBe(true);
+    expect(table(area)['row-selection']).toBeUndefined();
+    expect(content(area)).not.toContain('新增');
+    expect(content(area)).not.toContain('带入');
+    await click(root, '新增说明');
+    expect(first(sheet('crafts'), 'textarea').props.disabled).toBe(false);
+  });
+  it.each([true, false, undefined])('存量工艺说明状态 %s，撤回查看权立即只读，二次工艺保持独立', async (flag) => {
+    const { root, sheet, model } = mount(['crafts', 'operations'], false, draftOf({
+      id: '102', version: 1, craftsApprovedFlag: flag, crafts: [{ instruction: '压线' }],
+    }));
+    expect(first(sheet('crafts'), 'textarea').props.disabled).toBe(flag !== false);
+    const oldAdd = nodes(sheet('crafts'), 'button').find((button) => content(button) === '新增说明');
+    access.hidden.add('craftsApprovedFlag');
+    await settle();
+    expect(first(root, 'alert').props.message).toContain('工艺说明审核状态不可见');
+    expect(first(sheet('crafts'), 'textarea').props.disabled).toBe(true);
+    expect(content(sheet('crafts'))).not.toContain('带入工艺说明');
+    oldAdd?.props.onClick();
+    expect(model.crafts).toEqual([{ instruction: '压线' }]);
+    await click(root, '新增工序');
+    expect(model.operations).toEqual([{}]);
+  });
+  it('主档只读时，已确认未审的尺寸表、工艺说明和二次工艺也不能编辑', () => {
+    const { root } = mount(['measurements', 'crafts', 'operations'], true, draftOf({
+      id: '103', version: 1, measurementsApprovedFlag: false, craftsApprovedFlag: false,
+      measurements: [{ position: '腰围' }], crafts: [{ instruction: '双针' }],
+    }));
+    expect(first(root, 'input-number').props.disabled).toBe(true);
+    expect(first(root, 'extension').props.disabled).toBe(true);
+    expect(first(root, 'textarea').props.disabled).toBe(true);
+    expect(content(root)).not.toContain('新增');
+  });
   it('尺寸行只提示有明确来源的候选，撤权抹掉提示，不把来源写进尺寸行', async () => {
     const { root, model } = mount(['measurements'], false, dimensions());
     const line = { position: '肩宽', sizeCode: '01' };

@@ -1,6 +1,11 @@
 <template>
   <div class="technical-sections">
-    <TechnicalGrid v-for="group in groups" :key="group" ref="grids" :group="group" :draft="model" :readonly="readonly" :shared="groups.length > 1" :retaining="retaining" />
+    <template v-for="group in groups" :key="group">
+      <a-alert v-if="unconfirmed(group)" type="info" show-icon
+        :message="(group === 'measurements' ? '尺寸表' : '工艺说明') + '审核状态不可见，当前仅可查看。'" />
+      <TechnicalGrid ref="grids" :group="group" :draft="model" :readonly="readonly || technicalGroupLocked(source, group, visible)"
+        :shared="groups.length > 1" :retaining="retaining" />
+    </template>
     <a-card v-if="view('attachments')" size="small" title="技术附件" data-change-field="attachments">
       <FileUpload
         :default-file-list="model.attachmentFiles || []"
@@ -21,15 +26,22 @@
   import { computed, ref } from 'vue';
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
-  import type { Draft } from '/@/api/business/product/item/item-model';
+  import { technicalGroupLocked, type Draft, type Item } from '/@/api/business/product/item/item-model';
   import { useUserStore } from '/@/store/modules/system/user';
   import TechnicalGrid from '/@/views/business/product/item/components/technical-grid.vue';
 
-  const props = defineProps<{ readonly: boolean; fields: string[]; retaining?: boolean }>();
+  const props = defineProps<{ readonly: boolean; fields: string[]; retaining?: boolean; original?: Item }>();
   const emit = defineEmits<{ pending: [boolean] }>();
   const model = defineModel<Draft>({ required: true });
   const user = useUserStore();
-  const view = (key: string) => props.fields.includes(key) && user.canViewField('productItem', key);
+  const source = computed(() => props.original ?? model.value);
+  const visible = (key: string) => user.canViewField('productItem', key);
+  const view = (key: string) => props.fields.includes(key) && visible(key);
+  function unconfirmed(group: string) {
+    if (!source.value.id || (group !== 'measurements' && group !== 'crafts')) return false;
+    const flag = `${group}ApprovedFlag` as const;
+    return !visible(flag) || typeof source.value[flag] !== 'boolean';
+  }
   const groups = computed(() => (['measurements', 'crafts', 'operations'] as const).filter(view));
   const editAttachments = computed(() => view('attachments') && !props.readonly && user.canEditField('productItem', 'attachments'));
   const grids = ref<InstanceType<typeof TechnicalGrid>[]>([]);

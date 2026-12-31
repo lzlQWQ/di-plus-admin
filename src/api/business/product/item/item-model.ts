@@ -246,6 +246,8 @@ export interface Item extends ItemFields, Identity {
   readonly quoteSubmittedFlag?: boolean;
   readonly orderAllowedFlag?: boolean;
   readonly orderAllowedTime?: string | null;
+  readonly measurementsApprovedFlag?: boolean;
+  readonly craftsApprovedFlag?: boolean;
   attachmentsApprovedFlag?: boolean;
   imagesApprovedFlag?: boolean;
   partsApprovedFlag?: boolean;
@@ -337,6 +339,13 @@ export const fieldNames = {
 
 export type FieldCheck = (field: string, resource?: string) => boolean;
 
+/** 已存技术明细只有在能确认本组未审核时才可改。二次工艺独立于工艺说明。 */
+export function technicalGroupLocked(source: Partial<Item> | undefined, group: string, view?: FieldCheck) {
+  if (!source?.id || (group !== 'measurements' && group !== 'crafts')) return false;
+  const flag = `${group}ApprovedFlag` as const;
+  return (view && (!view(group) || !view(flag))) || source[flag] !== false;
+}
+
 export function identity(row: Identity): Identity {
   return { id: row.id, version: row.version, ...(row.ownerSetId ? { ownerSetId: row.ownerSetId } : {}) };
 }
@@ -363,6 +372,7 @@ export function draftOf(item?: Item): Draft {
 export function copyDraft(source: Item, writable: FieldCheck): Draft {
   const {
     orderAllowedFlag: _allowed, orderAllowedTime: _time, approvedFlag: _approved,
+    measurementsApprovedFlag: _measurements, craftsApprovedFlag: _crafts,
     designFlag: _design, quoteSubmittedFlag: _submitted, ...business
   } = source;
   const copy = draftOf(structuredClone(business));
@@ -542,7 +552,7 @@ export function buildItemInput(draft: Draft, original: Item | undefined, edit: F
   const next = details(draft, edit, canStatus, original);
   const before = details(draftOf(original), edit, canStatus, original);
   for (const key of Object.keys(next) as (keyof typeof next)[]) {
-    if (!edit(key)) continue;
+    if (!edit(key) || technicalGroupLocked(original, key)) continue;
     if (prepare && !['images','attachments'].includes(key)) {
       const clean=[...next[key]] as object[];
       prepare(key,draft,original,clean);

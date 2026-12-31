@@ -104,7 +104,7 @@
           <a-tab-pane v-if="view('brands') || canViewCustomers" key="relations" tab="品牌与客户">
             <ItemRelations :active="tab === 'relations'" v-model="draft" :readonly="readonly || locked || stale" />
           </a-tab-pane>
-          <a-tab-pane v-if="view('parts') && (draft.setFlag || draft.parts.length)" key="parts" tab="套装组成">
+          <a-tab-pane v-if="view('parts') && (draft.setFlag || draft.parts.length || (view('partsApprovedFlag') && original?.partsApprovedFlag))" key="parts" tab="套装组成">
             <SetParts :active="tab === 'parts'" ref="setParts" v-model="draft" :readonly="readonly || locked || stale || !!original?.partsApprovedFlag" />
             <SuitComparison v-if="original && tab === 'parts'" :item="original" :draft-parts="draft.parts" :blocked="locked || stale" @navigate="navigate" />
           </a-tab-pane>
@@ -112,7 +112,8 @@
             <div ref="photoHost" class="photo-host"></div>
           </a-tab-pane>
           <a-tab-pane v-for="section in techSections" :key="section.key" :tab="section.title">
-            <ItemTechnical ref="technicalPanels" :retaining="busy" :fields="section.fields" v-model="draft" :readonly="readonly || busy || stale || (section.key === 'attachments' && !!original?.attachmentsApprovedFlag)" @pending="pendingPhoto" />
+            <ItemTechnical ref="technicalPanels" :original="original" :retaining="busy" :fields="section.fields" v-model="draft"
+              :readonly="readonly || busy || stale || (section.key === 'attachments' && !!original?.attachmentsApprovedFlag)" @pending="pendingPhoto" />
           </a-tab-pane>
           <a-tab-pane v-if="original && !original.ownerSetId && measureVisible()" key="measure" tab="尺寸与充绒">
             <ItemMeasure :active="tab === 'measure'" ref="measurePanel" :capture-scroll="captureScroll" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
@@ -170,11 +171,32 @@
         <a-checkbox v-model:checked="clearLoss" :disabled="sampleLocked || !sampleOptions.length">清空本次回拷的损耗率</a-checkbox>
       </a-space>
     </a-modal>
+    <a-modal v-if="pendingReview && review?.permitted" open :title="'确认' + review.label" :width="440"
+      :mask-closable="false" :closable="!busy" :keyboard="!busy" @cancel="cancelReview">
+      <p class="review-subject">
+        确认{{ review.approved ? '反审核' : '审核' }}<template v-if="view('code') && original?.code">【{{ original.code }}】</template>
+        <template v-else>当前款号的</template>{{ review.title }}（共 {{ review.count }} {{ review.unit }}）？
+      </p>
+      <p v-if="!review.count">本组历史明细为空。本次只解除审核锁，不会新增或恢复明细。</p>
+      <p v-else>{{ review.approved ? '反审核后，仍须具备款号和明细的编辑权限才能修改。' : '审核后，本组明细和动态字段将锁定。' }}</p>
+      <a-alert v-if="reviewBlocked && !busy" type="warning" :message="reviewBlocked" show-icon />
+      <template #footer>
+        <div style="text-align: left">
+          <a-space>
+            <a-button :disabled="busy" @click="cancelReview">取消</a-button>
+            <a-button type="primary" :loading="busy" :disabled="!!reviewBlocked" @click="submitReview">确认{{ review.label }}</a-button>
+          </a-space>
+        </div>
+      </template>
+    </a-modal>
     <template #footer="{ close: requestClose }">
       <a-space v-if="review" wrap>
         <a-tag :color="review.approved ? 'green' : 'default'">{{ review.title }}{{ review.approved ? '已审核' : '待审核' }}</a-tag>
-        <a-button v-if="review.permitted" :disabled="locked || stale || dirty || original?.disabledFlag || !review.count"
-          :data-design-button="review.label" @click="reviewSection">{{ review.label }}</a-button>
+        <a-tooltip v-if="review.permitted" :title="reviewBlocked || undefined" :trigger="['hover', 'focus', 'click']">
+          <span class="review-button" :aria-label="reviewBlocked ? review.label + '，' + reviewBlocked : undefined" :tabindex="reviewBlocked ? 0 : undefined">
+            <a-button :disabled="!!reviewBlocked || !!pendingReview" :data-design-button="review.label" @click="reviewSection">{{ review.label }}</a-button>
+          </span>
+        </a-tooltip>
       </a-space>
       <a-space wrap>
         <a-button :disabled="locked" @click="requestClose()">关闭</a-button>
@@ -223,7 +245,7 @@
   import ItemFields from './components/item-fields.vue';
   import ItemVariants from './components/item-variants.vue';
   import ItemRelations from './components/item-relations.vue';
-  import { copyDraft, materialProblem } from '/@/api/business/product/item/item-model';
+  import { copyDraft, materialProblem, technicalGroupLocked } from '/@/api/business/product/item/item-model';
   import ItemTechnical from './components/item-technical.vue';
   import ItemMeasure, { measureVisible } from './components/item-measure.vue';
   import ItemPacking, { packingVisible } from './components/item-packing.vue';
@@ -249,9 +271,11 @@
   const edit = (key: string, resource = 'productItem') => user.canEditField(resource, key);
   const canViewCustomers = computed(() => view('customers') && user.hasPermission('customer:archive:query'));
   const canEditCustomers = computed(() => edit('customers') && user.hasPermission('customer:archive:query'));
-  const writable = (key: string, resource = 'productItem') =>
+  const fieldWritable = (key: string, resource = 'productItem') =>
     resource === 'productItem' && key === 'customers' ? canEditCustomers.value : edit(key, resource);
   const original = shallowRef<Item>();
+  const writable = (key: string, resource = 'productItem') =>
+    fieldWritable(key, resource) && (resource !== 'productItem' || !technicalGroupLocked(original.value, key, view));
   const stages = computed(() => itemStageOptions(user));
   // 新建和复制以打开时的入口为准，保存或重新读取以后只认当前记录的服务端状态。
   const creatingDesign = ref<boolean>();
@@ -303,7 +327,9 @@
   }
   const samplePanels = ref<InstanceType<typeof SampleList>[]>([]);
   const sampleOpen = computed(() => samplePanels.value.some(sheet => sheet.locked));
-  const locked = computed(() => !!uploads.value || busy.value || !!specs.value?.locked || sampleOpen.value || techPanels().some((child) => child?.saving));
+  const pendingReview = shallowRef<{ row: Item; command: string }>();
+  const processing = computed(() => !!uploads.value || busy.value || !!specs.value?.locked || sampleOpen.value || techPanels().some((child) => child?.saving));
+  const locked = computed(() => !!pendingReview.value || processing.value);
   const stale = ref(false);
   const readbackNotice = ref('');
   const labels = {
@@ -440,7 +466,7 @@
     });
   }
   async function changeTab(key: string | number) {
-    if (busy.value || specs.value?.locked || sampleSource.value) return;
+    if (busy.value || specs.value?.locked || sampleSource.value || pendingReview.value) return;
     if (sampleOpen.value) {
       message.info('请先保存或关闭已打开的关联单据');
       return;
@@ -496,7 +522,7 @@
     return true;
   }
   async function beforeClosePanel(destination: string) {
-    if (sampleSource.value) return false;
+    if (sampleSource.value || pendingReview.value) return false;
     if (!(await leaveTech(destination))) return false;
     if (routePanel.value?.hasUnsavedChanges()) {
       return await routePanel.value.requestClose(destination);
@@ -537,21 +563,49 @@
     if (ready.value && original.value?.id === id && view(section)) tab.value = section;
   }
   const review = computed(() => {
-    const group = tab.value;
+    const group = tab.value === 'tech' ? 'crafts' : tab.value;
     const row = original.value;
-    if ((group !== 'images' && group !== 'parts' && group !== 'attachments') || !row || !view(group)) return;
+    if ((group !== 'images' && group !== 'parts' && group !== 'attachments' && group !== 'measurements' && group !== 'crafts')
+      || !row || !ready.value || !view(group)) return;
     const flag = `${group}ApprovedFlag` as const;
-    if (!view(flag) || row[flag] == null) return;
+    if (!view(flag) || typeof row[flag] !== 'boolean') return;
+    const technical = group === 'measurements' || group === 'crafts';
     const approved = row[flag];
-    const title = ({ images: '款图', parts: '套装组成', attachments: '技术附件' })[group];
+    const title = group === 'images' ? '款图' : labels[group];
     const command = `${group}${approved ? 'Revoke' : 'Approve'}` as const;
-    const label = title + (approved ? '撤审' : '审核');
-    return { title, approved, command, label, count: row[group]?.length, permitted: edit(group) &&
-      user.hasPermission('product:item:query') && user.hasPermission('product:item:' + command) };
+    const label = title + (approved ? (technical ? '反审核' : '撤审') : '审核');
+    const unit = group === 'images' ? '张' : group === 'attachments' ? '份' : '行';
+    const permitted = user.permissionsReady !== false && (technical || edit(group)) &&
+      user.hasPermission('product:item:query') && user.hasPermission('product:item:' + command);
+    return { flag, technical, title, approved, command, label, count: row[group]?.length ?? 0, unit, permitted };
+  });
+  const reviewBlocked = computed(() => {
+    const target = review.value;
+    if (!target?.permitted) return '当前没有操作权限';
+    if (actionBlocked.value) return actionBlocked.value;
+    if (original.value?.disabledFlag) return '停用款号不能审核或反审核';
+    if (!target.approved && !target.count) return '请先添加并保存' + target.title;
+    return '';
   });
   async function reviewSection() {
     const target = review.value;
-    if (target?.permitted && target.count) await changeState((row) => itemApi[target.command](identity(row)), target.label + '成功');
+    if (!target?.permitted || reviewBlocked.value || !original.value || pendingReview.value) return;
+    // 技术组逐次确认。原三组保留有明细时的操作，历史空组解除审核锁前补充确认。
+    if (target.technical || !target.count) pendingReview.value = { row: original.value, command: target.command };
+    else await changeState((row) => itemApi[target.command](identity(row)), target.label + '成功');
+  }
+  function cancelReview() {
+    if (!busy.value) pendingReview.value = undefined;
+  }
+  async function submitReview() {
+    const pending = pendingReview.value;
+    const target = review.value;
+    if (!pending || pending.row !== original.value || !target?.permitted ||
+      target.command !== pending.command || reviewBlocked.value) return;
+    const done = await changeState((row) => itemApi[target.command](identity(row)), target.label + '成功', {
+      before: pending.row, section: true, verify: (row) => row[target.flag] === !target.approved,
+    });
+    if (done !== undefined && pendingReview.value === pending) pendingReview.value = undefined;
   }
   async function confirmMaterial(lineIds: string[], confirm: boolean, reviewing = false) {
     if (!lineIds.length) return;
@@ -560,16 +614,19 @@
     await changeState((row) => command(row, lineIds),
       reviewing ? (confirm ? '用料已审核' : '用料已撤审') : (confirm ? '用料已确认' : '已撤回用料确认'));
   }
-  type Target = Pick<Identity, 'id' | 'ownerSetId'> & { version?: number; expectedDesignFlag?: boolean };
+  type Target = Pick<Identity, 'id' | 'ownerSetId'> & {
+    version?: number; expectedDesignFlag?: boolean; verifyReview?: (row: Item) => boolean;
+  };
   const retryTarget = shallowRef<Target>();
   const canRead = () => user.permissionsReady !== false && user.hasPermission('product:item:query');
   function responseMatches(item: Item, target: Target) {
     return item?.id === target.id && (item.ownerSetId ?? undefined) === (target.ownerSetId ?? undefined) &&
       (target.expectedDesignFlag === undefined || item.designFlag === target.expectedDesignFlag) &&
+      (!target.verifyReview || target.verifyReview(item)) &&
       Number.isInteger(item.version) && item.version >= (target.version ?? 0);
   }
   function fill(item?: Item, copying = false) {
-    const next = copying && item ? copyDraft(item, writable) : draftOf(structuredClone(item));
+    const next = copying && item ? copyDraft(item, fieldWritable) : draftOf(structuredClone(item));
     if (copying) rowColumns.resetCopy(next, rowGroups);
     original.value = copying ? undefined : item;
     design.reset(item, !original.value);
@@ -658,18 +715,21 @@
     errorReporter.captureError(error);
   }
   const flowVisible = computed(() => itemStateVisible(user));
-  const flowBlocked = computed(() => {
+  const actionBlocked = computed(() => {
     if (stale.value) return '请先核对最新款号资料';
-    if (!ready.value || loading.value || locked.value || sampleSource.value || routePanel.value?.saving) return '请等待当前操作完成';
+    if (!ready.value || loading.value || processing.value || sampleSource.value || routePanel.value?.saving) return '请等待当前操作完成';
     if (dirty.value) return '请先保存款号修改或放弃修改';
     if (hasTechChanges.value) return '请先处理尺寸、箱规或用料与包装的修改';
     if (routePanel.value?.hasUnsavedChanges()) return '请先处理款工艺路线的修改';
     return '';
   });
-  async function changeState(action: (row: Item) => Promise<unknown>, success: string, check?: ItemStateCheck) {
+  const flowBlocked = computed(() => pendingReview.value ? '请先完成当前审核确认' : actionBlocked.value);
+  async function changeState(action: (row: Item) => Promise<unknown>, success: string, check?: ItemStateCheck & { section?: boolean }) {
     const current = original.value;
-    if (!current || current.disabledFlag || dirty.value || locked.value || stale.value || !isCurrentSession(session)) return;
-    if (check && (flowBlocked.value || current.ownerSetId || check.before.id !== current.id || check.before.version !== current.version)) return;
+    if (!current || current.disabledFlag || dirty.value || processing.value || stale.value || !isCurrentSession(session)) return;
+    if (pendingReview.value && !check?.section) return;
+    if (check && (actionBlocked.value || (current.ownerSetId && !check.section) || (check.before.ownerSetId ?? null) !== (current.ownerSetId ?? null) ||
+      check.before.id !== current.id || check.before.version !== current.version)) return;
     const operation = beginAction();
     let restored = false;
     try {
@@ -679,7 +739,8 @@
       else emit('reloadList', current.id, check.nextDesignFlag);
       const target: Target = { ...identity(current), expectedDesignFlag: check?.nextDesignFlag };
       if (check) target.version = current.version + 1;
-      restored = await reread(target, operation.current, true, check?.verify);
+      if (check?.section) target.verifyReview = check.verify;
+      restored = await reread(target, operation.current, true, check?.section ? undefined : check?.verify);
       if (restored) message.success(success);
       return restored;
     } catch (error) {
@@ -719,6 +780,9 @@
   const refresh = () => refreshRecord(false);
   const refreshSaved = () => refreshRecord(true);
   const tab = ref('base');
+  watch(() => review.value?.permitted && review.value.command, (command) => {
+    if (pendingReview.value?.command !== command) pendingReview.value = undefined;
+  });
   const title = computed(() =>
     !ready.value ? '款号档案' : !original.value ? (readbackNotice.value ? '款号档案' : '新建款号') : '款号档案' + (view('code') && original.value.code ? ' · ' + original.value.code : '')
   );
@@ -755,6 +819,7 @@
   }
   function clearRecord() {
     ++seq;
+    pendingReview.value = undefined;
     loading.value = false;
     busy.value = false;
     ready.value = false;
@@ -767,7 +832,7 @@
     retryTarget.value = undefined;
   }
   function close() {
-    if (busy.value) return;
+    if (busy.value || pendingReview.value) return;
     open.value = false;
     clearRecord();
   }
@@ -845,6 +910,12 @@
   }
   function validate() {
     const d = draft.value;
+    for (const group of ['measurements', 'crafts'] as const) {
+      if (technicalGroupLocked(original.value, group, view) && draftValue(d[group]) !== draftValue(original.value?.[group] ?? [])) {
+        if (!view(group)) return invalid('base', '明细权限已变化，请重新核对款号');
+        return invalid(group === 'crafts' ? 'tech' : group, labels[group] + '当前只读，请先核对审核状态');
+      }
+    }
     for (const key of ['code', 'name'] as const) {
       // 新增时由服务器根据公司级策略处理空款名，不向建档人员开放配置读取权限。
       if (original.value && edit(key) && !d[key]?.trim()) return invalid('base', '请填写' + fieldNames[key]);
@@ -961,6 +1032,9 @@
   provideRowSheet(()=>draft.value, key=>!locked.value && !stale.value && !readonly.value && writable(key),()=>original.value);
 </script>
 <style scoped>
+  .review-subject { overflow-wrap: anywhere; }
+  .review-button[tabindex] { cursor: not-allowed; }
+  .review-button[tabindex] > button { pointer-events: none; }
   .item-stage {
     color: var(--di-danger, #d32029);
     font-weight: 700;

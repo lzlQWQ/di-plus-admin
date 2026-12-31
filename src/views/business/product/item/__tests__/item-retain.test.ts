@@ -15,6 +15,13 @@ const api = vi.hoisted(() => ({
   batchRevoke: vi.fn(),
   allowOrder: vi.fn(),
   cancelOrder: vi.fn(),
+  measurementsApprove: vi.fn(),
+  measurementsRevoke: vi.fn(),
+  craftsApprove: vi.fn(),
+  craftsRevoke: vi.fn(),
+  imagesRevoke: vi.fn(),
+  partsRevoke: vi.fn(),
+  attachmentsRevoke: vi.fn(),
   formalize: vi.fn(),
   toDesign: vi.fn(),
   generate: vi.fn(),
@@ -146,14 +153,15 @@ const staff = reactive({
   fieldPermissionMap: new Map<string, { canView: boolean; canEdit: boolean }>(),
   denied: new Set<string>(),
   hidden: new Set<string>(),
+  locked: new Set<string>(),
   hasPermission(permission: string) {
     return !this.denied.has(permission);
   },
   canViewField(_resource: string, field: string) {
     return !this.hidden.has(field);
   },
-  canEditField() {
-    return true;
+  canEditField(_resource: string, field: string) {
+    return !this.locked.has(field) && !this.hidden.has(field);
   },
 });
 const design = {
@@ -226,6 +234,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   staff.denied.clear();
   staff.hidden.clear();
+  staff.locked.clear();
   staff.fieldPermissionMap = new Map([['productItem:name', { canView: true, canEdit: true }]]);
   api.itemUser.mockReturnValue(staff);
   api.session.mockReturnValue(true);
@@ -239,6 +248,210 @@ beforeEach(() => {
   api.map.mockResolvedValue({ data: undefined });
 });
 afterEach(() => unmount?.());
+
+describe('尺寸表和工艺说明独立审核', () => {
+  const tech = (more: Partial<Item> = {}) => record({
+    measurementsApprovedFlag: false, craftsApprovedFlag: false, approvedFlag: false,
+    measurements: [{ position: '肩宽', length: '40' }], crafts: [{ instruction: '压线' }], ...more,
+  });
+  const button = (root: TestNode, label: string) => all(root).find((el) => el.type === 'button' && content(el).trim() === label);
+  const reason = (root: TestNode, label: string) => button(root, label)?.parent?.props['aria-label'];
+  it.each([
+    ['measurements', 'measurements', '尺寸表'],
+    ['tech', 'crafts', '工艺说明'],
+  ] as const)('已审主档无编辑权的审批员可独立审、反审 %s，回读后留在原组', async (key, group, title) => {
+    staff.denied.add('product:item:update');
+    staff.locked.add(group);
+    const row = tech({ approvedFlag: true, orderAllowedFlag: true });
+    const { root, selectTab, draft, tab, props } = await start(row);
+    await selectTab(key);
+    expect(button(root, '强制修改已审款号')).toBeUndefined();
+    await click(root, title + '审核');
+    expect(content(root)).toContain('【KH01】');
+    expect(content(root)).toContain('共 1 行');
+    const flag = `${group}ApprovedFlag` as const;
+    api.detail.mockResolvedValueOnce({ data: { ...row, [flag]: true, version: 8 } });
+    await click(root, '确认' + title + '审核');
+    expect(api[`${group}Approve`]).toHaveBeenCalledWith({ id: longId, version: 7 });
+    expect(draft()[flag]).toBe(true);
+    await click(root, title + '反审核');
+    api.detail.mockResolvedValueOnce({ data: { ...row, version: 9 } });
+    await click(root, '确认' + title + '反审核');
+    expect(api[`${group}Revoke`]).toHaveBeenCalledWith({ id: longId, version: 8 });
+    expect(draft()).toMatchObject({ version: 9, [flag]: false, approvedFlag: true, orderAllowedFlag: true });
+    expect(props().open).toBe(true);
+    expect(tab()).toBe(key);
+    expect(api.reload).toHaveBeenLastCalledWith(longId);
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.force).not.toHaveBeenCalled();
+  });
+  it('内建子款按原归属审核，不泄漏不可见款号，刷新父套装', async () => {
+    staff.hidden.add('code');
+    const ownerSetId = '9223372036854775788';
+    const { root, selectTab, draft } = await start(tech({ ownerSetId }));
+    await selectTab('tech');
+    await click(root, '工艺说明审核');
+    expect(content(root)).not.toContain('KH01');
+    api.detail.mockResolvedValueOnce({ data: tech({ ownerSetId, craftsApprovedFlag: true, version: 8 }) });
+    await click(root, '确认工艺说明审核');
+    expect(api.craftsApprove).toHaveBeenCalledWith({ id: longId, version: 7, ownerSetId });
+    expect(api.reload).toHaveBeenLastCalledWith(ownerSetId);
+    expect(api.detail).toHaveBeenLastCalledWith(longId, ownerSetId);
+    expect(draft().craftsApprovedFlag).toBe(true);
+  });
+  it.each([
+    ['measurements', 'measurements', '尺寸表反审核'],
+    ['tech', 'crafts', '工艺说明反审核'],
+    ['images', 'images', '款图撤审'],
+    ['attachments', 'attachments', '技术附件撤审'],
+    ['parts', 'parts', '套装组成撤审'],
+  ] as const)('历史已审核空组 %s 可单独解除审核锁，未审空组不能提交审核', async (key, group, label) => {
+    const flag = `${group}ApprovedFlag` as const;
+    const row = record({ [flag]: true, [group]: [] });
+    const { root, selectTab, draft, tab } = await start(row);
+    if (key === 'parts') expect(all(root).some(el => el.type === 'tab-pane' && el.props.tab === '套装组成')).toBe(true);
+    await selectTab(key);
+    await click(root, label);
+    expect(content(root)).toContain('本组历史明细为空');
+    const action = `${group}Revoke` as const;
+    expect(api[action]).not.toHaveBeenCalled();
+    api.detail.mockResolvedValueOnce({ data: { ...row, [flag]: false, version: 8 } });
+    await click(root, '确认' + label);
+    expect(api[action]).toHaveBeenCalledWith({ id: longId, version: 7 });
+    expect(draft()[flag]).toBe(false);
+    if (key === 'parts') expect(tab()).toBe('base');
+    else expect(reason(root, label.replace(/反审核|撤审/, '审核'))).toContain('添加并保存');
+  });
+  it('旧组仍需要明细编辑权，只有审批权限时不显示历史空组撤审操作', async () => {
+    staff.locked.add('attachments');
+    const { root, selectTab } = await start(record({ attachmentsApprovedFlag: true }));
+    await selectTab('attachments');
+    expect(content(root)).toContain('技术附件已审核');
+    expect(button(root, '技术附件撤审')).toBeUndefined();
+  });
+  it('未保存草稿和复制不显示审核入口，复制保留获权组且不继承审核锁', async () => {
+    const { root, selectTab, draft, save } = await start(tech({ measurementsApprovedFlag: true, craftsApprovedFlag: true }), true);
+    await selectTab('tech');
+    expect(button(root, '工艺说明审核')).toBeUndefined();
+    expect(button(root, '工艺说明反审核')).toBeUndefined();
+    expect(draft().craftsApprovedFlag).toBeUndefined();
+    expect(draft().measurementsApprovedFlag).toBeUndefined();
+    draft().name = '新款';
+    api.detail.mockResolvedValueOnce({ data: tech({ version: 0 }) });
+    await save();
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ crafts: [expect.objectContaining({ instruction: '压线' })] }));
+    expect(api.create.mock.calls[0][0]).not.toHaveProperty('craftsApprovedFlag');
+    expect(button(root, '工艺说明审核')).toBeDefined();
+  });
+  it('未填明细和停用款号有明确禁用原因，状态缺失、不可见或无独立授权时隐藏操作', async () => {
+    const { root, panel, selectTab } = await start(tech({ measurements: [], craftsApprovedFlag: undefined }));
+    await selectTab('measurements');
+    expect(reason(root, '尺寸表审核')).toContain('添加并保存');
+    await selectTab('tech');
+    expect(button(root, '工艺说明审核')).toBeUndefined();
+    const disabled = tech({ disabledFlag: true });
+    api.detail.mockResolvedValueOnce({ data: disabled });
+    await panel.showModal(disabled);
+    await selectTab('tech');
+    expect(reason(root, '工艺说明审核')).toContain('停用');
+    staff.denied.add('product:item:craftsApprove');
+    await settle();
+    expect(button(root, '工艺说明审核')).toBeUndefined();
+    await selectTab('measurements');
+    staff.hidden.add('measurementsApprovedFlag');
+    await settle();
+    expect(content(root)).not.toContain('尺寸表待审核');
+    expect(button(root, '尺寸表审核')).toBeUndefined();
+  });
+  it('确认期间阻止切换、关闭和主档保存，撤回组权限立即关闭确认，旧回调失效', async () => {
+    const { root, panel, props, selectTab, tab, save } = await start(tech());
+    await selectTab('tech');
+    await click(root, '工艺说明审核');
+    const submit = button(root, '确认工艺说明审核')!;
+    expect(await panel.beforeLeave()).toBe(false);
+    expect(await props()['before-close']('切换')).toBe(false);
+    await selectTab('measurements');
+    expect(tab()).toBe('tech');
+    panel.close();
+    expect(props().open).toBe(true);
+    await save();
+    expect(api.update).not.toHaveBeenCalled();
+    staff.hidden.add('crafts');
+    await settle();
+    expect(button(root, '确认工艺说明审核')).toBeUndefined();
+    await submit.props.onClick();
+    expect(api.craftsApprove).not.toHaveBeenCalled();
+    expect(await panel.beforeLeave()).toBe(true);
+  });
+  it('主档、行动态值、独立技术组和工艺路线草稿阻止审核，确认时重新核查', async () => {
+    const route = ref(false);
+    const otherGroup = ref(false);
+    api.routeDirty.mockImplementation(() => route.value);
+    api.techVisible.mockReturnValue(true);
+    api.techDirty.mockImplementation(() => otherGroup.value);
+    const { root, draft, selectTab } = await start(tech());
+    await selectTab('measurements');
+    design.patch.value = { ext_note: ['修订'] };
+    await settle();
+    expect(reason(root, '尺寸表审核')).toContain('先保存');
+    design.patch.value = {};
+    route.value = true;
+    await settle();
+    expect(reason(root, '尺寸表审核')).toContain('路线');
+    route.value = false;
+    otherGroup.value = true;
+    await settle();
+    expect(reason(root, '尺寸表审核')).toContain('用料与包装');
+    otherGroup.value = false;
+    await settle();
+    await click(root, '尺寸表审核');
+    const submit = button(root, '确认尺寸表审核')!;
+    Object.assign(draft().measurements[0], { rowExtensions: { ext_test: ['20'] } });
+    await submit.props.onClick();
+    await settle();
+    expect(submit.props.disabled).toBe(true);
+    expect(api.measurementsApprove).not.toHaveBeenCalled();
+    await click(root, '取消');
+    expect(draft().measurements[0]).toMatchObject({ rowExtensions: { ext_test: ['20'] } });
+  });
+  it('审核拒绝保留确认，成功后版本或状态不符时只能重新读取并持续核对', async () => {
+    const { root, selectTab, draft } = await start(tech());
+    await selectTab('measurements');
+    await click(root, '尺寸表审核');
+    api.measurementsApprove.mockRejectedValueOnce({ code: 30001 });
+    await click(root, '确认尺寸表审核');
+    expect(button(root, '确认尺寸表审核')?.props.disabled).toBe(false);
+    expect(api.reload).not.toHaveBeenCalled();
+    api.detail.mockResolvedValueOnce({ data: tech({ measurementsApprovedFlag: true }) });
+    await click(root, '确认尺寸表审核');
+    expect(button(root, '确认尺寸表审核')).toBeUndefined();
+    expect(reason(root, '尺寸表审核')).toContain('先核对');
+    api.detail.mockResolvedValueOnce({ data: tech({ version: 8 }) });
+    await click(root, '重新读取');
+    expect(draft().version).toBe(7);
+    expect(api.success).not.toHaveBeenCalled();
+    api.detail.mockResolvedValueOnce({ data: tech({ version: 8, measurementsApprovedFlag: true }) });
+    await click(root, '重新读取');
+    expect(button(root, '尺寸表反审核')).toBeDefined();
+    expect(api.measurementsApprove).toHaveBeenCalledTimes(2);
+  });
+  it.each([true, false])('主档已审核 %s 时均禁止越过子项锁改动态值，原有其他编辑保留', async (approvedFlag) => {
+    const row = tech({ approvedFlag, measurementsApprovedFlag: true });
+    const { draft, save, tab } = await start(row);
+    draft().name = '修改其他字段';
+    Reflect.set(draft().measurements[0], 'rowExtensions', { ext_num: ['1'] });
+    await save();
+    expect(tab()).toBe('measurements');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('当前只读'));
+    expect(api.force).not.toHaveBeenCalled();
+    expect(api.update).not.toHaveBeenCalled();
+    expect(draft().name).toBe('修改其他字段');
+    Reflect.deleteProperty(draft().measurements[0], 'rowExtensions');
+    api.detail.mockResolvedValueOnce({ data: { ...row, version: 8, name: '修改其他字段' } });
+    expect(await save()).toBe(true);
+    expect(approvedFlag ? api.force : api.update).toHaveBeenCalledWith({ id: longId, version: 7, name: '修改其他字段' });
+  });
+});
 
 describe('款号详情主档审核和阶段切换', () => {
   const item = (more: Partial<Item> = {}) => record({ designFlag: false, approvedFlag: false, ...more });

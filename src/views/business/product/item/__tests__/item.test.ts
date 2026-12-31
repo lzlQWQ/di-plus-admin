@@ -102,6 +102,40 @@ const item: Item = {
 };
 
 describe('款号编辑契约', () => {
+  it('尺寸表、工艺说明独立审核与反审核仅提交主键、版本和所属套装', async () => {
+    const child = { ...item, ownerSetId: '9223372036854775701', craftsApprovedFlag: true, measurementsApprovedFlag: true };
+    await itemApi.measurementsApprove(item);
+    await itemApi.measurementsRevoke(child);
+    await itemApi.craftsApprove(child);
+    await itemApi.craftsRevoke(item);
+    expect(putRequest).toHaveBeenNthCalledWith(1, '/admin/product/item/measurements/approve', identity(item));
+    expect(putRequest).toHaveBeenNthCalledWith(2, '/admin/product/item/measurements/revoke', identity(child));
+    expect(putRequest).toHaveBeenNthCalledWith(3, '/admin/product/item/crafts/approve', identity(child));
+    expect(putRequest).toHaveBeenNthCalledWith(4, '/admin/product/item/crafts/revoke', identity(item));
+  });
+  it.each([true, undefined])('技术明细审核状态 %s 时忽略伪造的普通和动态字段提交，二次工艺独立，复制可重建', (status) => {
+    const source = {
+      ...item, measurementsApprovedFlag: status, craftsApprovedFlag: status, approvedFlag: true,
+      measurements: [{ position: '肩宽', length: '40' }], crafts: [{ instruction: '压线' }],
+    };
+    const draft = { ...draftOf(source), craftsApprovedFlag: false, measurementsApprovedFlag: false,
+      measurements: [{ position: '篡改', rowExtensions: { ext_42: ['200'] } }], crafts: [], operations: [{ name: '车缝' }] };
+    const prepare = vi.fn();
+    const input = buildItemInput(draft, source, allow, true, prepare);
+    expect(input).toMatchObject({ ...identity(item), operations: [expect.objectContaining({ name: '车缝' })] });
+    for (const group of ['measurements', 'crafts']) {
+      expect(input).not.toHaveProperty(group);
+      expect(input).not.toHaveProperty(group + 'ApprovedFlag');
+      expect(prepare.mock.calls.some(([key]) => key === group)).toBe(false);
+    }
+    const copy = copyDraft(source, allow);
+    expect(copy).not.toHaveProperty('measurementsApprovedFlag');
+    expect(copy).not.toHaveProperty('craftsApprovedFlag');
+    const created = buildItemInput(copy, undefined, allow, false);
+    expect(created.measurements).toMatchObject([{ position: '肩宽' }]);
+    expect(created.crafts).toMatchObject([{ instruction: '压线' }]);
+    expect(copyDraft(source, key => key !== 'crafts').crafts).toEqual([]);
+  });
   it('允许下单与取消下单调用独立 PUT 接口，仅携带目标主键和版本', async () => {
     const rows = [{ id: item.id, version: item.version }];
     const input = { rows, source: { id: '9', version: 1 }, customerId: '11' };
