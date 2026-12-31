@@ -265,6 +265,33 @@ function renderedCell(root: ReturnType<typeof node>, key: string) {
 }
 
 describe('条码与价格列表', () => {
+  it.each(['productBarcode', 'productPrice'] as const)('%s 查询保留完整长条码和前导零', async (module) => {
+    const { root, control } = await mountList(module);
+    const field = all(root).find((el) => el.props.placeholder === '输入条码')!;
+    const barcode = '00Ab-' + '7'.repeat(145);
+    expect(field.props.maxlength).toBe(150);
+    field.props['onUpdate:value'](barcode);
+    await control('a-form').onFinish();
+    await settle();
+    expect(api.getRequest).toHaveBeenLastCalledWith(expect.stringMatching(/\/page$/), expect.objectContaining({ barcode }));
+  });
+
+  it('完整保存主条码和外部条码，原条码与品牌款号仍限 64 字符', async () => {
+    const { root, controls } = await mount('productBarcode');
+    const field = (name: string) => controls('a-input').find((el) => el.props.placeholder === name)!.props;
+    const barcode = '00Ab-' + '7'.repeat(145);
+    const externalBarcode = '0z' + '8'.repeat(98);
+    expect(field('扫描或输入条码').maxlength).toBe(150);
+    expect(field('输入外部条码').maxlength).toBe(100);
+    expect(field('输入原条码').maxlength).toBe(64);
+    expect(field('输入品牌款号').maxlength).toBe(64);
+    field('扫描或输入条码')['onUpdate:value'](barcode);
+    field('输入外部条码')['onUpdate:value'](externalBarcode);
+    await settle();
+    await click(root, '保存');
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/product/barcode', expect.objectContaining({ barcode, externalBarcode }));
+  });
+
   it('价格列表保留 64 位款号和三项互不相同的 14+4 位金额，窄列不省略尾数', async () => {
     for (const key of ['itemCode', ...Object.keys(extendedPrices)]) renderFields.add(key);
     const { root, control } = await mountList('productPrice', false, [{ ...row, itemCode: extendedCode, ...extendedPrices }]);
@@ -998,10 +1025,13 @@ describe('规格候选', () => {
       picker.showModal();
       await settle();
       if (price) {
-        all(root).find((el) => el.props.placeholder === '扫描或输入条码')!.props['onUpdate:value'](row.barcode);
+        const input = all(root).find((el) => el.props.placeholder === '扫描或输入条码')!;
+        expect(input.props.maxlength).toBe(150);
+        const barcode = '0'.repeat(65) + 'Aa';
+        input.props['onUpdate:value'](barcode);
         all(root).find((el) => el.type === 'a-form')!.props.onFinish();
         await settle();
-        expect(api.getRequest).toHaveBeenLastCalledWith('/admin/product/price/candidates', expect.objectContaining({ barcode: row.barcode }));
+        expect(api.getRequest).toHaveBeenLastCalledWith('/admin/product/price/candidates', expect.objectContaining({ barcode }));
       } else expect(api.getRequest).toHaveBeenLastCalledWith('/admin/product/barcode/candidates', expect.objectContaining({ itemId: row.itemId, subItemCode: 'X1' }));
       const table = all(root).find((el) => el.type === 'record-table')!.props;
       table['custom-row'](table['data-source'][0]).onDblclick({ target: {} });

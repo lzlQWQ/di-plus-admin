@@ -9,6 +9,7 @@ export const periods = ['effectiveFrom', 'effectiveTo'] as const;
 export const dimensions = ['itemColorId', 'itemSizeId', 'itemBrandId'] as const;
 export const barcodeDetails = ['subItemCode', 'subItemName', 'brandItemCode', 'oldBarcode', 'externalBarcode'] as const;
 export const barcodeFields = ['barcode', ...barcodeDetails] as const;
+export const barcodeMaxLength = { barcode: 150, subItemCode: 64, subItemName: 128, brandItemCode: 64, oldBarcode: 64, externalBarcode: 100 } as const;
 export type BarcodeDetails = Partial<Record<typeof barcodeDetails[number], string | null>>;
 export const filters = ['itemCode', 'itemName', 'colorName', 'sizeName', 'brandName', 'barcode'] as const;
 

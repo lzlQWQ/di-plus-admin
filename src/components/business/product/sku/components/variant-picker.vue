@@ -9,7 +9,7 @@
           <a-input v-model:value.trim="query.subItemCode" placeholder="输入子款号" :maxlength="64" allow-clear />
         </a-form-item>
         <a-form-item v-if="price && view('barcode')" label="条码" class="query-form-item">
-          <a-input v-model:value.trim="query.barcode" placeholder="扫描或输入条码" allow-clear :maxlength="64" />
+          <a-input v-model:value.trim="query.barcode" placeholder="扫描或输入条码" allow-clear :maxlength="barcodeMaxLength.barcode" />
         </a-form-item>
         <a-form-item v-for="key in conditions" :key="key" :label="labels[key]" class="query-form-item">
           <a-input v-model:value.trim="query[key]" allow-clear :maxlength="160" />
@@ -57,7 +57,7 @@
   import { message } from 'ant-design-vue';
   import { productBarcodeApi } from '/@/api/business/product/barcode/barcode-api';
   import { productPriceApi } from '/@/api/business/product/price/price-api';
-  import { filters, labels, type CandidateQuery, type SkuModule, type SkuOption } from '/@/api/business/product/sku-model';
+  import { barcodeMaxLength, filters, labels, type CandidateQuery, type SkuModule, type SkuOption } from '/@/api/business/product/sku-model';
   import { canChoose, skuAccess } from '/@/components/business/product/sku/access';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';

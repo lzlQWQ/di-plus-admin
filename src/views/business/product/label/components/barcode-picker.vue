@@ -6,7 +6,7 @@
           <a-input v-model:value.trim="query.itemCode" allow-clear :maxlength="160" />
         </a-form-item>
         <a-form-item class="query-form-item" label="条码">
-          <a-input v-model:value.trim="query.barcode" allow-clear :maxlength="64" />
+          <a-input v-model:value.trim="query.barcode" allow-clear :maxlength="barcodeMaxLength.barcode" />
         </a-form-item>
         <a-form-item class="query-form-item">
           <a-button html-type="submit" type="primary">查询</a-button>
@@ -49,7 +49,7 @@
   import { computed, ref, shallowRef } from 'vue';
   import { message } from 'ant-design-vue';
   import { productBarcodeApi } from '/@/api/business/product/barcode/barcode-api';
-  import { type SkuQuery, type SkuRecord, labels } from '/@/api/business/product/sku-model';
+  import { barcodeMaxLength, type SkuQuery, type SkuRecord, labels } from '/@/api/business/product/sku-model';
   import type { Line, SourceLine } from '/@/api/business/product/label/label-model';
   import { skuAccess } from '/@/components/business/product/sku/access';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';

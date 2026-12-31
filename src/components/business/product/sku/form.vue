@@ -33,7 +33,7 @@
           <template v-else>
             <a-form-item v-for="key in barcodeKeys" :key="key" :label="labels[key]" :name="key"
               :required="write(key) && (key === 'barcode' || (key === 'subItemCode' && !!draft.subItemName?.trim()))">
-              <a-input v-model:value="draft[key]" :disabled="saving || !!blocked || !write(key)" :maxlength="key === 'subItemName' ? 128 : 64" allow-clear
+              <a-input v-model:value="draft[key]" :disabled="saving || !!blocked || !write(key)" :maxlength="barcodeMaxLength[key]" allow-clear
                 :placeholder="key === 'barcode' ? '扫描或输入条码' : '输入' + labels[key]" />
               <div v-if="!right(key)" class="denied">{{ denied }}</div>
               <div v-else-if="key === 'subItemCode' && !write(key) && !lockReason" class="period-hint">已有价格或引用，组合不可调整</div>
@@ -78,7 +78,7 @@
   import { message } from 'ant-design-vue';
   import { productBarcodeApi } from '/@/api/business/product/barcode/barcode-api';
   import { productPriceApi } from '/@/api/business/product/price/price-api';
-  import { amounts, barcodeDetails, barcodeFields, dimensions, filters, labels, periods, type SkuField, type SkuModule, type SkuOption, type SkuRecord } from '/@/api/business/product/sku-model';
+  import { barcodeMaxLength, amounts, barcodeDetails, barcodeFields, dimensions, filters, labels, periods, type SkuField, type SkuModule, type SkuOption, type SkuRecord } from '/@/api/business/product/sku-model';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import { archiveSummaryFields } from '/@/components/business/archive-summary';
   import SourceFields from '/@/components/business/design/source-fields.vue';

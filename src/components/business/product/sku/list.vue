@@ -3,7 +3,7 @@
     <a-form class="query-form" :model="query" :disabled="locked" @finish="search">
       <a-row class="query-form-row">
         <a-form-item v-for="key in searchKeys" :key="key" :label="labels[key]" class="query-form-item">
-          <a-input v-model:value.trim="query[key]" allow-clear :placeholder="'输入' + labels[key]" :maxlength="key === 'barcode' ? 64 : key === 'itemName' ? 200 : 160"
+          <a-input v-model:value.trim="query[key]" allow-clear :placeholder="'输入' + labels[key]" :maxlength="key === 'barcode' ? barcodeMaxLength.barcode : key === 'itemName' ? 200 : 160"
             :style="{ width: price && key === 'itemCode' ? '220px' : key === 'barcode' ? '190px' : '132px' }" />
         </a-form-item>
         <a-form-item v-if="view('disabledFlag')" label="规格状态" class="query-form-item">
@@ -31,7 +31,7 @@
       </a-row>
       <a-row v-if="expanded && moreKeys.length" class="query-form-row">
         <a-form-item v-for="key in moreKeys" :key="key" :label="labels[key]" class="query-form-item">
-          <a-input v-model:value.trim="query[key]" allow-clear :placeholder="'输入' + labels[key]" :maxlength="key === 'subItemName' ? 128 : 64" style="width: 164px" />
+          <a-input v-model:value.trim="query[key]" allow-clear :placeholder="'输入' + labels[key]" :maxlength="barcodeMaxLength[key]" style="width: 164px" />
         </a-form-item>
       </a-row>
     </a-form>
@@ -98,7 +98,7 @@
   import { message } from 'ant-design-vue';
   import { productBarcodeApi } from '/@/api/business/product/barcode/barcode-api';
   import { productPriceApi } from '/@/api/business/product/price/price-api';
-  import { amounts, barcodeDetails, filters, labels, periods, type SkuAction, type SkuModule, type SkuQuery, type SkuRecord } from '/@/api/business/product/sku-model';
+  import { barcodeMaxLength, amounts, barcodeDetails, filters, labels, periods, type SkuAction, type SkuModule, type SkuQuery, type SkuRecord } from '/@/api/business/product/sku-model';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { actions, skuAccess } from '/@/components/business/product/sku/access';
   import { useUsageLink } from '/@/components/business/product/usage-link';
