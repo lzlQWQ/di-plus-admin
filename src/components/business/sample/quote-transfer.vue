@@ -94,7 +94,7 @@
           @change="load"
         />
       </div>
-      <a-checkbox v-if="preview && replacements" :checked="confirmed" :disabled="locked" @change="confirmed = $event.target.checked">
+      <a-checkbox v-if="preview && replacements" :checked="confirmed" :disabled="locked" @change="confirmReplacement">
         我已核对所选规格，确认替换其中 {{ replacements }} 个已有出货价
       </a-checkbox>
     </section>
@@ -131,6 +131,7 @@
   import { skuAccess } from '../product/sku/access';
   import { useStandardSources } from '../product/sku/standard-sources';
   import { sampleApi, type DocumentRow } from '/@/api/business/sample/sample-api';
+  import { itemStageAccess } from '/@/api/business/product/item/item-stage';
   import { quoteBatchApi } from '/@/api/business/sample/quote-batch-api';
   import { skuProblem, quoteProblem, transferRows } from './quote-actions';
 
@@ -166,8 +167,10 @@
     size = ref(PAGE_SIZE),
     total = ref(0),
     filters = ref({ colorName: '', sizeName: '' });
-  const rows = ref<SkuOption[]>([]),
-    selected = ref<SkuOption[]>([]);
+  // 已定价与否由服务端分页区分。已有吊牌价但没有出货价，依然按修改权限办理。
+  type Choice = SkuOption & { creating: boolean };
+  const rows = ref<Choice[]>([]),
+    selected = ref<Choice[]>([]);
   const usable = computed(() => rows.value.filter((row) => !reason(row)));
   const replacements = computed(() => selected.value.filter((row) => row.outPrice != null).length);
   const columns = computed(() => [
@@ -182,44 +185,78 @@
     { title: '处理', dataIndex: 'status', width: 185, headerQuery: 'resize' as const,
       headerValue: (row: SkuOption) => reason(row) || (row.outPrice != null ? '替换原价' : '填入出货价') },
   ]);
-  let epoch = 0,
-    session = captureSession();
-  function reason(row: SkuOption) {
-    return source.value ? skuProblem(source.value, row) || access.locked(row) : '无来源';
+  const epoch = ref(0);
+  let session = captureSession();
+  const validVersion = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  function matchesSource(row: DocumentRow) {
+    const quote = props.quote;
+    if (!quote || !referenceId(row?.id) || row.id !== quote.id || !validVersion(row.version) || row.version !== quote.version ||
+      quote.status !== 'APPROVED' || row.status !== 'APPROVED' || !referenceId(row.styleId)) return false;
+    if (row.customerId != null && (!referenceId(row.customerId) || !customerVisible.value)) return false;
+    for (const field of ['color', 'size']) {
+      const value = row[field];
+      if (value != null && (!user.canViewField('sampleQuote', field) || typeof value !== 'string' || !value.trim())) return false;
+    }
+    return ['styleId', 'customerId', 'color', 'size'].every((key) => quote[key] == null || quote[key] === row[key]) &&
+      (quote.amount == null || compareNumber(row.amount, quote.amount) === 0);
+  }
+  const current = () => open.value && !props.disabled && allowed.value && isCurrentSession(session) &&
+    !!source.value && matchesSource(source.value);
+  function reason(row: SkuOption & { creating?: boolean }) {
+    if (!source.value) return '无来源';
+    if (!referenceId(row.id) || !validVersion(row.version) || typeof row.creating !== 'boolean' ||
+      !access.write('outPrice', row.creating)) return '规格或出货价权限已变化';
+    if (row.outPrice != null && !/^\d{1,14}(?:\.\d{1,4})?$/.test(displayDecimal(row.outPrice))) return '原出货价异常';
+    return skuProblem(source.value, row) || access.locked(row);
   }
   function clear() {
     selected.value = [];
     confirmed.value = false;
   }
   function close() {
-    ++epoch;
+    ++epoch.value;
     clear();
     open.value = loading.value = checking.value = false;
     source.value = undefined;
     rows.value = [];
+    total.value = 0;
+    blocked.value = '';
+    filters.value = { colorName: '', sizeName: '' };
+    headers.value = {};
   }
-  watch(() => user.permissionVersion, close);
+  const scope = () => {
+    const stage = itemStageAccess(user);
+    return [allowed.value, stage.formal, stage.design, customerVisible.value,
+      access.write('outPrice', true), access.write('outPrice', false),
+      ...['number', 'color', 'size'].map((key) => user.canViewField('sampleQuote', key)),
+      ...(['brandName', 'subItemCode', 'barcode'] as const).map(access.view)].join(',');
+  };
+  // 换单再切回同一主键也必须重新复核。同步失效，避免旧报价或在途规格页回填。
+  watch([() => user.loginStamp, () => user.permissionVersion, scope, () => props.disabled,
+    ...['id', 'version', 'status', 'styleId', 'customerId', 'amount', 'color', 'size'].map((key) => () => props.quote?.[key])],
+    close, { flush: 'sync' });
   onBeforeUnmount(close);
   async function start() {
-    if (!props.quote?.id || !allowed.value || props.disabled || checking.value || saving.value) return;
-    const { id, version } = props.quote;
+    if (!props.quote?.id || !referenceId(props.quote.id) || !validVersion(props.quote.version) || props.quote.status !== 'APPROVED' ||
+      !allowed.value || props.disabled || open.value || checking.value || saving.value) return;
+    const { id } = props.quote;
     close();
     session = captureSession();
-    const token = epoch;
+    const token = epoch.value;
     checking.value = true;
     try {
       // 列表可能已剔除无权的客户、款色或尺码。只使用按真实转单权限复核的单头。
       const { data } = await sampleApi('quote').detail(id, 'price');
-      if (token !== epoch || !allowed.value || !isCurrentSession(session) || props.disabled || props.quote?.id !== id) return;
-      if (data.id !== id || data.version !== version) return message.warning('报价已变化，请刷新后重新选择');
+      if (token !== epoch.value || !allowed.value || !isCurrentSession(session) || props.disabled || props.quote?.id !== id) return;
+      if (!matchesSource(data)) return message.warning('报价已变化，请刷新后重新选择');
       const error = quoteProblem(data);
       if (error) return message.warning(error);
-      source.value = data;
+      source.value = { ...data };
     } catch {
       // 请求层已显示授权或连接异常，不能退回可能被裁剪的列表行。
       return;
     } finally {
-      if (token === epoch) checking.value = false;
+      if (token === epoch.value) checking.value = false;
     }
     blocked.value = '';
     filters.value = { colorName: '', sizeName: '' };
@@ -227,9 +264,9 @@
     switchTab(access.write('outPrice', true) ? 'new' : 'existing');
   }
   function switchTab(key: string) {
-    if (locked.value) return;
+    if (!current() || locked.value || !['new', 'existing', 'preview'].includes(key)) return;
     if (key !== 'preview' && !access.write('outPrice', key === 'new')) return;
-    ++epoch;
+    ++epoch.value;
     tab.value = key;
     // 候选没有旧价，核对页必须展示实际将提交的所有规格，禁止残留其他页签的筛选。
     headers.value = {};
@@ -250,8 +287,9 @@
     }
   );
   async function load(num: number, pageSize = size.value) {
-    if (locked.value || !source.value || preview.value || !isCurrentSession(session)) return;
-    const token = ++epoch;
+    const creating = tab.value === 'new';
+    if (locked.value || !source.value || preview.value || !current() || !access.write('outPrice', creating)) return;
+    const token = ++epoch.value;
     page.value = size.value === pageSize ? num : 1;
     size.value = pageSize;
     rows.value = [];
@@ -265,18 +303,29 @@
       sizeName: String(source.value.size || filters.value.sizeName || '') || undefined,
     };
     try {
-      const result = await (tab.value === 'new' ? productPriceApi.candidates(query) : productPriceApi.page(query));
-      if (token !== epoch || !isCurrentSession(session) || !allowed.value) return;
-      rows.value = result.data.list.filter((row) => row.itemId === query.itemId);
+      const result = await (creating ? productPriceApi.candidates(query) : productPriceApi.page(query));
+      if (token !== epoch.value || !current() || !access.write('outPrice', creating)) return;
+      const list = result.data.list.filter((row) => row?.itemId === query.itemId && referenceId(row.id));
+      const next = list.filter((row) => validVersion(row.version) &&
+        (!creating || (row.outPrice == null && row.tagPrice == null && row.costPrice == null))).map((row) => ({ ...row, creating }));
+      const seen = new Set(list.map((row) => row.id));
+      const duplicate = seen.size !== list.length;
+      if (selected.value.some((old) => seen.has(old.id) && (duplicate || !next.some((row) => old.id === row.id &&
+        old.version === row.version && old.creating === creating && old.outPrice === row.outPrice && !reason(row))))) {
+        clear();
+        message.warning('已选规格或原价有变化，请重新勾选');
+      }
+      if (duplicate) throw new Error('重复规格');
+      rows.value = next;
       total.value = result.data.total;
     } catch {
-      if (token === epoch) total.value = 0;
+      if (token === epoch.value) total.value = 0;
     } finally {
-      if (token === epoch) loading.value = false;
+      if (token === epoch.value) loading.value = false;
     }
   }
-  function change(row: SkuOption, on: boolean) {
-    if (locked.value || loading.value) return;
+  function change(row: Choice, on: boolean) {
+    if (!current() || locked.value || loading.value || !(preview.value ? selected.value : rows.value).includes(row)) return;
     confirmed.value = false;
     if (!on) {
       selected.value = selected.value.filter((s) => s.id !== row.id);
@@ -287,25 +336,43 @@
     selected.value.push(row);
   }
   function selectPage() {
-    if (locked.value || loading.value || preview.value) return;
+    if (!current() || locked.value || loading.value || preview.value) return;
     const next = usable.value.filter((row) => !selected.value.some((s) => s.id === row.id));
     if (next.length + selected.value.length > 100) return message.warning('每次最多选择 100 个规格，请逐项勾选');
     confirmed.value = false;
     selected.value.push(...next);
   }
-  async function submit() {
-    if (!preview.value || locked.value || !source.value || !isCurrentSession(session)) return;
+  const confirmReplacement = computed(() => {
+    const token = epoch.value;
+    const checked = selected.value;
+    return (event: { target: { checked: boolean } }) => {
+      if (token !== epoch.value || checked !== selected.value || !current() || !preview.value || locked.value || !replacements.value) return;
+      confirmed.value = event.target.checked === true;
+    };
+  });
+  const submit = computed(() => {
+    const token = epoch.value;
+    const checked = selected.value;
+    return () => token === epoch.value && checked === selected.value ? commit() : undefined;
+  });
+  async function commit() {
+    if (!preview.value || locked.value || !source.value || !current()) return;
     const body = transferRows(source.value, selected.value, confirmed.value);
     if (!body.length || selected.value.some((s) => reason(s))) return message.warning('请重新核对报价和规格');
     saving.value = true;
-    const token = ++epoch;
+    const token = ++epoch.value;
     try {
       const result = await quoteBatchApi.transfer(body);
-      if (token !== epoch || !isCurrentSession(session)) return;
+      if (token !== epoch.value || !isCurrentSession(session)) return;
+      const ids = new Set(body.map((entry) => entry.skuId));
+      if (!Array.isArray(result.data) || result.data.length !== ids.size || result.data.some((id) => !ids.delete(id))) {
+        blocked.value = '回写结果与勾选规格不一致，请关闭窗口并刷新核对价格';
+        return;
+      }
       message.success('已更新 ' + result.data.length + ' 个规格的出货价，请到「规格价格」核对');
       close();
     } catch (error) {
-      if (token !== epoch || !isCurrentSession(session)) return;
+      if (token !== epoch.value || !isCurrentSession(session)) return;
       const { code } = readSaveFailure(error);
       if (!code || code === 30004) blocked.value = '请求结果未知，请关闭窗口并刷新核对价格';
       else if ([30038, 30002, 30005].includes(code)) blocked.value = '数据或权限已变化，请关闭窗口后重新查询';

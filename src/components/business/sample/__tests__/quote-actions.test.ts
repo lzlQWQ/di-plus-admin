@@ -13,8 +13,11 @@ import { mergeColumn } from '/@/components/support/table-operator/table-column-m
 
 const api = vi.hoisted(() => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn(), getDownload: vi.fn() }));
 const notices = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn() }));
-const denied = new Set<string>();
+const denied = runtime.reactive(new Set<string>());
+const account = runtime.reactive({ loginStamp: 'A', permissionVersion: 1 });
 const user = {
+  get loginStamp() { return account.loginStamp; },
+  get permissionVersion() { return account.permissionVersion; },
   permissionsReady: true,
   dynamicResources: new Set<string>(),
   hasPermission: (op: string) => !denied.has(op),
@@ -103,15 +106,17 @@ function sourceOptions(url: string) {
 }
 const cleanup: (() => void)[] = [];
 beforeEach(() => {
+  account.loginStamp = 'A';
+  account.permissionVersion = 1;
   denied.clear();
   user.dynamicResources.clear();
   api.getRequest.mockImplementation(async (url: string) => ({
     data: sourceOptions(url) ?? (url.startsWith('/admin/sample/quote/') ? quote : { list: [url.endsWith('/page') ? { ...sku, outPrice: '0.0000' } : sku], total: 1 }),
   }));
-  api.postRequest.mockResolvedValue({ data: ['1'] });
+  api.postRequest.mockImplementation(async (path: string) => ({ data: [path.endsWith('/price-transfers') ? sku.id : '1'] }));
 });
 afterEach(() => cleanup.splice(0).forEach((fn) => fn()));
-async function mount(batch: boolean | 'pricing') {
+async function mount(batch: boolean | 'pricing', activeQuote = quote) {
   const pricing = batch === 'pricing';
   const component: Record<string, unknown> = pricing ? QuotePricing : batch ? QuoteBatch : QuoteTransfer;
   if (!component.render && component.ssrRender) {
@@ -130,7 +135,7 @@ async function mount(batch: boolean | 'pricing') {
   }
   const app = renderer.createApp(component, pricing
     ? { quote: { ...quote, status: 'DRAFT' }, disabled: false, view: (key: string) => user.canViewField('sampleQuote', key) }
-    : batch ? { targets: styles, disabled: false } : { quote, disabled: false });
+    : batch ? { targets: styles, disabled: false } : { quote: activeQuote, disabled: false });
   app.provide(runtime.ssrContextKey, { modules: new Set() });
   for (const name of [
     'a-alert',
@@ -661,6 +666,147 @@ describe('报价回写规格出货价', () => {
     expect(api.postRequest).toHaveBeenCalledExactlyOnceWith('/admin/sample/quote/price-transfers', {
       entries: [{ quoteId: quote.id, quoteVersion: 0, skuId: sku.id, skuVersion: 3, replace: false }],
     });
+  });
+  it('首次来源查询经过 A→B→A 后不再加载旧规格，来源同号同版而换款、换色或改价也拒绝', async () => {
+    const active = runtime.reactive({ ...quote });
+    const { root } = await mount(false, active);
+    let finish!: (result: object) => void;
+    api.getRequest.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const old = all(root).find((el) => el.type === 'a-button' && content(el).includes('回写规格价'))!.props.onClick();
+    active.id = '77';
+    active.id = quote.id;
+    finish({ data: quote });
+    await old;
+    for (const change of [{ styleId: '77' }, { color: '红' }, { amount: '25.13' }, { status: 'DRAFT' }]) {
+      api.getRequest.mockResolvedValueOnce({ data: { ...quote, ...change } });
+      await click(root, '回写规格价');
+    }
+    expect(content(root)).not.toContain('勾选本页可用规格');
+    expect(api.getRequest.mock.calls.some(([path]) => path.startsWith('/admin/product/price/'))).toBe(false);
+  });
+  it('切回原报价后仅保留新页，迟到的规格候选不能回填或参与勾选', async () => {
+    const active = runtime.reactive({ ...quote });
+    const { root, props } = await mount(false, active);
+    let finish!: (result: object) => void;
+    api.getRequest.mockResolvedValueOnce({ data: quote }).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await click(root, '回写规格价');
+    active.id = '77';
+    active.id = quote.id;
+    await settle();
+    await click(root, '回写规格价');
+    finish({ data: { list: [{ ...sku, id: '19' }], total: 1 } });
+    await settle();
+    expect(props('record-table')['data-source'].map((row: typeof sku) => row.id)).toEqual([sku.id]);
+    await click(root, '勾选本页可用规格');
+    await click(root, '核对 1 个规格');
+    expect(props('record-table')['data-source'][0].id).toBe(sku.id);
+  });
+  it('未定价页拒绝错款、伪主键、缺版本和已定价记录，已选规格换版须重新勾选', async () => {
+    const { root, props } = await mount(false);
+    const list = [sku, { ...sku, id: '9', itemId: '10' }, { ...sku, id: 11 }, { ...sku, id: '12', version: -1 },
+      { ...sku, id: '13', outPrice: '0' }, { ...sku, id: '14', tagPrice: '3.1' }];
+    api.getRequest.mockResolvedValueOnce({ data: quote }).mockResolvedValueOnce({ data: { list, total: list.length } });
+    await click(root, '回写规格价');
+    expect(props('record-table')['data-source'].map((row: typeof sku) => row.id)).toEqual([sku.id]);
+    await click(root, '勾选本页可用规格');
+    expect(content(root)).toContain('核对 1 个规格');
+    api.getRequest.mockResolvedValueOnce({ data: { list: [{ ...sku, version: 4 }], total: 1 } });
+    await props('record-table').onQueryChange();
+    await settle();
+    expect(content(root)).toContain('核对 0 个规格');
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+  it('换账号、权限换版、单项改价权或单款类撤回重授均作废原勾选、确认与提交回调', async () => {
+    const active = runtime.reactive({ ...quote });
+    const { root, props } = await mount(false, active);
+    const preview = async () => {
+      await click(root, '回写规格价');
+      props('a-tabs').onChange('existing');
+      await settle();
+      await click(root, '勾选本页可用规格');
+      await click(root, '核对 1 个规格');
+    };
+    const submit = () => all(root).find((el) => el.type === 'a-button' && content(el).includes('确认回写'))!.props;
+    await preview();
+    for (const changed of [
+      () => { active.version++; active.version--; },
+      () => { active.styleId = '17'; active.styleId = quote.styleId; },
+      () => { account.loginStamp = 'B'; account.loginStamp = 'A'; },
+      () => { account.permissionVersion++; },
+      () => { denied.add('product:price:update'); denied.delete('product:price:update'); },
+      () => { denied.add('product:item:queryFormalItem'); denied.delete('product:item:queryFormalItem'); },
+    ]) {
+      const confirm = props('a-checkbox').onChange;
+      confirm({ target: { checked: true } });
+      await settle();
+      expect(submit().disabled).toBe(false);
+      const send = submit().onClick;
+      changed();
+      await settle();
+      expect(content(root)).not.toContain('确认回写');
+      await preview();
+      confirm({ target: { checked: true } });
+      await settle();
+      expect(submit().disabled).toBe(true);
+      props('a-checkbox').onChange({ target: { checked: true } });
+      await settle();
+      await send();
+      expect(api.postRequest).not.toHaveBeenCalled();
+    }
+    await submit().onClick();
+    expect(api.postRequest).toHaveBeenCalledExactlyOnceWith('/admin/sample/quote/price-transfers', {
+      entries: [{ quoteId: quote.id, quoteVersion: 0, skuId: sku.id, skuVersion: 3, replace: true }],
+    });
+    expect(notices.success).toHaveBeenCalledTimes(1);
+  });
+  it('已定价但无原出货价仍需修改权，错规格回执阻断重复提交', async () => {
+    const { root, props } = await mount(false);
+    const preview = async () => {
+      await click(root, '回写规格价');
+      api.getRequest.mockResolvedValueOnce({ data: { list: [{ ...sku, outPrice: null, tagPrice: '1' }], total: 1 } });
+      props('a-tabs').onChange('existing');
+      await settle();
+      await click(root, '勾选本页可用规格');
+      await click(root, '核对 1 个规格');
+    };
+    const submit = () => all(root).find((el) => el.type === 'a-button' && content(el).includes('确认回写'))!.props;
+    await preview();
+    const previous = submit().onClick;
+    denied.add('product:price:update');
+    await previous();
+    expect(api.postRequest).not.toHaveBeenCalled();
+    denied.clear();
+    await settle();
+    await preview();
+    api.postRequest.mockResolvedValueOnce({ data: ['52'] });
+    await submit().onClick();
+    await settle();
+    expect(props('a-alert').message).toContain('回写结果与勾选规格不一致');
+    await submit().onClick();
+    expect(api.postRequest).toHaveBeenCalledTimes(1);
+    expect(notices.success).not.toHaveBeenCalled();
+  });
+  it('提交后的旧回执经过 A→B→A 不显示本次已成功，也不会为切回的报价重发', async () => {
+    const active = runtime.reactive({ ...quote });
+    const { root } = await mount(false, active);
+    await click(root, '回写规格价');
+    await click(root, '勾选本页可用规格');
+    await click(root, '核对 1 个规格');
+    let finish!: (result: object) => void;
+    api.postRequest.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const send = all(root).find((el) => el.type === 'a-button' && content(el).includes('确认回写'))!.props.onClick;
+    const pending = send();
+    active.id = '88';
+    active.id = quote.id;
+    finish({ data: [sku.id] });
+    await pending;
+    await settle();
+    await send();
+    expect(api.postRequest).toHaveBeenCalledTimes(1);
+    expect(notices.success).not.toHaveBeenCalled();
+    expect(content(root)).not.toContain('确认回写');
+    await click(root, '回写规格价');
+    expect(content(root)).toContain('核对 0 个规格');
   });
   it('已有零价仍须确认覆盖，取消勾选后确认作废', async () => {
     denied.add('product:price:add');
