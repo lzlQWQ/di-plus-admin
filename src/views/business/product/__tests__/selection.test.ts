@@ -23,11 +23,13 @@ vi.mock('/@/lib/axios', () => ({
 }));
 vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: { value: {} } }) } }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
-const grants = reactive({ readable: true, add: false });
+const grants = reactive({ readable: true, add: false, formal: false });
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
-    hasPermission: (code: string) => grants.readable && (code.endsWith(':query') || (grants.add && code.endsWith(':add'))),
+    hasPermission: (code: string) => grants.readable && (
+      code.endsWith(':query') || (grants.formal && code === 'product:item:queryFormalItem') || (grants.add && code.endsWith(':add'))
+    ),
     canViewField: () => grants.readable,
     canEditField: () => grants.add,
   }),
@@ -81,10 +83,24 @@ beforeEach(() => {
   state.opened.open = false;
   grants.readable = true;
   grants.add = false;
+  grants.formal = false;
 });
 
 describe('产品档案列表详情入口和公司联动', () => {
+  it('只有基础查询权且未授任何款号阶段时，不得展示路线列表或请求款号', async () => {
+    const calls = route.page.mock.calls.length;
+    const { root, app } = await mount(ItemRoute);
+    try {
+      expect(all(root).find((n) => n.type === 'result')?.props.status).toBe('403');
+      expect(all(root).some((n) => n.type === 'record-table' || n.type === 'route-panel')).toBe(false);
+      expect(route.page).toHaveBeenCalledTimes(calls);
+    } finally {
+      app.unmount();
+    }
+  });
+
   it('款工艺路线按勾选数显示，取消离开保留原页与条数，确认翻页后清空', async () => {
+    grants.formal = true;
     route.page.mockResolvedValueOnce({ data: { list: state.data, total: 52 } })
       .mockResolvedValueOnce({ data: { list: [state.data[1]], total: 52 } });
     const { root, app, table } = await mount(ItemRoute);
@@ -125,6 +141,7 @@ describe('产品档案列表详情入口和公司联动', () => {
   });
 
   it('工艺路线保存后当前款号不再命中左侧筛选条件，右侧仍留在原款号且不触发离开确认', async () => {
+    grants.formal = true;
     route.page.mockResolvedValueOnce({ data: { list: state.data, total: 3 } })
       .mockResolvedValueOnce({ data: { list: [state.data[1]], total: 1 } });
     const { root, app, table } = await mount(ItemRoute);

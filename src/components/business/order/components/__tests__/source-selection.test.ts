@@ -12,10 +12,35 @@ vi.mock('/@/api/business/order/order-api', () => ({ orderApi: () => ({ detail: a
 vi.mock('/@/api/business/order/material-plan/material-plan-api', () => ({ queryPlan: vi.fn() }));
 vi.mock('/@/api/business/cutting/plan/plan-api', () => ({ cuttingApi: {} }));
 vi.mock('/@/store/modules/system/user', () => ({
-  useUserStore: () => ({ hasPermission: () => true, canEditField: () => true, canViewField: () => true }),
+  useUserStore: () => ({
+    permissionsReady: true,
+    hasPermission: (code: string) => [
+      'product:item:query', 'product:item:queryFormalItem', 'material:item:query', 'order:fabricpurchase:query',
+      'order:productionorder:query', 'order:materialplan:query', 'order:materialplan:transfer',
+    ].includes(code),
+    canEditField: () => true,
+    canViewField: () => true,
+  }),
 }));
 vi.mock('/@/store/modules/system/dict', () => ({ useDictStore: () => ({ getDictData: () => [{ id: '9', dataLabel: '米' }] }) }));
-vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
+vi.mock('/@/lib/axios', async () => {
+  const blocked = await import('/@/test-utils/no-http');
+  const sources: Record<string, string> = {
+    '/admin/pageFields/productItem/references': '5',
+    '/admin/pageFields/materialItem/references': '10',
+    '/admin/pageFields/productionOrder/references': '2138130485476327425',
+  };
+  return {
+    ...blocked,
+    getRequest: (path: string, params?: { view: string; ids?: string }) => {
+      if (sources[path] && params && ['list', 'detail'].includes(params.view) &&
+        (params.ids === undefined || params.ids === sources[path])) {
+        return Promise.resolve({ data: { columns: [], rows: [] } });
+      }
+      return blocked.getRequest();
+    },
+  };
+});
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/components/business/order/item-picker.vue', () => ({ default: container('item') }));
 vi.mock('/@/components/framework/record-list/record-header.vue', () => ({ default: container('header') }));
@@ -46,7 +71,7 @@ async function mount(quantities: (string | undefined)[] = ['4', '2.00000001', un
     id: ids[index], materialId: '10', quantity: quantities[index], usageName,
     snapshot: { accessory: false, processUnit: '米', purchaseUnit: '米', code: 'WL', name: '布' },
   }));
-  api.item.mockResolvedValue({ data: { id: '5', code: 'KH', name: '款号', materials } });
+  api.item.mockResolvedValue({ data: { id: '5', code: 'KH', name: '款号', designFlag: false, disabledFlag: false, version: 7, materials } });
   api.material.mockResolvedValue({ data: { id: '10', code: 'WL', name: '布', processUnitId: '9', purchaseUnitId: '9' } });
   const app = renderer.createApp(BomPicker, { kind: 'fabricPurchase', styleOnly: !orderOnly, orderOnly, remaining: 2, onAppend: api.append });
   app.component('a-table', TestTable);
@@ -101,8 +126,30 @@ describe('款 BOM 试算行筛选', () => {
     expect(content(root)).toContain('2.00000001 米');
     await click(root, '清除筛选与排序');
     expect(find('modal')['ok-text']).toBe('添加选中行（1）');
-    find('modal').onOk();
+    await find('modal').onOk();
+    expect(api.item).toHaveBeenCalledTimes(2);
+    expect(api.item).toHaveBeenLastCalledWith('5');
+    expect(api.append).toHaveBeenCalledOnce();
     expect(api.append).toHaveBeenCalledWith([expect.objectContaining({ itemId: '10', part: '袖口', quantity: '2.00000001' })]);
+  });
+
+  it.each([
+    { reason: '原款版本变化', change: { version: 8 } },
+    { reason: '已变为无权查询的设计款', change: { designFlag: true } },
+    { reason: '已被停用', change: { disabledFlag: true } },
+  ])('确认时$reason，重新核实原款并拒绝追加旧试算行', async ({ change }) => {
+    const { find, select } = await mount();
+    select().onChange([ids[1]]);
+    await settle();
+    expect(select().selectedRowKeys).toEqual([ids[1]]);
+    api.item.mockResolvedValueOnce({ data: { id: '5', designFlag: false, disabledFlag: false, version: 7, ...change } });
+    await find('modal').onOk();
+    await settle();
+    expect(api.item).toHaveBeenCalledTimes(2);
+    expect(api.item).toHaveBeenLastCalledWith('5');
+    expect(api.append).not.toHaveBeenCalled();
+    expect(select().selectedRowKeys).toEqual([]);
+    expect(find('table').dataSource).toEqual([]);
   });
 
   it('排序不丢勾选，空结果后重新试算不会复用旧勾选', async () => {
@@ -114,7 +161,8 @@ describe('款 BOM 试算行筛选', () => {
     header('material').onFilter('无匹配');
     await settle();
     expect(select().selectedRowKeys).toEqual([]);
-    find('modal').onOk();
+    await find('modal').onOk();
+    expect(api.item).toHaveBeenCalledOnce();
     expect(api.append).not.toHaveBeenCalled();
     await click(root, '清除筛选与排序');
     await click(root, '重新试算');
