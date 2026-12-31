@@ -505,6 +505,56 @@ describe('供应列表和库存台账', () => {
     expect(request.keyword).toBeUndefined();
   });
 
+  it.each([true, false])('台账和采购入库按流水展示可见来源，原单缺权时不补猜单号，台账模式 %s', async (inventory) => {
+    const { props, root } = await mount('Inbound', inventory);
+    const detail = { ...row, status: 'POSTED', movements: [
+      { time: '2026-12-31 08:00:00', action: 'stock-revout', delta: '2.3', movementSource: '库存调拨单 · DB001', recordId: '77', sourceKind: 'transfer' },
+      { time: '2026-12-31 08:00:00', action: 'stock-out', delta: '-2.3' },
+      { time: '2026-12-31 07:59:00', action: 'coop-reverse', delta: '-0.01', movementSource: '外协退料单 · 00005' },
+    ] };
+    api.getRequest.mockResolvedValueOnce({ data: inventory ? { list: [detail], total: 1 } : detail });
+    props('table').customRow(row).onDblclick({});
+    await settle();
+    const movements = all(root).find((item) => item.type === 'table' &&
+      (item.props['table-id'] ?? item.props.tableId) === TABLE_ID_CONST.EMBEDDED.SUPPLY_MOVEMENTS)!.props;
+    expect(movements.columns.map((column: { title: string }) => column.title)).toEqual(['操作时间', '处理动作', '来源单据', '库存变化']);
+    const entries = movements['data-source'] ?? movements.dataSource;
+    expect(entries).toEqual([
+      { _key: '0', time: '2026-12-31 08:00:00', action: '出库冲销', movementSource: '库存调拨单 · DB001', delta: '2.3' },
+      { _key: '1', time: '2026-12-31 08:00:00', action: '出库过账', movementSource: '—', delta: '-2.3' },
+      { _key: '2', time: '2026-12-31 07:59:00', action: '外协冲销', movementSource: '外协退料单 · 00005', delta: '-0.01' },
+    ]);
+  });
+
+  it.each(['旧服务', '空白单号', 'supplyInbound.batch', 'basic:warehouse:query', 'supplyInbound.quantity', 'supplyInbound.materialId'])(
+    '%s 仍保留原流水，隐藏来源列和单号', async (mode) => {
+      if (!['旧服务', '空白单号'].includes(mode)) api.denied.add(mode);
+      const { props, root } = await mount('Inbound', true);
+      const movement = { action: 'post', delta: '1', time: '2026-12-31 07:50:00',
+        ...(mode === '旧服务' ? {} : { movementSource: mode === '空白单号' ? '   ' : '采购入库 · RK1' }) };
+      api.getRequest.mockResolvedValueOnce({ data: { list: [{ ...row, movements: [movement] }], total: 1 } });
+      props('table').customRow(row).onDblclick({});
+      await settle();
+      const movements = all(root).find((item) => item.type === 'table' &&
+        (item.props['table-id'] ?? item.props.tableId) === TABLE_ID_CONST.EMBEDDED.SUPPLY_MOVEMENTS)!.props;
+      expect(movements.columns.map((column: { key: string }) => column.key)).toEqual(['time', 'action', 'delta']);
+      expect((movements['data-source'] ?? movements.dataSource)[0]).not.toHaveProperty('movementSource');
+    }
+  );
+
+  it('能查采购入库却不能查库存时，不显示返回值中的来源单据', async () => {
+    api.denied.add('supply:inbound:inventory');
+    const { props, root } = await mount('Inbound');
+    const movements = [{ time: '2026-12-31 09:00:00', action: 'post', delta: '1', movementSource: '采购入库 · RK1' }];
+    api.getRequest.mockResolvedValueOnce({ data: { ...row, status: 'POSTED', movements } });
+    props('table').customRow(row).onDblclick({});
+    await settle();
+    const table = all(root).find((item) => item.type === 'table' &&
+      (item.props['table-id'] ?? item.props.tableId) === TABLE_ID_CONST.EMBEDDED.SUPPLY_MOVEMENTS)!.props;
+    expect(table.columns.map((column: { key: string }) => column.key)).toEqual(['time', 'action', 'delta']);
+    expect((table['data-source'] ?? table.dataSource)[0]).not.toHaveProperty('movementSource');
+  });
+
   it('入库切换库存使用独立偏好并清空单据条件，仓库权限控制台账列', async () => {
     api.denied.add('basic:warehouse:query');
     const { props, root } = await mount('Inbound');

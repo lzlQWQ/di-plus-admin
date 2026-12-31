@@ -374,7 +374,7 @@
   const reservation = kind === 'Hold' || kind === 'Transit';
   const queued = ref<{ label: string; command: { values: Record<string, string | null>; extensions?: Record<string, string[]> } }[]>([]);
   const schedule = kind === 'Schedule' ? scheduleAccess(user) : undefined;
-  const names: Record<string, string> = { ...labels, action: '处理动作', time: '操作时间', delta: '库存变化' };
+  const names: Record<string, string> = { ...labels, action: '处理动作', time: '操作时间', delta: '库存变化', movementSource: '来源单据' };
   const actionNames: Record<string, string> = kind === 'Rate'
     ? { ...actions, financeApprove: '工价财审', financeReverse: '撤销工价财审' } : actions;
   const eventLabels: Record<string, string> = {
@@ -644,6 +644,16 @@
   const tabs = computed(() => {
     const r = current.value;
     if (!r) return [];
+    // 仅显示服务端已按来源业务裁剪的单号。无权限、历史断链或旧服务未返回单号时沿用三列。
+    const showMovementSource = kind === 'Inbound' && can('inventory') &&
+      ['warehouseId', 'materialId', 'batch', 'quantity', 'balance'].every(view) &&
+      r.movements?.some((item) => item.movementSource?.trim());
+    // 仅把可见三列和获准的单号交给表格，不能把内部来源键交给单元格、复制或筛选。
+    const movements = r.movements?.map(({ time, action, delta, movementSource }) => {
+      const entry: Record<string, string> = { time, action, delta };
+      if (showMovementSource) entry.movementSource = movementSource?.trim() || '—';
+      return entry;
+    });
     return [
       {
         key: 'revision',
@@ -652,7 +662,8 @@
         rows: r.revision,
         keys: ['materialCode', 'materialName', 'specName', 'colorNumber', 'quantity', 'unitName', 'lossRate', 'styleColor', 'styleSize', 'usageName'],
       },
-      { key: 'movements', tableId: TABLE_ID_CONST.EMBEDDED.SUPPLY_MOVEMENTS, title: '库存流水', rows: r.movements, keys: ['time', 'action', 'delta'] },
+      { key: 'movements', tableId: TABLE_ID_CONST.EMBEDDED.SUPPLY_MOVEMENTS, title: '库存流水', rows: movements,
+        keys: showMovementSource ? ['time', 'action', 'movementSource', 'delta'] : ['time', 'action', 'delta'] },
       { key: 'history', tableId: TABLE_ID_CONST.EMBEDDED.SUPPLY_HISTORY, title: '处理记录', rows: r.history,
         keys: kind === 'Hold' && view('allotDelta') && r.history?.some((item) => item.allotDelta)
           ? ['time', 'action', 'allotDelta'] : ['time', 'action'] },
@@ -662,7 +673,7 @@
         ...t,
         columns: t.keys
           .filter((k) => t.rows?.some((row) => k in row) || t.key !== 'revision')
-          .map((k) => ({ key: k, title: names[k], dataIndex: k, width: k === 'time' ? 190 : 135 })),
+          .map((k) => ({ key: k, title: names[k], dataIndex: k, width: k === 'time' ? 190 : k === 'movementSource' ? 290 : 135 })),
         rows: t.rows?.map((row, i) =>
           Object.fromEntries([
             ['_key', String(i)],
