@@ -16,6 +16,7 @@ type VariantRow = {
   code?: string;
   customerColor?: string;
   customerColorCode?: string;
+  colorNameEn?: string;
   price?: string;
   weight?: string;
   defaultSpec?: boolean;
@@ -51,7 +52,8 @@ export function productVariants(data: Pick<Item, 'colors' | 'sizes'>, source: Vi
             ...(row.colorId ? { colorId: row.colorId } : {}),
             name: view('color') ? row.name : undefined,
             code: view('colorCode') ? row.code : undefined,
-            customerColor: view('customerColor') ? row.customerColorName : undefined,
+            ...(view('colorNameEn') && row.nameEn ? { colorNameEn: row.nameEn } : {}),
+          customerColor: view('customerColor') ? row.customerColorName : undefined,
             customerColorCode: view('customerColorCode') ? row.customerColorCode : undefined,
           }))
       : [];
@@ -138,6 +140,7 @@ export function changeVariant(
       if (write('colorCode', line)) line.colorCode = found.code;
       if (write('customerColor', line)) line.customerColor = found.customerColor;
       if (write('customerColorCode', line)) line.customerColorCode = found.customerColorCode;
+      if (found.colorNameEn && write('colorNameEn', line)) line.colorNameEn = found.colorNameEn;
     }
   } else if (field === 'spec' && catalog) {
     const old = options.find((o) => o.raw === prior)?.row;

@@ -340,6 +340,8 @@ export const TABLE_ID_CONST = {
     SRM_REVIEW_TASKS: 32008, // 评估任务批量核对
     SRM_REVIEW_RESULTS: 32009, // 评估任务逐行结果
     STOCK_PACKING_BUNDLE: 32010, // 装箱计划合并与拆分
+    ORDER_STYLE_BROWSER: 32011, // 生产订单主款浏览
+    ORDER_CUSTOMER_BROWSER: 32012, // 生产订单客户浏览
   },
 
   /** 档案使用记录。各目标同名列含义不同，按目标模块独立保存。 */

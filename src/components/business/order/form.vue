@@ -61,6 +61,24 @@
           class="order-grid"
           v-if="block === 'main' ? !collapsed && (mainFields.length || inlineFields.length) : tab === 'more'"
         >
+          <a-form-item v-if="block === 'main' && showMainItem" class="wide" label="主款号" data-change-field="lines" :required="manualItem">
+            <div class="archive-chooser">
+              <a-input
+                readonly
+                aria-label="主款号"
+                :value="mainItemLabel"
+                :disabled="busy || !mayChooseItem"
+                :placeholder="manualItem ? '双击、按 Enter 或浏览选择款号' : '—'"
+                @dblclick.stop="style.open('item')"
+                @keydown.enter.stop.prevent="style.open('item')"
+                @keydown.f4.stop.prevent="style.open('item')"
+              />
+              <a-button v-if="manualItem" :disabled="busy || !mayChooseItem" aria-label="浏览款号" @click="style.open('item')">浏览款号</a-button>
+              <a-button v-if="manualItem && mainItem" type="link" :disabled="busy || !mayChooseItem" @click="style.choose()">清空</a-button>
+            </div>
+            <div v-if="manualItem && !mayChooseItem" class="denied">需要款号、款色、款码、规格和启停状态查看权及明细配码新增权</div>
+            <div v-else-if="manualItem && !mainItem" class="style-help">先选主款，再按颜色、尺码和 PO 填写数量。</div>
+          </a-form-item>
           <a-form-item
             v-for="field in block === 'main' ? mainFields : moreFields"
             :key="field"
@@ -134,6 +152,13 @@
               :placeholder="'选择' + (field === 'partyId' ? party : '加工厂')"
               @pick="selectPartner(field, $event)"
             />
+            <div v-else-if="production && field === 'partyId'" class="archive-chooser">
+              <div class="customer-field" @dblclick.capture.stop.prevent="style.open('customer')" @keydown.f4.stop.prevent="style.open('customer')">
+                <CommonSelect type="customer" :historical-label="snapshot(field)" :value="draft.partyId"
+                  :disabled="busy || !write(field) || !available(field)" @update:value="set(field, $event)" />
+              </div>
+              <a-button v-if="mayBrowseCustomer" :disabled="busy" aria-label="浏览客户" @click="style.open('customer')">浏览</a-button>
+            </div>
             <CommonSelect
               v-else-if="common[field]"
               :key="field"
@@ -347,6 +372,9 @@
         <PoMatrix
           @saved-action="design.queue"
           v-if="production && tab === 'main' && view('lines') && visibleLine.length"
+          :key="style.matrixRevision.value"
+          :create-line="style.newLine"
+          :allows-size="style.accepts"
           :lines="draft.lines || []"
           @update:lines="draft.lines = $event"
           :busy="busy"
@@ -357,7 +385,6 @@
           :line-view="lineView"
           :line-write="matrixWrite"
           :duplicate="duplicate"
-          :pick="pick"
           :describe="describe"
           :delivery-date="draft.deliveryDate"
         />
@@ -748,6 +775,14 @@
   <PricingPreview v-if="purchase && open && showPrice" ref="pricingPreview" />
   <RequisitionPicker v-if="!referenceOnly && purchase && !fixedSource" ref="picker" :kind="kind" :draft="draft" :creating="!open" @append="appendTransfer" @saved="emit('saved')" />
   <SupplierPicker v-if="open && srm && maySelect" ref="suppliers" @select="applySupplier" />
+  <OrderArchiveBrowser v-if="open && archiveBrowser"
+    :kind="archiveBrowser"
+    :disabled="busy || (archiveBrowser === 'item' ? !mayChooseItem : !mayBrowseCustomer)"
+    :customer-id="customerFilter"
+    @close="archiveBrowser = undefined"
+    @item="style.choose"
+    @customer="style.chooseCustomer"
+  />
   <a-modal v-model:open="showMatrix" title="按颜色和尺码配量" width="min(960px,94vw)" ok-text="带入明细" @ok="applyMatrix">
     <RecordTable
       class="line-grid"
@@ -772,6 +807,7 @@
         <a-input-number
           v-else
           v-model:value="matrixQty[record.index][column.position]"
+          :disabled="!availableMatrixCell(record.index, column.position)"
           :aria-label="record.color + ' ' + column.title"
           :min="0"
           :precision="0"
@@ -796,6 +832,10 @@
   import ArchiveFill from './components/archive-fill.vue';
   import { applyDefaultCovenant, type FillRow } from './components/archive-fill';
   import ArchiveText from '/@/components/business/archive-text.vue';
+  import OrderArchiveBrowser from '/@/components/business/order/components/order-archive-browser.vue';
+  import { useProductionStyle } from '/@/components/business/order/components/use-production-style';
+  import { onlyStyle } from '/@/components/business/order/components/production-item';
+  import type { Item } from '/@/api/business/product/item/item-model';
   import { ref, shallowRef, computed, reactive, nextTick, watch, inject, onBeforeUnmount, toRaw } from 'vue';
   import { message, Modal, theme } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
@@ -1078,6 +1118,7 @@
     cleanup(() => clearTimeout(timer));
   });
   const sourceLocked = (line: Line, key: string) =>
+    (production && key === 'itemId') ||
     (sampleSource.value && ['itemId', 'color', 'colorCode', 'sizeName'].includes(key)) ||
     (fixedSource.value && ['itemId', 'unitName', 'productionNo'].includes(key)) ||
     (warningSource.value && ['quantity', 'color', 'colorCode', 'spec'].includes(key)) ||
@@ -1306,7 +1347,13 @@
       message.warning((e as Error).message);
     }
   }
-  const canAdd = computed(() => !sampleSource.value && canPick.value && lineWrite('quantity', {}) && lineWrite('itemId', {}));
+  const style = useProductionStyle({
+    production, draft, busy: () => busy.value, fixed: () => fixedSource.value,
+    mayPick: () => canPick.value, canFill, view, lineView, lineWrite, catalog: productCatalog,
+  });
+  const { browser: archiveBrowser, show: showMainItem, manual: manualItem, canChoose: mayChooseItem,
+    canBrowseCustomer: mayBrowseCustomer, main: mainItem, label: mainItemLabel, customerFilter } = style;
+  const canAdd = computed(() => style.mayAdd.value && !sampleSource.value && canPick.value && lineWrite('quantity', {}) && lineWrite('itemId', {}));
   const operations = computed(() =>
     (draft.value.adjustmentStatus === 'PENDING' ? [] : transitions[draft.value.status || ''] || []).filter(
       (k) => can(k) && purchaseActionAllowed(k, draft.value, view) && (k !== 'reject' || user.canEditField(props.kind, 'reason'))
@@ -2370,6 +2417,7 @@
       }
     }
     if ((k === 'deliveryAddressId' || k === 'supplierAddressId') && Reflect.get(row, k) !== value) clearAddress(k);
+    if (k === 'partyId' && production) style.changeCustomer(typeof value === 'string' ? value : undefined);
     if (k === 'partyId' && row.partyId !== value && write('supplierAddressId')) {
       clearAddress('supplierAddressId');
       row.supplierAddressId = undefined;
@@ -2467,9 +2515,20 @@
   function loadDetails(line: Line) {
     if (canPick.value && lineView('itemId') && line.itemId && !lookup[line.itemId]) void describe(line.itemId).catch(() => undefined);
   }
+  function productCatalog(data: Item) {
+    const units = dict.getDictData(MATERIAL_UNIT) as { id: string; dataLabel: string; disabledFlag?: boolean; dictDisabledFlag?: boolean }[];
+    const detail: ArchiveVariant = {
+      ...productVariants(data, orderVariantAccess, lineView),
+      spec: [], specs: [],
+      unitName: orderVariantAccess('unitId') ? units.filter(row => row.id === data.unitId && !row.disabledFlag && !row.dictDisabledFlag).map(row => row.dataLabel) : [],
+    };
+    if (data.outPrice != null && orderVariantAccess('outPrice') && lineView('price')) detail.price = displayDecimal(data.outPrice);
+    lookup[data.id] = detail;
+    return detail;
+  }
   async function describe(id: string) {
-    if (lookup[id]) return lookup[id];
-    const token = generation;
+    if (lookup[id] && (!production || sampleSource.value || style.styles.has(id))) return lookup[id];
+    const token = generation, revision = style.matrixRevision.value;
     const units = dict.getDictData(MATERIAL_UNIT) as { id: string; dataLabel: string; disabledFlag?: boolean; dictDisabledFlag?: boolean }[];
     const unit = (id?: string | null) => units.filter((x) => x.id === id && !x.disabledFlag && !x.dictDisabledFlag).map((x) => x.dataLabel);
     const detail: ArchiveVariant = {
@@ -2484,9 +2543,12 @@
     };
     if (production) {
       const { data } = await itemApi.detail(id);
-      Object.assign(detail, productVariants(data, orderVariantAccess, lineView));
-      if (orderVariantAccess('unitId')) detail.unitName = unit(data.unitId);
-      if (data.outPrice != null && user.canViewField('productItem', 'outPrice') && lineView('price')) detail.price = displayDecimal(data.outPrice);
+      if (token !== generation || revision !== style.matrixRevision.value || id !== data.id || !canPick.value || !lineView('itemId')) return detail;
+      if (sampleSource.value) return productCatalog(data);
+      const item = style.remember(data);
+      if (item) return productCatalog(item);
+      // 历史显示保留原行，不能把失效或无权的档案当作新配码候选。
+      return detail;
     } else {
       const { data } = await (isFabric(props.kind) ? materialItemApi : materialAccessoryApi).queryDetail(id);
       if (token === generation) {
@@ -2624,7 +2686,7 @@
     if (list.length >= 500) return message.warning('每单最多 500 行明细');
     const index = line ? list.indexOf(line) : list.length;
     if (index < 0) return;
-    list.splice(line ? index + 1 : index, 0, line ? duplicate(line) : {});
+    list.splice(line ? index + 1 : index, 0, line ? duplicate(line) : style.newLine());
     if (!initial) design.queue(line ? '详情·明细·复制' : '详情·明细·添加明细');
   }
   const showMatrix = ref(false),
@@ -2647,11 +2709,16 @@
     matrixQty.value = v.color.map(() => v.sizeName.map(() => 0));
     showMatrix.value = true;
   }
+  function availableMatrixCell(color: number, size: number) {
+    return !!target && style.accepts({ itemId: target.itemId, color: colors.value[color], colorCode: matrixColorOptions.value[color]?.code }, sizes.value[size]);
+  }
   function applyMatrix() {
     if (!draft.value.lines || !lineWrite('color', {}) || !lineWrite('sizeName', {}) || !canAdd.value) return;
     const list = draft.value.lines,
       pos = list.indexOf(target),
       items: Line[] = [];
+    if (matrixQty.value.some((row, i) => row.some((q, j) => q > 0 && !availableMatrixCell(i, j))))
+      return message.warning('当前款色和尺码组合不可用，请重新配码');
     matrixQty.value.forEach((row, i) =>
       row.forEach((q, j) => {
         if (q <= 0) return;
@@ -2780,6 +2847,8 @@
   }
   // 新增、复制和首次打开共用相同的原值复制方式。子行的动态字段也要与表单隔离。
   function installRecord(source: Order, creating: boolean) {
+    if (production) for (const key in lookup) delete lookup[key];
+    style.reset(source);
     initial = creating ? {} : structuredClone(toRaw(source));
     draft.value = creating ? { lines: [] } : source;
     design.reset(source, creating);
@@ -2844,6 +2913,8 @@
       }
       if (copy && production && source.sampleLinked)
         return message.warning('样单转产订单不可直接复制。请从样品订单发起转产或新建独立生产订单。');
+      if (copy && production && !onlyStyle(source.lines))
+        return message.warning('历史单包含多款或款号不可见，请按主款分别新建生产订单');
       if (copy && purchase && source.warningLinked)
         return message.warning('预警采购请回库存预警重新测算。独立需求请另建采购单。');
       if (copy && purchase && source.lines?.some((line) => line.processingLineId || line.processingNo))
@@ -2915,7 +2986,7 @@
         }
         if (production && write('sizeUnit') && !draft.value.sizeUnit) draft.value.sizeUnit = 'cm';
         if (write('orderDate')) draft.value.orderDate = dayjs().format('YYYY-MM-DD');
-        if (!draft.value.lines?.length) add(undefined, true);
+        if (!production && !draft.value.lines?.length) add(undefined, true);
       }
       try {
         await options(token);
@@ -2935,6 +3006,7 @@
     }
   }
   function clearRecord() {
+    style.reset();
     lineReview.value = undefined;
     checkedLines.value = [];
     priceDefaults.clear();
@@ -3060,6 +3132,7 @@
   }
   async function save(stay = false) {
     if (!open.value || !canSave.value || busy.value || !openingSession || !isCurrentSession(openingSession)) return false;
+    if (archiveBrowser.value) return false;
     const row = draft.value;
     const revision = design.schema.value?.revision;
     if (props.reverseMps && !row.externalNo?.trim()) {
@@ -3104,6 +3177,7 @@
       collapsed.value = false;
       message.warning(s);
     };
+    if (manualItem.value && (!mainItem.value?.itemId || !mayChooseItem.value)) return invalid('请先选择有权下单的主款号');
     for (const key of required)
       if (write(key) && (!row.id || key in row) && !Reflect.get(row, key)) return invalid('请填写' + (key === 'partyId' ? party : labels[key]));
     const headerCheckRow = production && row.periodId && !row.periodName ? { ...row, periodName: row.periodId } : row;
@@ -3193,6 +3267,36 @@
     if (row.id && Object.keys(input).length === 2) {
       message.info('没有可保存的修改');
       return;
+    }
+    if (production && !sampleSource.value && !props.reverseMps && input.lines) {
+      const changed = style.changes(initial);
+      if (changed.length) {
+        const id = mainItem.value?.itemId;
+        if (!id || onlyStyle(row.lines)?.itemId !== id) return invalid('每张生产订单仅能选择一个主款号');
+        if (!canPick.value || !lineView('itemId') || !lineView('color') || !lineView('sizeName'))
+          return invalid('缺少款号、颜色或尺码查看权限，无法核对配码');
+        if (!style.styles.has(id)) {
+          const token = generation;
+          const before = JSON.stringify(input);
+          pending.value++;
+          try {
+            await describe(id);
+          } finally {
+            pending.value--;
+          }
+          if (token !== generation || row !== draft.value || !openingSession || !isCurrentSession(openingSession) || busy.value || !canSave.value) return false;
+          if (JSON.stringify(payload()) !== before) return invalid('草稿或权限已变化，请重新核对');
+        }
+        const selected = style.styles.get(id);
+        if (!selected) return invalid('无法核对款号与可用规格，请检查档案或权限');
+        for (const line of changed) {
+          if (!line.color || !line.sizeName || !selected.accepts(line)) {
+            revealLines();
+            return message.warning('第 ' + linePositions.value.get(line) + ' 行需要选择该款可用的颜色和尺码组合');
+          }
+        }
+        input.itemVersion = selected.item.version;
+      }
     }
     return persist(input, !!row.id, revision, stay);
   }
@@ -3419,6 +3523,17 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+  }
+  .archive-chooser {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    .customer-field, > .ant-input { flex: 1; min-width: 0; }
+  }
+  .style-help {
+    margin-top: 4px;
+    color: var(--ant-color-text-secondary, #626a76);
+    line-height: 1.5;
   }
   .source-hint {
     color: var(--di-secondary);

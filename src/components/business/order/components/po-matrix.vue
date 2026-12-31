@@ -50,17 +50,7 @@
           <button class="row-index" type="button" :aria-label="'选择第 ' + (index + 1) + ' 行'" @click="activate(group)">{{ index + 1 }}</button>
         </template>
         <template v-else-if="column.key === 'itemId'">
-          <ItemPicker
-            v-if="canChangeItem(group)"
-            kind="productionOrder"
-            :value="group.lines[0].itemId"
-            :label="itemText(group.lines[0])"
-            :show-code="lineView('itemCode')"
-            :show-name="lineView('itemName')"
-            :disabled="locked"
-            @pick="(id: string, code: string, name: string) => selectItem(group, id, code, name)"
-          />
-          <span v-else class="cell-text" :title="itemText(group.lines[0])">{{ itemText(group.lines[0]) || '—' }}</span>
+          <span class="cell-text" :title="itemText(group.lines[0])">{{ itemText(group.lines[0]) || '—' }}</span>
         </template>
         <template v-else-if="column.key === 'sum'">
           <strong class="total">{{ rowTotal(group) }}</strong>
@@ -180,7 +170,6 @@
   import Decimal from 'decimal.js';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
-  import ItemPicker from '/@/components/business/order/item-picker.vue';
   import type { Line } from '/@/api/business/order/order-api';
   import { displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -214,7 +203,8 @@
     lineView: (key: string) => boolean;
     lineWrite: (key: string, line: Line) => boolean;
     describe: (id: string) => Promise<Variant>;
-    pick: (line: Line, id: string, code: string, name: string) => Promise<void>;
+    createLine: () => Line;
+    allowsSize: (row: Line, size: string) => boolean;
     duplicate: (line: Line) => Line;
   }>();
   const emit = defineEmits<{ 'update:lines': [lines: Line[]]; savedAction: [key: string] }>();
@@ -374,28 +364,6 @@
   const cellText = (l: Line, key: keyof Line) => (key === 'price' ? displayDecimal(l.price) : l[key] || '—');
   const itemText = (l: Line) => [props.lineView('itemCode') && l.itemCode, props.lineView('itemName') && l.itemName].filter(Boolean).join(' · ');
   const catalogOf = (g: PoGroup) => (props.canPick && props.lineView('itemId') ? variants.get(g.lines[0].itemId || '') : undefined);
-  const canChangeItem = (g: PoGroup) => props.canPick && writable(g, 'itemId') && g.lines.length === 1 && !g.lines[0].id;
-  async function selectItem(g: PoGroup, id: string, code: string, name: string) {
-    if (!canChangeItem(g) || locked.value) return;
-    const l = g.lines[0];
-    if (l.itemId === id) return;
-    if (l.itemId) {
-      // 原款的配比、客户色及色号不能跟随新款。通用 PO、交期和件数由用户保留。
-      for (const field of ['colorCode', 'customerColor', 'customerColorCode', 'colorNameEn', 'ratio', 'ratioQty'] as const) {
-        if (props.lineWrite(field, l)) l[field] = undefined;
-      }
-    }
-    activate(g);
-    selecting.value = true;
-    requested.add(id);
-    try {
-      await props.pick(l, id, code, name);
-      if (!disposed && l.itemId === id) variants.set(id, await props.describe(id));
-    } finally {
-      selecting.value = false;
-      requested.delete(id);
-    }
-  }
   function sum(lines: Line[]) {
     return lines.reduce((n, l) => n.plus(l.quantity || 0), new Decimal(0)).toFixed();
   }
@@ -410,7 +378,8 @@
   function canEditCell(group: PoGroup, size: string) {
     if (!props.editable || !props.lineView('quantity')) return false;
     const line = group.cells.get(size);
-    if (line) return props.lineWrite('quantity', line);
+    if (line) return props.lineWrite('quantity', line) && (!!line.id || !!line.quantity || props.allowsSize(line, size));
+    if (!props.allowsSize(group.lines[0], size)) return false;
     const options = catalogOf(group)?.sizeName;
     if (options?.length && !options.includes(size) && !customSizes.value.includes(size)) return false;
     return !!size && props.canAdd && props.lineWrite('sizeName', {}) && props.lineWrite('quantity', {});
@@ -479,7 +448,8 @@
   }
   function add() {
     if (!props.canAdd || locked.value || !props.editable || props.lines.length >= 500) return;
-    const line: Line = {};
+    const line = props.createLine();
+    if (!line.itemId) return;
     if (props.lineWrite('dueDate', line)) line.dueDate = props.deliveryDate || undefined;
     const key = assign([line]);
     emit('update:lines', [...props.lines, line]);
@@ -641,6 +611,8 @@
     const size = newSize.value.trim();
     if (!size || size.length > 100) return message.warning('请填写有效尺码');
     if (!canNewSize.value || locked.value) return;
+    if (!selected.value || !props.allowsSize(selected.value.lines[0], size))
+      return message.warning('请先选颜色，再填写当前款色可用的尺码');
     if (!customSizes.value.includes(size)) customSizes.value.push(size);
     sizeOpen.value = false;
     await nextTick();

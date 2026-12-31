@@ -14,6 +14,11 @@ import { createRenderer, defineComponent, h, ref, ssrContextKey } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, container, content, node, settle, type TestNode } from '/@/test-utils/renderer';
 import type { ApsPeriodVO } from '/@/api/business/aps/period/period-model';
+import { Modal } from 'ant-design-vue';
+import { customerApi } from '/@/api/business/customer/customer-api';
+import { itemApi } from '/@/api/business/product/item/item-api';
+import type { Item } from '/@/api/business/product/item/item-model';
+import { changedVariants, onlyStyle, productionItemQuery, productionStyle, styleDefaults } from '/@/components/business/order/components/production-item';
 
 const {
   getRequestMock,
@@ -183,7 +188,8 @@ vi.mock('/@/components/business/order/item-picker.vue', () => ({ default: define
 
 vi.mock('/@/api/business/basic/country/country-api', () => ({ basicCountryApi: { queryOptions: vi.fn().mockResolvedValue({ data: [] }) } }));
 vi.mock('/@/api/business/basic/transport/transport-api', () => ({ basicTransportApi: { queryOptions: vi.fn().mockResolvedValue({ data: [] }) } }));
-vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: { detail: vi.fn() } }));
+vi.mock('/@/api/business/customer/customer-api', () => ({ customerApi: { queryPage: vi.fn(), queryDetail: vi.fn() } }));
+vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: { detail: vi.fn(), page: vi.fn() } }));
 vi.mock('/@/api/business/material/item/item-api', () => ({
   materialItemApi: { queryDetail: vi.fn() },
   materialAccessoryApi: { queryDetail: vi.fn() },
@@ -348,6 +354,8 @@ const formStubs = {
   'a-radio-button': container('a-radio-button'),
   'a-select': container('a-select'),
   'a-auto-complete': container('a-auto-complete'),
+  'a-pagination': container('a-pagination'),
+  'a-select-option': container('a-select-option'),
   'a-textarea': container('a-textarea'),
   'a-input-number': defineComponent({
     props: ['value', 'disabled'],
@@ -458,9 +466,29 @@ function grantProductionPerms() {
   permState.readonlyFields.clear();
 }
 
+const demoStyle = (id = 'I1'): Item => ({
+  id, version: 6, code: 'S01', name: '衬衫', approvedFlag: false, disabledFlag: false,
+  colors: [{ id: 'C1', code: 'BL', name: '蓝', nameEn: 'Blue', disabledFlag: false, sortOrder: 1 }],
+  sizes: [{ id: 'N1', code: 'M', name: 'M', disabledFlag: false, sortOrder: 1 }],
+  skus: [],
+});
+const ok = <T>(data: T) => ({ code: 0, ok: true, dataType: 1 as const, data });
+async function chooseFirstStyle(host: TestNode) {
+  all(host).find(node => node.type === 'button' && content(node).trim() === '浏览款号')!.props.onClick();
+  await settle();
+  await chooseBrowserRow(host);
+}
+async function chooseBrowserRow(host: TestNode) {
+  const table = all(host).find(node => node.type === 'record-table' && node.props['custom-row'])!;
+  const row = table.props['data-source'][0];
+  table.props['custom-row'](row).onDblclick({ target: {} });
+  await settle();
+}
 beforeEach(() => {
   vi.clearAllMocks();
   grantProductionPerms();
+  vi.mocked(itemApi.page).mockResolvedValue(ok({ list: [demoStyle()], total: 1 }));
+  vi.mocked(itemApi.detail).mockImplementation(async id => ok(demoStyle(id)));
 });
 
 describe('单据边界', () => {
@@ -532,12 +560,184 @@ describe('单据边界', () => {
   });
 });
 
+describe('生产主款与档案浏览', () => {
+  it('候选按阶段与许可独立过滤，零值和可选查询不混淆', () => {
+    expect(productionItemQuery(2, 10, ' S01 ', 'formal', false, '9007199254740994')).toEqual({
+      pageNum: 2, pageSize: 10, disabledFlag: false, orderScene: 'PRODUCTION', keyword: 'S01',
+      designFlag: false, orderAllowedFlag: false, customerId: '9007199254740994',
+    });
+    expect(productionItemQuery(1, 20, '', 'design')).toMatchObject({ designFlag: true });
+    expect(productionItemQuery(1, 20, ' ', 'all')).toEqual({ pageNum: 1, pageSize: 20, disabledFlag: false, orderScene: 'PRODUCTION' });
+  });
+
+  it('设计款无 SKU 时按启用款色尺码，已有 SKU 时必须使用真实组合', () => {
+    const item = demoStyle();
+    item.colors!.push({ id: 'C2', code: 'RD', name: '红', sortOrder: 2, disabledFlag: false });
+    item.sizes!.push({ id: 'N2', code: 'L', name: 'L', sortOrder: 2, disabledFlag: false });
+    const read = () => true;
+    expect(productionStyle({ ...item, designFlag: true }, read).accepts({ color: '红', sizeName: 'M' })).toBe(true);
+    const sku = { version: 0, disabledFlag: false };
+    item.skus = [
+      { ...sku, id: '1', itemColorId: 'C1', itemSizeId: 'N1' },
+      { ...sku, id: '2', itemColorId: 'C2', itemSizeId: 'N2' },
+      { ...sku, id: '3', itemColorId: 'C2', itemSizeId: 'N1', disabledFlag: true },
+    ];
+    const style = productionStyle(item, read);
+    expect(style.accepts({ color: '红', sizeName: 'M' })).toBe(false);
+    expect(style.accepts({ color: '蓝', colorCode: 'RD', sizeName: 'L' })).toBe(false);
+    expect(style.accepts({ color: '蓝', colorCode: 'BL', sizeName: 'M' })).toBe(true);
+    expect(() => productionStyle(item, (resource, key) => resource !== 'productSku' || key !== 'disabledFlag')).toThrow('配码需查看');
+    item.colors![0].disabledFlag = true;
+    expect(productionStyle(item, read).item.sizes!.map(row => row.code)).toEqual(['L']);
+    item.colors![1].disabledFlag = true;
+    expect(() => productionStyle(item, read)).toThrow('缺少可用');
+  });
+
+  it('不同 PO 和交期可用同款同色码，历史数量修改无需重验主款', () => {
+    const row = { id: '12', itemId: 'I1', color: '蓝', sizeName: 'M', quantity: '1' };
+    const next = { ...row, id: undefined, po: 'P2', dueDate: '2099-12-30' };
+    expect(onlyStyle([row, next])?.itemId).toBe('I1');
+    expect(onlyStyle([row, { ...next, itemId: 'I2' }])).toBeUndefined();
+    expect(changedVariants([{ ...row, quantity: '5' }, next], [row])).toEqual([next]);
+    expect(changedVariants([{ ...row, color: '红' }], [row])).toHaveLength(1);
+  });
+
+  it('款号客户、主品牌、唯一加工厂与年份按来源查看权限带入', () => {
+    const item = demoStyle();
+    item.customers = [{ customerId: 'C1', customerName: '甲', customerItemCode: 'X9' }];
+    item.factories = [{ factoryId: 'F1', factoryName: '加工一厂' }];
+    item.brands = [{ brandId: 'B1', brandName: '品牌一', primaryFlag: true }];
+    item.productYear = 2026;
+    const entries = styleDefaults(item, undefined, () => true, true);
+    expect(entries.map(row => row.field)).toEqual(['partyId', 'customerStyle', 'brandId', 'factoryId', 'yearName']);
+    const limited = styleDefaults(item, 'C2', (_, key) => !['brands', 'productYear', 'factories'].includes(key), true);
+    expect(limited).toEqual([]);
+  });
+
+  it('浏览时无阶段和许可查看权不发送筛选字段，翻页后取消不写入草稿', async () => {
+    permState.hiddenFields.add('productItem.designFlag');
+    permState.hiddenFields.add('productItem.orderAllowedFlag');
+    vi.mocked(itemApi.page).mockResolvedValue(ok({ list: [demoStyle()], total: 42 }));
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start();
+      await settle();
+      const input = all(host).find(node => node.type === 'a-input' && node.props['aria-label'] === '主款号')!;
+      input.props.onDblclick({ stopPropagation: vi.fn() });
+      await settle();
+      const pager = all(host).find(node => node.type === 'a-pagination')!;
+      await pager.props.onChange(2, 10);
+      await settle();
+      expect(itemApi.page).toHaveBeenLastCalledWith({ pageNum: 2, pageSize: 10, disabledFlag: false, orderScene: 'PRODUCTION' });
+      all(host).find(node => node.type === 'a-modal' && node.props.title === '浏览款号')!.props.onCancel();
+      await settle();
+      expect(all(host).find(node => node.type === 'record-panel')!.props.draft.lines).toEqual([]);
+      expect(itemApi.detail).not.toHaveBeenCalled();
+    } finally { unmount(); }
+  });
+
+  it('取消浏览后迟到的详情不能回填，阶段与款号版本变化也不带入', async () => {
+    let release!: (value: ReturnType<typeof ok<Item>>) => void;
+    vi.mocked(itemApi.detail).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start();
+      await settle();
+      await chooseFirstStyle(host);
+      all(host).find(node => node.type === 'a-modal' && node.props.title === '浏览款号')!.props.onCancel();
+      await settle();
+      release(ok(demoStyle()));
+      await settle();
+      vi.mocked(itemApi.detail).mockResolvedValueOnce(ok({ ...demoStyle(), designFlag: true, version: 7 }));
+      await chooseFirstStyle(host);
+      expect(all(host).find(node => node.type === 'record-panel')!.props.draft.lines).toEqual([]);
+      expect(itemApi.detail).toHaveBeenCalledTimes(2);
+      expect(postRequestMock).not.toHaveBeenCalled();
+    } finally { unmount(); }
+  });
+
+  it('主款变更须确认，取消保留明细，重新选款保留手选客户并清掉旧款配码和自动带入值', async () => {
+    const customer = { id: 'X1', version: 2, status: 1, name: '手选客户', taxRate: '0' };
+    vi.mocked(customerApi.queryPage).mockResolvedValueOnce(ok({ list: [customer], total: 1 }));
+    vi.mocked(customerApi.queryDetail).mockResolvedValueOnce(ok(customer));
+    const product = { ...demoStyle(), customers: [{ customerId: 'X2', customerName: '款号客户', customerItemCode: 'K01' }] };
+    vi.mocked(itemApi.detail).mockResolvedValueOnce(ok(product));
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start();
+      await settle();
+      const draft = () => all(host).find(node => node.type === 'record-panel')!.props.draft as Order;
+      await chooseFirstStyle(host);
+      expect(draft()).toMatchObject({ partyId: 'X2', customerStyle: 'K01' });
+      all(host).find(node => node.type === 'button' && node.props['aria-label'] === '浏览客户')!.props.onClick();
+      await settle();
+      await chooseBrowserRow(host);
+      expect(draft().partyId).toBe('X1');
+      expect(draft().customerStyle).toBeUndefined();
+      Object.assign(draft().lines![0], { quantity: '15', po: 'A01' });
+      const next = { ...demoStyle('I2'), code: 'S02' };
+      vi.mocked(itemApi.page).mockResolvedValue(ok({ list: [next], total: 1 }));
+      vi.mocked(itemApi.detail).mockResolvedValue(ok(next));
+      await chooseFirstStyle(host);
+      expect(Modal.confirm).toHaveBeenCalledTimes(1);
+      expect(draft().lines![0]).toMatchObject({ itemId: 'I1', po: 'A01', quantity: '15' });
+      await chooseFirstStyle(host);
+      const prompt = vi.mocked(Modal.confirm).mock.calls.at(-1)![0];
+      prompt.onOk?.();
+      await settle();
+      expect(draft().partyId).toBe('X1');
+      expect(draft().lines![0].itemId).toBe('I2');
+      expect(draft().lines![0].quantity).toBeUndefined();
+      expect(draft().lines![0].po).toBeUndefined();
+      all(host).find(node => node.type === 'button' && content(node).trim() === '清空')!.props.onClick();
+      vi.mocked(Modal.confirm).mock.calls.at(-1)![0].onOk?.();
+      await settle();
+      expect(draft().lines).toEqual([]);
+      expect(draft().partyId).toBe('X1');
+      expect(postRequestMock).not.toHaveBeenCalled();
+    } finally { unmount(); }
+  });
+
+  it('无规格状态查看权不能开款号浏览，多款旧单不合并复制', async () => {
+    permState.hiddenFields.add('productSku.disabledFlag');
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start();
+      await settle();
+      const browse = all(host).find(node => node.type === 'button' && content(node).trim() === '浏览款号')!;
+      expect(browse.props.disabled).toBe(true);
+      browse.props.onClick();
+      await settle();
+      expect(itemApi.page).not.toHaveBeenCalled();
+      getRequestMock.mockResolvedValueOnce({ data: { id: 'M1', lines: [{ itemId: 'S1' }, { itemId: 'S2' }] } });
+      await formRef.value!.start({ id: 'M1' }, true);
+      await settle();
+      expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('按主款分别新建'));
+    } finally { unmount(); }
+  });
+
+  it('新单先选主款，双击生成唯一真实配码，后续 PO 继承该款', async () => {
+    const { host, formRef, unmount } = mountForm('productionOrder');
+    try {
+      await formRef.value!.start();
+      await settle();
+      const draft = () => all(host).find(el => el.type === 'record-panel')!.props.draft as Order;
+      expect(draft().lines).toEqual([]);
+      await chooseFirstStyle(host);
+      expect(itemApi.page).toHaveBeenCalledWith(expect.objectContaining({ orderScene: 'PRODUCTION', designFlag: false }));
+      expect(draft().lines).toMatchObject([{ itemId: 'I1', color: '蓝', colorCode: 'BL', colorNameEn: 'Blue', sizeName: 'M' }]);
+      const matrix = all(host).find(node => node.type === 'po-matrix')!;
+      expect(matrix.props['create-line']()).toMatchObject({ itemId: 'I1', color: '蓝', sizeName: 'M' });
+      expect(postRequestMock).not.toHaveBeenCalled();
+    } finally { unmount(); }
+  });
+});
 describe('生产订单排产方案选择、竞态防覆盖、复制与保存载荷', () => {
   it.each(['stay', 'leave', 'mismatch'])('生产订单新增回读后按保存入口反馈，错误不报成功 %s', async (mode) => {
     const source: Order = {
       id: '5002', version: 2, status: 'DRAFT', partyId: '3001', partyName: '客户甲',
       orderDate: '2026-12-01', deliveryDate: '2099-12-20',
-      lines: [{ id: 'L1', itemId: 'I1', itemCode: 'S01', itemName: '衬衫', quantity: '50' }],
+      lines: [{ id: 'L1', itemId: 'I1', itemCode: 'S01', itemName: '衬衫', color: '蓝', sizeName: 'M', quantity: '50' }],
     };
     getRequestMock.mockResolvedValue({ data: source });
     postRequestMock.mockResolvedValue({ code: 0, data: '9999' });
@@ -587,7 +787,7 @@ describe('生产订单排产方案选择、竞态防覆盖、复制与保存载�
     const source: Order = {
       id: '5002', version: 2, status: 'DRAFT', partyId: '3001', partyName: '客户甲',
       orderDate: '2026-12-01', deliveryDate: '2099-12-20',
-      lines: [{ id: 'L1', itemId: 'I1', itemCode: 'S01', itemName: '衬衫', quantity: '50' }],
+      lines: [{ id: 'L1', itemId: 'I1', itemCode: 'S01', itemName: '衬衫', color: '蓝', sizeName: 'M', quantity: '50' }],
     };
     getRequestMock.mockResolvedValue({ data: source });
     postRequestMock.mockRejectedValueOnce(
@@ -626,7 +826,7 @@ describe('生产订单排产方案选择、竞态防覆盖、复制与保存载�
     const source: Order = {
       id: '5002', version: 2, status: 'DRAFT', partyId: '3001', partyName: '客户甲',
       orderDate: '2026-12-01', deliveryDate: '2099-12-20',
-      lines: [{ id: 'L1', itemId: 'I1', itemCode: 'S01', itemName: '衬衫', quantity: '50' }],
+      lines: [{ id: 'L1', itemId: 'I1', itemCode: 'S01', itemName: '衬衫', color: '蓝', sizeName: 'M', quantity: '50' }],
     };
     getRequestMock.mockResolvedValue({ data: source });
     postRequestMock.mockResolvedValue({ code: 0, data: '9999' });
@@ -712,7 +912,8 @@ describe('生产订单排产方案选择、竞态防覆盖、复制与保存载�
           await fillField('orderDate', '2026-12-01');
           await fillField('deliveryDate', '2099-12-20');
           await fillField('externalNo', 'EXT-REV-001');
-          Object.assign((panel().props.draft as Order).lines![0]!, { itemId: 'I1', itemCode: 'S01', itemName: '衬衫', quantity: '50' });
+          await chooseFirstStyle(host);
+          Object.assign((panel().props.draft as Order).lines![0]!, { quantity: '50' });
           await settle();
         } else if (mode === 'sampleSeed') {
           permState.permissions.add('sample:order:transferProduction');
@@ -974,7 +1175,7 @@ describe('生产订单排产方案选择、竞态防覆盖、复制与保存载�
       deliveryDate: '2099-12-20',
       periodId: null,
       periodName: '历史纯文本方案',
-      lines: [{ id: 'L1', itemId: 'I1', itemCode: 'S01', itemName: '衬衫', quantity: '50' }],
+      lines: [{ id: 'L1', itemId: 'I1', itemCode: 'S01', itemName: '衬衫', color: '蓝', sizeName: 'M', quantity: '50' }],
       milestones: [
         {
           id: 'M9',
@@ -1006,6 +1207,8 @@ describe('生产订单排产方案选择、竞态防覆盖、复制与保存载�
 
     expect(postRequestMock).toHaveBeenCalledTimes(1);
     const created = postRequestMock.mock.calls[0][1] as Record<string, unknown>;
+    expect(created.itemVersion).toBe(6);
+    expect(created.lines).toMatchObject([{ itemId: 'I1', color: '蓝', sizeName: 'M', quantity: '50' }]);
     expect(Object.hasOwn(created, 'periodName')).toBe(false);
     expect(Object.hasOwn(created, 'periodId')).toBe(false);
     expect(Object.hasOwn(created, 'milestoneReschedule')).toBe(false);
