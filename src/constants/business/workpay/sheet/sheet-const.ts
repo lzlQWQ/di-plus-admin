@@ -23,7 +23,7 @@ export const labels: Record<string, string> = {
   createTime: '创建时间',
   updateTime: '修改时间',
 };
-export const kinds: Record<Kind, string> = { CUT: '裁床工票', DISPATCH: '派工计件', QUALITY: '质检计件', TEMP: '临时工序', HOURS: '计时工资' };
+export const kinds: Record<Kind, string> = { CUT: '裁床工票', DISPATCH: '派工计件', QUALITY: '质检计件', TEMP: '临时工序', HOURS: '计时工资', TIMED: '计时工单' };
 export const states: Record<Status, string> = { DRAFT: '草稿', APPROVED: '已审核', POSTED: '已月结', VOID: '已作废' };
 export const actions: Record<Action, [Status, string]> = {
   approve: ['DRAFT', '审核'],
@@ -32,7 +32,7 @@ export const actions: Record<Action, [Status, string]> = {
   reverse: ['POSTED', '冲销月结'],
   void: ['DRAFT', '作废'],
 };
-export const linked = (kind?: Kind) => kind === 'CUT' || kind === 'DISPATCH' || kind === 'QUALITY';
+export const linked = (kind?: Kind) => kind === 'CUT' || kind === 'DISPATCH' || kind === 'QUALITY' || kind === 'TIMED';
 
 // 与工票服务一致，先逐行按分四舍五入。未取得数量、价格，或金额超出存储范围时不显示试算。
 const Money = Decimal.clone({ precision: 60, rounding: Decimal.ROUND_HALF_UP });
@@ -61,6 +61,7 @@ export function trialBase(rows: Item[]) {
 export function itemInput(item: Item): Item {
   if (item.id) return { id: item.id };
   const { kind, sourceId, price, quantity, processName } = item;
+  if (kind === 'TIMED') return { kind, sourceId, sourceVersion: item.sourceVersion };
   return linked(kind) ? { kind, sourceId, price } : { kind, price, quantity, processName };
 }
 export function eligible(status?: Status) {

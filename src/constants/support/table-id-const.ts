@@ -656,6 +656,7 @@ export const TABLE_ID_CONST = {
     PERSONNEL_EMPLOYEE_OPERATION: 32243, // 员工工序技能
     PERSONNEL_TEAM: 31438, // 班组
     PERSONNEL_CAPACITY: 31439, // 人力
+    WORK_HOURS: 32245, // 计时工单
     WORKPAY_SHEET: 31440, // 工票计件与工资月结
     WORKPAY_ITEMS: 31441, // 工票工资明细
     CUTTING: 31442, // 裁剪计划

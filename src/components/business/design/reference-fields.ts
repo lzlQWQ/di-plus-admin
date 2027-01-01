@@ -86,9 +86,10 @@ export function canReferenceSource(input: string | undefined, user: ReferenceAcc
     case 'supplySubstitute':
       return canQueryItem(user) && view('productItem', 'code', 'name');
     case 'attendanceRecord':
+    case 'workHours':
     case 'workpaySheet':
       return can('personnel:employee:query') && view('personnelEmployee', 'name') &&
-        (input !== 'workpaySheet' || view(input, 'employeeId'));
+        (input === 'attendanceRecord' || view(input, 'employeeId'));
     case 'personnelCapacity':
       return can('personnel:team:query') && view('personnelTeam', 'name') && view(input, 'teamId');
     case 'qualityPhysical':

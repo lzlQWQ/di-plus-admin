@@ -336,6 +336,7 @@ export const modules = {
   stockTooltransfer: { title: '工具调拨单', path: '/business/stock/tooltransfer/list', permission: 'stock:tooltransfer', source: 'stockTooltransfer' },
   stockTransport: { title: '预约与装运', path: '/business/stock/transport/list', permission: 'stock:transport', source: 'stockTransport', extensionOnly: true },
   stockWarningNote: { title: '库存预警批次备注', path: '/business/stock/warning/list', permission: 'stock:warning', source: 'stockWarningNote', extensionOnly: true },
+  workHours: { title: '计时工单', path: '/business/workpay/hours/list', permission: 'workpay:hours', source: 'workHours', extensionOnly: true },
   workpaySheet: { title: '工票计件与工资月结', path: '/business/workpay/sheet/list', permission: 'workpay:sheet', source: 'workpaySheet', extensionOnly: true },
   productLabel: { title: '条码打印单', path: '/business/product/label/list', permission: 'product:label', source: 'productLabel', extensionOnly: true },
   productPriceRatio: { title: '价格系数', path: '/business/product/price-ratio/list', permission: 'product:priceRatio', source: 'productPriceRatio', extensionOnly: true },

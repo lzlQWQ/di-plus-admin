@@ -96,6 +96,8 @@ export function systemFields(resource: string) {
       return ['ownerKind', 'ownerId'];
     case 'workstationPlan':
       return ['mode', 'mpsId', 'lines'];
+    case 'workHours':
+      return ['employeeId', 'workDate', 'price', 'taskName', 'hours', 'manualHours', 'startTime', 'endTime'];
     case 'workstationEquipment':
       return ['status', 'name'];
     case 'processIncoming':
@@ -224,6 +226,10 @@ export function systemFieldOptions(resource: string, anchors: { value: string; l
     ...(resource === 'materialGalleryCategory' ? { name: '分类名称' } : {}),
     ...(resource === 'materialProcess' ? { ownerKind: '原档类型', ownerId: '原档' } : {}),
     ...(resource === 'workstationPlan' ? { mode: '方案类型', mpsId: '制单', lines: '工位分配' } : {}),
+    ...(resource === 'workHours' ? {
+      employeeId: '计时员工', workDate: '计时日期', price: '计时单价', taskName: '计时事项', hours: '核定工时',
+      manualHours: '手填小时', startTime: '开始时间', endTime: '结束时间',
+    } : {}),
     ...(resource === 'workstationEquipment' ? { status: '设备状态', name: '名称' } : {}),
     ...(resource === 'processIncoming' ? { code: '工序编码', name: '工序名称' } : {}),
     ...(resource === 'materialPricing' ? { materialId: '物料', unitName: '计价单位', minQty: '起始数量', validFrom: '生效日期' } : {}),

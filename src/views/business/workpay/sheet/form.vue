@@ -80,7 +80,7 @@
             <RowCell v-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="items" :editable="!busy && write('items')" />
             <template v-else-if="column.key === 'controls'">
               <a-button v-if="!record.id && appendable" type="link" danger :disabled="busy" @click="remove(record)">移除</a-button>
-              <a-button v-else-if="record.id && canAdjust" type="link" :disabled="busy || dirty" @click="startAdjustment(record)">调价</a-button>
+              <a-button v-else-if="record.id && record.kind !== 'TIMED' && canAdjust" type="link" :disabled="busy || dirty" @click="startAdjustment(record)">调价</a-button>
             </template>
             <template v-else-if="record.id">{{ cell(record, column.dataIndex) }}</template>
             <a-select
@@ -101,6 +101,7 @@
               :disabled="busy"
               placeholder="搜索原单"
               @focus="lookup(record)"
+              @popup-scroll="(event: Event) => moreTimed(record, event)"
               @search="(value: string) => lookup(record, value)"
               @change="(id: string, option: Choice) => choose(record, id, option)"
             >
@@ -116,14 +117,14 @@
               :disabled="busy"
             />
             <a-input-number
-              v-else-if="column.dataIndex === 'price' || (column.dataIndex === 'quantity' && record.kind && !linked(record.kind))"
+              v-else-if="(column.dataIndex === 'price' && record.kind !== 'TIMED') || (column.dataIndex === 'quantity' && record.kind && !linked(record.kind))"
               v-model:value="record[column.dataIndex]"
               :string-mode="true"
               :disabled="busy"
               :controls="false"
             />
             <template v-else-if="column.dataIndex === 'itemAmount'">{{ displayDecimal(trialAmount(record)) }}</template>
-            <template v-else-if="linked(record.kind) && ['quantity', 'processName'].includes(column.dataIndex)">
+            <template v-else-if="linked(record.kind) && ['quantity', 'processName', 'price'].includes(column.dataIndex)">
               {{ record[column.dataIndex] == null ? '按原单' : cell(record, column.dataIndex) }}
             </template>
             <template v-else>—</template>
@@ -185,6 +186,7 @@
   import { workpayApi as api } from '/@/api/business/workpay/sheet/sheet-api';
   import type { Item, Kind, Saved, Sheet } from '/@/api/business/workpay/sheet/sheet-model';
   import { itemInput, kinds, labels, linked, resource, states, trialAmount, trialBase, qualityQuantity } from '/@/constants/business/workpay/sheet/sheet-const';
+  import { workHoursApi } from '/@/api/business/workpay/hours/hours-api';
   import { dispatchApi } from '/@/api/business/dispatch/dispatch-api';
   import { cuttingApi } from '/@/api/business/cutting/plan/plan-api';
   import { workshopApi } from '/@/api/business/quality/workshop/workshop-api';
@@ -224,7 +226,7 @@
       ['itemAmount', 'quantity', 'amount', 'baseAmount', 'month', 'employeeId'].every(view)
   );
   const adjustedItem = computed(() => adjustment.value && view('items') && view('price')
-    ? original.value?.items?.find((row) => row.id === adjustment.value?.itemId && row.price != null) : undefined);
+    ? original.value?.items?.find((row) => row.id === adjustment.value?.itemId && row.kind !== 'TIMED' && row.price != null) : undefined);
   const changedPrice = computed(() => compareNumber(adjustment.value?.price, adjustedItem.value?.price));
   const adjustmentDirty = computed(() => canAdjust.value && !!adjustedItem.value && (changedPrice.value !== 0 || !!adjustment.value?.reason.trim()));
   const canSubmitPrice = computed(() => canAdjust.value && !!adjustedItem.value && !!changedPrice.value && !!adjustment.value?.reason.trim());
@@ -248,8 +250,13 @@
     user.canViewField('productionOrderLine', 'quantity') &&
     ['mpsLineId', 'tickets', 'ticketNo', 'ticketQty', 'ticketStatus', 'status'].every((key) => user.canViewField('cuttingPlan', key));
   const canPlan = () => canTicket() && user.canViewField('cuttingPlan', 'number') && canReferenceSource('cuttingPlan', user);
+  const canTimed = () => canSeeSource() && user.hasPermission('workpay:hours:query') &&
+    user.hasPermission('personnel:employee:query') && user.canViewField('personnelEmployee', 'name') &&
+    ['number', 'employeeId', 'workDate', 'status', 'taskName', 'hours', 'price', 'amount'].every((key) => user.canViewField('workHours', key));
+  const canTransfer = () => canTimed() && user.hasPermission('workpay:hours:pay') && !!draft.value.employeeId && !!draft.value.month &&
+    ['employeeId', 'month', 'quantity', 'price', 'processName'].every(view);
   const canLookup = (kind?: Kind) => linked(kind) && write('sourceId') && (
-    kind === 'CUT' ? canTicket() : user.hasPermission(kind === 'QUALITY' ? 'quality:workshop:query' : 'dispatch:job:query')
+    kind === 'TIMED' ? canTransfer() : kind === 'CUT' ? canTicket() : user.hasPermission(kind === 'QUALITY' ? 'quality:workshop:query' : 'dispatch:job:query')
   );
   const kindOptions = computed(() =>
     (Object.keys(kinds) as Kind[])
@@ -287,20 +294,29 @@
     if (active.value === row) resetChoices();
     draft.value.items = draft.value.items?.filter((i) => i !== row);
   }
-  type Choice = { label: string; value: string; quantity?: string; processName?: string; cuttingPlanId?: string; revision?: number };
+  type Choice = { label: string; value: string; quantity?: string; processName?: string; cuttingPlanId?: string; revision?: number;
+    sourceVersion?: number; price?: string; sourceNumber?: string };
   const searching = ref(false);
   const choices = ref<Choice[]>([]);
   const active = ref<Item>();
+  let timedPage = 0;
+  // 新搜索使用当前配置，滚动续页沿用第一批的页长。
+  let timedSize = PAGE_SIZE;
+  let timedTotal = 0;
+  let timedKeyword = '';
   const optionsFor = (row: Item) => (row === active.value ? choices.value : row.sourceId ? [{ label: row.sourceNumber, value: row.sourceId }] : []);
   function resetChoices() {
     ++epoch;
+    timedPage = timedTotal = 0;
+    timedKeyword = '';
     active.value = undefined;
     choices.value = [];
     searching.value = false;
   }
   function chooseKind(row: Item, value: Kind) {
     resetChoices();
-    Object.assign(row, { kind: value, sourceId: undefined, sourceNumber: undefined, cuttingPlanId: undefined,
+    if (row.kind === 'TIMED' || value === 'TIMED') row.price = undefined;
+    Object.assign(row, { kind: value, sourceId: undefined, sourceVersion: undefined, sourceNumber: undefined, cuttingPlanId: undefined,
       quantity: undefined, processName: undefined });
   }
   function choose(row: Item, value: string, option: Choice) {
@@ -311,24 +327,67 @@
     if (matches.length !== 1) return;
     const selected = matches[0];
     row.sourceId = value;
-    row.sourceNumber = selected.label;
+    row.sourceNumber = selected.sourceNumber ?? selected.label;
+    if (row.kind === 'TIMED') {
+      row.sourceVersion = selected.sourceVersion;
+      row.price = selected.price;
+    }
     row.quantity = selected.quantity;
     row.processName = selected.processName;
     row.cuttingPlanId = row.kind === 'CUT' && canPlan() ? selected.cuttingPlanId : undefined;
     resetChoices();
   }
-  async function lookup(row: Item, keyword?: string) {
+  // 切换员工或月份时立即失效旧来源和在途请求，不触碰已持久化的工票。
+  watch([() => draft.value.employeeId, () => draft.value.month], () => {
+    if (active.value?.kind === 'TIMED') resetChoices();
+    for (const row of draft.value.items ?? []) {
+      if (!row.id && row.kind === 'TIMED') chooseKind(row, 'TIMED');
+    }
+  }, { flush: 'sync' });
+
+  function moreTimed(row: Item, event: Event) {
+    if (row.kind !== 'TIMED' || row !== active.value || searching.value || !timedPage || timedPage * timedSize >= timedTotal) return;
+    const target = event.target as HTMLElement;
+    if (target && target.scrollTop + target.clientHeight + 32 >= target.scrollHeight) void lookup(row, timedKeyword, true);
+  }
+  async function lookup(row: Item, keyword?: string, append = false) {
     if (busy.value || !activeRecord(sequence) || !rowAnchors.visible('sourceId') ||
         !draft.value.items?.includes(row) || !canLookup(row.kind)) return;
     const kind = row.kind;
     const token = ++epoch,
       session = captureSession();
+    const previous = append ? choices.value : [];
+    const pageNum = append ? timedPage + 1 : 1;
     active.value = row;
-    choices.value = [];
+    if (!append) {
+      choices.value = [];
+      timedPage = timedTotal = 0;
+    }
     searching.value = true;
     try {
       let result: Choice[];
-      if (row.kind === 'CUT') {
+      if (row.kind === 'TIMED') {
+        const { employeeId, month } = draft.value;
+        if (!employeeId || !month || !canTransfer()) return;
+        const pageSize = append ? timedSize : PAGE_SIZE;
+        const data = (await workHoursApi.payable({ employeeId, month, keyword: keyword?.trim() || undefined, pageNum, pageSize })).data;
+        if (token !== epoch || !isCurrentSession(session) || !canTransfer() || employeeId !== draft.value.employeeId || month !== draft.value.month) return;
+        timedPage = pageNum;
+        timedSize = pageSize;
+        timedTotal = data.list.length ? Number(data.total) : 0;
+        timedKeyword = keyword ?? '';
+        result = [...previous, ...data.list.flatMap((item) => item.number && item.taskName && item.hours && item.price &&
+          item.workDate?.startsWith(month + '-') && Number.isSafeInteger(item.version) ? [{
+            value: item.id,
+            label: [item.number, item.workDate, item.taskName, displayDecimal(item.hours) + ' 小时'].join(' · '),
+            sourceNumber: item.number,
+            quantity: item.hours,
+            price: item.price,
+            sourceVersion: item.version,
+            processName: item.taskName,
+          }] : [])];
+        result = [...new Map(result.map((choice) => [choice.value, choice])).values()];
+      } else if (row.kind === 'CUT') {
         result = (await cuttingApi.tickets(keyword)).data.map((item) => ({
           value: item.id,
           label: item.number,
@@ -422,7 +481,7 @@
     }
   }
   function startAdjustment(row: Item) {
-    if (!busy.value && !dirty.value && row.id && row.price && canAdjust.value) adjustment.value = { itemId: row.id, price: row.price, reason: '' };
+    if (!busy.value && !dirty.value && row.id && row.kind !== 'TIMED' && row.price && canAdjust.value) adjustment.value = { itemId: row.id, price: row.price, reason: '' };
   }
   function writeFailure(error: unknown) {
     errorReporter.captureError(error);
@@ -505,6 +564,16 @@
       if (write('includeReward') && doc.includeReward !== old?.includeReward) payload.includeReward = doc.includeReward;
       if (write('items')) {
         const rows = doc.items ?? [];
+        if (rows.some((row) => row.kind === 'TIMED') && rows.some((row) => row.kind === 'HOURS')) {
+          message.warning('同月不能混用手填工时与计时工单');
+          return false;
+        }
+        const transfers = rows.filter((row) => !row.id && row.kind === 'TIMED');
+        if (transfers.some((entry) => !canTransfer() || !entry.sourceId || !Number.isSafeInteger(entry.sourceVersion) ||
+            rows.some((other) => other !== entry && other.kind === 'TIMED' && other.sourceId === entry.sourceId))) {
+          message.warning('请核对计时工单来源、版本和重复选择');
+          return false;
+        }
         if (
           !rows.length ||
           rows.some((r) => !r.id && (!r.kind || !r.price || (linked(r.kind) ? !r.sourceId : !r.quantity || !r.processName?.trim())))
@@ -551,6 +620,8 @@
   const sourceFields = useSourceColumns<Item>(() => draft.value.items ?? [], () => showSource() && rowAnchors.visible('sourceId'), [
     { source: 'cuttingPlan', slot: 'cut', label: '裁剪计划', id: planKey,
       enabled: () => canPlan() && !!draft.value.items?.some((row) => planKey(row)) },
+    { source: 'workHours', slot: 'timed', label: '计时工单', id: (row) => row.kind === 'TIMED' ? row.sourceId : undefined,
+      enabled: () => canTimed() && !!draft.value.items?.some((row) => row.kind === 'TIMED') },
     { source: 'dispatchJob', slot: 'job', label: '派工单', id: (row) => row.kind === 'DISPATCH' ? row.sourceId : undefined,
       enabled: () => canDispatch() && !!draft.value.items?.some((row) => row.kind === 'DISPATCH') },
     { source: 'qualityWorkshop', slot: 'quality', label: '质检任务', id: (row) => row.kind === 'QUALITY' ? row.sourceId : undefined,
@@ -560,6 +631,8 @@
     !!active.value && !!draft.value.items?.includes(active.value) && !searching.value, [
     { source: 'cuttingPlan', slot: 'cutChoice', label: '裁剪计划', id: (row) => row.cuttingPlanId,
       enabled: () => active.value?.kind === 'CUT' && canPlan() },
+    { source: 'workHours', slot: 'timedChoice', label: '计时工单', id: (row) => row.value,
+      enabled: () => active.value?.kind === 'TIMED' && canTransfer() },
     { source: 'dispatchJob', slot: 'jobChoice', label: '派工单', id: (row) => row.value,
       enabled: () => active.value?.kind === 'DISPATCH' && canDispatch() },
     { source: 'qualityWorkshop', slot: 'qualityChoice', label: '质检任务', id: (row) => row.value,
