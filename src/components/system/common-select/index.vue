@@ -159,6 +159,7 @@
   const options = ref<CommonSelectOption[]>([]);
   const optionRevision = ref(0);
   const pagedSelectors: CommonSelectType[] = [
+    'processIncoming',
     'personnelEmployee',
     'personnelTeam',
     'schedule',
@@ -274,6 +275,9 @@
     const { type, params } = props;
     if (type === 'user') return can('system:user:query') && (view('systemUser', 'realName') || view('systemUser', 'departmentId'));
     if (type === 'userGroup') return can('system:userGroup:query') || can('coupon:user:grant');
+    if (type === 'processIncoming') {
+      return can('process:incoming:query') && ['code', 'name', 'enabled'].every((key) => view('processIncoming', key));
+    }
     if (type === 'processOutsourceFactoryType') return can('process:outsource:query');
     if (type === 'mpsSampleEmployee') {
       return can('mps:sample:query') && view('mpsSample', 'employeeId') && can('system:user:query') && view('systemUser', 'realName');

@@ -116,6 +116,7 @@ export const DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM: Record<string, EnumDefinition<n
   PROCESS_CATEGORY: { value: 402, desc: '工序分类' },
   PROCESS_OPERATION: { value: 403, desc: '工序档案' },
   PROCESS_PART: { value: 404, desc: '部位档案' },
+  PROCESS_INCOMING: { value: 1100, desc: '来料加工工序', documentHistory: true },
   PROCESS_OUTSOURCE: { value: 405, desc: '外发工序' },
 };
 

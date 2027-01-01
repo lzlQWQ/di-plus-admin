@@ -56,6 +56,15 @@
             :disabled="busy"
           />
           <CommonSelect
+            v-else-if="key === 'incomingProcessIds'"
+            v-model:value="draft.incomingProcessIds"
+            type="processIncoming"
+            multiple
+            remote-search
+            :historical-labels="original.incomingProcessLabels"
+            :disabled="busy"
+          />
+          <CommonSelect
             v-else-if="key === 'processId'"
             v-model:value="draft.processId"
             type="processOutsource"
@@ -77,6 +86,14 @@
       <a-descriptions v-if="summary.length" size="small" :column="{ xs: 1, sm: 2, md: 3 }" bordered>
         <a-descriptions-item v-for="entry in summary" :key="entry.field" :label="labels[entry.field]">{{ entry.value }}</a-descriptions-item>
       </a-descriptions>
+      <ReferenceValues
+        v-for="entry in processReferences"
+        :key="entry.id"
+        source="processIncoming"
+        :label="entry.label"
+        :id="entry.id"
+        :enabled="open && view('incomingProcessIds')"
+      />
       <ReferenceValues
         v-for="entry in detailReferences"
         :key="entry.key"
@@ -137,6 +154,11 @@
     fitsReturn,
     transfers,
     type IncomingRow,
+    canEditProcesses,
+    validProcessIds,
+    appliesRequired,
+    canReadProcesses,
+    processText,
     isDirectReceipt,
     type CreateAction,
   } from '/@/api/business/stock/incoming/incoming-model';
@@ -145,7 +167,8 @@
   const user = useUserStore();
   const extra = useInlineFields('stockIncoming');
   const can = (op: string) => user.hasPermission('stock:incoming:' + op);
-  const view = (key: string) => user.canViewField('stockIncoming', key) && (!key.endsWith('Number') || user.canViewField('stockIncoming', 'number'));
+  const view = (key: string) => key === 'incomingProcessIds' ? canReadProcesses(user) :
+    user.canViewField('stockIncoming', key) && (!key.endsWith('Number') || user.canViewField('stockIncoming', 'number'));
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const { saveIssue, blockSave, readSaved } = useSavedDetail(panel);
   let generation = 0;
@@ -164,6 +187,8 @@
     const row = source.value;
     if (!row) return '';
     const info = [row.number, row.customerName, row.customerItem, row.barcode].filter(Boolean);
+    const names = view('incomingProcessIds') && extra.design.shown('incomingProcessIds') ? processText(row) : '';
+    if (names) info.push('来料加工工序 ' + names);
     if (operation.value === 'return') {
       const left = returnBalance(row, can, view);
       if (left) {
@@ -181,6 +206,7 @@
       (original.value.id ? original.value.status === 'DRAFT' && !!original.value.kind && can('update') : can(operation.value ?? 'add'))
   );
   function writable(key: string) {
+    if (key === 'incomingProcessIds' && (!view(key) || !canEditProcesses(original.value))) return false;
     return editable.value && user.canEditField(original.value.id ? 'stockIncoming' : 'stockIncomingCreate', key);
   }
   const required = computed(() => {
@@ -190,7 +216,7 @@
     return [
       ...new Set([
         ...fixed,
-        ...extraKeys.filter((key) => applicable.includes(key) && writable(key) && (!original.value.id || !!original.value[key as keyof IncomingRow])),
+        ...extraKeys.filter((key) => applicable.includes(key) && writable(key) && appliesRequired(key, original.value)),
       ]),
     ];
   });
@@ -205,6 +231,7 @@
         (field) => view(field) && !shown.value.includes(field) && !(field.endsWith('Name') && shown.value.includes(field.replace('Name', 'Id')))
       )
       .map((field) => {
+        if (field === 'incomingProcessIds') return { field, value: extra.design.shown(field) ? processText(data) : '' };
         const text = data[field as keyof IncomingRow];
         const value =
           field === 'status' && data.status
@@ -223,6 +250,12 @@
     view(key) && view(field) && extra.design.shown(key) && extra.design.shown(field) &&
     summary.value.some((entry) => entry.field === field)
   ));
+  const processReferences = computed(() => {
+    if (!open.value || shown.value.includes('incomingProcessIds') || !view('incomingProcessIds') || !extra.design.shown('incomingProcessIds')) return [];
+    const data = source.value ?? original.value;
+    if (!processText(data)) return [];
+    return (data.incomingProcessIds ?? []).map((id) => ({ id, label: data.incomingProcessLabels![id] }));
+  });
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
   const baseline = ref('');
   const dirty = computed(() => open.value && editable.value && (extra.dirty.value || JSON.stringify(draft.value) !== baseline.value));
@@ -261,7 +294,7 @@
         return;
       }
       draft.value = original.value.id
-        ? { ...original.value }
+        ? { ...original.value, incomingProcessIds: original.value.incomingProcessIds?.slice() }
         : { kind: op === 'directReceive' ? 'RECEIPT' : op ? targetKind(op, data?.kind) : 'BOARD', date: dayjs().format('YYYY-MM-DD') };
       if (!original.value.id) {
         const missing = requiredFor(draft.value.kind, direct.value).filter((key) => !writable(key));
@@ -275,6 +308,14 @@
       if (!current()) return;
       if (!extra.ready.value || extra.problem.value) {
         message.warning(extra.problem.value || '请重新加载页面设置');
+        return;
+      }
+      // 未拿到来源查询权时不能展示可填写的空框，也不能绕过已配置的新增必填。
+      const key = 'incomingProcessIds';
+      if (!original.value.id && editable.value && fieldsFor(draft.value.kind, direct.value).includes(key) &&
+        user.canViewField('stockIncoming', key) && user.canEditField('stockIncomingCreate', key) &&
+        extra.design.schema.value?.appearance.requiredFields?.includes(key) && !view(key)) {
+        message.warning('公司已要求选择来料加工工序，请先核对工序档案查询及编码、名称和启用状态的查看权限');
         return;
       }
       baseline.value = JSON.stringify(draft.value);
@@ -295,6 +336,10 @@
       const issue = mainViolation(extra.design.schema.value?.appearance, draft.value, original.value.id ? original.value : null, writable);
       if (issue) {
         message.warning(issue.message);
+        return false;
+      }
+      if (writable('incomingProcessIds') && !validProcessIds(draft.value.incomingProcessIds)) {
+        message.warning('请选择不重复的有效来料加工工序，每单最多 50 道');
         return false;
       }
       const values = draftPatch(draft.value, original.value, writable, direct.value);
@@ -346,7 +391,7 @@
           source.value = undefined;
           operation.value = undefined;
           original.value = detail;
-          draft.value = { ...detail };
+          draft.value = { ...detail, incomingProcessIds: detail.incomingProcessIds?.slice() };
           baseline.value = JSON.stringify(draft.value);
           return true;
         },

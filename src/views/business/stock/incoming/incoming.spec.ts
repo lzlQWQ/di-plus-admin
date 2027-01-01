@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
+  appliesRequired,
+  canEditProcesses,
+  canReadProcesses,
+  processText,
+  validProcessIds,
   canOpenReturn,
   canSelectReturns,
   draftPatch,
@@ -126,5 +131,67 @@ describe('客供来料加工', () => {
     expect(transitions.POSTED).toEqual(['reverse']);
     expect(transitions.CANCELLED).toEqual([]);
     expect(transitions.REVERSED).toEqual([]);
+  });
+});
+
+describe('客供来料工序关联', () => {
+  const ids = ['9007199254740997', '9007199254740993'];
+  const labels = { [ids[0]]: 'LA · 同名', [ids[1]]: 'LB · 同名' };
+  const old: IncomingRow = { id: '9007199254740999', version: 2, kind: 'BOARD', incomingProcessIds: ids, incomingProcessLabels: labels };
+  const rights = { permissionsReady: true, hasPermission: () => true, canViewField: () => true };
+  const yes = () => true;
+  it('只处理完整授权，缺少档案或来料字段时不可展开', () => {
+    expect(canReadProcesses(rights)).toBe(true);
+    expect(canReadProcesses({ ...rights, permissionsReady: false })).toBe(false);
+    for (const permission of ['process:incoming:query', 'stock:incoming:query']) {
+      expect(canReadProcesses({ ...rights, hasPermission: (op) => op !== permission })).toBe(false);
+    }
+    for (const key of ['code', 'name', 'enabled', 'incomingProcessIds']) {
+      expect(canReadProcesses({ ...rights, canViewField: (_, field) => field !== key })).toBe(false);
+    }
+  });
+  it('按原键顺序回显历史文字，拒绝残缺映射和主键替代', () => {
+    expect(processText(old)).toBe('LA · 同名、LB · 同名');
+    expect(processText({ ...old, incomingProcessIds: [...ids].reverse() })).toBe('LB · 同名、LA · 同名');
+    for (const map of [undefined, { [ids[0]]: 'LA · 同名' }, { ...labels, [ids[1]]: ids[1] }]) {
+      const row = { ...old, incomingProcessLabels: map };
+      expect(processText(row)).toBe('');
+      expect(canEditProcesses(row)).toBe(false);
+      expect(draftPatch({ ...row, incomingProcessIds: [] }, row, yes)).toEqual({});
+    }
+  });
+  it('根单允许新增、显式清空、重排，输入不变或拒绝写权时省略', () => {
+    expect(draftPatch({ kind: 'BOARD', incomingProcessIds: ids }, {}, yes)).toEqual({ incomingProcessIds: ids });
+    expect(draftPatch({ kind: 'RECEIPT', incomingProcessIds: ids }, {}, yes, true)).toEqual({ incomingProcessIds: ids });
+    expect(draftPatch({ ...old, incomingProcessIds: [...ids] }, old, yes)).toEqual({});
+    expect(draftPatch({ ...old, incomingProcessIds: [...ids].reverse() }, old, yes)).toEqual({ incomingProcessIds: [...ids].reverse() });
+    expect(draftPatch({ ...old, incomingProcessIds: [] }, old, yes)).toEqual({ incomingProcessIds: [] });
+    expect(draftPatch({ ...old, incomingProcessIds: undefined }, old, yes)).toEqual({ incomingProcessIds: [] });
+    expect(draftPatch({ ...old, incomingProcessIds: [] }, old, (field) => field !== 'incomingProcessIds')).toEqual({});
+    expect(draftPatch({ ...old, incomingProcessIds: ids }, { ...old, incomingProcessIds: undefined }, yes)).toEqual({});
+  });
+  it('按板收、发、退、结算及抵减不能从草稿覆盖来源', () => {
+    for (const kind of ['RECEIPT', 'SHIPMENT', 'RETURN', 'SETTLEMENT', 'CREDIT'] as const) {
+      expect(draftPatch({ ...old, kind, incomingProcessIds: [] }, old, yes)).toEqual({});
+      expect(draftPatch({ kind, incomingProcessIds: ids }, {}, yes)).toEqual({});
+    }
+  });
+  it('公司必填兼容历史空数组，不改变直收本厂工序要求', () => {
+    const key = 'incomingProcessIds';
+    expect(requiredFor('RECEIPT', true)).toContain('processId');
+    expect(requiredFor('RECEIPT', true)).not.toContain(key);
+    expect(appliesRequired(key, {})).toBe(true);
+    expect(appliesRequired(key, old)).toBe(true);
+    expect(appliesRequired(key, { ...old, incomingProcessIds: [] })).toBe(false);
+    expect(canEditProcesses({ ...old, incomingProcessIds: [] })).toBe(true);
+  });
+  it('仅接受不重复的正整数长主键，每单最多 50 道', () => {
+    expect(validProcessIds(ids)).toBe(true);
+    expect(validProcessIds(['9223372036854775807'])).toBe(true);
+    const limit = Array.from({ length: 50 }, (_, index) => String(index + 1));
+    expect(validProcessIds(limit)).toBe(true);
+    for (const invalid of [[...limit, '51'], [...ids, ids[0]], ['0'], ['-1'], ['01'], ['同名'], ['9223372036854775808']]) {
+      expect(validProcessIds(invalid)).toBe(false);
+    }
   });
 });

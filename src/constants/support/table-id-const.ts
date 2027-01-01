@@ -516,6 +516,7 @@ export const TABLE_ID_CONST = {
     PROCESS_OPERATION: 30302, // 工序档案
     PROCESS_PART: 30303, // 部位档案
     PROCESS_PART_OPERATION: 30304, // 部位关联工序
+    PROCESS_INCOMING: 32240, // 来料加工工序
     PROCESS_OUTSOURCE: 30305, // 外发工序
     PRODUCT_SUIT_PART: 30401, // 套装部位档案
     PRODUCT_CRAFT: 30402, // 工艺说明

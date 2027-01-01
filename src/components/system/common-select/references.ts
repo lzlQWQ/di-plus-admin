@@ -141,6 +141,7 @@ const sources: Record<CommonSelectType, Source> = {
   dispatchInspection: 'dispatchJob',
   processOperation: 'processOperation',
   processPart: 'processPart',
+  processIncoming: 'processIncoming',
   processOutsource: 'processOutsource',
   apsNode: 'apsNode',
   apsWorkflow: 'apsWorkflow',

@@ -106,6 +106,7 @@ export const modules = {
   processGroup: { title: '工序组档案', path: '/business/process/group/list', permission: 'process:group', source: 'processGroup' },
   processOperation: { title: '工序档案', path: '/business/process/operation/list', permission: 'process:operation', source: 'processOperation' },
   processCategory: { title: '工序分类', path: '/business/process/operation/list', permission: 'process:category', source: 'processCategory' },
+  processIncoming: { title: '来料加工工序', path: '/business/process/incoming/list', permission: 'process:incoming', source: 'processIncoming', extensionOnly: true },
   processOutsource: { title: '外发工序', path: '/business/process/outsource/list', permission: 'process:outsource', source: 'processOutsource' },
   processPart: { title: '部位档案', path: '/business/process/part/list', permission: 'process:part', source: 'processPart' },
   supplySubject: { title: '凭证科目', path: '/business/supply/subject/list', permission: 'supply:subject', source: 'supplySubject' },

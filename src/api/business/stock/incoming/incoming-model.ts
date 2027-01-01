@@ -22,6 +22,8 @@ export interface IncomingRow {
   warehouseName?: string;
   processId?: Id;
   processName?: string;
+  incomingProcessIds?: Id[];
+  incomingProcessLabels?: Record<Id, string>;
   date?: string;
   customerItem?: string;
   unit?: string;
@@ -82,6 +84,7 @@ export const labels: Record<string, string> = {
   warehouseName: '仓库名称',
   processId: '本厂外发工序',
   processName: '本厂工序名称',
+  incomingProcessIds: '来料加工工序',
   date: '业务日期',
   customerItem: '客户款号',
   unit: '单位',
@@ -113,6 +116,7 @@ export const columns = [
   'customerName',
   'warehouseName',
   'processName',
+  'incomingProcessIds',
   'date',
   'customerItem',
   'unit',
@@ -135,7 +139,7 @@ export const columns = [
   'updateTime',
 ];
 export const decimals = new Set(['quantity', 'price', 'amount', 'reserved', 'used', 'available', 'returnReserved', 'returned']);
-export const editableBoard = ['customerId', 'warehouseId', 'processId', 'customerItem', 'unit', 'contractNo', 'processRemark', 'part', 'price'];
+export const editableBoard = ['customerId', 'warehouseId', 'processId', 'incomingProcessIds', 'customerItem', 'unit', 'contractNo', 'processRemark', 'part', 'price'];
 export const receiptFields = ['barcode', 'colorCode', 'sizeCode'];
 export const fieldsFor = (kind?: IncomingKind, direct = false) => [
   ...(kind === 'BOARD' || (kind === 'RECEIPT' && direct) ? editableBoard : []),
@@ -212,11 +216,56 @@ export const transitions: Record<IncomingStatus, Transition[]> = {
 export function targetKind(op: Transfer, source?: IncomingKind): IncomingKind {
   return op === 'settle' && source === 'RETURN' ? 'CREDIT' : targets[op];
 }
+type ProcessRights = {
+  permissionsReady: boolean;
+  hasPermission: (permission: string) => boolean;
+  canViewField: (resource: string, key: string) => boolean;
+};
+
+// 主单和专用工序同时授权才可选用、回读或展开原档扩展字段。
+export function canReadProcesses(user: ProcessRights) {
+  return user.permissionsReady && user.hasPermission('stock:incoming:query') && user.hasPermission('process:incoming:query') &&
+    user.canViewField('stockIncoming', 'incomingProcessIds') &&
+    ['code', 'name', 'enabled'].every((key) => user.canViewField('processIncoming', key));
+}
+
+export function validProcessIds(ids?: Id[]) {
+  if (ids == null) return true;
+  return Array.isArray(ids) && ids.length <= 50 && new Set(ids).size === ids.length &&
+    ids.every((key) => typeof key === 'string' && /^[1-9]\d{0,18}$/.test(key) && (key.length < 19 || key <= '9223372036854775807'));
+}
+
+// 使用同张单的历史文字，禁止按现名或序号猜测，同组回显不完整时不显示任何原键。
+export function processText(row: Partial<IncomingRow>) {
+  const ids = row.incomingProcessIds;
+  if (!ids?.length || !validProcessIds(ids)) return '';
+  const names = ids.map((id) => row.incomingProcessLabels?.[id]?.trim());
+  return names.every((name, index) => !!name && name !== ids[index]) ? names.join('、') : '';
+}
+
+// 可见且从未选择过的历史单返回空数组。字段缺失时，保留原关联并禁止编辑。
+export function canEditProcesses(original: Partial<IncomingRow>) {
+  if (!original.id) return true;
+  return Array.isArray(original.incomingProcessIds) && (!original.incomingProcessIds.length || !!processText(original));
+}
+
+// 公司启用后只约束新增或原先已有值的根单，沿来源继承的单据不能改选。
+export function appliesRequired(key: string, original: Partial<IncomingRow>) {
+  return !original.id || (key === 'incomingProcessIds' ? !!original.incomingProcessIds?.length : !!original[key as keyof IncomingRow]);
+}
+
 export function draftPatch(draft: Partial<IncomingRow>, original: Partial<IncomingRow>, canWrite: (key: string) => boolean, direct = false) {
   const result: Record<string, unknown> = {};
   for (const field of fieldsFor(draft.kind, direct)) {
     const key = field as keyof IncomingRow;
     if (!canWrite(field)) continue;
+    if (key === 'incomingProcessIds') {
+      if (!canEditProcesses(original)) continue;
+      const before = original.incomingProcessIds ?? [];
+      const after = draft.incomingProcessIds ?? [];
+      if (before.length !== after.length || after.some((id, index) => before[index] !== id)) result[field] = [...after];
+      continue;
+    }
     const value = draft[key] ?? null;
     if (original.id ? value !== (original[key] ?? null) : value !== null) result[field] = value;
   }

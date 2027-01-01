@@ -101,6 +101,7 @@
         <template #bodyCell="{ column, text, record }">
           <a-tag v-if="column.dataIndex === 'status'">{{ stateName(text) }}</a-tag>
           <span v-else-if="column.dataIndex === 'kind'">{{ isDirectReceipt(record, view) ? '直接收货' : kindName(text) }}</span>
+          <span v-else-if="column.dataIndex === 'incomingProcessIds'">{{ view('incomingProcessIds') ? processText(record) : '' }}</span>
           <span v-else-if="decimals.has(column.dataIndex)">{{ displayDecimal(text) }}</span>
         </template>
       </RecordTable>
@@ -157,6 +158,8 @@
     type IncomingQuery,
     type IncomingRow,
     type Transition,
+    canReadProcesses,
+    processText,
     isDirectReceipt,
     canSelectReturns,
     returnBalance,
@@ -168,7 +171,8 @@
   defineOptions({ name: 'StockIncomingList' });
   const user = useUserStore();
   const can = (op: string) => user.hasPermission('stock:incoming:' + op);
-  const view = (key: string) => user.canViewField('stockIncoming', key) && (!key.endsWith('Number') || user.canViewField('stockIncoming', 'number'));
+  const view = (key: string) => key === 'incomingProcessIds' ? canReadProcesses(user) :
+    user.canViewField('stockIncoming', key) && (!key.endsWith('Number') || user.canViewField('stockIncoming', 'number'));
   const canPending = computed(() => ['kind', 'available', 'status'].every(view));
   const canReturnQueue = computed(() => canSelectReturns(can, view));
   const kinds = Object.entries(kindLabels).map(([value, label]) => ({ value, label }));
@@ -191,7 +195,12 @@
   const editor = ref<InstanceType<typeof IncomingForm>>();
   const blocked = computed(() => loading.value || busy.value || !!editor.value?.busy || !can('query'));
   const base = computed(() =>
-    columns.filter(view).map((dataIndex) => ({ dataIndex, title: labels[dataIndex], width: dataIndex.includes('umber') ? 195 : 145, ellipsis: true }))
+    columns.filter(view).map((dataIndex) => ({
+      dataIndex, title: labels[dataIndex], width: dataIndex.includes('umber') ? 195 : 145, ellipsis: true,
+      ...(dataIndex === 'incomingProcessIds' ? {
+        width: 255, headerQuery: 'resize' as const, headerValue: processText, companyDisplay: processText,
+      } : {}),
+    }))
   );
   const visible = ref([...base.value]);
   const tableColumns = computed(() => company.value?.arranged ?? visible.value);
