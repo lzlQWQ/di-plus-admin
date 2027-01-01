@@ -140,6 +140,7 @@ const sources: Record<CommonSelectType, Source> = {
   dispatchJob: 'dispatchJob',
   dispatchInspection: 'dispatchJob',
   processOperation: 'processOperation',
+  employeeOperation: 'processOperation',
   processPart: 'processPart',
   processIncoming: 'processIncoming',
   processOutsource: 'processOutsource',

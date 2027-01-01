@@ -54,6 +54,7 @@
     const path = design?.resource === 'supplyFabricQuality' ? '/admin/supply/FabricQuality'
       : design?.resource === 'supplyAccessoryQuality' ? '/admin/supply/AccessoryQuality'
       : design?.resource === 'financeVoucher' ? '/admin/accounting/voucher'
+      : design?.resource === 'personnelEmployee' ? '/admin/business/personnel/employees'
       : meta!.path.replace('/business/', '/admin/').replace(/\/list$/, '');
     return path + '/' + id.value + '/row-fields/';
   };

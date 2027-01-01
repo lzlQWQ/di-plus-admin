@@ -77,6 +77,7 @@ const result = { data: { '2': { ext_a: ['蓝色'] } } };
 describe('明细表格工作簿', () => {
   const cases = [
     ['workstationPlan', 'workstation/plan', 'workstation:plan', 'lines'],
+    ['personnelEmployee', 'business/personnel/employees', 'personnel:employee', 'operationSkills'],
     ['annualPlan', 'annual/plan', 'annual:plan', 'lines'],
     ['annualAllocation', 'annual/allocation', 'annual:allocation', 'lines'],
     ['materialPricing', 'material/pricing', 'material:pricing', 'parts'],

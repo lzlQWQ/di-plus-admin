@@ -16,6 +16,8 @@ import { COMMON_SELECT_LOADER_MAP, excludeOptions } from '/@/components/system/c
 const business = vi.hoisted(() => ({ inspection: vi.fn(), finance: vi.fn(), month: vi.fn() }));
 const production = vi.hoisted(() => ({ sources: vi.fn(), notice: vi.fn(), materialMonth: vi.fn() }));
 const linked = vi.hoisted(() => ({ sample: vi.fn(), sales: vi.fn(), tasks: vi.fn() }));
+const skillOptions = vi.hoisted(() => vi.fn());
+vi.mock('/@/api/business/personnel/employee/employee-api', () => ({ employeeApi: { skillOptions } }));
 vi.mock('/@/lib/axios', () => ({}));
 vi.mock('/@/api/business/mps/sample/sample-api', () => ({ mpsSampleApi: { options: linked.sample } }));
 vi.mock('/@/api/business/sales/order/order-api', () => ({ salesApi: { options: linked.sales } }));
@@ -52,6 +54,17 @@ vi.mock('/@/api/system/user-group/user-group-api', () => ({ userGroupApi: { quer
 beforeEach(() => vi.clearAllMocks());
 
 describe('通用下拉加载与排除', () => {
+  it('工序技能仅请求指定员工的已审启用工序候选，保持主键字符串', async () => {
+    const load = COMMON_SELECT_LOADER_MAP.employeeOperation;
+    expect(await load()).toEqual([]);
+    expect(await load({ keyword: '示例' })).toEqual([]);
+    expect(skillOptions).not.toHaveBeenCalled();
+    const item = { value: '9007199254740995', label: '示例工序' };
+    skillOptions.mockResolvedValueOnce({ data: [item] });
+    expect(await load({ keyword: '示例', skillEmployeeId: '9007199254740993' })).toEqual([item]);
+    expect(skillOptions).toHaveBeenCalledWith('9007199254740993', '示例');
+  });
+
   it.each(['mpsSampleEmployee', 'mpsSampleWarehouse'] as const)('%s 只补入同一授权上下文的精确选中项', async (type) => {
     const field = type === 'mpsSampleEmployee' ? 'employeeId' : 'warehouseId';
     const selectedId = '9223372036854775807';

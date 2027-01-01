@@ -33,6 +33,11 @@
             <template #icon><PlusOutlined /></template>新建
           </a-button>
           <a-button :disabled="loading || !list.single" @click="list.open(list.single)">详情</a-button>
+            <a-button
+              v-if="skillEntry"
+              :disabled="loading || !!skills?.opened || (!list.single && !canDesignSkills)"
+              @click="openSkills"
+            >工序技能</a-button>
           <template v-if="kind === 'team' || kind === 'capacity'">
             <a-button v-if="canPlan('standard')" :disabled="loading" @click="preview('standard')">预览标准工时</a-button>
             <a-button v-if="canPlan('schedule')" :disabled="loading" @click="preview('schedule')">刷新产线工时</a-button>
@@ -91,6 +96,7 @@
       </div>
     </a-card>
     <PersonnelForm ref="form" :kind="kind" :navigation="list.navigation" @reload-list="afterSave" />
+    <EmployeeSkillForm v-if="skillMounted && skillEntry" ref="skills" @reload-list="afterSave" @closed="skillMounted = false" />
     <CapacityPlan v-if="plan" :initial="plan" @close="plan = undefined" @reload-list="afterSave" />
   </div>
   <a-result v-else status="403" title="没有查询权限" />
@@ -98,7 +104,7 @@
 <script setup lang="ts">
   import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { useSourceColumns } from '/@/components/business/workforce/references';
-  import { computed, onMounted, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+  import { computed, onMounted, onBeforeUnmount, reactive, ref, shallowRef, watch, nextTick } from 'vue';
   import { SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { employeeApi } from '/@/api/business/personnel/employee/employee-api';
   import { teamApi } from '/@/api/business/personnel/team/team-api';
@@ -120,6 +126,9 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import PersonnelForm from '/@/views/business/personnel/form.vue';
+  import EmployeeSkillForm from '/@/views/business/personnel/employee/skills/form.vue';
+  import { employeeSkillRights } from '/@/constants/business/personnel/employee-operation-const';
+  import { designRights } from '/@/components/business/design/modules';
   import CapacityPlan from '/@/views/business/personnel/capacity/plan.vue';
   import { planAccess, type PlanContext, type PlanMode } from '/@/views/business/personnel/capacity/plan';
 
@@ -134,6 +143,10 @@
   const router = useRouter();
   const canTrace = (target: Kind) => user.hasPermission(pages[target].permission + ':query') && user.canViewField(pages[target].resource, 'teamId');
   const form = shallowRef<InstanceType<typeof PersonnelForm>>();
+  const skills = shallowRef<InstanceType<typeof EmployeeSkillForm>>();
+  const skillMounted = ref(false);
+  const canDesignSkills = computed(() => props.kind === 'employee' && designRights('personnelEmployee', user).rows);
+  const skillEntry = computed(() => props.kind === 'employee' && (employeeSkillRights(user).read || canDesignSkills.value));
   const tools = shallowRef<InstanceType<typeof CompanyTools>>();
   const query = reactive<PersonnelQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
   const rows = shallowRef<PersonnelRow[]>([]);
@@ -199,15 +212,28 @@
 
   let refreshing: Promise<void> | undefined;
   const list = useRecordList(() => rows.value, {
-    disabled: () => loading.value || !!form.value?.busy || !!plan.value,
+    disabled: () => loading.value || !!form.value?.busy || !!plan.value || !!skills.value?.opened,
     open: (row) => form.value?.showModal(row.id),
     isOpen: () => !!form.value?.opened,
     beforeLeave: async () => {
+      if (skills.value && !(await skills.value.beforeLeave())) return false;
       if (form.value && !(await form.value.beforeLeave())) return false;
       await refreshing;
       return true;
     },
   });
+  async function openSkills() {
+    if (!skillEntry.value || loading.value || skills.value?.opened || form.value?.opened) return;
+    const target = employeeSkillRights(user).read ? list.single?.id : undefined;
+    if (!target && !canDesignSkills.value) return;
+    skillMounted.value = true;
+    await nextTick();
+    if (!skillEntry.value || !isCurrentSession(session) || (target && list.single?.id !== target)) {
+      skillMounted.value = false;
+      return;
+    }
+    await skills.value?.showModal(target);
+  }
   function preview(mode: PlanMode) {
     if (loading.value || plan.value || !canPlan(mode)) return;
     const row = list.single;

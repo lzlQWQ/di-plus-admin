@@ -89,6 +89,7 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { inspectionAccess } from '/@/api/business/supply/quality-model';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { employeeSkillRights } from '/@/constants/business/personnel/employee-operation-const';
   import { COMMON_SELECT_LOADER_MAP, excludeOptions, type CommonSelectType, type CommonSelectParams } from './loaders';
   import { accessoryReference, inspectionKind, inspectionMaterialId, inspectionMaterialReference, referenceId, selectReference, type ReferenceOption } from './references';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -275,6 +276,7 @@
     const { type, params } = props;
     if (type === 'user') return can('system:user:query') && (view('systemUser', 'realName') || view('systemUser', 'departmentId'));
     if (type === 'userGroup') return can('system:userGroup:query') || can('coupon:user:grant');
+    if (type === 'employeeOperation') return !!params.skillEmployeeId && employeeSkillRights(user).add;
     if (type === 'processIncoming') {
       return can('process:incoming:query') && ['code', 'name', 'enabled'].every((key) => view('processIncoming', key));
     }

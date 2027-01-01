@@ -75,6 +75,7 @@ export interface CommonSelectParams extends Pick<NoticeOptionQuery, 'id' | 'sour
   processField?: ReferenceKey;
   workstationSource?: WorkstationSource;
   workstationOwnerId?: Id;
+  skillEmployeeId?: Id;
   workstationBorrowed?: boolean;
   kind?: NoticeKind;
   field?: Extract<NoticeOptionQuery['field'], 'sourceId' | 'mpsId' | 'warehouseId'>;
@@ -251,6 +252,10 @@ export const COMMON_SELECT_LOADER_MAP = {
     return (await workstationApi.options(source, params?.keyword, params?.workstationOwnerId, params?.workstationBorrowed)).data;
   },
   personnelEmployee: async (params?: CommonSelectParams) => (await employeeApi.options(params?.keyword)).data,
+  employeeOperation: async (params?: CommonSelectParams) => {
+    if (!params?.skillEmployeeId) return [];
+    return (await employeeApi.skillOptions(params.skillEmployeeId, params.keyword)).data;
+  },
   personnelTeam: async (params?: CommonSelectParams) => (await teamApi.options(params?.keyword)).data,
   basicCountry: async () => (await basicCountryApi.queryOptions()).data,
   basicDeliveryCategory: async () => (await basicDeliveryCategoryApi.queryOptions()).data,

@@ -67,3 +67,36 @@ export interface CapacityApply {
   teamVersion: number;
   days: Pick<CapacitySource, 'id' | 'version'>[];
 }
+
+/** 一行工序评定。主键与工序主键均为跨端字符串，零分是有效评定。 */
+export interface EmployeeSkillLine {
+  id?: Id;
+  version?: number;
+  skillOperationId?: Id;
+  operationName?: string;
+  operationLevel?: number;
+  rowExtensions?: Record<string, string[]>;
+}
+
+export interface EmployeeSkills {
+  id: Id;
+  version: number;
+  revision: number;
+  employeeName: string;
+  operationSkills: EmployeeSkillLine[];
+}
+
+export interface SkillWrite {
+  employeeId: Id;
+  version: number;
+  revision: number;
+  operationSkills: Omit<EmployeeSkillLine, 'operationName'>[];
+}
+
+export interface SkillRemoval {
+  employeeId: Id;
+  version: number;
+  revision: number;
+  rowId: Id;
+  rowVersion: number;
+}
