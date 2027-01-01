@@ -682,6 +682,10 @@ export const TABLE_ID_CONST = {
     STOCK_PACKING: 31465, // 装箱单
     STOCK_PACKING_LABELS: 31466, // 箱贴
     STOCK_PACKING_CODES: 31467, // 单件码
+    IMPORT_BILL: 30991, // 进口单
+    IMPORT_BILL_SOURCE: 30992, // 进口单 · 采购入库候选
+    IMPORT_BILL_LINES: 30993, // 进口单 · 报关明细
+    IMPORT_BILL_PACKING: 30994, // 进口单 · 装箱明细
     TRADE_FEE: 31468, // 进出口发票与费用申请
     TRADE_FEE_SOURCE: 31469, // 费用申请来源
     STOCK_TRANSPORT: 31470, // 预约与装运

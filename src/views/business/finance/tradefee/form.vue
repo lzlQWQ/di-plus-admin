@@ -217,6 +217,7 @@
                   :placeholder="draft.itemized ? '填写整张发票的事由，价差请在对应行说明' : invoice ? '申报价与原价不同时请填写差异说明' : '填写申请事由'"
               /></a-form-item>
             </a-col>
+            <ImportOrigin v-if="visible && old && old.kind === '进口费用' && can('query') && view('kind')" :fee-id="old.id" />
             <a-col v-if="view('expenseNumber') && draft.expenseNumber" :span="24">
               <a-form-item label="关联异常费用单">
                 {{ draft.expenseNumber }}
@@ -330,6 +331,7 @@
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import SourceLines from '/@/views/business/finance/tradefee/components/source-lines.vue';
+  import ImportOrigin from '/@/views/business/finance/importbill/components/import-origin.vue';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { canReadExpense, canReadTrade, tradeOrigin } from './components/trade-references';
   import SourcePicker from '/@/views/business/finance/tradefee/components/source-picker.vue';

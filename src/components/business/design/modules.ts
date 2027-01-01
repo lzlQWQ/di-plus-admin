@@ -277,6 +277,7 @@ export const modules = {
   financeReceivableexpense: { title: '应收异常费用单', path: '/business/finance/receivableexpense/list', permission: 'finance:receivableexpense', source: 'financeReceivableexpense' },
   financeTemplate: { title: '制证模板', path: '/business/finance/template/list', permission: 'finance:template', source: 'financeTemplate', extensionOnly: true },
   financeTradeFee: { title: '进出口发票与费用申请', path: '/business/finance/tradefee/list', permission: 'finance:tradefee', source: 'financeTradeFee', extensionOnly: true },
+  financeImportBill: { title: '进口单', path: '/business/finance/importbill/list', permission: 'finance:importbill', source: 'financeImportBill', extensionOnly: true },
   financeVoucher: { title: '记账凭证', path: '/business/finance/voucher/list', permission: 'finance:voucher', source: 'financeVoucher', extensionOnly: true },
   materialDevelopment: { title: '面料开发单', path: '/business/material/development/list', permission: 'material:development', source: 'materialDevelopment', extensionOnly: true },
   mpsCostNote: { title: '制单成本核算备注', path: '/business/cost/list', permission: 'mps:cost', source: 'mpsCostNote', extensionOnly: true },

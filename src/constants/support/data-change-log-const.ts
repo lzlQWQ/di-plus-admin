@@ -75,6 +75,7 @@ export const DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM: Record<string, EnumDefinition<n
   STOCK_DELIVERY_MONTH: { value: 1067, desc: '送货月结', documentHistory: true },
   FINANCE_VOUCHER: { value: 1069, desc: '记账凭证', documentHistory: true },
   FINANCE_TRADE_FEE: { value: 1073, desc: '进出口发票与费用申请', documentHistory: true },
+  FINANCE_IMPORT_BILL: { value: 1092, desc: '进口单', documentHistory: true },
   COST_SHARE: { value: 1074, desc: '成本分摊', documentHistory: true },
   FINANCE_MONTH_COST: { value: 1075, desc: '成本盘点与金额月结', documentHistory: true },
   SCHEDULE_CAPACITY: { value: 1077, desc: '生产线日容量', documentHistory: true },

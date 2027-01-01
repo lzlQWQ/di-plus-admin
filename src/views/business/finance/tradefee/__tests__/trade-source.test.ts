@@ -8,6 +8,7 @@ import TradeForm from '/@/views/business/finance/tradefee/form.vue';
 
 const api = vi.hoisted(() => ({
   sources: vi.fn(),
+  importOrigin: vi.fn(),
   page: vi.fn(),
   warning: vi.fn(),
   success: vi.fn(),
@@ -26,6 +27,8 @@ vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => auth.current }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: api.error } }));
 vi.mock('/@/api/business/finance/tradefee/tradefee-api', () => ({ tradeFeeApi: api }));
+vi.mock('/@/api/business/finance/importbill/importbill-api', () => ({ importBillApi: { origin: api.importOrigin } }));
+vi.mock('/@/components/business/design/reference-values.vue', () => ({ default: container('reference-values') }));
 vi.mock('/@/api/business/quality/workshop/workshop-api', () => ({ workshopApi: api }));
 vi.mock('/@/api/business/finance/finance-model', () => ({ evidenceIssue: vi.fn() }));
 vi.mock('/@/store/modules/system/user', () => ({
@@ -105,6 +108,7 @@ beforeEach(() => {
   auth.current = true;
   auth.denied.clear();
   vi.resetAllMocks();
+  api.importOrigin.mockResolvedValue(null);
   api.sources.mockResolvedValue(sources);
   api.page.mockResolvedValue({ data: { list: [{ id: '9', number: '检验9', inspectionQty: '9', version: 1 }], total: 56 } });
 });
@@ -456,6 +460,8 @@ describe('整单来源、合票和分摊明细', () => {
     await click(root, '保存');
     expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ ...data, allocations: expect.any(Array) }));
     expect(api.detail).toHaveBeenCalledWith(id);
+    expect(api.importOrigin).toHaveBeenCalledExactlyOnceWith(id);
+    expect(content(root)).not.toContain('重新读取来源');
     expect(last('panel')).toMatchObject({ open: true, dirty: false });
     expect(draft()).toMatchObject(first);
     expect(draft().allocations).toBeUndefined();
@@ -468,6 +474,34 @@ describe('整单来源、合票和分摊明细', () => {
     expect(api.save).toHaveBeenLastCalledWith({ id, version: 0, remark: '核对首批' });
     expect(draft().version).toBe(1);
   });
+  it('已有关联的进口费用按本单主键读取来源，撤销来源查看权后清除单号与扩展资料', async () => {
+    const id = '9007199254740997';
+    const bill = { id: '9007199254740998', number: 'DEMO-IMPORT-01' };
+    api.detail.mockResolvedValue({ id, version: 2, status: '草稿', kind: incoming, sourceId: '5', number: 'DEMO-FEE-01' });
+    api.importOrigin.mockResolvedValue(bill);
+    const { root, nodes } = await mount({ form: true, id });
+    expect(api.importOrigin).toHaveBeenCalledExactlyOnceWith(id);
+    expect(content(root)).toContain(bill.number);
+    expect(nodes('reference-values').some((n) => n.props.source === 'financeImportBill' && n.props.id === bill.id)).toBe(true);
+    auth.denied.add('financeImportBill.fees');
+    await settle();
+    expect(content(root)).not.toContain(bill.number);
+    expect(nodes('reference-values').some((n) => n.props.source === 'financeImportBill')).toBe(false);
+    expect(api.importOrigin).toHaveBeenCalledTimes(1);
+    expect(api.save).not.toHaveBeenCalled();
+  });
+  it.each(['finance:importbill:query', 'financeImportBill.number', 'financeImportBill.fees', 'financeTradeFee.number'])(
+    '缺少 %s 时不发起费用反查',
+    async (permission) => {
+      auth.denied.add(permission);
+      const id = '9007199254740997';
+      api.detail.mockResolvedValue({ id, version: 1, status: '草稿', kind: incoming, number: 'DEMO-FEE-02' });
+      const { root, draft } = await mount({ form: true, id });
+      expect(draft().id).toBe(id);
+      expect(api.importOrigin).not.toHaveBeenCalled();
+      expect(content(root)).not.toContain('重新读取来源');
+    }
+  );
   it('费用申请可以独立建单，有新增但无修改权时保存后留在原单只读', async () => {
     auth.denied.add('finance:tradefee:update');
     const { root, last, nodes, draft } = await mount({ form: true });
