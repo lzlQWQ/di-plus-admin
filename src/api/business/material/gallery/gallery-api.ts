@@ -3,7 +3,7 @@ import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { Id } from '/@/types/id';
 import type { SelectOption } from '/@/types/select-option';
 import { deleteRequest, getDownload, getRequest, postRequest, putRequest } from '/@/lib/axios';
-import type { Gallery, GalleryInput, GalleryKey, GalleryQuery } from './gallery-model';
+import type { Gallery, GalleryInput, GalleryKey, GalleryPreview, GalleryQuery } from './gallery-model';
 
 const response = <T = void>(req: unknown) => req as Promise<ResponseModel<T>>;
 const archive = '/admin/material/gallery';
@@ -17,6 +17,8 @@ function createApi(base: string) {
     update: (input: GalleryInput & GalleryKey, config?: Parameters<typeof putRequest>[2]) => response(putRequest(base, input, config)),
     remove: (input: GalleryKey) => response(deleteRequest(base, input)),
     exportExcel: (query: GalleryQuery) => getDownload(base + '/exports', query),
+    workbook: ({ id, version }: GalleryKey) => response<GalleryPreview>(getRequest(base + '/' + id + '/picture/preview', { version })),
+    downloadWorkbook: ({ id, version }: GalleryKey) => getDownload(base + '/' + id + '/picture', { version }),
     upload: (file: File, source?: GalleryKey) => {
       const form = new FormData();
       form.append('file', file);

@@ -1,14 +1,14 @@
 <template>
   <RecordPanel :open="true" :title="'批量上传 · ' + category.label" :busy="busy" :dirty="!stopped && (!!entries.length || extra.dirty.value)"
     @close="close">
-    <a-alert type="info" show-icon message="每张图片新建一张草稿，文件名作为可修改的材质名称。逐条保存，遇到失败即停止，已保存的草稿会保留。" />
+    <a-alert type="info" show-icon message="每个文件新建一张草稿，文件名作为可修改的材质名称。逐条保存，遇到失败即停止，已保存的草稿会保留。" />
     <a-alert v-if="stopped" type="warning" show-icon :message="stopped" />
     <a-spin :spinning="loading">
       <a-form layout="vertical" :disabled="busy || !!stopped">
         <a-form-item label="所属分类"><span>{{ category.label }}</span></a-form-item>
-        <a-form-item label="图片" required extra="每张 JPG、PNG 小于 10 MB，可多选。确认前文件保留在本机。">
+        <a-form-item label="附件" required extra="每份 JPG、PNG、XLS 或 XLSX 小于 10 MB，可多选。确认前文件保留在本机。">
           <a-form-item-rest>
-            <FileUpload v-if="ready" multiple list-type="text" accept=".jpg,.jpeg,.png" button-text="选择图片"
+            <FileUpload v-if="ready" multiple list-type="text" :accept="attachmentTypes" button-text="选择文件"
               :max-upload-size="100" :max-size="10" :disabled="busy || !!stopped" :upload-handler="stage" />
           </a-form-item-rest>
         </a-form-item>
@@ -53,7 +53,7 @@
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { access, option, type Field } from './rules';
+  import { access, attachmentTypes, option, type Field } from './rules';
 
   const props = defineProps<{ category: CategoryOption }>();
   const emit = defineEmits<{ close: []; saved: [] }>();
@@ -100,7 +100,7 @@
   async function stage(file: File) {
     if (busy.value || stopped.value || !current() || !ready.value) return;
     if (entries.value.length >= 100) {
-      message.warning('每次最多选择 100 张图片');
+      message.warning('每次最多选择 100 个文件');
       return;
     }
     entries.value.push({ file, name: file.name.replace(/\.[^.]+$/, '').trim() });

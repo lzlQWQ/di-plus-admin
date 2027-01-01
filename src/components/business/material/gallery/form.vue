@@ -48,19 +48,21 @@
             </a-form-item>
           </a-col>
           <a-col v-if="shown('picture')" :xs="24">
-            <a-form-item label="图片" name="picture" :required="writable('picture') && needed('picture')" data-change-field="picture">
+            <a-form-item label="附件" name="picture" :required="writable('picture') && needed('picture')" data-change-field="picture">
               <a-form-item-rest>
                 <a-space wrap>
-                  <a-button v-if="draft.picture" :disabled="locked" @click="preview?.showPreview({ fileName: title, type: 'image/png' })">
+                  <span v-if="staged && stageWorkbook(staged.name)">工作簿待保存，保存后可预览</span>
+                  <a-button v-else-if="draft.picture === true && isWorkbook(original)" :disabled="locked" @click="workbook = true">预览 Excel</a-button>
+                  <a-button v-else-if="draft.picture" :disabled="locked" @click="preview?.showPreview({ fileName: title, type: 'image/png' })">
                     {{ staged ? '预览待保存图片' : '查看原图' }}
                   </a-button>
                   <span v-else-if="!writable('picture')">—</span>
-                  <span v-else-if="draft.picture === null && original?.picture">保存后移除图片</span>
+                  <span v-else-if="draft.picture === null && original?.picture">保存后移除附件</span>
                   <FileUpload v-if="writable('picture')" single-slot list-type="text" :disabled="locked" :max-upload-size="1" :max-size="10"
-                    accept=".jpg,.jpeg,.png" :button-text="draft.picture ? '替换图片' : '上传图片'" :upload-handler="upload" />
+                    :accept="attachmentTypes" :button-text="draft.picture ? '替换附件' : '上传附件'" :upload-handler="upload" />
                   <a-button v-if="writable('picture') && draft.picture" danger :disabled="locked" @click="removePicture">移除</a-button>
                   <a-button v-if="writable('picture') && original?.picture && draft.picture !== true" :disabled="locked"
-                    @click="restorePicture">恢复原图</a-button>
+                    @click="restorePicture">恢复原件</a-button>
                   <span v-if="uploading">上传中</span>
                 </a-space>
               </a-form-item-rest>
@@ -74,6 +76,8 @@
       </a-form>
     </a-spin>
     <FilePreviewModal v-if="isOpen && shown('picture')" ref="preview" :content-reader="readPicture" />
+    <WorkbookPreview v-if="workbook && isOpen && original && shown('picture') && draft.picture === true && isWorkbook(original)"
+      :category="category" :row="original" @close="workbook = false" />
     <template #footer>
       <a-space>
         <a-button :disabled="busy" @click="requestClose">{{ editableDraft && (!original || dirty) ? '取消' : '关闭' }}</a-button>
@@ -110,7 +114,8 @@
   import { mainViolation } from '/@/components/business/design/value-rule';
   import { galleryApi, galleryCategoryApi } from '/@/api/business/material/gallery/gallery-api';
   import type { CategoryOption, Gallery, GalleryDraft } from '/@/api/business/material/gallery/gallery-model';
-  import { access, changes, lengths, display, option, valid, type Field } from './rules';
+  import { access, attachmentTypes, changes, isWorkbook, lengths, display, option, stageWorkbook, valid, type Field } from './rules';
+  import WorkbookPreview from './workbook.vue';
 
   const props = defineProps<{ category: boolean; parent?: CategoryOption; navigation?: RecordNavigation }>();
   const emit = defineEmits<{ saved: [id?: Id] }>();
@@ -122,6 +127,7 @@
   const choosing = ref(false);
   const uploading = ref(false);
   const staged = shallowRef<File>();
+  const workbook = ref(false);
   const preview = ref<InstanceType<typeof FilePreviewModal>>();
   const extra = useInlineFields(resource);
   const panel = ref<InstanceType<typeof RecordPanel>>();
@@ -142,7 +148,7 @@
     stale = ref(''),
     isOpen = ref(false);
   const retryTarget = ref<{ id: Id; version?: number }>();
-  const busy = computed(() => loading.value || saving.value || choosing.value || uploading.value);
+  const busy = computed(() => loading.value || saving.value || choosing.value || uploading.value || workbook.value);
   const locked = computed(() => busy.value || !!stale.value);
   const mayEdit = (row?: Gallery) => (row ? permitted('update', row) : add(props.parent));
   const editableDraft = computed(() => isOpen.value && !loading.value && !failed.value && mayEdit(original.value) &&
@@ -272,9 +278,9 @@
   }
   async function readPicture() {
     if (!shown('picture') || !current(sequence)) throw new Error('图片权限已变化');
-    if (staged.value && writable('picture')) return staged.value;
+    if (staged.value && writable('picture') && !stageWorkbook(staged.value.name)) return staged.value;
     const row = original.value, token = sequence;
-    if (!row?.picture || !valid(row) || draft.value.picture !== true) throw new Error('当前图片不可用');
+    if (!row?.picture || isWorkbook(row) || !valid(row) || draft.value.picture !== true) throw new Error('当前图片不可用');
     const blob = await api.picture(row);
     if (!current(token) || !shown('picture') || draft.value.picture !== true) throw new Error('当前图片已变化');
     return blob;
@@ -286,7 +292,7 @@
     try {
       const { data } = await api.upload(file, original.value);
       if (!current(token) || !writable('picture')) return;
-      if (typeof data !== 'string' || !/^[1-9]\d*$/.test(data)) throw new Error('图片上传结果无效');
+      if (typeof data !== 'string' || !/^[1-9]\d*$/.test(data)) throw new Error('附件上传结果无效');
       preview.value?.close();
       discardStaged();
       staged.value = file;

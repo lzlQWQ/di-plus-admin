@@ -17,6 +17,7 @@ export type Gallery = GalleryText & GalleryLink & GalleryKey & {
   categoryLabel?: string;
   status?: 'DRAFT' | 'APPROVED';
   picture?: boolean;
+  pictureType?: 'jpg' | 'jpeg' | 'png' | 'xls' | 'xlsx';
   uploader?: string;
   uploadedAt?: string;
   approvedByName?: string;
@@ -36,3 +37,11 @@ export type GalleryQuery = HeaderQuery & {
   rootsOnly?: boolean;
   extensionFilter?: string;
 };
+
+export type GalleryWorksheet = {
+  title: string;
+  columns: string[];
+  numbers: number[];
+  rows: string[][];
+};
+export type GalleryPreview = { sheets: GalleryWorksheet[]; truncated: boolean };

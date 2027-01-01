@@ -32,7 +32,7 @@
             <PlusOutlined />{{ category ? (parent ? '新建子分类' : '新建分类') : '新建材质' }}
           </a-button>
           <a-button v-if="!category && add() && write('picture') && relation()" :disabled="blocked || !parent"
-            data-design-button="批量上传" title="先选择所属分类，再上传图片" @click="batch = true">批量上传</a-button>
+            data-design-button="批量上传" title="先选择所属分类，再上传图片或工作簿" @click="batch = true">批量上传</a-button>
           <a-button :disabled="blocked || !list.single" data-design-button="详情" @click="list.single && list.open(list.single)">详情</a-button>
           <a-button v-if="can('update')" :disabled="blocked || !permitted('update', list.single)" data-design-button="编辑"
             @click="list.single && list.open(list.single)">编辑</a-button>
@@ -41,6 +41,8 @@
           <a-button v-if="!category && can('unapprove')" data-design-button="撤销审核" :disabled="!eligible('unapprove')" @click="confirmAction('unapprove')">撤销审核</a-button>
           <a-button v-if="can('move') && can('update') && relation()" data-design-button="移类" :disabled="!movable" @click="openMove">移类</a-button>
           <a-button v-if="can('delete')" danger :disabled="!eligible('delete')" data-design-button="删除" @click="confirmAction('delete')">删除</a-button>
+          <a-button v-if="templateRight" :disabled="blocked || (category ? !isWorkbook(list.single) : !parent)"
+            data-design-button="下载分类模板" @click="downloadTemplate">下载分类模板</a-button>
           <a-button v-if="can('export')" v-privilege="permission + 'export'" data-design-button="导出" :loading="exporting"
             :disabled="blocked || !applied" @click="download">导出</a-button>
           <CompanyTools
@@ -83,6 +85,8 @@
       >
         <template #bodyCell="{ column, record }">
           <a v-if="column.dataIndex === primary && record[primary]" @click.stop="list.open(record)" @dblclick.stop>{{ record[primary] }}</a>
+          <a-button v-else-if="column.dataIndex === 'picture' && isWorkbook(record) && view('picture')" size="small"
+            type="link" :disabled="blocked" @click.stop="workbook = record" @dblclick.stop>预览 Excel</a-button>
           <a-button v-else-if="column.dataIndex === 'picture' && record.picture && view('picture')" size="small"
             type="link" :disabled="blocked" @click.stop="preview?.showPreview({ id: record.id, fileName: title, type: 'image/png' })" @dblclick.stop>查看图片</a-button>
           <template v-else-if="keys.includes(column.dataIndex)">{{ display(record, column.dataIndex) }}</template>
@@ -105,6 +109,8 @@
       </div>
     </a-card>
     <FilePreviewModal v-if="view('picture')" :key="'preview' + epoch" ref="preview" :content-reader="readPicture" />
+    <WorkbookPreview v-if="workbook && view('picture')" :key="'excel' + epoch" :category="category" :row="workbook"
+      @close="workbook = undefined" />
     <RecordPanel v-if="moving" :open="true" title="移类" :busy="switching" :dirty="false" @close="closeMove">
       <a-alert type="info" show-icon :message="'将逐条移动已选的 ' + moving.length + ' 条记录，遇到失败会停止并保留已成功的结果。'" />
       <a-form layout="vertical" class="move-form">
@@ -158,7 +164,8 @@
   import type { CategoryOption, Gallery, GalleryQuery } from '/@/api/business/material/gallery/gallery-model';
   import type { Id } from '/@/types/id';
   import { galleryApi, galleryCategoryApi } from '/@/api/business/material/gallery/gallery-api';
-  import { access, actions, display, option, valid } from './rules';
+  import { access, actions, display, isWorkbook, option, valid } from './rules';
+  import WorkbookPreview from './workbook.vue';
   import GalleryForm from './form.vue';
   import GalleryBatch from './batch.vue';
 
@@ -171,6 +178,9 @@
   const parent = computed(() => path.value.at(-1));
   const browseAll = ref(false);
   const batch = ref(false);
+  const workbook = ref<Gallery>();
+  const templateRight = computed(() => can('query') && user.hasPermission('material:galleryCategory:query') &&
+    user.canViewField('materialGalleryCategory', 'picture') && (category || relation()));
   const moving = ref<Gallery[]>();
   const target = ref<CategoryOption>();
   const preview = ref<InstanceType<typeof FilePreviewModal>>();
@@ -189,7 +199,7 @@
     switching = ref(false),
     failed = ref(false);
   const busy = computed(() => batch.value || loading.value || exporting.value || switching.value || !!form.value?.busy);
-  const blocked = computed(() => busy.value || !!moving.value || !!form.value?.isOpen);
+  const blocked = computed(() => busy.value || !!moving.value || !!form.value?.isOpen || !!workbook.value);
   const canCreate = computed(() => add(parent.value));
   const keys = computed(() => fields.filter((key) => view(key) && (key !== link || relation())));
   const keywords = computed(() => searchable.filter(view));
@@ -215,6 +225,7 @@
   async function reload(retain = false): Promise<boolean> {
     if (!can('query')) return false;
     preview.value?.close();
+    workbook.value = undefined;
     const token = ++sequence,
       session = captureSession();
     const current = () => token === sequence && isCurrentSession(session) && can('query');
@@ -294,9 +305,36 @@
       exporting.value = false;
     }
   }
+  async function downloadTemplate() {
+    if (blocked.value || !templateRight.value) return;
+    const original = category ? list.single : parent.value;
+    if (!original || !valid(original)) return;
+    const revision = epoch.value, session = captureSession();
+    const current = () => isCurrentSession(session) && revision === epoch.value && templateRight.value;
+    switching.value = true;
+    try {
+      // 跟随已选择分类的真实版本，不按分类名称推断模板，也不能从材质详情借用文件。
+      const row = (await galleryCategoryApi.queryDetail(original.id)).data;
+      if (!current()) return;
+      if (!valid(row) || row.id !== original.id || row.version !== original.version) {
+        message.warning('分类已变化，请刷新后重新选择');
+        return;
+      }
+      if (!isWorkbook(row)) {
+        message.info('该分类没有可下载的工作簿模板');
+        return;
+      }
+      await galleryCategoryApi.downloadWorkbook(row);
+    } catch (error) {
+      if (current()) errorReporter.captureError(error);
+    } finally {
+      switching.value = false;
+    }
+  }
+
   async function readPicture(file: UploadPreviewFile) {
     const row = rows.value.find((item) => item.id === file.id);
-    if (!row?.picture || !view('picture') || !valid(row)) throw new Error('当前图片不可见');
+    if (!row?.picture || isWorkbook(row) || !view('picture') || !valid(row)) throw new Error('当前图片不可见');
     const token = epoch.value, session = captureSession();
     const blob = await api.picture(row);
     if (!isCurrentSession(session) || token !== epoch.value || !view('picture') || !rows.value.includes(row)) {
@@ -423,6 +461,7 @@
   }
   watch([() => user.sessionGeneration, () => user.permissionVersion, relation], () => {
     // 权限代次变化后不可保留上级名称、主键与旧选择。
+    workbook.value = undefined;
     path.value = [];
     browseAll.value = false;
     moving.value = undefined;

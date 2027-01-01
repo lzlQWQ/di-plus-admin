@@ -7,7 +7,7 @@ const titles = {
   categoryId: '所属分类',
   sortOrder: '排序',
   status: '状态',
-  picture: '图片',
+  picture: '附件',
   remark: '备注',
   uploader: '上传人',
   uploadedAt: '上传时间',
@@ -63,13 +63,13 @@ export function access(category: boolean, user: Rights) {
     (key !== link || (relation() && (!row || can('move')))) &&
     (key !== 'picture' || user.hasPermission('support:file:upload'));
   const add = (parent?: CategoryOption) => required.every((key) => write(key)) && (!parent || write(link));
-  return { resource, permission, title, labels, link, required, searchable, audit, formFields, fields, can, view, relation, write, permitted, add };
+  return { resource, permission, title, labels, link, required, searchable, audit, formFields, fields, can, view, relation, write, permitted, add } as const;
 }
 
 export function display(row: Partial<Gallery>, key: Field): string {
   if (key === 'parentId') return row.parentLabel || '—';
   if (key === 'categoryId') return row.categoryLabel || '—';
-  if (key === 'picture') return row.picture ? '查看图片' : '—';
+  if (key === 'picture') return isWorkbook(row) ? '预览 Excel' : row.picture ? '查看图片' : '—';
   if (key === 'status') return row.status === 'APPROVED' ? '已审核' : row.status === 'DRAFT' ? '草稿' : '—';
   if (key === 'createBy') return row.createByName || '—';
   if (key === 'updateBy') return row.updateByName || '—';
@@ -109,3 +109,12 @@ export function changes(category: boolean, draft: GalleryDraft, original: Galler
   }
   return values;
 }
+
+// 只根据授权元数据分流。不能通过手填扩展名、名称或历史地址发起文件请求。
+export function isWorkbook(row?: Partial<Gallery> | null): boolean {
+  return row?.picture === true && (row.pictureType === 'xls' || row.pictureType === 'xlsx') && valid(row);
+}
+export function stageWorkbook(name?: string) {
+  return !!name && /[.]xlsx?$/i.test(name);
+}
+export const attachmentTypes = '.jpg,.jpeg,.png,.xls,.xlsx';

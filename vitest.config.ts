@@ -18,6 +18,7 @@ export default defineConfig({
         '**/components/business/__tests__/order.test.ts',
         '**/components/business/__tests__/partner-browser.test.ts',
         '**/components/business/stock/__tests__/allocation-browser.test.ts',
+        '**/components/business/material/gallery/__tests__/workbook.test.ts',
         '**/components/business/stock/__tests__/transfer-lot-picker.test.ts',
         '**/components/business/order/components/__tests__/purchase-demand-picker.test.ts',
         '**/components/business/sample/__tests__/progress-track.test.ts',
