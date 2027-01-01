@@ -9,10 +9,12 @@ import ProgressTrack from '../progress-track.vue';
 import SampleField from '../field.vue';
 
 const access = vi.hoisted(() => ({ denied: new Set<string>(), get: vi.fn() }));
+const revision = ref(0);
 vi.mock('/@/lib/axios', () => ({ getRequest: access.get, postRequest: vi.fn(), putRequest: vi.fn(), getDownload: vi.fn() }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
+    get permissionVersion() { return revision.value; },
     hasPermission: (key: string) => !access.denied.has(key),
     canViewField: (resource: string, key: string) => !access.denied.has(resource + '.' + key),
   }),
@@ -36,17 +38,138 @@ describe('样板节点跟踪', () => {
       canViewField: (resource: string, key: string) => resource + '.' + key !== missing,
     });
     expect(canTrackProgress(rights())).toBe(true);
+    expect(canTrackProgress(rights('sampleProgress.number'))).toBe(true);
+    expect(canTrackProgress(rights('sampleProgress.number'), true)).toBe(false);
+    expect(canTrackProgress(rights(), true)).toBe(true);
     for (const missing of [
       'sample:progress:track', 'sample:schedule:query', 'sample:progress:query', 'sample:order:query', 'system:user:query', 'support:dict:query',
       'sampleOrder.number', 'sampleProgress.date', 'sampleProgress.lines', 'sampleSchedule.endDate', 'sampleSchedule.quantity', 'systemUser.realName',
     ]) {
       expect(canTrackProgress(rights(missing))).toBe(false);
+      expect(canTrackProgress(rights(missing), true)).toBe(false);
     }
   });
 
   it('使用样品订单字符串主键查询，不传人员、部门或客户端汇总数量', async () => {
     await trackProgress('990000000000000012');
     expect(getRequest).toHaveBeenCalledWith('/admin/sample/schedule/orders/990000000000000012/progress');
+    await trackProgress('990000000000000012', true);
+    expect(getRequest).toHaveBeenLastCalledWith('/admin/sample/schedule/orders/990000000000000012/progress', { details: true });
+  });
+});
+
+describe('按业务日查看逐次报工', () => {
+  const id = '9007199254740994';
+  const row = {
+    id, nodeName: '裁剪', employeeName: '甲', orderLineName: '样单行', scheduleLineName: '计划行',
+    plannedQuantity: '10', reportedQuantity: '9007199254740999', overdue: false,
+    reports: [
+      { id: '9007199254740995', date: '2026-12-31', number: 'DEMO-01', seq: 2, quantity: '2' },
+      { id: '9007199254740996', date: '2027-01-01', number: 'DEMO-02', seq: 1, quantity: '3' },
+      { id: '9007199254740997', date: '2026-12-31', number: 'DEMO-01', seq: 1, quantity: '9007199254740993' },
+      { id: '9007199254740998', date: null, number: null, seq: null, quantity: '1' },
+    ],
+  };
+  type Daily = { id: string; date?: string | null; orderLineName?: string; scheduleLineName?: string; reportedQuantity: string };
+  function mount() {
+    const app = renderer.createApp({ ...ProgressTrack, render: () => null }, {
+      kind: 'order', selected: { id, number: 'DEMO-SAMPLE', status: 'APPROVED' }, disabled: false,
+    });
+    app.provide(ssrContextKey, { modules: new Set() });
+    const state = Reflect.get(app.mount(node('root')).$, 'setupState') as {
+      show: (details?: boolean) => Promise<void>; open: boolean; daily: boolean; canDetail: boolean;
+      dailyRows: Daily[]; dates?: [string, string] | null; sumReports: (rows: Daily[]) => void; reportTotal: string;
+      visibleRows: Daily[]; completeReports: (data: unknown[]) => boolean; columns: { dataIndex: string }[];
+    };
+    return { state, app };
+  }
+
+  it('跨年按业务日降序，同一天同一单的两行不合并，区间含首尾且无日期行仅在全量中显示', async () => {
+    const { app, state } = mount();
+    try {
+      access.get.mockResolvedValueOnce({ data: [row] });
+      await state.show(true);
+      expect(state.daily).toBe(true);
+      expect(state.columns.map((c) => c.dataIndex)).toContain('number');
+      expect(state.dailyRows.map((r) => r.id)).toEqual([row.reports[1].id, row.reports[2].id, row.reports[0].id, row.reports[3].id]);
+      expect(state.dailyRows[0].orderLineName).toBe('样单行');
+      expect(state.visibleRows[0]).not.toHaveProperty('reports');
+      state.sumReports(state.dailyRows);
+      expect(state.reportTotal).toBe(row.reportedQuantity);
+      state.dates = ['2026-12-31', '2027-01-01'];
+      expect(state.dailyRows).toHaveLength(3);
+      state.dates = ['2026-12-31', '2026-12-31'];
+      expect(state.dailyRows).toHaveLength(2);
+      state.sumReports(state.dailyRows);
+      expect(state.reportTotal).toBe('9007199254740995');
+      state.sumReports([state.dailyRows[0]]);
+      expect(state.reportTotal).toBe('9007199254740993');
+      access.get.mockResolvedValueOnce({ data: [{ ...row, reports: undefined }] });
+      await state.show();
+      expect(state.dailyRows).toEqual([]);
+      expect(state.reportTotal).toBe('0');
+      expect(state.dates).toBeUndefined();
+      expect(state.columns.map((c) => c.dataIndex)).not.toContain('number');
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('进度单号撤权后只可查汇总，跨版本或重行响应不能当作完整明细', async () => {
+    access.denied.add('sampleProgress.number');
+    const { app, state } = mount();
+    try {
+      expect(state.canDetail).toBe(false);
+      await state.show(true);
+      expect(access.get).not.toHaveBeenCalled();
+      access.get.mockResolvedValueOnce({ data: [{ ...row, reports: undefined }] });
+      await state.show();
+      expect(state.open).toBe(true);
+      expect(state.visibleRows).toHaveLength(1);
+      expect(state.completeReports([{ ...row, reports: undefined }])).toBe(false);
+      expect(state.completeReports([{ ...row, reports: [] }])).toBe(false);
+      expect(state.completeReports([{ ...row, reports: [row.reports[0], row.reports[0]], reportedQuantity: '4' }])).toBe(false);
+      expect(state.completeReports([{ ...row, reports: [], reportedQuantity: '0' }])).toBe(true);
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('受限人员保留有权的报工件数，任务或配码只有一方可读时不展示来源名称', async () => {
+    access.denied.add('sampleSchedule.orderLineId');
+    const { app, state } = mount();
+    try {
+      access.get.mockResolvedValueOnce({ data: [row] });
+      await state.show(true);
+      expect(state.dailyRows[0].scheduleLineName).toBeUndefined();
+      expect(state.dailyRows[0].orderLineName).toBeUndefined();
+      expect(state.dailyRows[0].reportedQuantity).toBe('3');
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('刷新时清除上批明细，已撤权的迟到响应不再开窗或重现件数', async () => {
+    const { app, state } = mount();
+    try {
+      access.get.mockResolvedValueOnce({ data: [row] });
+      await state.show(true);
+      expect(state.dailyRows).toHaveLength(4);
+      let finish!: (value: { data: typeof row[] }) => void;
+      access.get.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+      const pending = state.show(true);
+      expect(state.dailyRows).toEqual([]);
+      access.denied.add('sampleProgress.number');
+      revision.value++;
+      expect(state.open).toBe(false);
+      finish({ data: [row] });
+      await pending;
+      expect(state.open).toBe(false);
+      expect(state.dailyRows).toEqual([]);
+      expect(state.reportTotal).toBe('0');
+    } finally {
+      app.unmount();
+    }
   });
 });
 

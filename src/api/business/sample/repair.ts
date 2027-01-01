@@ -48,6 +48,15 @@ export function previewPlan(params: Request) {
   return postRequest('/admin/sample/schedule/plans', params) as unknown as Promise<ResponseModel<PlanDates[]>>;
 }
 
+// 每次报工保留真实行主键和本次件数。单号、业务日或原行序缺失时不推算。
+export interface ProgressReport {
+  id: Id;
+  date?: string | null;
+  number?: string | null;
+  seq?: number | null;
+  quantity: string;
+}
+
 /** 已审样单的可见计划与报工对照，件数达成率不代替手工登记的生产进度。 */
 export interface ProgressRow {
   id: Id;
@@ -62,19 +71,24 @@ export interface ProgressRow {
   lastReportDate?: string;
   attainment?: string;
   overdue: boolean;
+  reports?: ProgressReport[];
 }
 
-export function trackProgress(id: Id) {
-  return getRequest(`/admin/sample/schedule/orders/${id}/progress`) as unknown as Promise<ResponseModel<ProgressRow[]>>;
+/** 不传开关时按原接口只取汇总。显式切换到报工明细后重新复核可见的来源。 */
+export function trackProgress(id: Id, details = false) {
+  return (details
+    ? getRequest(`/admin/sample/schedule/orders/${id}/progress`, { details: true })
+    : getRequest(`/admin/sample/schedule/orders/${id}/progress`)) as unknown as Promise<ResponseModel<ProgressRow[]>>;
 }
 
 /** 三个入口核对同一授权交集，报工、排期、人员任一来源撤权都收回跟踪。 */
-export function canTrackProgress(user: { hasPermission(code: string): boolean; canViewField(resource: string, field: string): boolean }) {
+export function canTrackProgress(user: { hasPermission(code: string): boolean; canViewField(resource: string, field: string): boolean }, details = false) {
   const required = ['status', 'sourceId', 'lines', 'nodeId', 'employeeId', 'quantity'];
   return (
     ['sample:progress:track', 'sample:progress:query', 'sample:schedule:query', 'sample:order:query', 'system:user:query', 'support:dict:query'].every((key) =>
       user.hasPermission(key)
     ) &&
+    (!details || user.canViewField('sampleProgress', 'number')) &&
     user.canViewField('systemUser', 'realName') &&
     ['number', 'status'].every((key) => user.canViewField('sampleOrder', key)) &&
     [...required, 'startDate', 'endDate'].every((key) => user.canViewField('sampleSchedule', key)) &&
