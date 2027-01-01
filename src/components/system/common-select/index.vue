@@ -160,6 +160,7 @@
   const options = ref<CommonSelectOption[]>([]);
   const optionRevision = ref(0);
   const pagedSelectors: CommonSelectType[] = [
+    'personnelGrade',
     'processIncoming',
     'personnelEmployee',
     'personnelTeam',
@@ -277,6 +278,9 @@
     if (type === 'user') return can('system:user:query') && (view('systemUser', 'realName') || view('systemUser', 'departmentId'));
     if (type === 'userGroup') return can('system:userGroup:query') || can('coupon:user:grant');
     if (type === 'employeeOperation') return !!params.skillEmployeeId && employeeSkillRights(user).add;
+    if (type === 'personnelGrade') {
+      return can('personnel:grade:query') && ['code', 'name', 'enabled'].every((key) => view('personnelGrade', key));
+    }
     if (type === 'processIncoming') {
       return can('process:incoming:query') && ['code', 'name', 'enabled'].every((key) => view('processIncoming', key));
     }

@@ -308,6 +308,7 @@ export const modules = {
   performanceRule: { title: '岗位绩效与工龄奖', path: '/business/performance/rule/list', permission: 'performance:rule', source: 'performanceRule', extensionOnly: true },
   personnelCapacity: { title: '班组日人力', path: '/business/personnel/capacity/list', permission: 'personnel:capacity', source: 'personnelCapacity', extensionOnly: true },
   personnelEmployee: { title: '业务员工', path: '/business/personnel/employee/list', permission: 'personnel:employee', source: 'personnelEmployee', extensionOnly: true },
+  personnelGrade: { title: '职务等级', path: '/business/personnel/grade/list', permission: 'personnel:grade', source: 'personnelGrade', extensionOnly: true },
   personnelTeam: { title: '生产班组', path: '/business/personnel/team/list', permission: 'personnel:team', source: 'personnelTeam', extensionOnly: true },
   pieceStock: { title: '裁片与半成品专账', path: '/business/pieces/stock/list', permission: 'pieces:stock', source: 'pieceStock', extensionOnly: true },
   productApplication: { title: '款号申请', path: '/business/product/application/list', permission: 'product:application', source: 'productApplication', extensionOnly: true },

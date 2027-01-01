@@ -58,6 +58,7 @@ export const DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM: Record<string, EnumDefinition<n
   BASIC_PURPOSE: { value: 1040, desc: '结算用途', documentHistory: true },
   SALES_PACKAGING: { value: 1041, desc: '客户包装与短溢', documentHistory: true },
   PERSONNEL_EMPLOYEE: { value: 1042, desc: '业务员工', documentHistory: true },
+  PERSONNEL_GRADE: { value: 1104, desc: '职务等级', documentHistory: true },
   ATTENDANCE_RECORD: { value: 1043, desc: '考勤与人事', documentHistory: true },
   PERFORMANCE_ACCOUNT: { value: 1044, desc: '绩效与额外奖励', documentHistory: true },
   ANNUAL_PLAN: { value: 1098, desc: '年度企划', documentHistory: true },

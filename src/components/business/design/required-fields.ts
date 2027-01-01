@@ -100,6 +100,7 @@ export function systemFields(resource: string) {
       return ['employeeId', 'workDate', 'price', 'taskName', 'hours', 'manualHours', 'startTime', 'endTime'];
     case 'workstationEquipment':
       return ['status', 'name'];
+    case 'personnelGrade':
     case 'processIncoming':
       return ['code', 'name'];
     case 'materialPricing':
@@ -231,6 +232,7 @@ export function systemFieldOptions(resource: string, anchors: { value: string; l
       manualHours: '手填小时', startTime: '开始时间', endTime: '结束时间',
     } : {}),
     ...(resource === 'workstationEquipment' ? { status: '设备状态', name: '名称' } : {}),
+    ...(resource === 'personnelGrade' ? { code: '等级编码', name: '等级名称' } : {}),
     ...(resource === 'processIncoming' ? { code: '工序编码', name: '工序名称' } : {}),
     ...(resource === 'materialPricing' ? { materialId: '物料', unitName: '计价单位', minQty: '起始数量', validFrom: '生效日期' } : {}),
     ...(resource === 'financeImportBill' ? { number: '进口单号', billDate: '填单日期', voyage: '船名航次或航班', departurePortId: '起运港', arrivalPortId: '到达港', lines: '进口明细' } : {}),

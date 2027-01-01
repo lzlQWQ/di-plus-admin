@@ -12,6 +12,7 @@ import { processGroupApi } from '/@/api/business/process/group/group-api';
 import { processOperationApi } from '/@/api/business/process/operation/operation-api';
 import { dispatchApi } from '/@/api/business/dispatch/dispatch-api';
 import type { ProcessOperationOptionQueryDTO } from '/@/api/business/process/operation/operation-model';
+import { personnelGradeApi } from '/@/api/business/personnel/grade/grade-api';
 import { processIncomingApi } from '/@/api/business/process/incoming/incoming-api';
 import { processOutsourceApi } from '/@/api/business/process/outsource/outsource-api';
 import { materialProcessApi } from '/@/api/business/material/process/process-api';
@@ -298,6 +299,7 @@ export const COMMON_SELECT_LOADER_MAP = {
     if (params?.onlyEnabled !== undefined) query.onlyEnabled = params.onlyEnabled;
     return (await processPartApi.queryOptions(Object.keys(query).length ? query : undefined)).data;
   },
+  personnelGrade: async (params?: CommonSelectParams) => (await personnelGradeApi.queryOptions(params?.keyword)).data,
   processIncoming: async (params?: CommonSelectParams) => (await processIncomingApi.queryOptions(params?.keyword)).data,
   processOutsource: async (params?: CommonSelectParams) => {
     const query: ProcessOutsourceOptionQueryDTO = {};

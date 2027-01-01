@@ -100,3 +100,30 @@ export interface SkillRemoval {
   rowId: Id;
   rowVersion: number;
 }
+
+/** 关联和解除均新增一条历史，旧等级文字保持独立。 */
+export interface GradeAssignment {
+  id: Id;
+  gradeId: Id;
+  gradeVersion: number;
+  gradeCode: string;
+  gradeName: string;
+  gradeDate: string;
+  assigned: boolean;
+  gradeSalary?: string | null;
+}
+
+export interface EmployeeGrades {
+  id: Id;
+  version: number;
+  employeeName: string;
+  gradeAssignments: GradeAssignment[];
+}
+
+export interface GradeChange {
+  employeeId: Id;
+  version: number;
+  gradeId: Id;
+  gradeVersion: number;
+  gradeDate: string;
+}

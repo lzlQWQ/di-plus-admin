@@ -34,8 +34,13 @@
           </a-button>
           <a-button :disabled="loading || !list.single" @click="list.open(list.single)">详情</a-button>
             <a-button
+              v-if="gradeEntry"
+              :disabled="loading || !list.single || !!grades?.opened || !!skills?.opened"
+              @click="openGrades"
+            >职务等级</a-button>
+            <a-button
               v-if="skillEntry"
-              :disabled="loading || !!skills?.opened || (!list.single && !canDesignSkills)"
+              :disabled="loading || !!skills?.opened || !!grades?.opened || (!list.single && !canDesignSkills)"
               @click="openSkills"
             >工序技能</a-button>
           <template v-if="kind === 'team' || kind === 'capacity'">
@@ -96,6 +101,7 @@
       </div>
     </a-card>
     <PersonnelForm ref="form" :kind="kind" :navigation="list.navigation" @reload-list="afterSave" />
+    <EmployeeGradeForm v-if="gradeMounted" ref="grades" @reload-list="afterSave" @closed="gradeMounted = false" />
     <EmployeeSkillForm v-if="skillMounted && skillEntry" ref="skills" @reload-list="afterSave" @closed="skillMounted = false" />
     <CapacityPlan v-if="plan" :initial="plan" @close="plan = undefined" @reload-list="afterSave" />
   </div>
@@ -126,6 +132,8 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import PersonnelForm from '/@/views/business/personnel/form.vue';
+  import EmployeeGradeForm from '/@/views/business/personnel/employee/grade/form.vue';
+  import { employeeGradeRights } from '/@/constants/business/personnel/employee-grade-const';
   import EmployeeSkillForm from '/@/views/business/personnel/employee/skills/form.vue';
   import { employeeSkillRights } from '/@/constants/business/personnel/employee-operation-const';
   import { designRights } from '/@/components/business/design/modules';
@@ -143,6 +151,9 @@
   const router = useRouter();
   const canTrace = (target: Kind) => user.hasPermission(pages[target].permission + ':query') && user.canViewField(pages[target].resource, 'teamId');
   const form = shallowRef<InstanceType<typeof PersonnelForm>>();
+  const grades = shallowRef<InstanceType<typeof EmployeeGradeForm>>();
+  const gradeMounted = ref(false);
+  const gradeEntry = computed(() => props.kind === 'employee' && employeeGradeRights(user).read);
   const skills = shallowRef<InstanceType<typeof EmployeeSkillForm>>();
   const skillMounted = ref(false);
   const canDesignSkills = computed(() => props.kind === 'employee' && designRights('personnelEmployee', user).rows);
@@ -212,18 +223,30 @@
 
   let refreshing: Promise<void> | undefined;
   const list = useRecordList(() => rows.value, {
-    disabled: () => loading.value || !!form.value?.busy || !!plan.value || !!skills.value?.opened,
+    disabled: () => loading.value || !!form.value?.busy || !!plan.value || !!skills.value?.opened || !!grades.value?.opened,
     open: (row) => form.value?.showModal(row.id),
     isOpen: () => !!form.value?.opened,
     beforeLeave: async () => {
+      if (grades.value && !(await grades.value.beforeLeave())) return false;
       if (skills.value && !(await skills.value.beforeLeave())) return false;
       if (form.value && !(await form.value.beforeLeave())) return false;
       await refreshing;
       return true;
     },
   });
+  async function openGrades() {
+    const target = list.single?.id;
+    if (!target || !gradeEntry.value || loading.value || gradeMounted.value || skillMounted.value || form.value?.opened) return;
+    gradeMounted.value = true;
+    await nextTick();
+    if (!gradeEntry.value || !isCurrentSession(session) || list.single?.id !== target) {
+      gradeMounted.value = false;
+      return;
+    }
+    await grades.value?.showModal(target);
+  }
   async function openSkills() {
-    if (!skillEntry.value || loading.value || skills.value?.opened || form.value?.opened) return;
+    if (!skillEntry.value || loading.value || gradeMounted.value || skills.value?.opened || form.value?.opened) return;
     const target = employeeSkillRights(user).read ? list.single?.id : undefined;
     if (!target && !canDesignSkills.value) return;
     skillMounted.value = true;

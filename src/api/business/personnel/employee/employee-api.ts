@@ -2,7 +2,7 @@ import { getRequest, postRequest, putRequest, deleteRequest, getDownload } from 
 import type { Id } from '/@/types/id';
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
 import type { ResponseModel } from '/@/api/base-model/response-model';
-import type { PersonnelQuery, PersonnelRow, Payload, EmployeeSkills, SkillWrite, SkillRemoval } from '/@/api/business/personnel/personnel-model';
+import type { PersonnelQuery, PersonnelRow, Payload, EmployeeSkills, SkillWrite, SkillRemoval, EmployeeGrades, GradeChange } from '/@/api/business/personnel/personnel-model';
 import type { SelectOption } from '/@/types/select-option';
 
 /** 业务员工 */
@@ -25,4 +25,11 @@ export const employeeApi = {
   removeSkill: (body: SkillRemoval) =>
     deleteRequest('/admin/business/personnel/employees/operation-skills', body) as unknown as Promise<ResponseModel<void>>,
   exportSkills: (id: Id) => getDownload(`/admin/business/personnel/employees/${id}/operation-skills/export`),
+  grades: (id: Id) =>
+    getRequest(`/admin/business/personnel/employees/${id}/grades`) as unknown as Promise<ResponseModel<EmployeeGrades>>,
+  assignGrade: (body: GradeChange) =>
+    postRequest('/admin/business/personnel/employees/grades', body) as unknown as Promise<ResponseModel<void>>,
+  releaseGrade: (body: GradeChange) =>
+    deleteRequest('/admin/business/personnel/employees/grades', body) as unknown as Promise<ResponseModel<void>>,
+  exportGrades: (id: Id) => getDownload(`/admin/business/personnel/employees/${id}/grades/export`),
 };

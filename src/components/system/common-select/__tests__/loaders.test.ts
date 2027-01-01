@@ -16,6 +16,8 @@ import { COMMON_SELECT_LOADER_MAP, excludeOptions } from '/@/components/system/c
 const business = vi.hoisted(() => ({ inspection: vi.fn(), finance: vi.fn(), month: vi.fn() }));
 const production = vi.hoisted(() => ({ sources: vi.fn(), notice: vi.fn(), materialMonth: vi.fn() }));
 const linked = vi.hoisted(() => ({ sample: vi.fn(), sales: vi.fn(), tasks: vi.fn() }));
+const gradeOptions = vi.hoisted(() => vi.fn());
+vi.mock('/@/api/business/personnel/grade/grade-api', () => ({ personnelGradeApi: { queryOptions: gradeOptions } }));
 const skillOptions = vi.hoisted(() => vi.fn());
 vi.mock('/@/api/business/personnel/employee/employee-api', () => ({ employeeApi: { skillOptions } }));
 vi.mock('/@/lib/axios', () => ({}));
@@ -54,6 +56,14 @@ vi.mock('/@/api/system/user-group/user-group-api', () => ({ userGroupApi: { quer
 beforeEach(() => vi.clearAllMocks());
 
 describe('通用下拉加载与排除', () => {
+  it('职务等级只向独立授权的启用候选传入搜索词，保留字符串主键和档案名称', async () => {
+    const item = { value: '9007199254740997', label: 'DEMO · 演示职级' };
+    gradeOptions.mockResolvedValueOnce({ data: [item] });
+    expect(await COMMON_SELECT_LOADER_MAP.personnelGrade({ keyword: '演示' })).toEqual([item]);
+    expect(gradeOptions.mock.calls).toEqual([['演示']]);
+  });
+
+
   it('工序技能仅请求指定员工的已审启用工序候选，保持主键字符串', async () => {
     const load = COMMON_SELECT_LOADER_MAP.employeeOperation;
     expect(await load()).toEqual([]);

@@ -142,6 +142,7 @@ const sources: Record<CommonSelectType, Source> = {
   processOperation: 'processOperation',
   employeeOperation: 'processOperation',
   processPart: 'processPart',
+  personnelGrade: 'personnelGrade',
   processIncoming: 'processIncoming',
   processOutsource: 'processOutsource',
   apsNode: 'apsNode',
