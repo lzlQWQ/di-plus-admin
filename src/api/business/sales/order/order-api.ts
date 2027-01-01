@@ -2,7 +2,7 @@ import { getDownload, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { Id } from '/@/types/id';
 import type { ExcelImportApi, ExcelImportColumn, ExcelImportResultVO } from '/@/components/support/excel-import/types';
-import type { Action, LineAction, ProductionLink, Query, Reference, SalesDelivery, SalesImport, SalesLine, SalesOrder, SalesPieceCode } from './order-model';
+import type { Action, LineAction, ProductionLink, Query, Reference, SalesClosingTransfer, SalesDelivery, SalesImport, SalesLine, SalesOrder, SalesPieceCode } from './order-model';
 
 const base = '/admin/sales/order';
 const response = <T>(request: unknown) => request as Promise<ResponseModel<T>>;
@@ -28,6 +28,7 @@ export const salesApi = {
   detail: (id: Id) => response<SalesOrder>(getRequest(`${base}/${id}`)),
   quotas: (id: Id) => response<SalesLine[]>(getRequest(`${base}/${id}/quotas`)),
   production: (id: Id) => response<ProductionLink[]>(getRequest(`${base}/${id}/production`)),
+  closingTransfers: (id: Id) => response<SalesClosingTransfer[]>(getRequest(`${base}/${id}/closing-transfers`)),
   delivery: (id: Id) => response<SalesDelivery[]>(getRequest(`${base}/${id}/delivery`)),
   produce: ({ id, version }: SalesOrder) => response<Id>(postRequest(`${base}/produce`, { id, version })),
   produceStyles: ({ id, version }: SalesOrder, lineIds: Id[]) =>

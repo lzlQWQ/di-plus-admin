@@ -307,6 +307,7 @@
             @click="produce"
           >{{ checked.length || status === 'SUBMITTED' ? '按款转生产' : '手工转生产' }}</a-button>
           <a-button v-if="mayDeliver" :disabled="locked || dirty" data-design-button="销售交付跟踪" @click="traceDelivery">销售交付跟踪</a-button>
+          <a-button v-if="mayTraceClosing" :disabled="locked || dirty" data-design-button="结案调拨" @click="traceClosing">结案调拨</a-button>
           <a-button v-if="transferable" type="primary" :disabled="locked || !matched.length" data-design-button="转配货" @click="transfer(original, checked)"
             >转配货{{ checked.length ? '（' + checked.length + ' 行）' : '' }}</a-button
           >
@@ -347,6 +348,7 @@
       <p>确认后按公司设置联动关联生产单。任一环节失败，本次调整将全部撤回。</p>
     </template>
   </a-modal>
+  <ClosingTransfers v-if="closing && mayTraceClosing" :rows="closing" :allowed="mayTraceClosing" @close="closing = undefined" />
   <SalesDelivery v-if="delivery && mayDeliver" :rows="delivery" :lines="lines" @close="delivery = undefined" />
   <a-modal v-if="production && canTrace" open title="关联生产单" width="min(820px, 96vw)" :footer="null" @cancel="production = undefined">
     <a-empty v-if="!production.length" description="暂无可见的关联生产单" />
@@ -420,6 +422,9 @@
   import type { Id } from '/@/types/id';
   import { salesApi as api } from '/@/api/business/sales/order/order-api';
   import SalesCosts from './costs.vue';
+  import ClosingTransfers from './closing-transfers.vue';
+  import { canTraceClosing, closingRows, type ClosingRow } from './closing-transfers';
+  import { canView as stockView } from '/@/api/business/stock/stock-api';
   import SalesDelivery from './delivery.vue';
   import type { SalesDelivery as DeliveryRow } from '/@/api/business/sales/order/order-model';
   import type { Action, LineAction, ProductionLink, SalesOrder, SalesLine as Line } from '/@/api/business/sales/order/order-model';
@@ -460,6 +465,7 @@
   const track = trackAccess(user);
   const tasks = taskAccess(user);
   const production = ref<ProductionLink[]>();
+  const closing = ref<ClosingRow[]>();
   const delivery = ref<DeliveryRow[]>();
   const costTable = ref<InstanceType<typeof SalesCosts>>();
   const productionStates: Record<string, string> = { ...states, CANCELLED: '已作废', FINANCED: '已财审' };
@@ -480,7 +486,7 @@
   const correction = ref<{ key: 'quantity' | 'price'; value?: string; line: Line }>();
   const quote = ref<{ itemId: Id; skuId: Id; colorName: string; sizeName: string; customerId: Id; effectiveDate: string; po?: string }>();
   const locked = computed(() => busy.value || !!correction.value || !!quote.value || !!production.value ||
-    !!delivery.value || !!stock.value?.busy || !!stock.value?.visible);
+    !!delivery.value || !!closing.value || !!stock.value?.busy || !!stock.value?.visible);
   const transferable = computed(() => allowed(original.value, 'transfer') && canAllocateSales());
   const lines = computed(() => draft.value.lines ?? []);
   const prior = computed(() => new Map(original.value?.lines?.map((row) => [row.id, row])));
@@ -681,6 +687,7 @@
     quote.value = undefined;
     production.value = undefined;
     delivery.value = undefined;
+    closing.value = undefined;
     draft.value = {};
     checked.value = [];
     collapsed.value = false;
@@ -1034,6 +1041,25 @@
   const mayDeliver = computed(() => !!original.value && hasSources(original.value) && can('delivery') &&
     ['number', 'status', 'quantity'].every(view) && user.hasPermission('basic:warehouse:query') &&
     ['allocate', 'sale'].some((kind) => user.hasPermission('stock:' + kind + ':query')));
+  const mayTraceClosing = computed(() => canTraceClosing(original.value, mayDeliver.value, view, stockView));
+  async function traceClosing() {
+    const record = original.value;
+    if (!record || dirty.value || locked.value || !mayTraceClosing.value) return;
+    const token = epoch;
+    const active = () => token === epoch && isCurrentSession(session) && original.value === record && mayTraceClosing.value;
+    busy.value = true;
+    try {
+      const { data } = await api.closingTransfers(record.id);
+      if (!active() || dirty.value) return;
+      const rows = closingRows(record, data);
+      if (!rows) return message.warning('销售版本或结案关联已变化，请重新打开销售订单');
+      closing.value = rows;
+    } catch {
+      if (active()) message.warning('结案调拨暂不可用，请核对销售、配货、调拨和仓库权限');
+    } finally {
+      if (token === epoch) busy.value = false;
+    }
+  }
   function produce() {
     const row = original.value;
     const ids = productionKeys.value;

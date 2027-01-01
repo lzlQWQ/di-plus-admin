@@ -16,6 +16,18 @@ export interface SalesCost {
   costRemark?: string;
   rowExtensions?: Values;
 }
+/** 已核实的本次结案调拨，主键始终为字符串。 */
+export interface SalesClosingTransfer {
+  orderVersion: number;
+  lineIds: Id[];
+  allocationId: Id;
+  allocationNumber: string;
+  allocationVersion: number;
+  transferId: Id;
+  transferNumber: string;
+  transferStatus: 'DRAFT' | 'APPROVED' | 'POSTED' | 'VOID';
+  transferVersion: number;
+}
 export interface SalesDelivery {
   id: Id;
   documentId: Id;
