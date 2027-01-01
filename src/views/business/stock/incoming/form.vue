@@ -132,6 +132,9 @@
     decimals,
     targetKind,
     draftPatch,
+    returnBalance,
+    canOpenReturn,
+    fitsReturn,
     transfers,
     type IncomingRow,
     isDirectReceipt,
@@ -162,10 +165,13 @@
     if (!row) return '';
     const info = [row.number, row.customerName, row.customerItem, row.barcode].filter(Boolean);
     if (operation.value === 'return') {
-      if (row.quantity && row.returnReserved && row.returned)
+      const left = returnBalance(row, can, view);
+      if (left) {
         info.push(
-          '发货 ' + displayDecimal(row.quantity) + '，已退 ' + displayDecimal(row.returned) + '，退货占用 ' + displayDecimal(row.returnReserved)
+          '发货 ' + displayDecimal(row.quantity) + '，已退 ' + displayDecimal(row.returned) +
+          '，退货占用 ' + displayDecimal(row.returnReserved) + '，可退 ' + displayDecimal(left)
         );
+      }
     } else if (row.available) info.push('剩余可转 ' + displayDecimal(row.available));
     return info.join(' · ');
   });
@@ -243,6 +249,10 @@
     try {
       const data = row ? (await incomingApi.queryDetail(row.id)).data : undefined;
       if (!current() || (row && (!data || data.id !== row.id || data.version == null))) return;
+      if (op === 'return' && !canOpenReturn(row, data, can, view)) {
+        message.warning('发货单已变更、没有可退余量或权限已调整，请刷新后核对');
+        return;
+      }
       operation.value = op;
       source.value = op && op !== 'directReceive' ? data : undefined;
       original.value = op ? {} : data ?? {};
@@ -310,6 +320,10 @@
       } else if (operation.value) {
         if (!source.value) {
           message.warning('来源已失效，请重新选单');
+          return false;
+        }
+        if (operation.value === 'return' && !fitsReturn(values.quantity, returnBalance(source.value, can, view))) {
+          message.warning('请输入不超过可退余量的正数，最多保留六位小数');
           return false;
         }
         sent = true;

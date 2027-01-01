@@ -6,10 +6,10 @@
           <a-input v-model:value.trim="query.keyword" placeholder="单号、板号、客户款号、收货条码" :maxlength="100" allow-clear />
         </a-form-item>
         <a-form-item v-if="view('kind')" class="query-form-item" label="业务">
-          <a-select v-model:value="query.kind" allow-clear style="width: 140px" placeholder="全部" :options="kinds" />
+          <a-select v-model:value="query.kind" allow-clear style="width: 140px" placeholder="全部" :options="kinds" @change="clearReturnable" />
         </a-form-item>
         <a-form-item v-if="canPending" class="query-form-item">
-          <a-checkbox v-model:checked="query.pending">仅剩余可转</a-checkbox>
+          <a-checkbox v-model:checked="query.pending" @change="clearReturnable">仅剩余可转</a-checkbox>
         </a-form-item>
         <a-form-item class="query-form-item">
           <a-space wrap>
@@ -38,6 +38,13 @@
             :type="query.kind === item.kind && query.pending ? 'primary' : 'default'"
             @click="queue(item.kind)"
             >{{ item.label }}</a-button
+          >
+          <a-button
+            v-if="canReturnQueue"
+            :type="query.returnable ? 'primary' : 'default'"
+            :aria-pressed="!!query.returnable"
+            @click="toggleReturnable"
+            >可退发货</a-button
           >
           <a-button v-if="view('number') && view('boardNumber') && view('boardId')" :disabled="!traceBoardId" @click="trace">按板追溯</a-button>
           <a-tag v-if="query.boardId" closable @close="reset">当前板及全部关联单</a-tag>
@@ -98,7 +105,10 @@
         </template>
       </RecordTable>
       <div class="query-table-page">
-        <span class="record-count">已选 {{ list.selected.length }} 条</span>
+        <span class="record-count">
+          已选 {{ list.selected.length }} 条
+          <template v-if="selectedBalance"> · 可退 {{ displayDecimal(selectedBalance) }}</template>
+        </span>
         <a-pagination
           :current="query.pageNum"
           :page-size="query.pageSize"
@@ -148,6 +158,8 @@
     type IncomingRow,
     type Transition,
     isDirectReceipt,
+    canSelectReturns,
+    returnBalance,
     type CreateAction,
   } from '/@/api/business/stock/incoming/incoming-model';
   import IncomingForm from './form.vue';
@@ -158,6 +170,7 @@
   const can = (op: string) => user.hasPermission('stock:incoming:' + op);
   const view = (key: string) => user.canViewField('stockIncoming', key) && (!key.endsWith('Number') || user.canViewField('stockIncoming', 'number'));
   const canPending = computed(() => ['kind', 'available', 'status'].every(view));
+  const canReturnQueue = computed(() => canSelectReturns(can, view));
   const kinds = Object.entries(kindLabels).map(([value, label]) => ({ value, label }));
   const queues = [
     { kind: 'BOARD', label: '待收' },
@@ -201,7 +214,12 @@
     beforeLeave: () => leave(),
   });
   const actions = computed(() => (list.single?.status ? transitions[list.single.status].filter(can) : []));
-  const nextDocs = computed(() => (list.single?.kind && list.single.status === 'POSTED' ? transfers[list.single.kind].filter(can) : []));
+  const selectedBalance = computed(() => returnBalance(list.single, can, view));
+  const nextDocs = computed(() =>
+    list.single?.kind && list.single.status === 'POSTED'
+      ? transfers[list.single.kind].filter((op) => can(op) && (op !== 'return' || !!selectedBalance.value))
+      : []
+  );
   async function leave() {
     return !editor.value?.open || !!(await editor.value.requestClose());
   }
@@ -255,13 +273,25 @@
       boardId: undefined,
       kind: undefined,
       pending: false,
+      returnable: undefined,
       extensionFilter: undefined,
       headerFilters: undefined,
       headerSort: undefined,
     });
     search();
   }
+  function clearReturnable() {
+    query.returnable = undefined;
+  }
+  function toggleReturnable() {
+    if (blocked.value || !canReturnQueue.value) return;
+    query.returnable = query.returnable ? undefined : true;
+    query.kind = 'SHIPMENT';
+    query.pending = false;
+    search();
+  }
   function queue(kind: IncomingKind) {
+    clearReturnable();
     query.kind = kind;
     query.pending = true;
     search();
@@ -278,6 +308,7 @@
       boardId,
       kind: undefined,
       pending: false,
+      returnable: undefined,
       keyword: undefined,
       extensionFilter: undefined,
       headerFilters: undefined,
@@ -321,7 +352,7 @@
     });
   }
   watch(
-    [signature, () => can('query')],
+    [signature, () => can('query'), canReturnQueue],
     () => {
       ++ticket;
       loading.value = false;

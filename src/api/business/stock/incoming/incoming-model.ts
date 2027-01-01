@@ -1,3 +1,4 @@
+import Decimal from 'decimal.js';
 import type { Id } from '/@/types/id';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 
@@ -57,6 +58,7 @@ export interface IncomingQuery extends HeaderQuery {
   boardId?: Id;
   kind?: IncomingKind;
   pending?: boolean;
+  returnable?: boolean;
   extensionFilter?: string;
 }
 
@@ -156,6 +158,41 @@ export type CreateAction = Transfer | 'directReceive';
 export function isDirectReceipt(row: Partial<IncomingRow>, view: (key: string) => boolean) {
   return row.kind === 'RECEIPT' && view('sourceId') && view('boardId') && !row.sourceId && !row.boardId;
 }
+// 退货选单与服务端原单字段门槛一致。普通待结量仍须可见，但不参与可退量计算。
+const returnSourceFields = ['kind', 'status', 'number', 'quantity', 'warehouseId', 'customerId', 'available', 'returned', 'returnReserved'];
+type Access = (key: string) => boolean;
+export function canSelectReturns(can: Access, view: Access) {
+  return can('query') && can('return') && returnSourceFields.every(view);
+}
+
+// 数据库存储 decimal(18,6)，缺失、超精度或无效值都不能被替换为零。
+function units(value: unknown): Decimal | undefined {
+  if (typeof value === 'number' && Number.isSafeInteger(value)) value = String(value);
+  if (typeof value !== 'string' || !/^\d{1,12}(?:\.\d{1,6})?$/.test(value)) return;
+  return new Decimal(value);
+}
+
+export function returnBalance(row: Partial<IncomingRow> | undefined, can: Access, view: Access) {
+  if (!canSelectReturns(can, view) || row?.kind !== 'SHIPMENT' || row.status !== 'POSTED') return;
+  const total = units(row.quantity);
+  const used = units(row.returned);
+  const held = units(row.returnReserved);
+  if (!total || !used || !held) return;
+  const left = total.minus(used).minus(held);
+  if (left.gt(0)) return left.toFixed();
+}
+
+export function canOpenReturn(row: IncomingRow | undefined, current: IncomingRow | undefined, can: Access, view: Access) {
+  return !!row && !!current && current.id === row.id && row.version != null && row.version === current.version &&
+    !!returnBalance(row, can, view) && !!returnBalance(current, can, view);
+}
+
+export function fitsReturn(quantity: unknown, balance?: string) {
+  const requested = units(quantity);
+  const left = units(balance);
+  return !!left && !!requested && requested.gt(0) && requested.lte(left);
+}
+
 export type Transition = keyof typeof writes;
 export const transfers: Record<IncomingKind, Transfer[]> = {
   BOARD: ['receive'],
