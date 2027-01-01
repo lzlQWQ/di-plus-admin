@@ -52,6 +52,19 @@ const sources: Record<CommonSelectType, Source> = {
   taskProduction: 'productionOrder',
   mpsSampleWarehouse: 'basicWarehouse',
   mpsSampleEmployee: null,
+  materialProcess: ({ processSource }) => {
+    if (!processSource) return;
+    const sources = {
+      DEVELOPMENT: 'materialDevelopment',
+      FABRIC: 'materialItem',
+      ACCESSORY: 'materialAccessory',
+      OUTSOURCE: 'processOutsource',
+      SUPPLIER: 'partnerSupplier',
+      FACTORY: 'partnerFactory',
+      STYLE: 'productItem',
+    } as const;
+    return sources[processSource];
+  },
   mpsProduction: 'productionOrder',
   notice,
   sampleRepair: ({ repairField }) => repairField === 'repairReviewId' ? 'sampleReview' : undefined,

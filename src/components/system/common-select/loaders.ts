@@ -13,6 +13,8 @@ import { processOperationApi } from '/@/api/business/process/operation/operation
 import { dispatchApi } from '/@/api/business/dispatch/dispatch-api';
 import type { ProcessOperationOptionQueryDTO } from '/@/api/business/process/operation/operation-model';
 import { processOutsourceApi } from '/@/api/business/process/outsource/outsource-api';
+import { materialProcessApi } from '/@/api/business/material/process/process-api';
+import type { ProcessSource, ReferenceKey } from '/@/api/business/material/process/process-model';
 import type { ProcessOutsourceOptionQueryDTO } from '/@/api/business/process/outsource/outsource-model';
 import { processPartApi } from '/@/api/business/process/part/part-api';
 import type { ProcessPartOptionQueryDTO } from '/@/api/business/process/part/part-model';
@@ -64,6 +66,8 @@ import { palletApi } from '/@/api/business/basic/pallet/pallet-api';
 export interface CommonSelectParams extends Pick<NoticeOptionQuery, 'id' | 'sourceType' | 'sourceId' | 'mpsId' | 'warehouseId'> {
   scheduleField?: 'productionId' | 'factoryId' | 'lineId';
   scheduleFactoryId?: Id;
+  processSource?: ProcessSource;
+  processField?: ReferenceKey;
   kind?: NoticeKind;
   field?: Extract<NoticeOptionQuery['field'], 'sourceId' | 'mpsId' | 'warehouseId'>;
   repairField?: 'repairReviewId' | 'repairLineId';
@@ -134,6 +138,11 @@ export const COMMON_SELECT_LOADER_MAP = {
       if (match) options.push({ value: match.id, label: match.orderNo });
     }
     return options;
+  },
+  materialProcess: async (params?: CommonSelectParams) => {
+    if (!params?.processSource || !params.processField) return [];
+    const { data } = await materialProcessApi.options(params.processField, params.processSource, params.keyword);
+    return data.filter((row) => row.active).map(({ value, label }) => ({ value, label }));
   },
   mpsSampleEmployee: (params?: CommonSelectParams, current?: StillCurrent) => sampleOptions('employeeId', params, current),
   mpsSampleWarehouse: (params?: CommonSelectParams, current?: StillCurrent) => sampleOptions('warehouseId', params, current),

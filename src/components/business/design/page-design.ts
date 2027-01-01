@@ -28,6 +28,7 @@ const sectionTitles: Record<string, Record<string, string>> = {
   sampleReview: { lines: '评审意见', experiments: '样衣实验' },
   sampleQuote: { schemes: '币种方案', crafts: '报价工序', pictures: '特殊工艺图' },
   materialPricing: { parts: '报价分项' },
+  materialProcess: { steps: '加工工序', materials: '加工用料', crafts: '工艺明细' },
   salesOrder: { lines: '销售明细', costs: '销售物料与费用' },
   qualityPhysical: { tests: '检测明细' },
   workpaySheet: { items: '工资工票' },

@@ -280,6 +280,7 @@ export const modules = {
   financeImportBill: { title: '进口单', path: '/business/finance/importbill/list', permission: 'finance:importbill', source: 'financeImportBill', extensionOnly: true },
   financeVoucher: { title: '记账凭证', path: '/business/finance/voucher/list', permission: 'finance:voucher', source: 'financeVoucher', extensionOnly: true },
   materialDevelopment: { title: '面料开发单', path: '/business/material/development/list', permission: 'material:development', source: 'materialDevelopment', extensionOnly: true },
+  materialProcess: { title: '面料加工工序', path: '/business/material/process/list', permission: 'material:process', source: 'materialProcess', extensionOnly: true },
   materialTechnique: { title: '面料工艺目录', path: '/business/material/technique/list', permission: 'material:technique', source: 'materialTechnique', extensionOnly: true },
   materialGallery: { title: '材质图册', path: '/business/material/gallery/list', permission: 'material:gallery', source: 'materialGallery', extensionOnly: true },
   materialGalleryCategory: { title: '材质分类', path: '/business/material/gallery-category/list', permission: 'material:galleryCategory', source: 'materialGalleryCategory', extensionOnly: true },
