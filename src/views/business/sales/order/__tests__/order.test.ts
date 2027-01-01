@@ -675,6 +675,8 @@ describe('销售订单', () => {
     expect(api.putRequest).toHaveBeenCalledWith(base + '/adjust', { id, version: 0, lineId: line.id, price: '0.00000001' });
     await salesApi.production(id);
     expect(api.getRequest).toHaveBeenCalledWith(base + '/' + id + '/production');
+    await salesApi.closingTransfers(id);
+    expect(api.getRequest).toHaveBeenCalledWith(base + '/' + id + '/closing-transfers');
   });
   it('客户不可见时保留列设置，不提供工作簿的原单主键', async () => {
     const { editor, root } = mount();
