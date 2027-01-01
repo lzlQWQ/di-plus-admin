@@ -68,6 +68,13 @@
           </a-space>
           <RollLabels v-if="kind === 'roll' && canPrintRoll()" :document-row="list.single" :disabled="blocked || editing" />
           <CountSheet v-if="kind === 'count'" :document-row="list.single" :disabled="blocked || editing" @saved="refresh" />
+          <AllocationRatios
+            v-if="kind === 'allocate'"
+            ref="ratios"
+            :rows="list.targets"
+            :disabled="blocked || editing"
+            @saved="refreshSaved"
+          />
           <DispatchActions
             v-if="kind === 'allocate' || kind === 'sale'"
             :kind="kind"
@@ -217,6 +224,7 @@
 
   import RollLabels from '/@/components/business/stock/components/roll-labels.vue';
   import CountSheet from '/@/components/business/stock/components/count-sheet.vue';
+  import AllocationRatios from '/@/components/business/stock/components/allocation-ratios.vue';
   import DispatchActions from '/@/components/business/stock/components/dispatch-actions.vue';
   import { saleResults, transitionTransfers } from '/@/api/business/stock/stock-api';
   import { canCreateStock, canPrintRoll, transferTarget, transferIssue } from '/@/components/business/stock/document-permissions';
@@ -309,7 +317,8 @@
   const transferring = ref(false);
   const destination = ref<InstanceType<typeof StockForm>>();
   const ids = computed(() => rows.value.flatMap((row) => (row.id ? [row.id] : [])));
-  const editing = computed(() => !!(editor.value?.visible || destination.value?.visible));
+  const ratios = ref<InstanceType<typeof AllocationRatios>>();
+  const editing = computed(() => !!(editor.value?.visible || destination.value?.visible || ratios.value?.visible));
   import { useUsageLink } from '/@/components/business/product/usage-link';
   if (['selfin', 'allocate', 'sale', 'salereturn', 'factoryreject', 'otherout'].includes(kind)) useUsageLink(meta.resource, () => loading.value, async (id) => {
     if (blocked.value || editing.value || !editor.value) return false;
@@ -317,7 +326,7 @@
     list.locate(id);
     await editor.value.open({ id });
   });
-  const blocked = computed(() => !!(busy.value || loading.value || editor.value?.busy || destination.value?.busy || !permitted('query')));
+  const blocked = computed(() => !!(busy.value || loading.value || editor.value?.busy || destination.value?.busy || ratios.value?.busy || !permitted('query')));
   const list = useRecordList<DocumentRow>(() => rows.value, {
     disabled: () => blocked.value,
     open: (row) =>
@@ -338,6 +347,7 @@
       : ''
   );
   async function leave() {
+    if (ratios.value?.visible) return !!(await ratios.value.requestClose());
     if (destination.value?.visible) return !!(await destination.value.requestClose());
     return !editor.value?.visible || !!(await editor.value.requestClose());
   }

@@ -58,6 +58,10 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
 
 vi.mock('/@/components/business/stock/components/roll-labels.vue', () => ({ default: container('print') }));
+// 保留配比按钮与列表选中状态，关闭的面板不挂载到内存渲染器之外。
+vi.mock('/@/components/framework/record-panel/index.vue', () => ({
+  default: defineComponent({ setup: () => () => null }),
+}));
 const approved = { id: '9007199254740993123', number: 'X-002', version: 0, status: 'APPROVED' };
 const data = (number: string) => ({ data: { list: [{ ...approved, number }], total: 100 } });
 let cleanup: (() => void) | undefined;

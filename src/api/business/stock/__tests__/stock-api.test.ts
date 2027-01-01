@@ -52,13 +52,14 @@ describe('库存单据 API 与 Excel', () => {
       'FINISHED', 'SUMMARY', 'REPORT', 'WARNING', 'EVENTS', 'SUMMARY_LOTS', 'REPORT_LOTS', 'WARNING_LOTS',
       'MONTH', 'MATERIAL_MONTH', 'WARNING_PURCHASE', 'TOOL', 'CONSUME', 'TOOL_LOTS', 'CONSUME_LOTS', 'INCOMING',
       'PACKING', 'PACKING_LABELS', 'PACKING_CODES', 'TRANSPORT', 'TRANSPORT_LINES', 'TRANSPORT_SOURCE', 'TRANSPORT_SELECTED',
-      'MOVEMENT', 'BATCH_NOTE', 'RECEIPT_CARTON_PREVIEW',
+      'MOVEMENT', 'BATCH_NOTE', 'RECEIPT_CARTON_PREVIEW', 'ALLOCATION_RATIOS',
     ];
     expect(ids.map(([key]) => key).sort()).toEqual([...documents, ...reports].map(key => 'STOCK_' + key.toUpperCase()).sort());
     expect(ids).toContainEqual(['STOCK_WARNING_PURCHASE', 31050]);
     expect(ids).toContainEqual(['STOCK_MONTH', 30741]);
     expect(ids).toContainEqual(['STOCK_MATERIAL_MONTH', 30977]);
     expect(ids).toContainEqual(['STOCK_RECEIPT_CARTON_PREVIEW', 31991]);
+    expect(ids).toContainEqual(['STOCK_ALLOCATION_RATIOS', 32265]);
     for (const [, id] of ids) expect(Object.values(TABLE_ID_CONST.BUSINESS).filter((x) => x === id)).toHaveLength(1);
     expect([...kinds].sort()).toEqual(documents.sort());
     expect(new Set(kinds.map(kind => configs[kind].tableId)).size).toBe(kinds.length);
