@@ -289,6 +289,11 @@
             @click="transition(key)"
             >{{ actions[key] }}</a-button
           >
+          <MaterialReceiptTrace
+            v-if="visible && original && !busy && !dirty && !savedIssue && !proofUploading && materialTrace"
+            :kind="kind"
+            :row="original"
+          />
           <BuyReceiptTrace
             v-if="visible && original && !busy && !dirty && !savedIssue && !proofUploading && currentTrace"
             :kind="kind"
@@ -415,6 +420,8 @@
   import PriceTemplate from '/@/components/business/cooperation/components/price-template.vue';
   import { decimalIssue, type PriceTarget, type PriceChange } from '/@/components/business/cooperation/components/price-template';
   import { traceEntry } from '/@/api/business/cooperation/buy-receipt-trace-api';
+  import { materialTraceEntry } from '/@/api/business/cooperation/material-receipt-trace-api';
+  import MaterialReceiptTrace from '/@/components/business/cooperation/components/MaterialReceiptTrace.vue';
   import BuyReceiptTrace from '/@/components/business/cooperation/components/BuyReceiptTrace.vue';
   import ProcessingBomPicker from '/@/components/business/cooperation/components/ProcessingBomPicker.vue';
   import ProcessingApproval from '/@/components/business/cooperation/components/processing-approval.vue';
@@ -462,6 +469,7 @@
     collapsed = ref(false);
   const draft = ref<DocumentRow>({}),
     original = ref<DocumentRow>();
+  const materialTrace = computed(() => original.value && materialTraceEntry(kind, original.value));
   const currentTrace = computed(() => original.value && traceEntry(kind, original.value));
   const recordIds = ref<string[]>([]);
   const initial = ref('');

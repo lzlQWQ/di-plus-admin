@@ -15,6 +15,8 @@ import {
   lineAmount,
   outputAmount,
 } from '/@/components/business/cooperation/components/detail-lines';
+import MaterialReceiptTrace from '/@/components/business/cooperation/components/MaterialReceiptTrace.vue';
+
 import SizeMatrix from '/@/components/business/cooperation/components/size-matrix.vue';
 import Form from '/@/components/business/cooperation/form.vue';
 import { configs, type Kind } from '/@/api/business/cooperation/cooperation-api';
@@ -153,6 +155,8 @@ function renderVue(sfc: unknown, path: string) {
   }
 }
 renderVue(Form, '../form.vue');
+renderVue(MaterialReceiptTrace, '../components/MaterialReceiptTrace.vue');
+
 renderVue(SizeMatrix, '../components/size-matrix.vue');
 const cleanups: (() => void)[] = [];
 function mount(kind: Kind) {
@@ -218,6 +222,35 @@ const item = {
   styleName: '短袖',
 };
 describe('外协单据明细', () => {
+  it.each(['material', 'fabricin', 'accessoryin'] as const)('%s 从已保存原单核对，不预载或借用外购收退', async (kind) => {
+    const { editor, root } = mount(kind);
+    const receipt = { id: '123', version: 3, number: 'MT-01', status: 'APPROVED',
+      lines: [{ lineType: 'OUTPUT', materialId: '801', quantity: '2' }] };
+    api.getRequest.mockResolvedValueOnce({ data: receipt });
+    await editor.open({ id: receipt.id, readOnly: true });
+    await settle();
+    expect(content(root)).toContain('入库核对');
+    expect(content(root)).not.toContain('收退核对');
+    expect(api.getRequest.mock.calls.some(([url]) => String(url).includes('/material-receipt-trace'))).toBe(false);
+  });
+
+  it('未保存修改时隐藏入库核对，恢复原值后重新显示', async () => {
+    const { editor, root, panel } = mount('fabricin');
+    const receipt = { id: '123', version: 1, number: 'FI-01', status: 'DRAFT',
+      lines: [{ lineType: 'OUTPUT', materialId: '801', quantity: '2' }] };
+    api.getRequest.mockResolvedValueOnce({ data: receipt });
+    await editor.open({ id: receipt.id });
+    await settle();
+    expect(content(root)).toContain('入库核对');
+    panel().draft.lines[0].quantity = '3';
+    await settle();
+    expect(content(root)).not.toContain('入库核对');
+    panel().draft.lines[0].quantity = '2';
+    await settle();
+    expect(content(root)).toContain('入库核对');
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+
   it('已审加工单的空用料页不渲染孤立行号，返回单行产出后仍能查看明细', async () => {
     const { editor, root } = mount('process');
     api.getRequest.mockResolvedValueOnce({ data: { id: '123', status: 'APPROVED', lines: [{ lineType: 'OUTPUT', quantity: '2' }] } });
