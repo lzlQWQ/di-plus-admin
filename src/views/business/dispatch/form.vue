@@ -83,6 +83,9 @@
         <ReferenceValues v-if="original?.processId && (operation || !writable('processId'))" source="processOperation" label="生产工序" :id="original.processId" :enabled="main.includes('processId') && sources()" />
         <ReferenceValues v-if="original?.employeeId && (operation || !writable('employeeId'))" source="personnelEmployee" label="派工员工" :id="original.employeeId" :enabled="main.includes('employeeId') && sources()" />
         <ReferenceValues v-if="original?.receiverId" source="personnelEmployee" label="接收员工" :id="original.receiverId" :enabled="facts.includes('receiverName') && sources()" />
+        <Workstation v-if="!operation && stationAllowed" v-model:active="stationActive" v-model:picked="stationPicked"
+          v-model:pending="stationPending" :disabled="busy" :authorized="stationAllowed" :dispatch-id="original?.id"
+          :ticket-id="draft.ticketId" :operation-id="draft.processId" :employee-id="draft.employeeId" />
         <InlineFields v-if="!operation" :disabled="!editable || busy" :unsaved="dirty || busy" />
       </RecordSection>
       <RecordSection v-if="original && facts.length" title="执行与交接">
@@ -170,6 +173,9 @@
   import { nextTick, computed, ref, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { dispatchApi } from '/@/api/business/dispatch/dispatch-api';
+  import { planApi as workstationApi } from '/@/api/business/workstation/plan/plan-api';
+  import type { Selection } from '/@/api/business/workstation/plan/plan-model';
+  import Workstation from '/@/views/business/workstation/plan/dispatch.vue';
   import { cuttingApi } from '/@/api/business/cutting/plan/plan-api';
   import type { CuttingTicket } from '/@/api/business/cutting/plan/plan-model';
   import type { Action, Dispatch } from '/@/api/business/dispatch/dispatch-model';
@@ -202,6 +208,14 @@
   defineProps<{ navigation: RecordNavigation }>();
   const emit = defineEmits(['reloadList']);
   const { user, can, sources, sourceKey, planNumber, view, write, allowed } = useDispatchAccess();
+  const stationActive = ref(false);
+  const stationPending = ref(false);
+  const stationPicked = ref<Selection>();
+  function resetStation() {
+    stationActive.value = false;
+    stationPending.value = false;
+    stationPicked.value = undefined;
+  }
   const savedIssue = ref('');
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const extra = useInlineFields(resource);
@@ -219,7 +233,7 @@
   const title = computed(() => (operation.value ? actions[operation.value] : original.value ? '派工详情' : '新建工序派工'));
   const saveLabel = computed(() => (operation.value ? '确认' + actions[operation.value] : '保存'));
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
-  const dirty = computed(() => visible.value && (extra.dirty.value || draftValue(draft.value) !== initial.value));
+  const dirty = computed(() => visible.value && (stationActive.value || extra.dirty.value || draftValue(draft.value) !== initial.value));
   const inputs = computed(() => (operation.value ? actionKeys[operation.value] ?? [] : []));
   const editable = computed(
     () =>
@@ -233,6 +247,20 @@
   );
   const writable = (key: string) =>
     editable.value && (!original.value || !!operation.value || !['ticketId', 'processId'].includes(key)) && write(key, !original.value);
+  const stationAllowed = computed(() => visible.value && !operation.value && sources() && can('query') &&
+    user.hasPermission('workstation:plan:query') && user.canViewField('cuttingPlan', 'mpsLineId') &&
+    ['number', 'mode', 'status', 'mpsId', 'stepId', 'lines', 'teamId', 'employeeId', 'borrowed'].every((key) =>
+      user.canViewField('workstationPlan', key)) &&
+    user.hasPermission('mps:order:query') && user.hasPermission('personnel:team:query') &&
+    user.canViewField('personnelTeam', 'name') && user.canViewField('personnelEmployee', 'teamId') &&
+    ['name', 'status', 'checkState'].every((key) => user.canViewField('processOperation', key)) &&
+    ['number', 'status', 'steps', 'operationId'].every((key) => user.canViewField('mpsOrder', key)) &&
+    ['ticketId', 'employeeId', 'processId'].every((key) => view(key) && (!!original.value || writable(key))) &&
+    (original.value ? user.canViewField('cuttingPlan', 'ticketQty') && ['quantity', 'number', 'status'].every(view)
+      : user.hasPermission('workstation:plan:dispatch')));
+  // 切换派工来源或身份后不允许沿用旧分配，也不能悄悄回退成普通派工。
+  watch(() => [draft.value.ticketId, draft.value.processId, draft.value.employeeId, user.permissionVersion, user.sessionGeneration],
+    () => { stationPicked.value = undefined; }, { flush: 'sync' });
   const batch = computed(() => (editable.value ? batchProgress(original.value, operation.value) : undefined));
   const batchHint = computed(() => {
     const item = batch.value;
@@ -274,6 +302,7 @@
     return token === epoch && isCurrentSession(session) && can('query') && sources();
   }
   function close() {
+    resetStation();
     savedIssue.value = '';
     epoch++;
     visible.value = false;
@@ -312,6 +341,7 @@
         emit('reloadList');
         return;
       }
+      resetStation();
       original.value = row;
       operation.value = action;
       await extra.load(row?.id, row?.version, false, row, !action && editable.value);
@@ -424,7 +454,13 @@
       }
       let id = row?.id;
       if (row) await dispatchApi.update(extra.attach(body));
-      else id = (await dispatchApi.create(extra.attach(body))).data;
+      else if (stationActive.value) {
+        if (stationPending.value || !stationAllowed.value || !stationPicked.value) {
+          message.warning('请先核对已审工位方案的人员分配，或取消依方案派工');
+          return false;
+        }
+        id = (await workstationApi.dispatch(stationPicked.value, extra.attach(body))).data;
+      } else id = (await dispatchApi.create(extra.attach(body))).data;
       if (!valid(token)) return false;
       message.success('已保存派工');
       const current = () => token === epoch && isCurrentSession(session) && visible.value && valid(token);
@@ -436,6 +472,7 @@
         await extra.load(record.id, record.version, false, record, view('status') && record.status === 'DRAFT' && can('update'), true);
         if (!current()) return false;
         if (!extra.ready.value || extra.problem.value) throw new Error('扩展资料不可用');
+        resetStation();
         original.value = record;
         draft.value = {};
         for (const key of createKeys) {

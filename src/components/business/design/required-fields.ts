@@ -94,6 +94,10 @@ export function systemFields(resource: string) {
       return ['name'];
     case 'materialProcess':
       return ['ownerKind', 'ownerId'];
+    case 'workstationPlan':
+      return ['mode', 'mpsId', 'lines'];
+    case 'workstationEquipment':
+      return ['status', 'name'];
     case 'materialPricing':
       return ['materialId', 'unitName', 'minQty', 'validFrom'];
     case 'qualityPlan':
@@ -213,6 +217,8 @@ export function systemFieldOptions(resource: string, anchors: { value: string; l
     ...(resource === 'materialGallery' ? { categoryId: '所属分类', name: '材质名称' } : {}),
     ...(resource === 'materialGalleryCategory' ? { name: '分类名称' } : {}),
     ...(resource === 'materialProcess' ? { ownerKind: '原档类型', ownerId: '原档' } : {}),
+    ...(resource === 'workstationPlan' ? { mode: '方案类型', mpsId: '制单', lines: '工位分配' } : {}),
+    ...(resource === 'workstationEquipment' ? { status: '设备状态', name: '名称' } : {}),
     ...(resource === 'materialPricing' ? { materialId: '物料', unitName: '计价单位', minQty: '起始数量', validFrom: '生效日期' } : {}),
     ...(resource === 'financeImportBill' ? { number: '进口单号', billDate: '填单日期', voyage: '船名航次或航班', departurePortId: '起运港', arrivalPortId: '到达港', lines: '进口明细' } : {}),
     ...(resource === 'mpsSample' ? { number: '样衣单号', kind: '借还类型', purpose: '用途', employeeId: '经办人', lotId: '成品批次', quantity: '件数' } : {}),

@@ -66,6 +66,10 @@ export function canReferenceSource(input: string | undefined, user: ReferenceAcc
   const warehouse = () => can('basic:warehouse:query') && view('basicWarehouse', 'code', 'name');
   if (stockDocuments.has(input)) return warehouse();
   switch (input) {
+    case 'workstationPlan':
+      return can('mps:order:query') && view('mpsOrder', 'number', 'status') && view(input, 'mode', 'mpsId') &&
+        ((can('personnel:team:query') && view(input, 'teamId') && view('personnelTeam', 'name')) ||
+          (can('workstation:equipment:query') && view(input, 'groupId') && view('workstationEquipment', 'name', 'status', 'parentId')));
     case 'mpsSample':
       // 样衣借还的原业务服务在空键读取列定义时也核验库存和制单入口。
       return can('stock:otherout:query') && can('stock:finished:query') && can('basic:warehouse:query') && can('mps:order:query');

@@ -41,6 +41,7 @@ const sectionTitles: Record<string, Record<string, string>> = {
   financeVoucher: { lines: '分录' },
   costShare: { projects: '制造项目' },
   orderCustom: { lines: '定制与通知明细' },
+  workstationPlan: { lines: '工位分配' },
   designTask: { lines: '设计师任务明细' },
   bidProject: { lines: '招投标项目明细' },
   srmBid: { lines: '询价需求明细', quotes: '供应商报价明细' },

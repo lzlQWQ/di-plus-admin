@@ -57,6 +57,8 @@ import { departmentApi } from '/@/api/system/department-api';
 import { userApi } from '/@/api/system/user-api';
 import { userGroupApi } from '/@/api/system/user-group/user-group-api';
 import type { Id } from '/@/types/id';
+import { planApi as workstationApi } from '/@/api/business/workstation/plan/plan-api';
+import type { Source as WorkstationSource } from '/@/api/business/workstation/plan/plan-model';
 import type { SelectOption } from '/@/types/select-option';
 import { stockReportApi } from '/@/api/business/stock/stock-report-api';
 import { warehouseRuleApi } from '/@/api/business/basic/warehouse-rule/warehouse-rule-api';
@@ -68,6 +70,9 @@ export interface CommonSelectParams extends Pick<NoticeOptionQuery, 'id' | 'sour
   scheduleFactoryId?: Id;
   processSource?: ProcessSource;
   processField?: ReferenceKey;
+  workstationSource?: WorkstationSource;
+  workstationOwnerId?: Id;
+  workstationBorrowed?: boolean;
   kind?: NoticeKind;
   field?: Extract<NoticeOptionQuery['field'], 'sourceId' | 'mpsId' | 'warehouseId'>;
   repairField?: 'repairReviewId' | 'repairLineId';
@@ -229,6 +234,11 @@ export const COMMON_SELECT_LOADER_MAP = {
   productStyle: async () => (await productStyleApi.queryOptions()).data,
   supplySubject: async () => (await supplyApi('Subject').references()).data,
   basicCurrency: async () => (await basicCurrencyApi.queryOptions()).data,
+  workstationSource: async (params?: CommonSelectParams) => {
+    const source = params?.workstationSource;
+    if (!source || ((source === 'EMPLOYEE' || source === 'MACHINE') && !params?.workstationOwnerId)) return [];
+    return (await workstationApi.options(source, params?.keyword, params?.workstationOwnerId, params?.workstationBorrowed)).data;
+  },
   personnelEmployee: async (params?: CommonSelectParams) => (await employeeApi.options(params?.keyword)).data,
   personnelTeam: async (params?: CommonSelectParams) => (await teamApi.options(params?.keyword)).data,
   basicCountry: async () => (await basicCountryApi.queryOptions()).data,

@@ -270,6 +270,8 @@ export const modules = {
   costShare: { title: '成本分摊', path: '/business/cost/share/list', permission: 'cost:share', source: 'costShare', extensionOnly: true },
   cuttingPlan: { title: '裁剪计划与工票', path: '/business/cutting/plan/list', permission: 'cutting:plan', source: 'cuttingPlan', extensionOnly: true },
   designTask: { title: '设计师任务', path: '/business/project/design/list', permission: 'project:design', source: 'designTask', extensionOnly: true },
+  workstationPlan: { title: '工位方案', path: '/business/workstation/plan/list', permission: 'workstation:plan', source: 'workstationPlan', extensionOnly: true },
+  workstationEquipment: { title: '设备组与机台', path: '/business/workstation/equipment/list', permission: 'workstation:equipment', source: 'workstationEquipment', extensionOnly: true },
   dispatchJob: { title: '工序派工', path: '/business/dispatch/list', permission: 'dispatch:job', source: 'dispatchJob', extensionOnly: true },
   financeBook: { title: '财务账套', path: '/business/finance/book/list', permission: 'finance:book', source: 'financeBook', extensionOnly: true },
   financeLedgerNote: { title: '往来台账与季度对账备注', path: '/business/finance/ledger/list', permission: 'finance:ledger', source: 'financeLedgerNote', extensionOnly: true },

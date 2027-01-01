@@ -105,6 +105,15 @@ const sources: Record<CommonSelectType, Source> = {
   productStyle: 'productStyle',
   supplySubject: 'supplySubject',
   basicCurrency: 'basicCurrency',
+  workstationSource: ({ workstationSource }) => {
+    switch (workstationSource) {
+      case 'ORDER': return 'mpsOrder';
+      case 'TEAM': return 'personnelTeam';
+      case 'EMPLOYEE': return 'personnelEmployee';
+      case 'GROUP':
+      case 'MACHINE': return 'workstationEquipment';
+    }
+  },
   personnelEmployee: 'personnelEmployee',
   personnelTeam: 'personnelTeam',
   basicCountry: 'basicCountry',

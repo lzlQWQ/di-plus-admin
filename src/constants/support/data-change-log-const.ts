@@ -66,6 +66,8 @@ export const DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM: Record<string, EnumDefinition<n
   QUALITY_CRITERION: { value: 1048, desc: '检验项目与工艺不良', documentHistory: true },
   MATERIAL_CATEGORY: { value: 1049, desc: '物料分类', documentHistory: true },
   CUTTING_PLAN: { value: 1054, desc: '裁剪计划与工票', documentHistory: true },
+  WORKSTATION_PLAN: { value: 1093, desc: '工位方案', documentHistory: true },
+  WORKSTATION_EQUIPMENT: { value: 1096, desc: '设备组与机台', documentHistory: true },
   DISPATCH_JOB: { value: 1055, desc: '工序派工', documentHistory: true },
   STOCK_REBATCH: { value: 1062, desc: '成品库存改批', documentHistory: true },
   PIECE_STOCK: { value: 1063, desc: '裁片与半成品专账', documentHistory: true },
