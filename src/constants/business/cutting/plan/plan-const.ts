@@ -1,3 +1,4 @@
+import { duties, dutyFor } from './crew';
 import type { useUserStore } from '/@/store/modules/system/user';
 import type { CuttingFields, CuttingAction, CuttingSource } from '/@/api/business/cutting/plan/plan-model';
 
@@ -57,6 +58,10 @@ export const labels: Record<string, string> = {
   updateBy: '修改人',
   updateTime: '修改时间',
 };
+for (const duty of duties) {
+  labels[duty.key] = duty.label;
+  labels[duty.names] = duty.label;
+}
 labels.actualQty = '实裁件数';
 labels.excessQty = '超裁件数';
 export const editable = ['cutDate', 'quantity', 'actualQty', 'marker', 'markerLength', 'layers', 'ratio', 'bundleSize', 'remark'] as const;
@@ -68,6 +73,7 @@ export const planFields = [
   'itemCode',
   'color',
   'sizeName',
+  ...duties.map((duty) => duty.names),
   ...editable,
   'excessQty',
   'createTime',
@@ -97,6 +103,9 @@ export function access(user: Access) {
   const can = (op: string) => user.permissionsReady && user.hasPermission('cutting:plan:query') && user.hasPermission('cutting:plan:' + op);
   const view = (key: string) => {
     if (!can('query')) return false;
+    const duty = dutyFor(key);
+    if (duty) return user.hasPermission('personnel:employee:query') && user.canViewField('personnelEmployee', 'name')
+      && user.canViewField(resource, duty.key);
     if (['itemCode', 'color', 'sizeName'].includes(key)) return user.hasPermission('mps:order:query') && user.canViewField('mpsOrder', key);
     if (key === 'mpsNumber') return user.canViewField(resource, 'mpsLineId') && user.canViewField('mpsOrder', 'number');
     if (key === 'scheduleNumber' || key === 'scheduleId')
@@ -106,7 +115,8 @@ export function access(user: Access) {
     return user.canViewField(resource, key);
   };
   const write = (key: string, create: boolean) =>
-    can(create ? 'add' : 'update') && view(key) && user.canEditField(create ? resource + 'Create' : resource, key);
+    can(create ? 'add' : 'update') && view(key) && (!dutyFor(key) || view('cutDate')) &&
+    user.canEditField(create ? resource + 'Create' : resource, key);
   const act = (action: CuttingAction) =>
     can(action) &&
     view('status') &&

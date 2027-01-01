@@ -67,6 +67,7 @@
       >
         <template #bodyCell="{ record, column }">
           <a v-if="column.dataIndex === 'number'" @click.stop="list.open(record)" @dblclick.stop>{{ record.number }}</a>
+          <span v-else-if="dutyFor(column.dataIndex)">{{ crewText(record, column.dataIndex) }}</span>
           <a-tag
             v-else-if="column.dataIndex === 'status'"
             :color="record.status === 'APPROVED' ? 'green' : record.status === 'DRAFT' ? 'gold' : undefined"
@@ -94,6 +95,7 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { crewText, duties, dutyFor } from '/@/constants/business/cutting/plan/crew';
   import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, ref, reactive, shallowRef, watch, onBeforeUnmount } from 'vue';
@@ -211,7 +213,7 @@
         dataIndex,
         title: labels[dataIndex],
         ellipsis: true,
-        width: ['number', 'mpsNumber', 'scheduleNumber', 'createTime', 'updateTime'].includes(dataIndex) ? 205 : 140,
+        width: dutyFor(dataIndex) || ['number', 'mpsNumber', 'scheduleNumber', 'createTime', 'updateTime'].includes(dataIndex) ? 205 : 140,
         headerQuery: ['number', 'status', 'quantity', 'marker', 'cutDate', 'layers', 'ratio', 'bundleSize'].includes(dataIndex) ? true : 'resize',
       }));
       Object.assign(query, {
@@ -235,6 +237,10 @@
     () => columns.value, () => company.value, () => recordColumns.value
   );
   const referenceColumns = useProductionReferences(() => rows.value, [
+    ...duties.map((role) => ({
+      source: 'personnelEmployee' as const, label: role.label, slot: role.key,
+      enabled: () => view(role.key) && includesColumn(role.names), id: (row: CuttingPlan) => row[role.key],
+    })),
     {
       source: 'mpsOrder', label: '制单', slot: 'mpsId',
       enabled: () => view('mpsLineId') && includesColumn('mpsNumber'), id: row => row.mpsId,

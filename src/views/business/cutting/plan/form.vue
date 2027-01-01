@@ -30,7 +30,7 @@
                 v-if="batchMode"
                 type="info"
                 show-icon
-                message="选择至少两条不同配码，每行生成一张草稿。逐行填写日期和件数，下方其余字段共用。任一行失败都不会保存。"
+                message="选择至少两条不同配码，每行生成一张草稿。逐行填写日期、件数和责任人，其余字段共用。任一行失败都不会保存。"
               />
               <RecordTable
                 @column-visibility="rowAnchors.changed"
@@ -138,6 +138,29 @@
                   />
                 </a-form-item>
               </div>
+              <div v-if="batchMode && hasBatch && crewAvailable" class="crew-target">
+                <label for="cutting-crew-target">当前登记的裁剪计划</label>
+                <a-select
+                  id="cutting-crew-target"
+                  :value="crewScope"
+                  :options="crewOptions"
+                  :disabled="busy"
+                  aria-label="当前登记的裁剪计划"
+                  @update:value="activateBatch"
+                />
+              </div>
+              <CrewFields
+                v-if="crewScope && crewDraft && crewAvailable"
+                :key="crewScope"
+                :scope-key="crewScope"
+                :original="original"
+                :draft="crewDraft"
+                :shown="crewShown"
+                :writable="crewWritable"
+                :required="crewRequired"
+                :disabled="busy"
+                @assign="assignCrew"
+              />
               <a-alert v-if="summary" :message="summary" type="info" show-icon />
               <InlineFields :unsaved="dirty" :disabled="!editableDraft || busy" />
             </a-form>
@@ -228,6 +251,12 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import CrewFields from './components/crew-fields.vue';
+  import {
+    blockedDuty, complete, crewChanges, currentCrew, duties, dutyFor, hasAssignments, matchesCrew, validMembers, type CrewKey,
+  } from '/@/constants/business/cutting/plan/crew';
+  import { missingRequired } from '/@/components/business/design/required-fields';
+  import { mainViolation } from '/@/components/business/design/value-rule';
   import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { useProductionReferences } from '/@/components/business/mps/reference-columns';
@@ -251,6 +280,7 @@
     CuttingPlan,
     CuttingAction,
     CuttingSource,
+    CuttingRoster,
     CuttingFields,
     CuttingPayload,
     TicketAction,
@@ -325,7 +355,9 @@
     };
   });
   const sourceTable = ref<{ hasQuery: boolean; reset: () => void }>();
-  const selectedRows = ref<Record<string, ReturnType<typeof batchDraft>>>({});
+  type BatchPlan = ReturnType<typeof batchDraft> & CuttingRoster;
+  const selectedRows = ref<Record<string, BatchPlan>>({});
+  const currentBatch = ref('');
   const batchPlans = computed(() => Object.values(selectedRows.value));
   const hasBatch = computed(() => batchPlans.value.length > 0);
   const batchTotal = computed(() => batchPlans.value.reduce((sum, item) => sum + (item.quantity || 0), 0));
@@ -336,7 +368,18 @@
     () => !failed.value && !loading.value && (original.value ? can('update') && view('status') && original.value.status === 'DRAFT' : can('add') && (!batchMode.value || can('batch')))
   );
   const writable = (key: string) => editableDraft.value && write(key, !original.value);
-  const patch = computed(() => changes(draft.value, original.value, writable));
+  const crewShown = (key: string) => view(key) && extra.design.shown(key);
+  const crewWritable = (key: string) => {
+    const role = dutyFor(key);
+    return !!role && crewShown(key) && writable(key) && (!original.value || complete(original.value, role));
+  };
+  const crewRequired = (key: string) => crewWritable(key) && !!extra.design.schema.value?.appearance?.requiredFields?.includes(key);
+  const crewAvailable = computed(() => duties.some((role) =>
+    original.value ? crewShown(role.key) && complete(original.value, role) : crewWritable(role.key)));
+  const patch = computed(() => ({
+    ...changes(draft.value, original.value, writable),
+    ...crewChanges(draft.value, original.value, crewWritable),
+  }));
   const dirty = computed(() => editableDraft.value && (hasBatch.value || !!Object.keys(patch.value).length || extra.dirty.value));
   const ticketTable = ref<RecordTableHandle>();
   const checkedTickets = ref<Id[]>([]);
@@ -393,6 +436,52 @@
     return list.filter(act);
   });
   const sourceKey = (row: CuttingSource) => row.mpsLineId + '-' + (row.scheduleId ?? '');
+  // 每张计划使用自己配码行的岗位集合，切换时不复制或清空其他行。
+  const crewScope = computed(() => {
+    if (!batchMode.value) return original.value ? 'plan-' + original.value.id : selected.value ? 'source-' + sourceKey(selected.value) : '';
+    const keys = Object.keys(selectedRows.value);
+    return keys.includes(currentBatch.value) ? currentBatch.value : keys[0] || '';
+  });
+  const crewDraft = computed<CuttingFields | undefined>(() => batchMode.value ? selectedRows.value[crewScope.value] : draft.value);
+  const crewOptions = computed(() => Object.entries(selectedRows.value).map(([value, line], index) => {
+    const row = sources.value.find((item) => sourceKey(item) === value);
+    const info = row ? sourceLabels.value.map((key) => row[key]).filter(Boolean) : [];
+    const count = duties.filter(({ key }) => crewShown(key) && line[key]?.length).length;
+    const summary = ['第 ' + (index + 1) + ' 张', ...info, line.cutDate, '已登记 ' + count + ' 岗'];
+    return { value, label: summary.join(' · ') };
+  }));
+  function activateBatch(value: string) {
+    if (!busy.value && batchMode.value && Object.hasOwn(selectedRows.value, value)) currentBatch.value = value;
+  }
+  function assignCrew(scope: string, key: CrewKey, values: Id[]) {
+    if (busy.value || !isOpen.value || !scope || scope !== crewScope.value || !crewDraft.value ||
+      !crewWritable(key) || !validMembers(values)) return;
+    crewDraft.value[key] = [...values];
+  }
+  // 使用白名单逐行提交，不把公共输入或上一张计划的员工键带入另一条配码。
+  function batchPayload(line: BatchPlan) {
+    const { mpsLineId, scheduleId, sourceVersion, cutDate, quantity, remaining } = line;
+    return { mpsLineId, scheduleId, sourceVersion, cutDate, quantity, remaining, ...crewChanges(line, undefined, crewWritable) };
+  }
+  function validPlan(line: CuttingFields, prefix: string) {
+    const previous = original.value;
+    const blocked = blockedDuty(line, previous, crewWritable);
+    if (blocked) {
+      message.warning(prefix + '请重新核对' + blocked.label + '和员工权限');
+      return false;
+    }
+    const check = (key: string) => dutyFor(key) ? crewWritable(key) : writable(key);
+    const appearance = extra.design.schema.value?.appearance;
+    const missing = missingRequired(appearance, line, previous, check);
+    if (missing) {
+      message.warning(prefix + '请填写' + labels[missing]);
+      return false;
+    }
+    const issue = mainViolation(appearance, line, previous, check);
+    if (!issue) return true;
+    message.warning(prefix + labels[issue.key] + issue.message);
+    return false;
+  }
   const unavailable = (row: CuttingSource) =>
     batchPlans.value.length >= maxBatchPlans || batchPlans.value.some((item) => item.mpsLineId === row.mpsLineId);
   function toggle(row: CuttingSource) {
@@ -405,6 +494,7 @@
   function close() {
     ++sequence;
     batchIds.value = [];
+    currentBatch.value = '';
     isOpen.value = false;
     original.value = undefined;
     selectedRows.value = {};
@@ -426,6 +516,10 @@
   // 仅撤回上一个来源实际带入的值。手工填写的日期、数量保留，保存时仍核对新配码余量。
   const suggested: Pick<CuttingFields, 'quantity' | 'cutDate'> = {};
   function clearSource() {
+    // 责任人只属于已经确认的来源。改选配码后须按新计划重新登记。
+    if (selected.value) {
+      for (const { key } of duties) delete draft.value[key];
+    }
     if (selected.value && suggested.quantity != null && draft.value.quantity === suggested.quantity) delete draft.value.quantity;
     if (selected.value && suggested.cutDate && draft.value.cutDate === suggested.cutDate) delete draft.value.cutDate;
     delete suggested.quantity;
@@ -459,7 +553,7 @@
     if (draft.value.quantity == null) suggested.quantity = draft.value.quantity = row.quantity;
     if (!draft.value.cutDate) suggested.cutDate = draft.value.cutDate = row.cutDate;
   }
-  async function load(id?: Id, afterSave = false) {
+  async function load(id?: Id, afterSave = false, expected: CuttingRoster[] = [], originalVersion?: number) {
     loading.value = !afterSave;
     savedIssue.value = '';
     failed.value = false;
@@ -470,11 +564,25 @@
       const row = id ? (await api.detail(id)).data : undefined;
       if (!current()) return false;
       if (!can('query') || (id && (row?.id !== id || row.version == null))) throw new Error('裁剪计划版本不可用');
+      if (id && afterSave && expected.some(hasAssignments)) {
+        // 仅对实际写入人员的单据做额外回读，所有计划都按原选择顺序逐张核对。
+        const ids = expected.length > 1 ? batchIds.value : [id];
+        if (ids.length !== expected.length) throw new Error('裁剪计划返回数量不符');
+        for (let index = 0; index < expected.length; index++) {
+          if (!hasAssignments(expected[index])) continue;
+          const saved = index === 0 ? row : (await api.detail(ids[index])).data;
+          if (!current()) return false;
+          if (!matchesCrew(saved, ids[index], expected[index], originalVersion)) throw new Error('裁剪责任人或版本待核对');
+        }
+      }
       await extra.load(row?.id, row?.version, false, row, row ? can('update') && row.status === 'DRAFT' : can('add'), afterSave);
       if (!current()) return false;
       if (!extra.ready.value || extra.problem.value) throw new Error('裁剪扩展资料不可用');
       original.value = row;
-      draft.value = row ? Object.fromEntries(editable.filter(view).map((k) => [k, row[k]])) : {};
+      draft.value = row ? {
+        ...Object.fromEntries(editable.filter(view).map((k) => [k, row[k]])),
+        ...currentCrew(row, crewShown),
+      } : {};
       if (afterSave) {
         batchMode.value = false;
         selectedRows.value = {};
@@ -491,7 +599,9 @@
     } catch (e) {
       if (current()) {
         failed.value = true;
-        savedIssue.value = afterSave ? '已保存，暂时无法读取最新记录。请关闭后从列表重新打开。' : '';
+        savedIssue.value = afterSave ? (expected.some(hasAssignments)
+          ? '已提交，未能逐张确认责任人和版本。请关闭后逐张重新打开核对，勿重复提交。'
+          : '已保存，暂时无法读取最新记录。请关闭后从列表重新打开。') : '';
         original.value = undefined;
         draft.value = {};
         errorReporter.captureError(e);
@@ -539,7 +649,9 @@
         return false;
       }
       if (!extra.validate()) return false;
+      if (!batchMode.value && !validPlan(draft.value, '')) return false;
       const payload: CuttingPayload = { ...patch.value };
+      let expected: CuttingRoster[] = [payload];
       for (const key of editable) {
         if (key in payload && payload[key] == null) {
           message.warning('请填写' + labels[key]);
@@ -565,7 +677,15 @@
           message.warning('请至少选择两条配码并核对各行计划日期和可裁件数');
           return false;
         }
-        const result = await api.createBatch(plans.map((line) => extra.attach({ ...payload, ...line })), config);
+        for (const [index, line] of plans.entries()) {
+          if (!validPlan({ ...draft.value, ...line }, '第 ' + (index + 1) + ' 张计划，')) {
+            currentBatch.value = Object.keys(selectedRows.value)[index];
+            return false;
+          }
+        }
+        const entries = plans.map(batchPayload);
+        expected = entries;
+        const result = await api.createBatch(entries.map((line) => extra.attach({ ...payload, ...line })), config);
         if (token !== sequence || !isCurrentSession(session)) return false;
         const ids = result.data;
         if (Array.isArray(ids) && ids.length === plans.length && ids.every(Boolean) && new Set(ids).size === plans.length) {
@@ -591,10 +711,13 @@
         )).data;
       }
       if (token !== sequence || !isCurrentSession(session)) return false;
-      message.success(batchMode.value ? '已保存 ' + batchPlans.value.length + ' 张裁剪草稿' : '已保存裁剪计划');
+      const saved = batchMode.value ? '已保存 ' + batchPlans.value.length + ' 张裁剪草稿' : '已保存裁剪计划';
       emit('reloadList', id);
-      const ready = await load(id, true);
-      if (ready && isCurrentSession(session)) await restore?.();
+      const ready = await load(id, true, expected, row?.version);
+      if (ready && isCurrentSession(session)) {
+        message.success(saved);
+        await restore?.();
+      }
       return ready;
     } catch (e) {
       if (token === sequence && isCurrentSession(session)) failure(e, true);
@@ -636,6 +759,10 @@
       saving.value = false;
     }
   }
+  // 字段和员工范围变窄时立即丢弃旧授权下的姓名、当前草稿和在途回读。
+  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap,
+    () => duties.flatMap(({ key }) => [view(key), write(key, true), write(key, false)]).join(',')],
+    () => { if (isOpen.value) close(); }, { flush: 'sync' });
   onBeforeUnmount(() => {
     ++sequence;
   });
@@ -668,6 +795,15 @@
   }
   .grid .notes {
     grid-column: 1 / -1;
+  }
+  .crew-target {
+    display: grid;
+    gap: 5px;
+    margin-bottom: 12px;
+  }
+  .crew-target :deep(.ant-select) {
+    width: 100%;
+    min-width: 0;
   }
   .source {
     min-width: 0;

@@ -41,7 +41,14 @@ export interface Bundle {
   reason?: string;
   scanTime?: string;
 }
-export interface CuttingFields {
+/** 四岗只接受业务员工字符串主键，省略保留，空数组表示显式清空。 */
+export interface CuttingRoster {
+  loosenEmployeeIds?: Id[];
+  spreadEmployeeIds?: Id[];
+  cutEmployeeIds?: Id[];
+  bindEmployeeIds?: Id[];
+}
+export interface CuttingFields extends CuttingRoster {
   actualQty?: number;
   cutDate?: string;
   quantity?: number;
@@ -73,6 +80,10 @@ export interface CuttingPlan extends CuttingPayload {
   itemCode?: string;
   color?: string;
   sizeName?: string;
+  readonly loosenEmployeeNames?: string[];
+  readonly spreadEmployeeNames?: string[];
+  readonly cutEmployeeNames?: string[];
+  readonly bindEmployeeNames?: string[];
   tickets?: Bundle[];
   createTime?: string;
   updateTime?: string;

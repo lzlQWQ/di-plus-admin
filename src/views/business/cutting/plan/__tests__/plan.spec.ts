@@ -71,7 +71,7 @@ describe('裁剪工票', () => {
 });
 
 const api = vi.hoisted(() => ({
-  sources: vi.fn(), detail: vi.fn(), labels: vi.fn(), create: vi.fn(), act: vi.fn(), warn: vi.fn(), report: vi.fn(),
+  sources: vi.fn(), detail: vi.fn(), labels: vi.fn(), create: vi.fn(), createBatch: vi.fn(), update: vi.fn(), act: vi.fn(), warn: vi.fn(), report: vi.fn(),
 }));
 vi.mock('/@/api/business/cutting/plan/plan-api', () => ({ cuttingApi: api }));
 vi.mock('ant-design-vue', () => ({ QRCode: container('qr'), message: { warning: api.warn, success: vi.fn() } }));
@@ -85,8 +85,9 @@ vi.mock('/@/components/business/design/reference-table', () => ({ useReferenceAn
 vi.mock('/@/components/business/mps/reference-columns', () => ({ useProductionReferences: () => ref([]) }));
 vi.mock('/@/components/business/design/inline', () => ({ useInlineFields: () => ({
   ready: ref(true), problem: ref(''), dirty: ref(false), load: vi.fn(), validate: () => true,
-  design: { actionConfig: vi.fn() }, attach: (body: unknown) => body,
+  design: { actionConfig: vi.fn(), shown: () => true, schema: ref(undefined) }, attach: (body: unknown) => body,
 }) }));
+vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('employee') }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({ default: container('panel') }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: defineComponent({
@@ -108,14 +109,14 @@ describe('裁剪来源、工票切换与回填', () => {
     api.sources.mockResolvedValue({ data: [first, other] });
   });
   afterEach(() => unmount?.());
-  async function mount(id?: string) {
+  async function mount(id?: string, batch = false) {
     const app = renderer.createApp(PlanForm);
     for (const tag of ['a-modal', 'a-space', 'a-spin', 'a-tag', 'a-tabs', 'a-tab-pane', 'a-input-search', 'a-input', 'a-textarea', 'a-button',
-      'a-form', 'a-form-item', 'a-input-number', 'a-date-picker', 'a-alert', 'a-popconfirm', 'a-checkbox']) app.component(tag, container(tag));
+      'a-form', 'a-form-item', 'a-input-number', 'a-date-picker', 'a-alert', 'a-popconfirm', 'a-checkbox', 'a-select']) app.component(tag, container(tag));
     const root = node('root');
     const vm = app.mount(root) as unknown as InstanceType<typeof PlanForm>;
     unmount = () => app.unmount();
-    await vm.showModal(id);
+    await vm.showModal(id, batch);
     await settle();
     expect(api.report).not.toHaveBeenCalled();
     const panel = () => all(root).find(el => el.type === 'panel')!.props;
@@ -126,6 +127,72 @@ describe('裁剪来源、工票切换与回填', () => {
     };
     return { root, panel, input, choose };
   }
+  it('更换配码清除原岗，已卸载的迟到选择不得带入新计划', async () => {
+    const { panel, root, choose } = await mount();
+    await choose(0);
+    const picker = () => all(root).find((el) => el.type === 'employee' && el.props.placeholder === '选择裁剪责任人')!.props;
+    const old = picker()['onUpdate:value'];
+    old(['9007199254740999']);
+    await settle();
+    expect(panel().draft.cutEmployeeIds).toEqual(['9007199254740999']);
+    await choose(1);
+    old(['41']);
+    await settle();
+    expect(panel().draft.cutEmployeeIds).toBeUndefined();
+    picker()['onUpdate:value'](['52', '53']);
+    await settle();
+    api.create.mockResolvedValue({ data: '23' });
+    api.detail.mockResolvedValue({ data: { id: '23', version: 0, status: 'DRAFT', cutEmployeeIds: ['52', '53'], cutEmployeeNames: ['甲', '乙'] } });
+    await panel()['save-changes']();
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ cutEmployeeIds: ['52', '53'], mpsLineId: other.mpsLineId }), undefined);
+    expect(api.detail).toHaveBeenCalledWith('23');
+  });
+
+  it('批量按已勾选的配码独立选人，逐张回读，不把上一张选择复制到下一张', async () => {
+    const { panel, root } = await mount(undefined, true);
+    const select = all(root).filter((el) => el.type === 'a-checkbox' && el.props['aria-label'] === '选择配码行');
+    select[0].props.onChange();
+    select[1].props.onChange();
+    await settle();
+    const picker = () => all(root).find((el) => el.type === 'employee' && el.props.placeholder === '选择拉布责任人')!.props;
+    picker()['onUpdate:value'](['11']);
+    await settle();
+    const target = all(root).find((el) => el.type === 'a-select' && el.props.id === 'cutting-crew-target')!.props;
+    target['onUpdate:value'](target.options[1].value);
+    await settle();
+    expect(picker().value).toBeUndefined();
+    picker()['onUpdate:value'](['12', '13']);
+    await settle();
+    api.createBatch.mockResolvedValue({ data: ['20', '21'] });
+    api.detail.mockResolvedValueOnce({ data: { id: '20', status: 'DRAFT', version: 0, spreadEmployeeIds: ['11'], spreadEmployeeNames: ['甲'] } })
+      .mockResolvedValueOnce({ data: { id: '21', status: 'DRAFT', version: 0, spreadEmployeeIds: ['12', '13'], spreadEmployeeNames: ['乙', '丙'] } });
+    await panel()['save-changes']();
+    expect(api.createBatch).toHaveBeenCalledWith([
+      expect.objectContaining({ mpsLineId: first.mpsLineId, spreadEmployeeIds: ['11'] }),
+      expect.objectContaining({ mpsLineId: other.mpsLineId, spreadEmployeeIds: ['12', '13'] }),
+    ], undefined);
+    expect(api.detail.mock.calls).toEqual([['20'], ['21']]);
+    expect(api.report).not.toHaveBeenCalled();
+  });
+
+  it('仅改责任人也必须提交原版本，回读缺失时阻止二次提交', async () => {
+    api.detail.mockResolvedValueOnce({ data: { id: '81', version: 2, status: 'DRAFT', cutEmployeeIds: ['11'], cutEmployeeNames: ['甲'] } })
+      .mockResolvedValueOnce({ data: { id: '81', version: 3, status: 'DRAFT' } });
+    api.update.mockResolvedValue({ data: '81' });
+    const { root, panel } = await mount('81');
+    const picker = all(root).find((el) => el.type === 'employee' && el.props.placeholder === '选择裁剪责任人')!.props;
+    picker['onUpdate:value']([]);
+    await settle();
+    expect(panel().dirty).toBe(true);
+    const save = panel()['save-changes'];
+    await save();
+    await settle();
+    expect(api.update).toHaveBeenCalledWith({ id: '81', version: 2, cutEmployeeIds: [] }, undefined);
+    expect(all(root).some((el) => el.type === 'a-alert' && el.props.message?.includes('勿重复提交'))).toBe(true);
+    await save();
+    expect(api.update).toHaveBeenCalledTimes(1);
+  });
+
   it('许可撤回后重查没有可用来源，清除旧件数、日期和选择，不提交旧来源', async () => {
     const { root, panel, choose, input } = await mount();
     await choose(0);
