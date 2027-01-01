@@ -9,6 +9,7 @@ import { access, canTrack, formatted, queryFor, trackPath, type TrackRow } from 
 import List from '../list.vue';
 import Detail from '../form.vue';
 import TaskProgress from '../components/task-progress.vue';
+import SelfReceipts from '../components/self-receipts.vue';
 
 const api = vi.hoisted(() => ({ page: vi.fn(), detail: vi.fn(), exportExcel: vi.fn(), push: vi.fn(), replace: vi.fn() }));
 vi.mock('/@/api/business/track/track-api', () => ({ trackApi: api }));
@@ -106,6 +107,7 @@ function client(component: unknown, path: string) {
 client(List, '../list.vue');
 client(Detail, '../form.vue');
 client(TaskProgress, '../components/task-progress.vue');
+client(SelfReceipts, '../components/self-receipts.vue');
 const orderId = '9007199254741998';
 const order: TrackRow = {
   id: orderId,
@@ -707,4 +709,123 @@ it('反查任务拒绝其他生产单的返回以及过期行点击', async () =
   await link.props.onClick({ stopPropagation: vi.fn() });
   expect(api.push).not.toHaveBeenCalled();
   expect(content(root)).not.toContain('DEMO-THIS');
+});
+
+/** 相同款号、颜色、尺码保留两个原始生产行，分批入库各有独立行键。 */
+function receiptDetail(): TrackRow {
+  const complete = { canOperate: true, itemCode: 'SAMPLE-01', reportedQty: '8', stockInQty: '8', outsourcedQty: '0' };
+  const receipt = {
+    id: '9223372036854775791', productionLineId: first.id, date: '2026-12-31', number: 'SELF-01',
+    sequence: 1, progressNumber: 'PROGRESS-01', mpsNumber: 'MPS-01', mpsSeq: 2, quantity: '0.10000001',
+  };
+  return {
+    ...order,
+    lines: [{ ...first, ...complete }, { ...second, ...complete }],
+    selfReceipts: [
+      receipt,
+      { ...receipt, number: 'SELF-02', id: '9223372036854775792', quantity: '0.2' },
+      { ...receipt, productionLineId: second.id, id: '9223372036854775793', sequence: 2, quantity: '1', mpsNumber: null, mpsSeq: null },
+    ],
+  };
+}
+
+type Entry = NonNullable<TrackRow['selfReceipts']>[number] & { po?: string; position: number };
+type ReceiptState = {
+  rows: Entry[];
+  columns: { dataIndex: string }[];
+  onlyLine: boolean;
+  subtotal?: string;
+  busy: boolean;
+  failed: boolean;
+  load: () => Promise<void>;
+  summarize: (rows: Entry[]) => void;
+  paginate: (page: number, size: number) => void;
+};
+
+/** 单独挂载原组件，复用其授权监听和异步加载，避免列表渲染占用不同的详情回执。 */
+async function receiptState() {
+  const app = renderer.createApp({ ...SelfReceipts, render: () => null }, { orderId, lineId: first.id, milestoneName: '裁剪' });
+  app.provide(ssrContextKey, { modules: new Set() });
+  const state = Reflect.get(app.mount(node('root')).$, 'setupState') as ReceiptState;
+  cleanups.push(() => app.unmount());
+  await settle();
+  return state;
+}
+
+it('自制整件按原配码键区分同款分批与旧直接报工，表头筛选后合计不随翻页变化', async () => {
+  api.detail.mockResolvedValue({ data: receiptDetail() });
+  const state = await receiptState();
+  expect(api.detail).toHaveBeenCalledWith(orderId, '裁剪', true);
+  expect(state.rows.map((row) => row.id)).toEqual(['9223372036854775791', '9223372036854775792']);
+  state.summarize(state.rows);
+  expect(state.subtotal).toBe('0.30000001');
+  state.paginate(2, 1);
+  expect(state.subtotal).toBe('0.30000001');
+  state.onlyLine = false;
+  expect(state.rows[2]).toMatchObject({ position: 2, po: '淘宝', productionLineId: second.id });
+  expect(state.rows[2].mpsNumber).toBeUndefined();
+  state.summarize(state.rows.slice(1));
+  expect(state.subtotal).toBe('1.2');
+  denied.add('productionOrderLine.po');
+  expect(state.rows).toEqual([]);
+  await settle();
+  expect(state.rows[0].po).toBeUndefined();
+  expect(state.columns.some((item) => item.dataIndex === 'po')).toBe(false);
+});
+
+it('整件核对拒绝缺来源、错单行、数量缺失、重复入库行及不完整制单，完整空数组可以正常展示', async () => {
+  const source = receiptDetail();
+  const entry = source.selfReceipts![0];
+  api.detail.mockResolvedValue({ data: { ...source, selfReceipts: [] } });
+  const state = await receiptState();
+  expect(state.failed).toBe(false);
+  expect(state.rows).toHaveLength(0);
+  for (const invalid of [
+    { selfReceipts: undefined }, { id: first.id }, { lines: source.lines!.slice(1) },
+    { lines: [{ ...source.lines![0], outsourcedQty: undefined }] },
+    { lines: [{ ...source.lines![0], canOperate: false }] },
+    { selfReceipts: [entry, entry] },
+    ...[{ id: 1 }, { productionLineId: order.id }, { quantity: '0' }, { quantity: null }, { sequence: 0 }, { mpsSeq: null },
+      { progressNumber: ' ' }].map((patch) => ({ selfReceipts: [{ ...entry, ...patch }] })),
+  ]) {
+    api.detail.mockResolvedValueOnce({ data: { ...source, ...invalid } });
+    await state.load();
+    expect(state.failed).toBe(true);
+    expect(state.rows).toHaveLength(0);
+    expect(state.subtotal).toBeUndefined();
+  }
+});
+
+it('整件核对在报工、外协、原单或仓库失权时同步清空，撤权前的晚回包不得恢复单号', async () => {
+  api.detail.mockResolvedValue({ data: receiptDetail() });
+  const state = await receiptState();
+  for (const code of ['stockSelfin.date', 'stockSelfin.number', 'stockSelfin.styleId', 'supplyProgress.number',
+    'basicWarehouse.code', 'cooperationProcessreturn.sourceLineId', 'orderTrack.outsourcedQty', 'productionOrder.lines']) {
+    expect(state.rows.length).toBe(2);
+    denied.add(code);
+    expect(state.rows).toEqual([]);
+    expect(state.columns).toEqual([]);
+    await settle();
+    denied.delete(code);
+    await settle();
+  }
+  let resolve!: () => void;
+  api.detail.mockImplementationOnce(() => new Promise((done) => { resolve = () => done({ data: receiptDetail() }); }));
+  const late = state.load();
+  denied.add('stock:selfin:query');
+  resolve();
+  await late;
+  expect(state.rows).toEqual([]);
+  expect(state.busy).toBe(false);
+  denied.add('mps:order:query');
+  denied.delete('stock:selfin:query');
+  await settle();
+  expect(state.failed).toBe(true);
+  const source = receiptDetail();
+  api.detail.mockResolvedValueOnce({ data: { ...source, selfReceipts: source.selfReceipts!.slice(2) } });
+  await state.load();
+  state.onlyLine = false;
+  expect(state.failed).toBe(false);
+  expect(state.rows[0].position).toBe(2);
+  expect(state.columns.some((item) => item.dataIndex === 'mpsNumber')).toBe(false);
 });

@@ -605,6 +605,7 @@ export const TABLE_ID_CONST = {
     ORDER_TRACK_LINE: 30980, // 订单分色分码进度
     ORDER_TRACK_SKU: 32065, // 订单原行选定的货品规格
     ORDER_TRACK_DETAIL: 30981, // 单张订单的分色分码明细
+    ORDER_TRACK_SELF_RECEIPTS: 32275, // 生产订单 · 自制整件入库核对
     ORDER_TRACK_MATERIAL: 30982, // 齐料明细
     ORDER_TRACK_TASK: 31414, // 生产订单进度 · 订单任务
     ORDER_TRACK_FACTORY: 31415, // 生产订单进度 · 加工厂汇总

@@ -28,6 +28,13 @@
           <a-tab-pane v-for="entry in tabs" :key="entry.key" :tab="entry.name" />
         </a-tabs>
         <TaskProgress v-if="tab === 'tasks' && rights.tasks()" :key="current.orderId" :order-id="current.orderId" @open="openTask" />
+        <SelfReceipts
+          v-else-if="tab === 'receipts' && showReceipts"
+          :key="current.orderId"
+          :order-id="current.orderId"
+          :line-id="split ? target?.id : undefined"
+          :milestone-name="view('nodeName') ? milestoneName : undefined"
+        />
         <dl v-else-if="tab === 'source'" class="facts">
           <div v-for="entry in facts" :key="entry.key">
             <dt>{{ entry.label }}</dt>
@@ -114,6 +121,7 @@
   import { taskPath } from '/@/api/business/tasks/tasks-model';
   import { useDispatchAccess } from '/@/constants/business/dispatch/dispatch-const';
   import TaskProgress from './components/task-progress.vue';
+  import SelfReceipts from './components/self-receipts.vue';
   import {
     access,
     detailFields,
@@ -191,8 +199,12 @@
     if (loading.value || next.some((key) => !previous.includes(key))) void load();
     else if (current.value) trimMaterials(current.value);
   }, { flush: 'sync' });
+  // 单据只因关联可读或存在被裁剪的来源时，不从进度详情继续下钻入库凭据。
+  const showReceipts = computed(() => rights.selfReceipts() && !!current.value?.lines?.length &&
+    current.value.lines.every((line) => line.canOperate === true && line.stockInQty != null && line.reportedQty != null && line.outsourcedQty != null));
   const tabs = computed(() => [
     ...(lineFields.value.length ? [{ key: 'lines', name: '分色分码' }] : []),
+    ...(showReceipts.value ? [{ key: 'receipts', name: '自制入库' }] : []),
     ...(materials.value.length ? [{ key: 'materials', name: '齐料明细' }] : []),
     ...(facts.value.length ? [{ key: 'source', name: '订单资料' }] : []),
     ...(rights.tasks() ? [{ key: 'tasks', name: '任务进度' }] : []),

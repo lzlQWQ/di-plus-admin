@@ -73,6 +73,19 @@ export const states = { completed: ['未完工', '已完工'], ready: ['未齐�
 export type TrackMaterial = { id: Id; productionLineId?: Id; ready?: boolean } & Partial<
   Record<Exclude<keyof typeof materialTitles, 'ready'>, string>
 >;
+/** 一张订单的已过账自制整件入库行。行键与生产配码键均由服务端按字符串给出。 */
+export interface SelfReceipt {
+  id: Id;
+  productionLineId: Id;
+  date?: string | null;
+  number: string;
+  sequence: number;
+  progressNumber: string;
+  mpsNumber?: string | null;
+  mpsSeq?: number | null;
+  quantity: string;
+}
+
 export type TrackRow = {
   canOperate?: boolean;
   id: Id;
@@ -86,6 +99,7 @@ export type TrackRow = {
   materialCount?: number;
   lines?: TrackRow[];
   materials?: TrackMaterial[];
+  selfReceipts?: SelfReceipt[];
   extensions?: Values;
 } & NoteRow & Partial<Record<keyof typeof states, boolean>> &
   Partial<Record<Exclude<keyof typeof titles, keyof typeof states | 'readyCount' | 'materialCount' | 'orderCount' | 'itemCount' | 'cycleDays'>, string>>;
@@ -227,6 +241,12 @@ export function access(user: Access, split: () => boolean = () => false) {
     allowed,
     canIssue,
     view,
+    // 自制净入库与外协形成可反算关系，只有四类指标及单号、日期交集可读时才显示逐笔入口。
+    selfReceipts: () => ['orderNo', 'lines', 'stockInQty', 'reportedQty', 'outsourcedQty'].every(view) &&
+      fields('stockSelfin', ['number', 'date', 'styleId']),
+    // 仅已挂制单的报工才需要这组关联，不要求历史直接报工补挂制单。
+    receiptMps: () => canIssue() && user.canViewField('stockSelfin', 'mpsLineId') &&
+      user.canViewField('supplyProgress', 'mpsLineId') && user.canViewField('supplySchedule', 'mpsLineId'),
     canExport: () => allowed() && user.hasPermission('order:track:export') && user.hasPermission('order:productionorder:export'),
     material,
     plan: (status?: string) =>
@@ -245,7 +265,7 @@ export function trackScope(user: Access) {
   const detail = access(user, () => true);
   return () => {
     const stage = itemStageAccess(user);
-    return [stage.formal, stage.design, summary.allowed(), summary.tasks(), summary.view('lines'),
+    return [stage.formal, stage.design, summary.allowed(), summary.tasks(), summary.view('lines'), summary.selfReceipts(), summary.receiptMps(),
       ...orderFields.map(summary.view), ...detailFields.map(detail.view)].join(',');
   };
 }
