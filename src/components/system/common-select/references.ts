@@ -78,6 +78,7 @@ const sources: Record<CommonSelectType, Source> = {
   palletWarehouse: 'basicWarehouse',
   palletLocation: 'basicLocation',
   ruleCategory: 'materialCategory',
+  materialGalleryCategory: 'materialGalleryCategory',
   stockToolWarehouse: 'basicWarehouse',
   stockConsumeWarehouse: 'basicWarehouse',
   stockFinishedWarehouse: 'basicWarehouse',

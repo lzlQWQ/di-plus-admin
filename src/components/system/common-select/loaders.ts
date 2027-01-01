@@ -1,3 +1,4 @@
+import { galleryCategoryApi } from '/@/api/business/material/gallery/gallery-api';
 import { apsNodeApi } from '/@/api/business/aps/node/node-api';
 import type { ApsNodeOptionQueryDTO } from '/@/api/business/aps/node/node-model';
 import { apsPeriodApi } from '/@/api/business/aps/period/period-api';
@@ -296,6 +297,7 @@ export const COMMON_SELECT_LOADER_MAP = {
     if (params?.disabledFlag !== undefined) query.disabledFlag = params.disabledFlag;
     return (await apsPeriodApi.queryOptions(Object.keys(query).length ? query : undefined)).data;
   },
+  materialGalleryCategory: async () => (await galleryCategoryApi.queryOptions()).data,
   user: async () => (await userApi.queryOptions()).data,
   userGroup: async () => (await userGroupApi.queryOptions()).data,
 } satisfies Record<string, (params?: CommonSelectParams) => Promise<SelectOption[]>>;
