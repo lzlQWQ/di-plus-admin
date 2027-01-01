@@ -715,6 +715,8 @@ export const TABLE_ID_CONST = {
     ORDER_CUSTOM_SOURCE: 31494, // 定制销售来源
     SALES_ORDER_SUBITEM: 31495, // 销售子款明细
     MATERIAL_DEVELOPMENT: 31496, // 面料开发单
+    MATERIAL_TECHNIQUE: 32180, // 面料工艺目录主级
+    MATERIAL_TECHNIQUE_DETAIL: 32181, // 面料工艺目录二级
     DESIGN_TASK: 31700, // 设计任务
     DESIGN_TASK_LINE: 31701, // 设计任务明细
     BID_PROJECT: 31702, // 投标项目

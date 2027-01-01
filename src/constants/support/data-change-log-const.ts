@@ -82,6 +82,7 @@ export const DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM: Record<string, EnumDefinition<n
   ORDER_CUSTOM: { value: 1078, desc: '定制单与生产通知', documentHistory: true },
   PRODUCT_APPLICATION: { value: 1079, desc: '款号申请', documentHistory: true },
   MATERIAL_DEVELOPMENT: { value: 1086, desc: '面料开发单', documentHistory: true },
+  MATERIAL_TECHNIQUE: { value: 1089, desc: '面料工艺目录', documentHistory: true },
   DESIGN_TASK: { value: 1087, desc: '设计师任务', documentHistory: true },
   MATERIAL_CONVERSION: { value: 1095, desc: '单位换算', documentHistory: true },
   BASIC_PALLET: { value: 1097, desc: '托盘档案', documentHistory: true },
