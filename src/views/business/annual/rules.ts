@@ -37,7 +37,12 @@ export function access(user: Rights, kind: Kind) {
   const title = plan ? '年度企划' : '企划分配';
   const prefix = 'annual:' + kind + ':';
   const can = (action: string) => user.permissionsReady && user.hasPermission('annual:plan:query') &&
-    user.hasPermission(prefix + 'query') && user.hasPermission(prefix + action);
+    user.hasPermission(prefix + 'query') && user.hasPermission(prefix + action) &&
+    (plan || (user.canViewField('annualPlan', 'number') && user.canViewField(resource, 'planId')));
+  // 分配可按已授权的企划单号查阅。只在能核对审核状态时展示已审企划候选。
+  const canChoosePlan = () => !plan && can('query') && user.canViewField('annualPlan', 'status');
+  const canLoadQuotas = () => canChoosePlan() && user.canViewField('annualPlan', 'lines') &&
+    user.canViewField(resource, 'lines') && user.canViewField(resource, 'quotaId');
   const view = (key: Field) => can('query') && user.canViewField(resource, key);
   const write = (key: Field, row?: Plan) => view(key) && can(row ? 'update' : 'add') &&
     user.canEditField(resource + (row ? '' : 'Create'), key) && (!row || (row.status === 'DRAFT' && view('status') && key !== 'planId')) &&
@@ -46,8 +51,9 @@ export function access(user: Rights, kind: Kind) {
     user.hasPermission(permission + ':query') && keys.every((key) => user.canViewField(module, key));
   const usable = () => source('productItem', 'product:item', 'seriesId', 'productYear', 'seasonId') &&
     source('productCategory', 'product:category', 'name', 'parentId') &&
-    (plan || (source('systemUser', 'system:user', 'realName') &&
-    source('annualPlan', 'annual:plan', 'number', 'status', 'lines', 'seriesId', 'middleId', 'categoryId', 'quantity')));
+    source('annualPlan', 'annual:plan', 'productYear', 'seasonId', 'lines', 'seriesId', 'middleId', 'categoryId', 'quantity') &&
+    (plan || (canChoosePlan() && source('systemUser', 'system:user', 'realName') &&
+      (['lines', 'quotaId', 'designerId', 'itemName'] as const).every(view)));
   const add = () => usable() && view('status') && write('lines') && mandatory(kind).every((key) => write(key)) &&
     (plan ? write('name') && write('seasonId') && write('productYear') : write('planId'));
   const permitted = (action: Transition | 'update' | 'generate', row?: Plan | null) => {
@@ -61,7 +67,7 @@ export function access(user: Rights, kind: Kind) {
       row.lines.every((line) => isId(line.id) && isId(line.designerId) && isId(line.quotaId) && !line.styleId);
     return row.status === 'DRAFT' && (action === 'void' || usable());
   };
-  return { can, view, write, permitted, add, resource, title, prefix } as const;
+  return { can, view, write, permitted, add, resource, title, prefix, canChoosePlan, canLoadQuotas } as const;
 }
 
 export function display(row: Draft | Line, key: Field): string {

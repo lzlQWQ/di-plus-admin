@@ -135,7 +135,7 @@
   const api = annualApi(kind);
   const emit = defineEmits<{ saved: [id?: Id] }>();
   const user = useUserStore();
-  const { can, view, write, add, permitted, title, resource } = access(user, kind);
+  const { can, view, write, add, permitted, title, resource, canLoadQuotas } = access(user, kind);
   const product = ref<InstanceType<typeof ProductForm>>();
   const productReady = ref(false);
   const quotas = ref<Line[]>([]);
@@ -245,7 +245,7 @@
     sourceIssue.value = '';
     quotas.value = [];
     const values: Draft = row ? JSON.parse(JSON.stringify(row)) : { lines: [] };
-    if (!plan && row?.planId && row.status !== 'VOID' && view('lines') && view('quotaId')) {
+    if (row?.planId && row.status !== 'VOID' && canLoadQuotas()) {
       try {
         const source = (await annualApi('plan').queryDetail(row.planId)).data;
         if (!current(token)) return false;

@@ -8,7 +8,7 @@
         <a-form-item v-if="plan && view('productYear')" class="query-form-item" label="年度">
           <a-input-number v-model:value="query.productYear" :min="1000" :max="9999" :precision="0" placeholder="全部年度" />
         </a-form-item>
-        <a-form-item v-if="!plan && view('planId')" class="query-form-item" label="年度企划">
+        <a-form-item v-if="canChoosePlan()" class="query-form-item" label="年度企划">
           <CommonSelect v-model:value="query.planId" type="annualSource" :params="{ annualSource: 'planId' }"
             style="width: 220px" remote-search allow-clear placeholder="输入已审企划单号" @change="search" />
         </a-form-item>
@@ -142,7 +142,7 @@
   const kind = props.kind;
   const plan = kind === 'plan';
   const api = annualApi(kind);
-  const { view, can, add, permitted, resource, title, prefix } = access(user, kind);
+  const { view, can, add, permitted, resource, title, prefix, canChoosePlan } = access(user, kind);
   const fields = header(kind);
   const searchable: Field[] = plan ? ['number', 'name', 'remark'] : ['number', 'remark'];
   const primary = 'number';
@@ -196,7 +196,7 @@
       keyword: base.value.keyword,
       status: view('status') && isStatus(query.status) ? query.status : undefined,
       productYear: plan && view('productYear') ? query.productYear ?? undefined : undefined,
-      planId: !plan && view('planId') ? query.planId : undefined,
+      planId: canChoosePlan() ? query.planId : undefined,
       extensionFilter: query.extensionFilter,
       headerFilters: query.headerFilters?.map((filter) => ({ ...filter })),
       headerSort: query.headerSort ? { ...query.headerSort } : undefined,
@@ -321,6 +321,7 @@
       () => user.sessionGeneration,
       () => user.permissionVersion,
       () => can('query'),
+      canChoosePlan,
       () => keys.value.join(','),
       () => fields.filter((key) => user.canEditField(resource, key)).join(','),
       () => fields.filter((key) => user.canEditField(resource + 'Create', key)).join(','),

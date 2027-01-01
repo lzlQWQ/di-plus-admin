@@ -125,3 +125,64 @@ it('重选同一季节时可明确核实其新名称，其他原字段仍沿用�
   const result = changes('plan', { ...plan, confirmed: true }, plan, writable, false);
   expect(result).toEqual({ seasonId: '2' });
 });
+
+it('分配查询同时核对来源查询、上游单号和本单来源字段，年度企划本身仍可查阅', () => {
+  for (const denied of ['annual:plan:query', 'annual:allocation:query', 'annualPlan.number', 'annualAllocation.planId']) {
+    const user = rights([denied]);
+    const reader = access(user, 'allocation');
+    expect(reader.can('query')).toBe(false);
+    expect(reader.canChoosePlan()).toBe(false);
+    expect(reader.canLoadQuotas()).toBe(false);
+    expect(reader.view('number')).toBe(false);
+    expect(reader.permitted('unapprove', batch)).toBe(false);
+    expect(access(user, 'plan').can('query')).toBe(denied !== 'annual:plan:query');
+  }
+});
+
+it('撤企划状态时保留分配列表、已授权来源及独立撤审作废，停止已审候选和额度请求', () => {
+  const denied: string[] = [];
+  const reader = access(rights(denied), 'allocation');
+  expect(reader.canChoosePlan()).toBe(true);
+  expect(reader.canLoadQuotas()).toBe(true);
+  denied.push('annualPlan.status');
+  expect(reader.can('query')).toBe(true);
+  expect(reader.view('planId')).toBe(true);
+  expect(reader.canChoosePlan()).toBe(false);
+  expect(reader.canLoadQuotas()).toBe(false);
+  expect(reader.add()).toBe(false);
+  expect(reader.permitted('unapprove', batch)).toBe(true);
+  expect(reader.permitted('void', { ...batch, status: 'DRAFT' })).toBe(true);
+  denied.pop();
+  expect(reader.canChoosePlan()).toBe(true);
+  expect(reader.canLoadQuotas()).toBe(true);
+});
+
+it('只撤额度明细时不越权取额度，仍可选择已审企划作为查询条件', () => {
+  for (const denied of ['annualPlan.lines', 'annualAllocation.lines', 'annualAllocation.quotaId']) {
+    const reader = access(rights([denied]), 'allocation');
+    expect(reader.can('query')).toBe(true);
+    expect(reader.canChoosePlan()).toBe(true);
+    expect(reader.canLoadQuotas()).toBe(false);
+  }
+});
+
+it('上游年度季节与本批必填列只在保存、审核和生成时共同校验', () => {
+  const draft: Plan = { ...batch, status: 'DRAFT' };
+  for (const denied of ['annualPlan.productYear', 'annualPlan.seasonId', 'annualAllocation.designerId',
+    'annualAllocation.lines', 'annualAllocation.itemName', 'annualAllocation.quotaId']) {
+    const reader = access(rights([denied]), 'allocation');
+    expect(reader.can('query')).toBe(true);
+    expect(reader.add()).toBe(false);
+    expect(reader.permitted('update', draft)).toBe(false);
+    expect(reader.permitted('approve', draft)).toBe(false);
+    expect(reader.permitted('generate', batch)).toBe(false);
+    expect(reader.permitted('void', draft)).toBe(true);
+    expect(reader.permitted('unapprove', batch)).toBe(true);
+  }
+  for (const denied of ['annualPlan.productYear', 'annualPlan.seasonId', 'annualPlan.quantity', 'annualPlan.lines']) {
+    const reader = access(rights([denied]), 'plan');
+    expect(reader.can('query')).toBe(true);
+    expect(reader.permitted('approve', plan)).toBe(false);
+    expect(reader.permitted('void', plan)).toBe(true);
+  }
+});
