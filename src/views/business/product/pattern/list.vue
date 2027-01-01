@@ -44,6 +44,7 @@
           <a-button v-if="can('add')" type="primary" :disabled="blocked" @click="form?.showModal()"><PlusOutlined />新增</a-button>
           <a-button :disabled="blocked || !list.single" @click="list.single && list.open(list.single)">详情</a-button>
           <a-button v-for="key in available" :key="key" :disabled="blocked || !enabled(key)" @click="start(key)">{{ commands[key] }}</a-button>
+          <CopyIe v-if="!bank" :key="'copy-ie-' + epoch" :row="list.single" :disabled="blocked" @active="copyingIe = $event" @reload="reloadSaved" />
           <a-button v-if="bank && reverseAllowed" :disabled="blocked || !list.single" @click="reverse">引用版单</a-button>
           <a-button v-if="can('export')" v-privilege="prefix + 'export'" :disabled="blocked || !applied" :loading="exporting" @click="download"
             >导出</a-button
@@ -179,6 +180,7 @@
   import { patternApi } from '/@/api/business/product/pattern/pattern-api';
   import type { PatternVO, PatternQuery, Command, CommandInput } from '/@/api/business/product/pattern/pattern-model';
   import { access, display, labels, audit, commands, uncertain } from '/@/constants/business/product/pattern/pattern-const';
+  import CopyIe from './copy-ie.vue';
   import PatternForm from '/@/views/business/product/pattern/form.vue';
   import type { Id } from '/@/types/id';
 
@@ -211,7 +213,9 @@
     pickPage = ref(1),
     pickTotal = ref(0),
     linkedOpen = ref(false);
-  const busy = computed(() => loading.value || exporting.value || running.value || !!form.value?.busy || !!command.value || linkedOpen.value);
+  const copyingIe = ref(false);
+  const busy = computed(() => loading.value || exporting.value || running.value || !!form.value?.busy
+    || !!command.value || linkedOpen.value || copyingIe.value);
   const blocked = computed(() => busy.value || !!form.value?.isOpen);
   const keys = computed(() => ['name', 'category', 'itemId', 'patternCode', 'revision', 'shape', ...audit, 'remark'].filter(view));
   const reverseAllowed = computed(() => user.hasPermission('product:pattern:query') && user.canViewField('productPattern', 'bankId') && view('name'));

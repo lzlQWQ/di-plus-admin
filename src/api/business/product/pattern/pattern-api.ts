@@ -2,9 +2,12 @@ import { getDownload, getRequest, putRequest, postRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
 import type { Id } from '/@/types/id';
-import type { PatternResource, PatternVO, PatternQuery, Command, CommandInput, NodeInput } from './pattern-model';
+import type { PatternResource, PatternVO, PatternQuery, Command, CommandInput, NodeInput, CopyIeInput } from './pattern-model';
 
 const response = <T>(request: unknown) => request as Promise<ResponseModel<T>>;
+// 仅版单可复制已有工时，工艺库仍使用原有独立入口。
+export const copyPatternIe = (input: CopyIeInput) => response<Id>(postRequest('/admin/product/pattern/ie-copies', input));
+
 const pattern = {
   approveNode: (input: NodeInput) => response<Id>(putRequest('/admin/product/pattern/approveNode', input)),
   unapproveNode: (input: NodeInput) => response<Id>(putRequest('/admin/product/pattern/unapproveNode', input)),

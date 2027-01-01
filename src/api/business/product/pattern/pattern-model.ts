@@ -66,3 +66,12 @@ export type PatternQuery = HeaderQuery & {
 export type Command = 'approve' | 'unapprove' | 'approveIe' | 'unapproveIe' | 'applyBank' | 'copy';
 export type CommandInput = { id: Id; version: number; name?: string; revision?: string; bankId?: Id; bankVersion?: number };
 export type NodeInput = Pick<PatternVO, 'id' | 'version'> & { lineId: Id };
+
+/** 明确选择原动作和目标原行，禁止夹带工时、工价、动态列或审批状态。 */
+export type CopyIeInput = Pick<PatternVO, 'id' | 'version'> & {
+  sourceId: Id;
+  sourceVersion: number;
+  lineIds: Id[];
+  replace: boolean;
+  targetLineIds: Id[];
+};
