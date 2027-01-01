@@ -615,14 +615,24 @@
     search();
   });
   watch(
-    () => (route.path === taskPath && can('query') ? [route.query.taskId, route.query.productionId] : undefined),
+    () => (route.path === taskPath && can('query') ? [route.query.taskId, route.query.productionId, route.query.copies] : undefined),
     async (args) => {
-      if (!args || (!args[0] && !args[1])) return;
+      if (!args || (!args[0] && !args[1] && args[2] === undefined)) return;
       const [id, productionId] = args.map(taskId),
         session = captureSession();
-      if (await router.replace({ path: taskPath, query: { ...route.query, taskId: undefined, productionId: undefined }, hash: route.hash })) return;
+      const queryParams = { ...route.query, taskId: undefined, productionId: undefined, copies: undefined };
+      if (await router.replace({ path: taskPath, query: queryParams, hash: route.hash })) return;
       if (!isCurrentSession(session) || route.path !== taskPath || !can('query')) return;
       if (editing.value || editor.value?.busy) return message.info('请先关闭已打开的任务或审批记录');
+      if (args[2] !== undefined) {
+        // 抄送入口不得混入原单参数，也不能在失权后退回可办理的审批页签。
+        if (args[2] !== '1' || args[0] !== undefined || args[1] !== undefined || !copies().length) {
+          return message.warning('抄送入口无效或无查看权限');
+        }
+        chosenSource.value = undefined;
+        tab.value = 'copies';
+        return;
+      }
       tab.value = 'tasks';
       if (id) await openId(id);
       else if (productionId && view('productionId')) {

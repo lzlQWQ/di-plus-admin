@@ -1,7 +1,8 @@
 import type { Id } from '/@/types/id';
 import type { PageParamModel } from '/@/api/base-model/page-param-model';
 import type { Kind, Order } from '/@/api/business/order/order-api';
-import { BUSINESS_MESSAGE_BUSINESS_TYPE_ENUM } from '/@/constants/support/message-const';
+import { BUSINESS_MESSAGE_BUSINESS_TYPE_ENUM, BUSINESS_MESSAGE_CHANNEL_ENUM } from '/@/constants/support/message-const';
+import { access as progressAccess } from '/@/api/business/progress/progress-model';
 
 export const taskPath = '/business/tasks/list';
 export interface ApprovalHistory {
@@ -185,6 +186,17 @@ export function taskId(input: unknown): Id | undefined {
 export function messageLink(type?: number, dataId?: Id) {
   const id = taskId(dataId);
   if (type === BUSINESS_MESSAGE_BUSINESS_TYPE_ENUM.ORDER_TASK.value && id) return { path: taskPath, query: { taskId: id } };
+}
+// 两处收件箱只认已登记的站内信类型。新提醒不附原单，查阅资格依当前用户和来源重新计算。
+export function messageTarget(user: Rights, channel: number, type: number, dataId?: Id) {
+  if (!user.permissionsReady || !user.hasPermission('support:message:query') || channel !== BUSINESS_MESSAGE_CHANNEL_ENUM.MAIL.value) return;
+  const task = messageLink(type, dataId);
+  if (task && taskAccess(user).can('query')) return { label: '查看订单任务', to: task };
+  if (dataId != null) return;
+  if (type === BUSINESS_MESSAGE_BUSINESS_TYPE_ENUM.APPROVAL_COPY.value && taskAccess(user).copies().length)
+    return { label: '查看抄送我的审批记录', to: { path: taskPath, query: { copies: '1' } } };
+  if (type === BUSINESS_MESSAGE_BUSINESS_TYPE_ENUM.PURCHASE_REMINDER.value && progressAccess(user).view('replyRemindedAt'))
+    return { label: '查看已催复采购明细', to: { path: '/business/progress/list', query: { reminded: '1' } } };
 }
 export function taskPatch(draft: Partial<Task>, original: Task | undefined, access: ReturnType<typeof taskAccess>) {
   if (original ? !access.edit(original) : !access.create()) return;

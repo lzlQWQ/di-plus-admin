@@ -432,6 +432,31 @@ describe('订单任务列表', () => {
     await click(root, '打开原单');
     expect(mock.push).toHaveBeenCalledWith({ path: '/business/order/fabric-purchase/list', query: { usageId: id } });
   });
+  it('点击站内抄送进入抄送我的，仅查询有权的来源，不自动办理', async () => {
+    mock.route.query = { copies: '1' };
+    mock.denied.add('order:productionorder:approve');
+    const { root } = await mount();
+    await settle();
+    expect(mock.orders).toHaveBeenCalledWith(expect.objectContaining({ copiedToMe: true }));
+    expect(mock.orders.mock.lastCall?.[0].approvalOnly).toBeUndefined();
+    expect(mock.open).not.toHaveBeenCalled();
+    expect(mock.batch).not.toHaveBeenCalled();
+    expect(content(root)).toContain('查看审批记录');
+  });
+  it.each([
+    [{ copies: '1' }, 'tradeApproval.action'],
+    [{ copies: '1' }, 'order:task:approval'],
+    [{ copies: '2' }, ''],
+    [{ copies: '1', taskId: id }, ''],
+    [{ copies: '1', productionId: id }, ''],
+  ] as const)('抄送失权或混入其他入口参数时不查抄送、不打开原单 %o %s', async (query, denied) => {
+    mock.route.query = { ...query };
+    if (denied) mock.denied.add(denied);
+    await mount();
+    await settle();
+    expect(mock.orders).not.toHaveBeenCalled();
+    expect(mock.open).not.toHaveBeenCalled();
+  });
   it('没有原单审核权也可查阅本人已结案抄送，抄送列表不进入办理模式', async () => {
     mock.dynamicResources.add('productionOrder');
     mock.denied.add('order:productionorder:approve');

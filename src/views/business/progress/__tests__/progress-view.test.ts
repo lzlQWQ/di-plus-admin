@@ -62,7 +62,7 @@ vi.mock('/@/store/modules/system/user', () => ({
   }),
 }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ replace: vi.fn(), push: api.push }), useRoute: () => route }));
-const route = reactive({ path: '/business/progress/list', query: {} as { orderId?: string } });
+const route = reactive({ path: '/business/progress/list', query: {} as { orderId?: string; reminded?: string | string[] } });
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
     setup(_, { attrs, slots, expose }) {
@@ -189,6 +189,63 @@ async function mount() {
   return { root, find, select };
 }
 
+it('催复入口复用服务器可见时间，默认新到旧，重置及导出保持范围，切回普通页后解除', async () => {
+  route.query = { reminded: '1' };
+  api.denied.add('order:purchaseprogress:remind');
+  const { root } = await mount();
+  const expected = expect.objectContaining({ reminded: true, headerSort: { field: 'replyRemindedAt', asc: false } });
+  expect(api.page).toHaveBeenLastCalledWith(expected);
+  expect(content(root)).toContain('仅显示当前有权查看且仍有催复时间的采购行');
+  await click(root, '重置');
+  await settle();
+  expect(api.page).toHaveBeenLastCalledWith(expected);
+  await click(root, '导出');
+  await settle();
+  expect(api.exportExcel).toHaveBeenLastCalledWith(expected);
+  route.query = {};
+  await settle();
+  expect(api.page.mock.lastCall?.[0].reminded).toBeUndefined();
+  expect(api.page.mock.lastCall?.[0].headerSort).toBeUndefined();
+});
+it.each([
+  [{ reminded: '1' }, 'purchaseProgress.replyRemindedAt'],
+  [{ reminded: '1' }, 'order:purchaseprogress:query'],
+  [{ reminded: '1', orderId: '9' }, ''],
+  [{ reminded: '0' }, ''],
+  [{ reminded: ['1', '1'] }, ''],
+] as [typeof route.query, string][])('催复入口条件不合法或失权时不退回全部采购 %o %s', async (query, denied) => {
+  route.query = query;
+  if (denied) api.denied.add(denied);
+  const { find } = await mount();
+  expect(api.page).not.toHaveBeenCalled();
+  expect(find('a-alert').props.message).toContain('催复入口无效');
+  expect(api.exportExcel).not.toHaveBeenCalled();
+});
+it('催复查看中突然混入空单号也不能延用旧列表，清理错误入口后才重新查询', async () => {
+  route.query = { reminded: '1' };
+  const { find } = await mount();
+  const before = api.page.mock.calls.length;
+  route.query = { reminded: '1', orderId: '' };
+  await settle();
+  expect(find('a-alert').props.message).toContain('催复入口无效');
+  expect(api.page.mock.calls).toHaveLength(before);
+  route.query = {};
+  await settle();
+  expect(api.page.mock.lastCall?.[0].reminded).toBeUndefined();
+});
+it('切换采购单与催复入口时不沿用前一个范围', async () => {
+  route.query = { orderId: first.id };
+  await mount();
+  expect(api.page.mock.lastCall?.[0].orderId).toBe(first.id);
+  route.query = { reminded: '1' };
+  await settle();
+  expect(api.page.mock.lastCall?.[0].orderId).toBeUndefined();
+  expect(api.page.mock.lastCall?.[0].reminded).toBe(true);
+  route.query = { orderId: second.id };
+  await settle();
+  expect(api.page.mock.lastCall?.[0].orderId).toBe(second.id);
+  expect(api.page.mock.lastCall?.[0].reminded).toBeUndefined();
+});
 it('混合采购列表及批量备注分别按真实采购单主键只读展示，不按采购行号或同名编码合并', async () => {
   api.resources.add('fabricPurchase').add('accessoryPurchase');
   const rows = [

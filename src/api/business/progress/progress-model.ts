@@ -95,6 +95,7 @@ export interface ProgressQuery extends HeaderQuery, NoteQuery {
   orderId?: Id;
   accessoryFlag?: boolean;
   reviewed?: boolean;
+  reminded?: boolean;
   overdue?: boolean;
   pending?: boolean;
   keyword?: string;
@@ -254,6 +255,7 @@ export function queryFor(input: ProgressQuery, rights: ProgressAccess, sourceKey
     }
   }
   if (view('reviewed')) result.reviewed = input.reviewed;
+  if (input.reminded != null && view('replyRemindedAt')) result.reminded = input.reminded;
   if (view('pendingQty')) {
     result.pending = input.pending;
     if (view('delayDays')) result.overdue = input.overdue;

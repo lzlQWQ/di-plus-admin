@@ -1,8 +1,11 @@
 <template>
-  <section v-if="rights.allowed()" :key="sessionKey" class="progress">
+  <a-alert v-if="invalidReminder && user.permissionsReady" show-icon type="warning" message="催复入口无效或无权查看站内催复时间">
+    <template #action><a-button @click="allOrders">返回采购明细</a-button></template>
+  </a-alert>
+  <section v-else-if="rights.allowed()" :key="sessionKey" class="progress">
     <a-form class="query-form" :model="draft" :disabled="busy || !!selected.length" @finish="search">
       <a-row class="query-form-row">
-        <a-form-item v-if="orderId" class="query-form-item">
+        <a-form-item v-if="orderId || reminders" class="query-form-item">
           <a-button @click="allOrders"><ArrowLeftOutlined />全部采购单</a-button>
         </a-form-item>
         <a-form-item v-if="view('accessoryFlag')" class="query-form-item">
@@ -71,6 +74,7 @@
             ><DownloadOutlined />导出</a-button
           >
           <span v-if="orderId" class="hint">当前采购单</span>
+          <span v-else-if="reminders" class="hint">仅显示当前有权查看且仍有催复时间的采购行</span>
           <span class="hint">按采购明细统计，复核不改变单据状态和库存</span>
         </div>
         <div class="table-setting-block">
@@ -243,6 +247,8 @@
   const paging = reactive<ProgressQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
   const applied = ref<ProgressQuery>();
   const orderId = ref<string>();
+  const reminders = ref(false);
+  const invalidReminder = ref(false);
   const reviewState = ref<'done' | 'pending'>();
   const source = computed(() =>
     view('accessoryFlag') && kind.value !== 'all' && rights.source(kind.value) ? (kind.value ? 'accessoryPurchase' : 'fabricPurchase') : undefined
@@ -378,7 +384,8 @@
     }
     failed.value = false;
     loading.value = false;
-    if (!rights.allowed() || !base.value.length || !applied.value) return;
+    if (!rights.allowed() || !base.value.length || !applied.value || invalidReminder.value) return;
+    if (reminders.value && !view('replyRemindedAt')) return;
     const query = queryFor({
       ...applied.value, sourceSort: undefined, noteFilter: undefined, noteSort: undefined, headerSort: undefined,
       ...reportNotes.params(paging),
@@ -414,6 +421,7 @@
         ...draft.value,
         ...paging,
         orderId: orderId.value,
+        reminded: reminders.value || undefined,
         reviewed: reviewState.value ? reviewState.value === 'done' : undefined,
         accessoryFlag: kind.value === 'all' ? undefined : kind.value,
         pending: draft.value.pending || undefined,
@@ -431,7 +439,7 @@
     draft.value = {};
     dates.value = null;
     kind.value = 'all';
-    paging.headerSort = undefined;
+    paging.headerSort = reminders.value ? { field: 'replyRemindedAt', asc: false } : undefined;
     paging.headerFilters = [];
     search();
   }
@@ -443,6 +451,7 @@
   }
   async function exportExcel() {
     if (blocked.value || exporting.value || !total.value || !rights.can('export') || !applied.value) return;
+    if (invalidReminder.value || (reminders.value && !view('replyRemindedAt'))) return;
     exporting.value = true;
     try {
       await progressApi.exportExcel(queryFor({ ...applied.value, pageNum: 1 }, rights, sourceKeys.value));
@@ -585,9 +594,11 @@
   let changingSource = false;
   async function syncOrder(force = false) {
     if (!active || route.path !== '/business/progress/list') return;
+    const marker = route.query.reminded;
     const raw = route.query.orderId,
       id = typeof raw === 'string' && /^\d{1,19}$/.test(raw) ? raw : undefined;
-    if (!force && id === orderId.value) return;
+    const sameScope = marker === (reminders.value ? '1' : undefined) && (marker === undefined || raw === undefined);
+    if (!force && !invalidReminder.value && id === orderId.value && sameScope) return;
     if (busy.value || changingSource) return;
     if (selected.value.length) {
       changingSource = true;
@@ -597,24 +608,36 @@
         const closed = await detail.value?.requestClose();
         if (!active || route.path !== '/business/progress/list') return;
         if (!closed) {
-          await router.replace({ path: '/business/progress/list', query: { orderId: orderId.value } });
+          const previous = reminders.value ? { reminded: '1' } : { orderId: orderId.value };
+          await router.replace({ path: '/business/progress/list', query: previous });
           return;
         }
       } finally {
         changingSource = false;
       }
-      if (route.query.orderId !== raw) {
+      if (route.query.orderId !== raw || route.query.reminded !== marker) {
         void syncOrder();
         return;
       }
     }
+    // 消息只定向到可见采购行的当前催复快照。拒绝混合条件，避免失权时静默改查全部采购。
+    invalidReminder.value = marker !== undefined && (marker !== '1' || raw !== undefined || !view('replyRemindedAt'));
+    if (invalidReminder.value) {
+      ++generation;
+      rows.value = [];
+      total.value = 0;
+      applied.value = undefined;
+      loading.value = false;
+      return;
+    }
+    reminders.value = marker === '1';
     orderId.value = id;
     reset();
   }
   function allOrders() {
     void router.replace({ path: '/business/progress/list' });
   }
-  watch([() => route.query.orderId, busy], () => syncOrder());
+  watch([() => route.query.orderId, () => route.query.reminded, busy], () => syncOrder());
   onActivated(() => {
     active = true;
     syncOrder(!applied.value);
@@ -638,6 +661,8 @@
       loading.value = false;
       busy.value = false;
       orderId.value = undefined;
+      reminders.value = false;
+      invalidReminder.value = false;
       syncOrder(true);
     },
     { immediate: true }

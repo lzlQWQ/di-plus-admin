@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { taskApi } from '../tasks-api';
-import { commands, taskAccess, taskPatch, actionPatch, batchPatch, activeSource, taskId, messageLink, type Task } from '../tasks-model';
+import { commands, taskAccess, taskPatch, actionPatch, batchPatch, activeSource, taskId, messageLink, messageTarget, type Task } from '../tasks-model';
 import { COMMON_SELECT_LOADER_MAP } from '/@/components/system/common-select/loaders';
 
 const http = vi.hoisted(() => ({ getRequest: vi.fn(), getDownload: vi.fn(), putRequest: vi.fn(), postRequest: vi.fn(), deleteRequest: vi.fn() }));
@@ -36,6 +36,36 @@ describe('订单任务与原单', () => {
     expect(messageLink(1, id)).toEqual({ path: '/business/tasks/list', query: { taskId: id } });
     expect(messageLink(0, id)).toBeUndefined();
     for (const bad of ['0', '1e5', '1/../../', 'a', id + '0', [id], 13, null, undefined]) expect(taskId(bad)).toBeUndefined();
+  });
+  it('消息入口只按站内业务类型跳转，历史通用消息和混入主键的新提示无链接', () => {
+    const user = {
+      id, permissionsReady: true, hasPermission: () => true, canViewField: () => true, canEditField: () => false,
+    };
+    expect(messageTarget(user, 1, 1, id)?.to).toEqual({ path: '/business/tasks/list', query: { taskId: id } });
+    expect(messageTarget(user, 1, 2)?.to).toEqual({ path: '/business/tasks/list', query: { copies: '1' } });
+    expect(messageTarget(user, 1, 3)?.to).toEqual({ path: '/business/progress/list', query: { reminded: '1' } });
+    for (const type of [0, 1, 999]) expect(messageTarget(user, 1, type)).toBeUndefined();
+    for (const type of [0, 2, 3, 999]) expect(messageTarget(user, 1, type, id)).toBeUndefined();
+    for (const type of [2, 3]) {
+      expect(messageTarget(user, 2, type)).toBeUndefined();
+      expect(messageTarget({ ...user, permissionsReady: false }, 1, type)).toBeUndefined();
+    }
+  });
+  it('抄送收件人无需审核权，采购经办人无需任务查询或催复权，仍须通过原字段及来源检查', () => {
+    const target = (type: number, ...denied: string[]) => messageTarget({
+      id, permissionsReady: true,
+      hasPermission: (p) => !p.endsWith(':approve') && !p.endsWith(':remind') && !denied.includes(p),
+      canViewField: (module, key) => !denied.includes(module + '.' + key),
+      canEditField: () => false,
+    }, 1, type);
+    expect(target(2, 'order:purchaseprogress:query')).toBeDefined();
+    expect(target(3, 'order:task:query')).toBeDefined();
+    for (const denied of ['support:message:query', 'order:task:query', 'order:task:approval', 'tradeApproval.action'])
+      expect(target(2, denied)).toBeUndefined();
+    for (const denied of ['support:message:query', 'order:purchaseprogress:query', 'purchaseProgress.replyRemindedAt'])
+      expect(target(3, denied)).toBeUndefined();
+    expect(target(3, 'order:fabricpurchase:query', 'order:accessorypurchase:query')).toBeUndefined();
+    expect(target(3, 'material:item:query', 'material:accessory:query')).toBeUndefined();
   });
   it('原单待办只面向有权审核并查看生产订单的用户', () => {
     expect(access().approval()).toBe(true);

@@ -12,8 +12,8 @@
       <a-descriptions-item label="内容">
         <pre>{{ messageDetail.content }}</pre>
       </a-descriptions-item>
-      <a-descriptions-item v-if="target" label="关联任务">
-        <RouterLink :to="target" @click="showFlag = false">查看订单任务</RouterLink>
+      <a-descriptions-item v-if="target" label="关联业务">
+        <RouterLink :to="target.to" @click="showFlag = false">{{ target.label }}</RouterLink>
       </a-descriptions-item>
     </a-descriptions>
     <template #footer>
@@ -25,7 +25,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { computed, reactive, ref } from 'vue';
   import { RouterLink } from 'vue-router';
-  import { messageLink } from '/@/api/business/tasks/tasks-model';
+  import { messageTarget } from '/@/api/business/tasks/tasks-model';
   import type { Id } from '/@/types/id';
   import { useUserStore } from '/@/store/modules/system/user';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -42,7 +42,7 @@
   });
   const showFlag = ref(false);
   const target = computed(() =>
-    useUserStore().hasPermission('order:task:query') ? messageLink(messageDetail.businessType, messageDetail.dataId) : undefined
+    messageTarget(useUserStore(), messageDetail.messageChannel, messageDetail.businessType, messageDetail.dataId)
   );
   function show(data: any) {
     Object.assign(messageDetail, { messageChannel: undefined, businessType: undefined, dataId: undefined, title: '', content: '', createTime: '' }, data);
