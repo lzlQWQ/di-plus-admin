@@ -6,7 +6,7 @@
           <a-input v-model:value.trim="query.keyword" allow-clear :maxlength="100" :placeholder="keywordHint" />
         </a-form-item>
         <a-form-item v-if="view('mode')" class="query-form-item" label="方案类型">
-          <EnumSelect v-model:value="query.mode" :options="modeOptions" width="130px" placeholder="全部类型" :disabled="busy" @change="search" />
+          <EnumSelect v-model:value="query.mode" :options="availableModes" width="130px" placeholder="全部类型" :disabled="busy" @change="search" />
         </a-form-item>
         <a-form-item v-if="view('mpsId')" class="query-form-item" label="生产制单">
           <CommonSelect v-model:value="query.mpsId" type="workstationSource" :params="{ workstationSource: 'ORDER' }"
@@ -30,7 +30,7 @@
           <a-button v-if="can('add')" type="primary" :disabled="blocked || !canCreate" data-design-button="新建" @click="form?.open()">
             <PlusOutlined />新建工位方案
           </a-button>
-          <a-button :disabled="blocked || !list.single" data-design-button="详情" @click="list.single && list.open(list.single)">详情</a-button>
+          <a-button :disabled="blocked || !detail(list.single)" data-design-button="详情" @click="list.single && list.open(list.single)">详情</a-button>
           <a-button v-if="can('update')" :disabled="blocked || !permitted('update', list.single)" data-design-button="编辑"
             @click="list.single && list.open(list.single)">编辑</a-button>
           <a-button v-if="can('copy') && (can('add') || can('update'))" :disabled="blocked || !permitted('copy', list.single)" data-design-button="复制"
@@ -41,7 +41,7 @@
           </template>
           <a-button v-if="can('export')" v-privilege="'workstation:plan:export'" data-design-button="导出" :loading="exporting"
             :disabled="blocked || !applied" @click="download">导出</a-button>
-          <a-button v-if="can('export') && view('lines') && view('stepId')" data-design-button="导出明细" :disabled="blocked || !list.single"
+          <a-button v-if="can('export') && view('lines') && view('stepId')" data-design-button="导出明细" :disabled="blocked || !detail(list.single)"
             @click="downloadLines">导出明细</a-button>
           <CompanyTools
             ref="company"
@@ -82,7 +82,7 @@
         @query-change="search"
       >
         <template #bodyCell="{ column, record }">
-          <a v-if="column.dataIndex === primary && record[primary]" @click.stop="list.open(record)" @dblclick.stop>{{ record[primary] }}</a>
+          <a v-if="column.dataIndex === primary && record[primary] && detail(record)" @click.stop="list.open(record)" @dblclick.stop>{{ record[primary] }}</a>
           <template v-else-if="keys.includes(column.dataIndex)">{{ display(record, column.dataIndex) }}</template>
         </template>
       </RecordTable>
@@ -139,7 +139,8 @@
   import PlanForm from './form.vue';
 
   const user = useUserStore();
-  const { view, can, add, permitted } = access(user);
+  const { view, can, add, permitted, readable, detail } = access(user);
+  const availableModes = computed(() => modeOptions.filter(({ value }) => readable(value)));
   const primary = 'number';
   const actions: Transition[] = ['approve', 'unapprove', 'void'];
   const tableId = TABLE_ID_CONST.BUSINESS.WORKSTATION_PLAN;
@@ -166,6 +167,7 @@
     isOpen: () => !!form.value?.isOpen,
     beforeLeave: () => form.value?.requestClose() ?? true,
     open: (row) => {
+      if (!detail(row)) return;
       const show = () => form.value?.open(row.id);
       return company.value ? company.value.detail(row.id, show) : show();
     },
@@ -177,7 +179,7 @@
     const values: Record<string, string> = {};
     if (keywords.value.length && query.keyword) values.keyword = query.keyword.trim();
     if (view('status') && isStatus(query.status)) values.status = query.status;
-    if (view('mode') && isMode(query.mode)) values.mode = query.mode;
+    if (isMode(query.mode) && readable(query.mode)) values.mode = query.mode;
     return values;
   });
   let sequence = 0;
@@ -191,7 +193,7 @@
       pageSize: query.pageSize,
       keyword: base.value.keyword,
       status: view('status') && isStatus(query.status) ? query.status : undefined,
-      mode: view('mode') && isMode(query.mode) ? query.mode : undefined,
+      mode: isMode(query.mode) && readable(query.mode) ? query.mode : undefined,
       mpsId: view('mpsId') ? query.mpsId : undefined,
       extensionFilter: query.extensionFilter,
       headerFilters: query.headerFilters?.map((filter) => ({ ...filter })),
@@ -250,7 +252,7 @@
     query.headerSort = undefined;
     query.keyword = keywords.value.length ? values.keyword?.slice(0, 100) : undefined;
     query.status = view('status') && isStatus(values.status) ? values.status : undefined;
-    query.mode = view('mode') && isMode(values.mode) ? values.mode : undefined;
+    query.mode = isMode(values.mode) && readable(values.mode) ? values.mode : undefined;
     query.mpsId = undefined;
     filter(extensionFilter);
   }
@@ -268,7 +270,7 @@
   }
   async function downloadLines() {
     const id = list.single?.id;
-    if (!id || blocked.value || !can('export') || !view('lines') || !view('stepId')) return;
+    if (!id || blocked.value || !can('export') || !detail(list.single) || !view('lines') || !view('stepId')) return;
     exporting.value = true;
     const session = captureSession();
     try {
@@ -317,6 +319,7 @@
       () => user.sessionGeneration,
       () => user.permissionVersion,
       () => can('query'),
+      () => availableModes.value.map((entry) => entry.value).join(','),
       () => keys.value.join(','),
       () => fields.filter((key) => user.canEditField(resource, key)).join(','),
       () => fields.filter((key) => user.canEditField(resource + 'Create', key)).join(','),

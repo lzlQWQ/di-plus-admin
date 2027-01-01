@@ -1,3 +1,4 @@
+import { workstationSourceVisible } from '/@/components/business/design/workstation-source';
 import type { Draft, Line, LineInput, Plan, PlanInput, Selection, Choice, Transition } from '/@/api/business/workstation/plan/plan-model';
 import { isMode, modes, statuses, type Mode } from '/@/constants/business/workstation/plan/plan-const';
 import type { Id } from '/@/types/id';
@@ -23,30 +24,35 @@ interface Rights {
 }
 
 export function access(user: Rights) {
-  const can = (action: string) => user.permissionsReady && user.hasPermission('workstation:plan:query') &&
-    user.hasPermission('workstation:plan:' + action);
-  const view = (key: Field) => can('query') && user.canViewField(resource, key);
+  const readable = (mode?: Mode) => workstationSourceVisible(user, mode);
+  const can = (action: string) => readable() && user.hasPermission('workstation:plan:' + action);
+  const view = (key: Field) => can('query') && user.canViewField(resource, key) &&
+    (!['teamId', 'employeeId', 'borrowed'].includes(key) || readable('PERSON')) &&
+    (!['groupId', 'equipmentId'].includes(key) || readable('MACHINE'));
   const write = (key: Field, row?: Plan) => view(key) && can(row ? 'update' : 'add') &&
     user.canEditField(resource + (row ? '' : 'Create'), key) && (key !== 'borrowed' || can('borrow')) &&
     (!row || (row.status === 'DRAFT' && view('status') && !['mode', 'mpsId', 'groupId', 'teamId'].includes(key)));
   const source = (module: string, permission: string, ...keys: string[]) =>
     user.hasPermission(permission + ':query') && keys.every((key) => user.canViewField(module, key));
-  const selectable = (mode: Mode) => source('mpsOrder', 'mps:order', 'number', 'status', 'steps', 'operationId') &&
+  const selectable = (mode: Mode) => readable(mode) && view('lines') && view('stepId') &&
+    source('mpsOrder', 'mps:order', 'steps', 'operationId') &&
     source('processOperation', 'process:operation', 'name', 'status', 'checkState') &&
     (mode === 'PERSON'
-      ? source('personnelTeam', 'personnel:team', 'name') && source('personnelEmployee', 'personnel:employee', 'name', 'teamId') && view('borrowed')
-      : source('workstationEquipment', 'workstation:equipment', 'name', 'status', 'parentId'));
+      ? view('employeeId') && view('borrowed') && source('personnelEmployee', 'personnel:employee', 'name', 'teamId')
+      : view('equipmentId'));
+  // 未授明细时原服务只读表头。已授明细时还须能核对该方案涉及的全部行来源。
+  const detail = (row?: Plan | null) => !!row?.id && isMode(row.mode) && readable(row.mode) && (!view('lines') || selectable(row.mode));
   const add = (mode: Mode) => selectable(mode) && write('mode') && write('mpsId') && write('lines') &&
     write('stepId') && write(mode === 'PERSON' ? 'employeeId' : 'equipmentId') && write(mode === 'PERSON' ? 'teamId' : 'groupId');
   const append = (mode: Mode) => selectable(mode) && can('update') && (['lines', 'stepId', mode === 'PERSON' ? 'employeeId' : 'equipmentId'] as const)
     .every((key) => view(key) && user.canEditField(resource, key));
   const permitted = (action: Operation, row?: Plan | null) => {
-    if (!row?.id || !Number.isSafeInteger(row.version) || !can(action) || !view('status') || !view('mode') || !isMode(row.mode)) return false;
+    if (!row?.id || !Number.isSafeInteger(row.version) || !can(action) || !view('status') || !isMode(row.mode) || !selectable(row.mode)) return false;
     if (action === 'copy') return row.status === 'APPROVED' && (add(row.mode) || append(row.mode));
     if (action === 'unapprove') return row.status === 'APPROVED';
     return row.status === 'DRAFT';
   };
-  return { can, view, write, permitted, add, append, selectable };
+  return { can, view, write, permitted, add, append, selectable, readable, detail };
 }
 
 export function display(row: Draft, key: Field): string {

@@ -82,3 +82,69 @@ it('按员工派工时保持长主键，配套机台必须来自同一真实工�
   expect(isId(person.id)).toBe(true);
   expect(isId(Number(person.id))).toBe(false);
 });
+
+it('制单、生产来源、款号与任一款类缺失时停止方案查询和两条新增路径', () => {
+  for (const key of ['workstation:plan:query', 'workstationPlan.mode', 'workstationPlan.mpsId', 'mps:order:query',
+    'mpsOrder.number', 'mpsOrder.status', 'mpsOrder.productionId', 'mpsOrder.lines', 'order:productionorder:query',
+    'productionOrder.orderNo', 'productionOrder.status', 'productionOrder.adjustmentStatus', 'productionOrder.lines',
+    'productionOrderLine.itemId', 'product:item:query', 'productItem.code']) {
+    const control = rights([key]);
+    expect(control.can('query')).toBe(false);
+    expect(control.detail(initial)).toBe(false);
+    expect(control.add('PERSON')).toBe(false);
+    expect(control.add('MACHINE')).toBe(false);
+  }
+  const formal = 'product:item:queryFormalItem', design = 'product:item:queryDesignItem';
+  expect(rights([formal]).can('query')).toBe(true);
+  expect(rights([design]).can('query')).toBe(true);
+  expect(rights([formal, design]).can('query')).toBe(false);
+});
+
+it('班组与设备查询分别撤回时仍能按另一种来源筛选和打开方案', () => {
+  const machine: Plan = { ...initial, mode: 'MACHINE', groupId: '9', teamId: undefined };
+  const denied: string[] = [];
+  const control = rights(denied);
+  for (const key of ['personnel:team:query', 'personnelTeam.name', 'workstationPlan.teamId']) {
+    denied.push(key);
+    expect(control.can('query')).toBe(true);
+    expect(control.readable('PERSON')).toBe(false);
+    expect(control.view('teamId')).toBe(false);
+    expect(control.detail(initial)).toBe(false);
+    expect(control.detail(machine)).toBe(true);
+    expect(control.add('MACHINE')).toBe(true);
+    denied.pop();
+  }
+  for (const key of ['workstation:equipment:query', 'workstationEquipment.name', 'workstationEquipment.status',
+    'workstationEquipment.parentId', 'workstationPlan.groupId']) {
+    denied.push(key);
+    expect(control.can('query')).toBe(true);
+    expect(control.view('groupId')).toBe(false);
+    expect(control.readable('MACHINE')).toBe(false);
+    expect(control.detail(machine)).toBe(false);
+    expect(control.detail(initial)).toBe(true);
+    expect(control.add('PERSON')).toBe(true);
+    denied.pop();
+  }
+  denied.push('workstationPlan.teamId', 'workstationEquipment.status');
+  expect(control.can('query')).toBe(false);
+  denied.pop();
+  expect(control.readable('MACHINE')).toBe(true);
+});
+
+it('表头查看、明细来源与修改权限分开，不能以明细权限推定员工或工序可见', () => {
+  const header = rights(['workstationPlan.lines', 'personnel:employee:query']);
+  expect(header.can('query')).toBe(true);
+  expect(header.detail(initial)).toBe(true);
+  expect(header.permitted('update', initial)).toBe(false);
+  expect(header.permitted('approve', initial)).toBe(false);
+  for (const key of ['workstationPlan.employeeId', 'workstationPlan.borrowed', 'workstationPlan.stepId', 'mpsOrder.steps',
+    'mpsOrder.operationId', 'process:operation:query', 'processOperation.name', 'processOperation.status', 'processOperation.checkState',
+    'personnel:employee:query', 'personnelEmployee.teamId', 'personnelEmployee.name']) {
+    const control = rights([key]);
+    expect(control.can('query')).toBe(true);
+    expect(control.detail(initial)).toBe(false);
+    expect(control.add('PERSON')).toBe(false);
+    expect(control.permitted('update', initial)).toBe(false);
+    expect(control.permitted('void', initial)).toBe(false);
+  }
+});
