@@ -49,7 +49,7 @@ const sectionTitles: Record<string, Record<string, string>> = {
   bidProject: { lines: '招投标项目明细' },
   srmBid: { lines: '询价需求明细', quotes: '供应商报价明细' },
   srmScore: { items: '分类评分明细' },
-  productPattern: { actions: '工艺动作', sizes: '部位尺码比例' },
+  productPattern: { actions: '工艺动作', sizes: '部位尺码比例', sizeRatios: '尺码比' },
   productCraftBank: { actions: '工艺动作' },
   apsWorkflow: { rows: '流程节点', children: '流程子节点' },
   apsPeriod: { rows: '周期明细', children: '周期子节点' },

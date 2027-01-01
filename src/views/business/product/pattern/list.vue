@@ -44,6 +44,9 @@
           <a-button v-if="can('add')" type="primary" :disabled="blocked" @click="form?.showModal()"><PlusOutlined />新增</a-button>
           <a-button :disabled="blocked || !list.single" @click="list.single && list.open(list.single)">详情</a-button>
           <a-button v-for="key in available" :key="key" :disabled="blocked || !enabled(key)" @click="start(key)">{{ commands[key] }}</a-button>
+          <a-button v-if="!bank && ratioRights.read" data-design-button="尺码比" :disabled="blocked || !list.single" @click="openRatios">
+            尺码比
+          </a-button>
           <CopyIe v-if="!bank" :key="'copy-ie-' + epoch" :row="list.single" :disabled="blocked" @active="copyingIe = $event" @reload="reloadSaved" />
           <a-button v-if="bank && reverseAllowed" :disabled="blocked || !list.single" @click="reverse">引用版单</a-button>
           <a-button v-if="can('export')" v-privilege="prefix + 'export'" :disabled="blocked || !applied" :loading="exporting" @click="download"
@@ -105,6 +108,13 @@
         />
       </div>
     </a-card>
+    <SizeRatios
+      v-if="!bank && ratioRights.read && ratioTarget"
+      :key="'ratios-' + epoch"
+      :row="ratioTarget"
+      @close="ratioTarget = undefined"
+      @reload="reloadSaved"
+    />
     <PatternForm ref="form" :key="epoch" :resource="resource" :navigation="list.navigation" @reload-list="reloadSaved" />
     <RecordPanel
       :open="!!command"
@@ -180,6 +190,8 @@
   import { patternApi } from '/@/api/business/product/pattern/pattern-api';
   import type { PatternVO, PatternQuery, Command, CommandInput } from '/@/api/business/product/pattern/pattern-model';
   import { access, display, labels, audit, commands, uncertain } from '/@/constants/business/product/pattern/pattern-const';
+  import SizeRatios from './size-ratios.vue';
+  import { ratioAccess } from './size-ratio-model';
   import CopyIe from './copy-ie.vue';
   import PatternForm from '/@/views/business/product/pattern/form.vue';
   import type { Id } from '/@/types/id';
@@ -213,9 +225,14 @@
     pickPage = ref(1),
     pickTotal = ref(0),
     linkedOpen = ref(false);
+  const ratioRights = computed(() => ratioAccess(user));
+  const ratioTarget = shallowRef<PatternVO>();
+  function openRatios() {
+    if (!props.bank && ratioRights.value.read && !blocked.value && list.single) ratioTarget.value = { ...list.single };
+  }
   const copyingIe = ref(false);
   const busy = computed(() => loading.value || exporting.value || running.value || !!form.value?.busy
-    || !!command.value || linkedOpen.value || copyingIe.value);
+    || !!command.value || linkedOpen.value || copyingIe.value || !!ratioTarget.value);
   const blocked = computed(() => busy.value || !!form.value?.isOpen);
   const keys = computed(() => ['name', 'category', 'itemId', 'patternCode', 'revision', 'shape', ...audit, 'remark'].filter(view));
   const reverseAllowed = computed(() => user.hasPermission('product:pattern:query') && user.canViewField('productPattern', 'bankId') && view('name'));
@@ -410,6 +427,7 @@
   watch(
     () => [user.permissionVersion, user.fieldPermissionMap, keys.value.join(',')],
     () => {
+      ratioTarget.value = undefined;
       ++epoch.value;
       ++seq;
       ++lookup;
@@ -430,6 +448,9 @@
     },
     { immediate: true }
   );
+  watch(() => ratioRights.value.read, (allowed) => {
+    if (!allowed) ratioTarget.value = undefined;
+  });
   onBeforeUnmount(() => {
     ++seq;
     ++lookup;

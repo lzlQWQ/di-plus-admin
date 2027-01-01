@@ -75,3 +75,33 @@ export type CopyIeInput = Pick<PatternVO, 'id' | 'version'> & {
   replace: boolean;
   targetLineIds: Id[];
 };
+
+/** sizeRatios 使用款码真实主键。尚未登记的行没有系数键，也不会预先持久化。 */
+export interface SizeRatioRow {
+  id?: Id;
+  itemSizeId: Id;
+  itemSizeVersion: number;
+  sizeCode: string;
+  sizeName: string;
+  disabled: boolean;
+  coefficient?: string | null;
+  rowExtensions?: Values;
+}
+export interface SizeRatioDetail {
+  id: Id;
+  version: number;
+  itemId: Id;
+  itemVersion: number;
+  itemCode: string;
+  patternCode: string;
+  revision: string;
+  approved: boolean;
+  ieApproved: boolean;
+  total?: string;
+  rows: SizeRatioRow[];
+}
+export type RatioChange = Pick<SizeRatioRow, 'itemSizeId' | 'itemSizeVersion' | 'rowExtensions'> &
+  ({ remove: true; coefficient?: never } | { remove: false; coefficient: string });
+export type RatioVersions = Pick<SizeRatioDetail, 'version' | 'itemVersion'>;
+export type SizeRatioInput = RatioVersions & { rows: RatioChange[] };
+export type RatioImport = Record<'itemCode' | 'patternCode' | 'revision' | 'sizeCode' | 'coefficient' | 'total', string>;

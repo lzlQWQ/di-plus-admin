@@ -3,6 +3,8 @@ import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
 import type { Id } from '/@/types/id';
 import type { PatternResource, PatternVO, PatternQuery, Command, CommandInput, NodeInput, CopyIeInput } from './pattern-model';
+import type { SizeRatioDetail, SizeRatioInput, RatioVersions, RatioImport } from './pattern-model';
+import type { ExcelImportRowDTO, ExcelImportResultVO } from '/@/components/support/excel-import/types';
 
 const response = <T>(request: unknown) => request as Promise<ResponseModel<T>>;
 // 仅版单可复制已有工时，工艺库仍使用原有独立入口。
@@ -61,3 +63,23 @@ const bank = {
 export function patternApi(resource: PatternResource) {
   return resource === 'productPattern' ? pattern : bank;
 }
+
+// 上传和修正使用打开时同一份并发条件，不在提交前偷偷更新版本。
+const ratioQuery = ({ version, itemVersion }: RatioVersions) => ({ params: { version, itemVersion } });
+export const patternRatios = {
+  detail: (id: Id) => response<SizeRatioDetail>(getRequest(`/admin/product/pattern/${id}/size-ratios`)),
+  save: (id: Id, input: SizeRatioInput) => response<Id>(putRequest(`/admin/product/pattern/${id}/size-ratios`, input)),
+  template: (id: Id, { version, itemVersion }: RatioVersions) =>
+    getDownload(`/admin/product/pattern/${id}/size-ratios/import-template`, { version, itemVersion }) as Promise<void>,
+  upload: (id: Id, versions: RatioVersions, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return response<ExcelImportResultVO<RatioImport>>(
+      postRequest(`/admin/product/pattern/${id}/size-ratios/imports/excel`, form, ratioQuery(versions))
+    );
+  },
+  correct: (id: Id, versions: RatioVersions, rows: ExcelImportRowDTO<RatioImport>[]) =>
+    response<ExcelImportResultVO<RatioImport>>(
+      postRequest(`/admin/product/pattern/${id}/size-ratios/imports`, { rows }, ratioQuery(versions))
+    ),
+};
