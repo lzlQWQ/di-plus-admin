@@ -92,6 +92,15 @@
         <a-descriptions size="small" :column="{ xs: 1, sm: 2 }">
           <a-descriptions-item v-for="key in facts" :key="key" :label="labels[key]">{{ shownValue(key) }}</a-descriptions-item>
         </a-descriptions>
+        <template v-for="field in handoverFields" :key="field.key">
+          <ReferenceValues
+            v-if="original[field.key] && facts.includes(field.name)"
+            :source="field.source"
+            :label="field.label"
+            :id="original[field.key]"
+            :enabled="sources()"
+          />
+        </template>
       </RecordSection>
       <RecordSection v-if="operation" :title="actions[operation]">
         <a-alert v-if="operation === 'reverse'" type="warning" show-icon :message="reverseHint" />
@@ -146,6 +155,16 @@
             />
             <a-textarea v-else v-model:value.trim="draft.reason" :maxlength="255" :disabled="busy" :auto-size="{ minRows: 2, maxRows: 4 }" />
           </a-form-item>
+          <HandoverFields
+            v-if="original && (operation === 'handover' || operation === 'receive')"
+            :row="original"
+            :action="operation"
+            :draft="draft"
+            :writable="handoverWritable"
+            :disabled="busy"
+            @pick="pickHandover"
+            @pending="handoverPending = $event"
+          />
         </a-form>
       </RecordSection>
     </div>
@@ -158,7 +177,7 @@
           type="primary"
           :danger="operation === 'reverse' || operation === 'cancel'"
           :loading="busy"
-          :disabled="finding || (!!original && !operation && !dirty)"
+          :disabled="finding || handoverPending || (!!original && !operation && !dirty)"
           @click="save"
           >{{ saveLabel }}</a-button
         >
@@ -199,6 +218,8 @@
   import type { Id } from '/@/types/id';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import HandoverFields from './handover-fields.vue';
+  import { clearedKeys, handoverFields, type HandoverKey } from '/@/constants/business/dispatch/handover';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import TicketProcessPicker from './ticket-process-picker.vue';
@@ -210,6 +231,7 @@
   const { user, can, sources, sourceKey, planNumber, view, write, allowed } = useDispatchAccess();
   const stationActive = ref(false);
   const stationPending = ref(false);
+  const handoverPending = ref(false);
   const stationPicked = ref<Selection>();
   function resetStation() {
     stationActive.value = false;
@@ -247,6 +269,17 @@
   );
   const writable = (key: string) =>
     editable.value && (!original.value || !!operation.value || !['ticketId', 'processId'].includes(key)) && write(key, !original.value);
+  const handoverWritable = (key: string) => writable(key) && extra.design.shown(key);
+  function pickHandover(key: HandoverKey, id?: Id) {
+    if (busy.value || !handoverWritable(key)) return;
+    if (id) draft.value[key] = id;
+    else delete draft.value[key];
+  }
+  for (const parent of ['receiverId', 'warehouseId'] as const) {
+    watch(() => draft.value[parent], () => {
+      for (const key of clearedKeys(parent)) delete draft.value[key];
+    }, { flush: 'sync' });
+  }
   const stationAllowed = computed(() => visible.value && !operation.value && sources() && can('query') &&
     user.hasPermission('workstation:plan:query') && user.canViewField('cuttingPlan', 'mpsLineId') &&
     ['number', 'mode', 'status', 'mpsId', 'stepId', 'lines', 'teamId', 'employeeId', 'borrowed'].every((key) =>
@@ -271,8 +304,11 @@
   const required = (key: string) => key !== 'remark' || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
   const main = computed(() => createKeys.filter((key) => view(key) && (required(key) || extra.design.shown(key))));
   const facts = computed(() =>
-    ['quantity', 'onlineAt', 'offlineAt', 'receiverName', 'sentAt', 'receivedQuantity', 'receivedAt', 'reworkQuantity', 'repairedQuantity', 'reason', 'createTime', 'updateTime'].filter(
-      (key) => view(key) && original.value?.[key as keyof Dispatch] != null
+    ['quantity', 'onlineAt', 'offlineAt', 'receiverName', ...handoverFields.map((item) => item.name), 'sentAt', 'receivedQuantity', 'receivedAt', 'reworkQuantity', 'repairedQuantity', 'reason', 'createTime', 'updateTime'].filter(
+      (key) => {
+        const field = handoverFields.find((item) => item.name === key);
+        return view(key) && (!field || extra.design.shown(field.key)) && original.value?.[key as keyof Dispatch] != null;
+      }
     )
   );
   const reverseHint = computed(() => {
@@ -281,7 +317,7 @@
         return '冲销签收后恢复为交接待收。已计件或入库时请先撤销下游引用。';
       case 'PENDING':
         if (view('quantity') && original.value.receivedQuantity) return '将冲销本次交接的全部已签收件数，恢复为待收，接收员工保持不变。';
-        return '冲销交接后清除接收员工，恢复为已下线。';
+        return '冲销交接后会清除接收员工和本轮登记的班组、仓库、库位，恢复为已下线。';
       case 'REWORK':
         return '冲销本次手工返工，恢复原下线数量。质检发起的返工须从原任务撤销。';
       case 'OFFLINE':
@@ -304,6 +340,7 @@
   function close() {
     resetStation();
     savedIssue.value = '';
+    handoverPending.value = false;
     epoch++;
     visible.value = false;
     original.value = undefined;
@@ -410,7 +447,7 @@
   }
   async function save() {
     const token = epoch;
-    if (savedIssue.value || !visible.value || busy.value || finding.value || !valid(token) || !editable.value) return;
+    if (savedIssue.value || !visible.value || busy.value || finding.value || handoverPending.value || !valid(token) || !editable.value) return;
     const restore = panel.value?.captureScroll?.();
     busy.value = true;
     try {
@@ -433,7 +470,12 @@
         message.warning('请填写' + labels[missing]);
         return;
       }
-      const body = payload(draft.value, row, action, writable);
+      const body = payload(draft.value, row, action, (key) =>
+        handoverFields.some((item) => item.key === key) ? handoverWritable(key) : writable(key));
+      if (handoverFields.some(({ key }) => draft.value[key] && body[key] !== draft.value[key])) {
+        message.warning('所选班组或仓位已不可用，请核对后再提交');
+        return;
+      }
       if (!action) {
         if (row && !dirty.value) return;
         const violation = mainViolation(extra.design.schema.value?.appearance, draft.value, row, writable);
@@ -446,6 +488,23 @@
       if (!valid(token) || !editable.value) return;
       if (action) {
         await dispatchApi.act(action, body);
+        if (!valid(token)) return false;
+        const selected = handoverFields.filter(({ key }) => body[key] != null);
+        if (row && selected.length) {
+          try {
+            const saved = (await dispatchApi.detail(row.id)).data;
+            if (!valid(token)) return false;
+            if (saved?.id !== row.id || saved.version !== row.version + 1 ||
+              (action === 'handover' ? saved.status !== 'PENDING' : !['PENDING', 'RECEIVED'].includes(saved.status || '')) ||
+              selected.some(({ key }) => saved[key] !== body[key])) throw new Error();
+          } catch {
+            if (valid(token)) {
+              savedIssue.value = '已提交，未能核对本轮登记的班组或仓位。请关闭后重新查看，勿重复提交。';
+              emit('reloadList', row.id);
+            }
+            return false;
+          }
+        }
         if (!valid(token)) return false;
         message.success(action === 'receive' ? '已登记签收' : '已' + actions[action]);
         close();
@@ -518,6 +577,7 @@
     ...['steps', 'operationId'].map((key) => user.canViewField('mpsOrder', key)),
     ...['status', 'checkState'].map((key) => user.canViewField('processOperation', key)),
     ...columns.map(view), ...createKeys.map((key) => write(key, true)), ...createKeys.map((key) => write(key)),
+    ...handoverFields.map(({ key }) => write(key)),
     ...['add', 'update', ...Object.keys(actions)].map(can),
     ...['quantity', 'receiverId', 'reworkQuantity', 'onlineAt', 'offlineAt', 'reason'].map((key) => write(key)),
   ].join(',');

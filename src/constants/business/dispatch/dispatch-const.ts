@@ -1,5 +1,6 @@
 import type { Action, Dispatch, Status } from '/@/api/business/dispatch/dispatch-model';
 import { useUserStore } from '/@/store/modules/system/user';
+import { handoverAccess, handoverFields, handoverPayload } from './handover';
 import Decimal from 'decimal.js';
 import { mpsSourceVisible } from '/@/components/business/design/modules';
 import { canQueryItem, itemStageAccess } from '/@/api/business/product/item/item-stage';
@@ -55,6 +56,7 @@ export const columns = [
   'onlineAt',
   'offlineAt',
   'receiverName',
+  ...handoverFields.map((item) => item.name),
   'sentAt',
   'receivedQuantity',
   'receivedAt',
@@ -77,6 +79,14 @@ export const labels: Record<string, string> = {
   onlineAt: '上线时间',
   offlineAt: '下线时间',
   receiverName: '接收员工姓名',
+  sendTeamId: '送出班组',
+  sendTeamName: '送出班组',
+  receiveTeamId: '接收班组',
+  receiveTeamName: '接收班组',
+  warehouseId: '交接仓库',
+  warehouseName: '交接仓库',
+  locationId: '交接库位',
+  locationName: '交接库位',
   sentAt: '交接发出时间',
   receivedAt: '交接签收时间',
   receivedQuantity: '累计签收件数',
@@ -99,6 +109,10 @@ export const references: Record<string, string> = {
   processName: 'processId',
   employeeName: 'employeeId',
   receiverName: 'receiverId',
+  sendTeamName: 'sendTeamId',
+  receiveTeamName: 'receiveTeamId',
+  warehouseName: 'warehouseId',
+  locationName: 'locationId',
   receivedQuantity: 'quantity',
   repairedQuantity: 'reworkQuantity',
 };
@@ -130,8 +144,9 @@ export const actionKeys: Partial<Record<Action, string[]>> = {
 export function useDispatchAccess() {
   const user = useUserStore();
   const can = (key: string) => user.hasPermission('dispatch:job:' + key);
-  const view = (key: string) => user.canViewField(resource, references[key] || key);
-  const write = (key: string, create = false) => view(key) && user.canEditField(create ? 'dispatchJobCreate' : resource, key);
+  const handover = handoverAccess(user);
+  const view = (key: string) => user.canViewField(resource, references[key] || key) && handover.canSee(references[key] || key);
+  const write = (key: string, create = false) => view(key) && handover.canFill(key) && user.canEditField(create ? 'dispatchJobCreate' : resource, key);
   const sources = () =>
     ['cutting:plan:query', 'process:operation:query', 'personnel:employee:query', 'mps:order:query'].every((key) => user.hasPermission(key)) &&
     mpsSourceVisible(user) && canQueryItem(user) && user.canViewField('productionOrderLine', 'quantity') &&
@@ -170,5 +185,5 @@ export function payload(draft: Record<string, unknown>, row: Dispatch | undefine
     if (!action && value === (row?.[key as keyof Dispatch] ?? null)) continue;
     body[key] = value;
   }
-  return body;
+  return { ...body, ...handoverPayload(draft, row, action, writable) } as Record<string, unknown>;
 }

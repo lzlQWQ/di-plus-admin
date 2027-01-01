@@ -48,6 +48,14 @@ export interface Dispatch {
   offlineAt?: string;
   receiverId?: Id;
   receiverName?: string;
+  sendTeamId?: Id;
+  sendTeamName?: string;
+  receiveTeamId?: Id;
+  receiveTeamName?: string;
+  warehouseId?: Id;
+  warehouseName?: string;
+  locationId?: Id;
+  locationName?: string;
   sentAt?: string;
   receivedAt?: string;
   receivedQuantity?: string;

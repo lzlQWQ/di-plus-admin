@@ -125,6 +125,7 @@
 
 <script setup lang="ts">
   import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { handoverFields } from '/@/constants/business/dispatch/handover';
   import { useProductionReferences } from '/@/components/business/mps/reference-columns';
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
@@ -178,7 +179,7 @@
       width: numeric.has(dataIndex) ? 128 : dataIndex === 'status' ? 116 : 188,
       align: numeric.has(dataIndex) ? 'right' : 'left',
       ellipsis: true,
-      headerQuery: true,
+      headerQuery: handoverFields.some((item) => item.name === dataIndex) ? ('resize' as const) : true,
     }))
   );
   const keys = computed(() => new Set(baseColumns.value.map((c) => c.dataIndex)));
@@ -328,6 +329,22 @@
     {
       source: 'personnelEmployee', label: '接收员工', slot: 'receiverId',
       enabled: () => sources() && view('receiverId') && includesColumn('receiverName'), id: row => row.receiverId,
+    },
+    {
+      source: 'personnelTeam', label: '送出班组', slot: 'sendTeamId',
+      enabled: () => sources() && view('sendTeamId') && includesColumn('sendTeamName'), id: row => row.sendTeamId,
+    },
+    {
+      source: 'personnelTeam', label: '接收班组', slot: 'receiveTeamId',
+      enabled: () => sources() && view('receiveTeamId') && includesColumn('receiveTeamName'), id: row => row.receiveTeamId,
+    },
+    {
+      source: 'basicWarehouse', label: '交接仓库', slot: 'warehouseId',
+      enabled: () => sources() && view('warehouseId') && includesColumn('warehouseName'), id: row => row.warehouseId,
+    },
+    {
+      source: 'basicLocation', label: '交接库位', slot: 'locationId',
+      enabled: () => sources() && view('locationId') && includesColumn('locationName'), id: row => row.locationId,
     },
   ]);
   const recordColumns = computed(() => [...displayedColumns.value, ...referenceColumns.value]);

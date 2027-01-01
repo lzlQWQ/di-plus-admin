@@ -46,6 +46,30 @@ vi.mock('/@/store/modules/system/user', () => ({
 
 const row: Dispatch = { id: '9007199254740999', version: 3, status: 'DRAFT', planQuantity: '20', employeeId: '9007199254740997', remark: '未完' };
 describe('派工和交接', () => {
+  it('交接只提交确认的字段，签收不重复提交班组或上次所选地点', () => {
+    const draft = { receiverId: '71', receiveTeamId: '76', sendTeamId: '72', warehouseId: '73', locationId: '74' };
+    const expected = { id: row.id, version: row.version };
+    expect(payload(draft, { ...row, status: 'OFFLINE' }, 'handover', () => true)).toEqual({ ...expected, ...draft });
+    expect(payload(draft, { ...row, status: 'PENDING', warehouseId: '75' }, 'receive', () => true)).toEqual(expected);
+    expect(payload(draft, { ...row, status: 'PENDING' }, 'receive', () => true)).toEqual({ ...expected, warehouseId: '73', locationId: '74' });
+  });
+
+  it('没有附加权限时仍可办理普通交接，不能借同名列泄露班组或库位', () => {
+    const access = useDispatchAccess();
+    blocked.add('personnel:team:query');
+    blocked.add('basic:warehouse:query');
+    try {
+      expect(access.allowed({ ...row, status: 'OFFLINE' }, 'handover')).toBe(true);
+      expect(access.view('receiveTeamName')).toBe(false);
+      expect(access.view('locationName')).toBe(false);
+      const body = payload({ receiverId: '71', receiveTeamId: '72', warehouseId: '73' },
+        { ...row, status: 'OFFLINE' }, 'handover', (key) => access.write(key));
+      expect(body).toEqual({ id: row.id, version: row.version, receiverId: '71' });
+    } finally {
+      blocked.clear();
+    }
+  });
+
   it('两级审核、交接及冲销仅在合法前置状态出现', () => {
     expect(new Set(Object.values(transitions).flat())).toEqual(new Set(Object.keys(actions)));
     expect(transitions.DRAFT).not.toContain('online');
