@@ -9,6 +9,8 @@ export type HoursValues = {
   startTime?: string;
   endTime?: string;
   manualHours?: string;
+  regularHours?: string | null;
+  overtimeHours?: string | null;
   price?: string;
   remark?: string;
   extensions?: Record<string, string[]>;

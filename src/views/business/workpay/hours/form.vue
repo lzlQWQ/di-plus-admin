@@ -112,6 +112,33 @@
               <span v-else>{{ display(draft, 'price') }}</span>
             </a-form-item>
           </a-col>
+          <template v-if="showSplit">
+            <a-col v-if="original && original.regularHours == null && original.overtimeHours == null" :span="24">
+              <a-typography-paragraph type="secondary">原单仅保存合计，未登记正班与加班小时。</a-typography-paragraph>
+            </a-col>
+            <template v-if="maySplit || draft.regularHours != null || draft.overtimeHours != null">
+              <a-col v-for="key in splitKeys" :key="key" :xs="24" :sm="12">
+                <a-form-item :label="labels[key]" :name="key" :required="needed(key) || !!split.total || !!split.issue" :data-change-field="key">
+                  <a-input-number v-if="maySplit" :value="draft[key] ?? undefined" string-mode :min="0" :max="24" :controls="false"
+                    @update:value="setSplit(key, $event)"
+                    placeholder="可选，未发生填 0" />
+                  <span v-else>{{ display(draft, key) }}</span>
+                </a-form-item>
+              </a-col>
+              <a-col v-if="maySplit" :span="24">
+                <a-typography-paragraph>
+                  <a-space wrap>
+                    <a-typography-text v-if="split.issue" type="warning">{{ split.issue }}</a-typography-text>
+                    <a-typography-text v-else-if="split.total">分项合计 {{ split.total }} 小时</a-typography-text>
+                    <a-typography-text v-else type="secondary">两项均留空时只保存总工时。</a-typography-text>
+                    <a-button v-if="!byClock && split.total && writable('manualHours')" size="small" @click="applySplit">
+                      采用分项合计
+                    </a-button>
+                  </a-space>
+                </a-typography-paragraph>
+              </a-col>
+            </template>
+          </template>
           <a-col v-if="shown('remark')" :span="24">
             <a-form-item label="计时说明" name="remark" :required="needed('remark')" data-change-field="remark">
               <a-textarea v-if="writable('remark')" v-model:value="draft.remark" :maxlength="500" :auto-size="{ minRows: 2, maxRows: 5 }" />
@@ -165,7 +192,8 @@
   import { mainViolation } from '/@/components/business/design/value-rule';
   import { workHoursApi as api } from '/@/api/business/workpay/hours/hours-api';
   import type { Hours, HoursDraft } from '/@/api/business/workpay/hours/hours-model';
-  import { access, labels, resource, title, audit, changes, display, type Field, required, fields, kindOf, type Origin } from './rules';
+  import { access, labels, resource, title, audit, changes, display, type Field, required, fields, kindOf, type Origin,
+    splitHours, splitIssue, splitKeys } from './rules';
 
   defineProps<{ navigation?: RecordNavigation }>();
   const emit = defineEmits<{ saved: [id?: Id] }>();
@@ -201,6 +229,17 @@
   const writable = (key: Field) => editableDraft.value && shown(key) && write(key, original.value) &&
     (key !== 'price' || view('amount')) && (key !== 'taskName' || origin.value === 'manual') &&
     (key !== 'quantity' || origin.value !== 'manual');
+  const showSplit = computed(() => splitKeys.every(shown));
+  const maySplit = computed(() => splitKeys.every(writable));
+  const split = computed(() => showSplit.value ? splitHours(draft.value) : { total: '', issue: '' });
+  function setSplit(key: typeof splitKeys[number], value: string | number | null | undefined) {
+    if (locked.value || !maySplit.value) return;
+    draft.value[key] = value == null || value === '' ? null : String(value);
+  }
+  function applySplit() {
+    if (locked.value || byClock.value || !maySplit.value || !writable('manualHours') || !split.value.total) return;
+    draft.value.manualHours = split.value.total;
+  }
   const canSwitch = computed(() => writable('startTime') && writable('endTime') && writable('manualHours'));
   const panelTitle = computed(() => (loading.value || failed.value ? '' : original.value ? (editableDraft.value ? '编辑' : '查看') : '新建') + title);
   const patch = computed(() => changes(draft.value, original.value, writable, origin.value));
@@ -458,6 +497,11 @@
     }
     if (!byClock.value && writable('manualHours') && !next.manualHours) {
       message.warning('请填写计时小时数');
+      return false;
+    }
+    const splitMessage = maySplit.value ? splitIssue(next, byClock.value) : '';
+    if (splitMessage) {
+      message.warning(splitMessage);
       return false;
     }
     const allowed = (key: string) => visible.value.some((item) => item === key && writable(item));

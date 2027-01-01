@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { access, changes, display, kindOf } from '../rules';
+import { access, changes, display, kindOf, splitHours, splitIssue } from '../rules';
 import { itemInput, linked, trialAmount } from '/@/constants/business/workpay/sheet/sheet-const';
 import type { Hours } from '/@/api/business/workpay/hours/hours-model';
 
@@ -60,4 +60,45 @@ it('工资转入保留来源版本，无权从工资表改写工单价格、数�
   expect(linked('HOURS')).toBe(false);
   expect(itemInput({ kind: 'HOURS', processName: '车间整理', quantity: '2', price: '1' }))
     .toEqual({ kind: 'HOURS', processName: '车间整理', quantity: '2', price: '1' });
+});
+
+it('分项须和总小时一起可见，同时授权才可编辑，原单价和财核规则不受影响', () => {
+  for (const key of ['regularHours', 'overtimeHours'] as const) {
+    for (const hidden of ['regularHours', 'overtimeHours', 'hours']) {
+      expect(rights('workHours.' + hidden).view(key)).toBe(false);
+    }
+    expect(rights('workHours.overtimeHours.write').write(key, original)).toBe(false);
+    expect(rights('workHoursCreate.regularHours.write').write(key)).toBe(false);
+    expect(rights().write(key, original)).toBe(true);
+    expect(rights('workHours.' + key).permitted('finance', { ...original, status: 'APPROVED' })).toBe(true);
+  }
+});
+
+it('有合计的原单不推算分项，修改备注不补零，明确的 0 小时保留', () => {
+  expect(display(original, 'regularHours')).toBe('未登记');
+  expect(splitHours(original)).toEqual({ total: '', issue: '' });
+  expect(changes({ ...original, remark: '备注' }, original, () => true, 'manual')).toEqual({ remark: '备注' });
+  const pair = { regularHours: '1', overtimeHours: '0' };
+  const saved = { ...original, ...pair };
+  expect(display(saved, 'overtimeHours')).toBe('0');
+  expect(changes(saved, original, () => true, 'manual')).toEqual(pair);
+  expect(changes({ ...saved, regularHours: '0.5' }, saved, () => true, 'manual'))
+    .toEqual({ regularHours: '0.5', overtimeHours: '0' });
+  expect(changes({ ...saved, regularHours: null, overtimeHours: null }, saved, () => true, 'manual'))
+    .toEqual({ regularHours: null, overtimeHours: null });
+  expect(changes(saved, original, (key) => key !== 'overtimeHours', 'manual')).toEqual({});
+});
+
+it('核准时段按分钟换算到八位，手填按十进制精确核对，不能超时或省略一项', () => {
+  const minute = { ...original, endTime: '08:01', regularHours: '0.01000000', overtimeHours: '0.00666667' };
+  expect(splitIssue(minute, true)).toBe('');
+  expect(!!splitIssue({ ...minute, overtimeHours: '0.00666666' }, true)).toBe(true);
+  const manual = { manualHours: '0.3', regularHours: '0.1', overtimeHours: '0.2' };
+  expect(splitHours(manual).total).toBe('0.3');
+  expect(splitIssue(manual, false)).toBe('');
+  expect(splitIssue({ ...original, startTime: undefined, regularHours: '1', overtimeHours: '0' }, true)).toBe('');
+  for (const overtimeHours of [undefined, '-0.2', '0.200000001', '24', '0.19999999']) {
+    expect(!!splitIssue({ ...manual, overtimeHours }, false)).toBe(true);
+  }
+  expect(!!splitIssue({ manualHours: '0', regularHours: '0', overtimeHours: '0' }, false)).toBe(true);
 });
