@@ -8,6 +8,12 @@ interface UserAccess {
   canEditField: (resource: string, field: string) => boolean;
 }
 
+/** 候选、引用列与员工关联共用等级来源权限，最低薪资单独授权。 */
+export function canReferenceGrade(user: Pick<UserAccess, 'permissionsReady' | 'hasPermission' | 'canViewField'>) {
+  return user.permissionsReady && user.hasPermission('personnel:grade:query') &&
+    ['code', 'name', 'enabled'].every((key) => user.canViewField('personnelGrade', key));
+}
+
 /** 职务等级取档、员工关联与查看最低薪资分别授权。 */
 export function employeeGradeRights(user: UserAccess) {
   const can = (action: string) => user.hasPermission('personnel:employee:' + action);
@@ -16,8 +22,7 @@ export function employeeGradeRights(user: UserAccess) {
   const edit = (key: string) => user.canEditField('personnelEmployee', key);
   const source = (key: string) => user.canViewField('personnelGrade', key);
   const association = ['gradeAssignments', 'gradeId', 'gradeDate'];
-  const read = user.permissionsReady && can('query') && can('gradeQuery') && grade('query') && view('name') &&
-    association.every(view) && ['code', 'name', 'enabled'].every(source);
+  const read = canReferenceGrade(user) && can('query') && can('gradeQuery') && view('name') && association.every(view);
   const writable = read && can('update') && view('hireDate') && view('leaveDate') && association.every(edit);
   return {
     read,

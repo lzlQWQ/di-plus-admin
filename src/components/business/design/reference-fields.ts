@@ -1,4 +1,5 @@
 import { canQueryItem } from '/@/api/business/product/item/item-stage';
+import { canReferenceGrade } from '/@/constants/business/personnel/employee-grade-const';
 import { workstationSourceVisible } from './workstation-source';
 import { computed, getCurrentInstance, isReactive, onActivated, onDeactivated, onScopeDispose, ref, shallowRef, toRaw, watch } from 'vue';
 import { getRequest } from '/@/lib/axios';
@@ -90,6 +91,9 @@ export function canReferenceSource(input: string | undefined, user: ReferenceAcc
     case 'workpaySheet':
       return can('personnel:employee:query') && view('personnelEmployee', 'name') &&
         (input === 'attendanceRecord' || view(input, 'employeeId'));
+    case 'personnelGrade':
+      // 即使只读取空列，服务端也按等级编码、名称和启用状态核验。
+      return canReferenceGrade(user);
     case 'personnelCapacity':
       return can('personnel:team:query') && view('personnelTeam', 'name') && view(input, 'teamId');
     case 'qualityPhysical':

@@ -153,6 +153,38 @@ afterEach(() => {
   api.get.mockReset();
 });
 
+describe('职务等级引用与来源权限', () => {
+  it('最小查询权能读取等级引用，员工关联和最低薪资授权相互独立', () => {
+    const role = reader('personnelGrade', ['personnelGrade.salary'], ['personnel:grade:query']);
+    expect(canReferenceSource('personnelGrade', role)).toBe(true);
+    expect(canReferenceSource('personnelGrade', reader('personnelGrade', [], ['personnel:employee:gradeQuery']))).toBe(false);
+  });
+
+  it.each(['personnel:grade:query', 'personnelGrade.code', 'personnelGrade.name', 'personnelGrade.enabled'])(
+    '空列读取缺少 %s 时不发请求，恢复后重新读取，撤回时移除列',
+    async (field) => {
+      current = reactive(reader('personnelGrade', [field]));
+      api.get.mockResolvedValue({ data: { columns: [{ code: 'ext_1', label: '等级说明' }], rows: [] } });
+      const state = scope.run(() => useReferenceFields<typeof row>({
+        source: 'personnelGrade', slot: 'reference', label: '等级', enabled: () => true, rows: () => [], id: item => item.id,
+      }))!;
+      await settle();
+      expect(state.available.value).toBe(false);
+      expect(api.get).not.toHaveBeenCalled();
+      current.denied.delete(field);
+      await settle();
+      expect(state.available.value).toBe(true);
+      expect(api.get).toHaveBeenCalledExactlyOnceWith('/admin/pageFields/personnelGrade/references', { view: 'list' });
+      expect(state.columns.value).toHaveLength(1);
+      current.denied.add(field);
+      expect(state.columns.value).toEqual([]);
+      await settle();
+      expect(state.available.value).toBe(false);
+      expect(api.get).toHaveBeenCalledTimes(1);
+    },
+  );
+});
+
 describe('授权列与实际来源键分开检查', () => {
   it.each([
     'stockOtherout.lines', 'stockOtherout.mpsLineId', 'stockFinished.mpsNo', 'stockFinished.skuId', 'basicWarehouse.code',
@@ -182,6 +214,9 @@ describe('授权列与实际来源键分开检查', () => {
     ['partnerSupplierAddress', 'partnerSupplier.name', 'partnerSupplier.code'],
     ['partnerSupplierAddress', 'partnerSupplierAddress.supplierId', 'partnerSupplier.code'],
     ['basicLocation', 'basic:warehouse:query', 'basicWarehouse.name'],
+    ['personnelGrade', 'personnelGrade.code', 'personnelGrade.salary'],
+    ['personnelGrade', 'personnelGrade.name', 'personnelGrade.salary'],
+    ['personnelGrade', 'personnelGrade.enabled', 'personnelGrade.salary'],
   ] as const)('撤回 %s 所需的 %s 时清除旧回调且不再发请求', async (source, required, optional) => {
     const state = open(source, [required, optional]);
     await settle();
