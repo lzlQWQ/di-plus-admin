@@ -23,6 +23,7 @@
 </template>
 <script setup lang="ts">
   import { ref, computed, inject, onBeforeUnmount } from 'vue';
+  import isEqual from 'lodash/isEqual';
   import { TableOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { designKey, rowLabel } from './page-design';
@@ -37,10 +38,12 @@
   import { getDownload,postRequest } from '/@/lib/axios';
   import { captureSession,isCurrentSession } from '/@/lib/session-response';
   import { modules } from './modules';
+  import { sheetImportKey } from './row-import';
   import { mayEditCell, sheetKey, type DetailRow } from './row-columns';
   import type { Values } from './page-design';
   const propsGroup=computed(()=>props.group==='poRows'?'lines':props.group);
   const context=inject(sheetKey,undefined);
+  const rememberImport = inject(sheetImportKey, undefined);
   const id=computed(()=>context && Reflect.get(context.current(),'id'));
   const meta=design && modules[design.resource];
   const canDownload=computed(()=>meta && user.hasPermission(meta.permission+':export'));
@@ -79,6 +82,9 @@
     const selected=file.value?.files?.[0];
     if (file.value) file.value.value='';
     if(!selected || !saved || busy.value || !excel.value || props.disabled || !canUpload.value) return;
+    const revision = design?.schema.value?.revision;
+    const generation = design?.accessGeneration?.value;
+    if (revision == null || !Number.isSafeInteger(revision) || revision < 0) return message.warning('请先刷新页面设置');
     const ticket = ++sequence;
     const rows: DetailRow[] = [...(Reflect.get(saved, group) ?? [])];
     // 仅已保存且能唯一定位的行可接收预览，新增空行不参与匹配。
@@ -95,21 +101,28 @@
     ]);
     const before = snapshot();
     const valid = () => {
-      if (ticket !== sequence || !isCurrentSession(session) || saved !== context?.current() || section !== props.group ||
+      if (ticket !== sequence || !isCurrentSession(session) || generation !== design?.accessGeneration?.value ||
+          saved !== context?.current() || section !== props.group ||
           props.disabled || !excel.value || !canUpload.value || before !== snapshot()) return false;
       const current = Reflect.get(saved, group) ?? [];
       return rows.every((row, index) => current[index] === row);
     };
-    const form=new FormData();
-    form.append('file',selected);
+    const endpoint = base() + 'import?' + new URLSearchParams(sheetParams());
+    // 同一文件交由原单的只读预览接口复核。每次重建请求体，保留真实文件名和原始字节。
+    const preview = () => {
+      const form = new FormData();
+      form.append('file', selected);
+      return postRequest(endpoint, form);
+    };
     busy.value=true;
     try {
-      const {data}=await postRequest(base()+'import?'+new URLSearchParams(sheetParams()),form);
+      const {data}=await preview();
       if (!valid()) {
         if (ticket === sequence && isCurrentSession(session)) message.warning('草稿或权限已变化，请重新导入');
         return;
       }
-      const patches=Object.entries(data as Record<string, Values>).filter(([,v])=>Object.keys(v).length);
+      const reviewed = structuredClone(data) as Record<string, Values>;
+      const patches=Object.entries(reviewed).filter(([,v])=>Object.keys(v).length);
       if (!patches.length) return message.info('没有可导入的值');
       let entries=patches.map(([key,patch])=>({row:byKey.get(key),patch}));
       if(entries.some(x=>!x.row)) return message.warning('明细已变化，请重新打开后再导入');
@@ -145,11 +158,37 @@
       };
       if (!permitted()) return message.warning('明细列权限已变化，请重新导入');
       Modal.confirm({title:'将 '+entries.length+' 条明细填入草稿？',content:'空白保留，#清空 会移除原值。请核对后保存单据。',okText:'填入草稿',
-        onOk:()=>{
-          if(!valid() || !permitted()) return message.warning('草稿或权限已变化，请重新导入');
-          sequence++;
-          entries.forEach(({row,patch})=>{row!.rowExtensions={...row!.rowExtensions,...structuredClone(patch)};});
-          message.success('已填入草稿，保存后生效');
+        onOk: async () => {
+          if (busy.value) return;
+          if (!valid() || !permitted()) {
+            if (isCurrentSession(session)) message.warning('草稿或权限已变化，请重新导入');
+            return;
+          }
+          busy.value = true;
+          try {
+            // 其他身份发布或撤权不会可靠地通知当前标签页，确认时重新核原单、明细、版本与权限。
+            const verified = await preview();
+            if (!valid() || !permitted() || !isEqual(verified.data, reviewed)) {
+              if (isCurrentSession(session)) message.warning('草稿、预览结果或权限已变化，请重新导入');
+              return;
+            }
+            // 先完整准备每行的独立副本，再一次性回填，避免 PO 配码共享数组或中途失败只填前几行。
+            const ready = entries.map(({ row, patch }) => ({
+              row: row!, values: { ...row!.rowExtensions, ...structuredClone(patch) },
+            }));
+            if ((design?.resource === 'annualPlan' || design?.resource === 'annualAllocation') &&
+                !rememberImport?.(saved, revision, reviewed)) {
+              message.warning('已有其他版本的导入，请重新打开单据');
+              return;
+            }
+            ready.forEach(({ row, values }) => { row.rowExtensions = values; });
+            message.success('已填入草稿，保存后生效');
+          } catch {
+            if (ticket === sequence && isCurrentSession(session)) message.warning('明细复核失败，请核对原单后重新导入');
+          } finally {
+            if (ticket === sequence) sequence++;
+            busy.value = false;
+          }
         },
       });
     } finally { busy.value=false; }

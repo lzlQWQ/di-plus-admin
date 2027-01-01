@@ -52,6 +52,8 @@ export type PlanInput = {
   removedIds?: Id[];
   extensions?: Record<string, string[]>;
   lines?: LineInput[];
+  /** 仅在更新已保存原单且投递经工作簿确认的明细列时传递。 */
+  rowImportRevision?: number;
 };
 export type Draft = Omit<PlanInput, 'lines'> & {
   number?: string;

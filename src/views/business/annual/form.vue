@@ -122,6 +122,7 @@
   import { isRequired, missingRequired } from '/@/components/business/design/required-fields';
   import { mainViolation } from '/@/components/business/design/value-rule';
   import CommonSelect from '/@/components/system/common-select/index.vue';
+  import { provideSheetImports } from '/@/components/business/design/row-import';
   import { useRowColumns, provideRowSheet } from '/@/components/business/design/row-columns';
   import { annualApi, generateItems } from '/@/api/business/annual/annual-api';
   import type { Draft, Kind, Plan, Line } from '/@/api/business/annual/annual-model';
@@ -170,6 +171,7 @@
     original.value ? (editableDraft.value ? '编辑' : '查看') : '新建') + title);
   const lineChanges = computed(() => JSON.stringify(draft.value.lines ?? []) !== JSON.stringify(original.value?.lines ?? []));
   const dirty = computed(() => editableDraft.value && (extra.dirty.value || JSON.stringify(draft.value) !== initial.value));
+  const sheetImports = provideSheetImports(() => draft.value);
   provideRowSheet(() => draft.value, (group) => group === 'lines' && writable('lines'), () => original.value);
   let sequence = 0;
   let session = captureSession();
@@ -334,7 +336,12 @@
     }
     if (!extra.validate()) return false;
     const values = changes(kind, draft.value, row, writable, lineChanges.value);
-    if (values.lines) dynamic.prepare('lines', draft.value, row, values.lines);
+    if (values.lines) {
+      dynamic.prepare('lines', draft.value, row, values.lines);
+      // 导入后继续编辑仍以当前草稿为准，只为实际投递的导入列附带最初确认的发布版本。
+      const revision = sheetImports.revisionFor(draft.value, values.lines);
+      if (row && revision != null) values.rowImportRevision = revision;
+    }
     saving.value = true;
     let started = false;
     let saved = false;

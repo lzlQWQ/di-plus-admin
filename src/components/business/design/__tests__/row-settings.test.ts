@@ -5,12 +5,13 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, click, container, node, renderer, settle } from '/@/test-utils/renderer';
 import { designKey, type provideDesign } from '../page-design';
+import { provideSheetImports } from '../row-import';
 import { provideRowSheet, type DetailRow } from '../row-columns';
 import RowSettings from '../row-settings.vue';
 
-const state = vi.hoisted(() => ({ confirm: vi.fn(), warn: vi.fn(), download: vi.fn(), upload: vi.fn(), success: vi.fn() }));
+const state = vi.hoisted(() => ({ current: true, confirm: vi.fn(), warn: vi.fn(), download: vi.fn(), upload: vi.fn(), success: vi.fn() }));
 vi.mock('/@/lib/axios', () => ({ postRequest: state.upload, getDownload: state.download }));
-vi.mock('/@/lib/session-response', () => ({ captureSession: () => 1, isCurrentSession: () => true }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => 1, isCurrentSession: () => state.current }));
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => ({ hasPermission: (key: string) => key !== revoked.value }) }));
 vi.mock('ant-design-vue', () => ({ Modal: { confirm: state.confirm }, message: { warning: state.warn, success: state.success } }));
 vi.mock('@ant-design/icons-vue', () => ({ TableOutlined: () => null }));
@@ -36,10 +37,15 @@ let unmount: () => void;
 afterEach(() => {
   unmount?.();
   revoked.value = '';
+  state.current = true;
+  state.upload.mockReset();
 });
 function mount(group = 'lines', resource = 'productionOrder', duplicate = false) {
   const root = node('root');
   const layoutStale = Vue.ref(false);
+  const accessGeneration = Vue.ref(1);
+  const revision = Vue.ref(1);
+  let tracker!: ReturnType<typeof provideSheetImports>;
   const draft = Vue.reactive({ id: '1', version: 3, lines: [{ id: '2' }, { id: '3' }] as DetailRow[] });
   if (group !== 'lines' && group !== 'poRows') Reflect.set(draft, group, draft.lines);
   const fields = Vue.ref(['ext_a', 'ext_b'].map(code => ({
@@ -50,9 +56,11 @@ function mount(group = 'lines', resource = 'productionOrder', duplicate = false)
       Vue.provide(designKey, {
         resource,
         layoutStale,
-        schema: Vue.computed(() => ({ fields: fields.value, revision: 1 })),
+        accessGeneration,
+        schema: Vue.computed(() => ({ fields: fields.value, revision: revision.value })),
         rights: Vue.ref({ rows: false, required: false }),
       } as unknown as ReturnType<typeof provideDesign>);
+      tracker = provideSheetImports(() => draft);
       provideRowSheet(() => draft, () => true);
       return () => Vue.h(RowSettings, { group, poGroups: group === 'poRows' ? (duplicate ? [draft.lines, [draft.lines[0]]] : [draft.lines]) : undefined });
     },
@@ -70,7 +78,7 @@ function mount(group = 'lines', resource = 'productionOrder', duplicate = false)
     return input.props.onChange();
   }
   const hasExcel = () => all(root).some(item => item.type === 'input');
-  return { fields, draft, importSheet, layoutStale, hasExcel, root };
+  return { fields, draft, importSheet, layoutStale, hasExcel, root, accessGeneration, revision, tracker };
 }
 
 const result = { data: { '2': { ext_a: ['蓝色'] } } };
@@ -99,7 +107,7 @@ describe('明细表格工作簿', () => {
     expect(state.confirm).toHaveBeenCalledOnce();
     revoked.value = permission + ':import';
     await settle();
-    state.confirm.mock.lastCall![0].onOk();
+    await state.confirm.mock.lastCall![0].onOk();
     expect(view.draft.lines[0].rowExtensions).toBeUndefined();
     expect(state.success).not.toHaveBeenCalled();
     await view.importSheet();
@@ -116,7 +124,9 @@ describe('明细表格工作簿', () => {
     expect(state.confirm).not.toHaveBeenCalled();
     state.upload.mockResolvedValueOnce({ data: { '9007199254740993': { ext_a: ['试填'] } } });
     await view.importSheet();
-    state.confirm.mock.lastCall![0].onOk();
+    state.upload.mockResolvedValueOnce({ data: { '9007199254740993': { ext_a: ['试填'] } } });
+    await state.confirm.mock.lastCall![0].onOk();
+    expect(state.upload).toHaveBeenCalledTimes(3);
     expect(view.draft.lines[0].rowExtensions).toEqual({ ext_a: ['试填'] });
     expect(view.draft.lines[1].rowExtensions).toBeUndefined();
     expect(state.download).not.toHaveBeenCalled();
@@ -149,7 +159,7 @@ describe('明细表格工作簿', () => {
     if (change === '替换等值行') view.draft.lines[0] = { id: '2' };
     if (change === '切换单据') view.draft.id = '9';
     await settle();
-    state.confirm.mock.lastCall![0].onOk();
+    await state.confirm.mock.lastCall![0].onOk();
     expect(state.warn).toHaveBeenCalled();
     expect(prior.rowExtensions).toBeUndefined();
     expect(view.draft.lines[0].rowExtensions).toBeUndefined();
@@ -169,7 +179,7 @@ describe('明细表格工作簿', () => {
       if (stage === '确认前') {
         expect(state.confirm).toHaveBeenCalledOnce();
         view.layoutStale.value = true;
-        state.confirm.mock.lastCall![0].onOk();
+        await state.confirm.mock.lastCall![0].onOk();
       } else expect(state.confirm).not.toHaveBeenCalled();
       expect(state.warn).toHaveBeenCalled();
     }
@@ -211,7 +221,8 @@ describe('明细表格工作簿', () => {
     view.draft.lines.unshift({}, {});
     state.upload.mockResolvedValueOnce(result);
     await view.importSheet();
-    state.confirm.mock.lastCall![0].onOk();
+    state.upload.mockResolvedValueOnce(result);
+    await state.confirm.mock.lastCall![0].onOk();
     expect(view.draft.lines.map(row => row.rowExtensions)).toEqual([undefined, undefined, { ext_a: ['蓝色'] }, undefined]);
   });
 
@@ -224,10 +235,85 @@ describe('明细表格工作簿', () => {
     if (change === '版本变更') view.draft.version++;
     if (change === '同单换序') view.draft.lines.reverse();
     await settle();
-    state.confirm.mock.lastCall![0].onOk();
+    await state.confirm.mock.lastCall![0].onOk();
     expect(state.warn).toHaveBeenCalled();
     expect(state.success).not.toHaveBeenCalled();
     expect(view.draft.lines.every(row => !row.rowExtensions)).toBe(true);
+  });
+
+  it.each(['撤导入权', '跨会话换版', '原单过期', '第二次请求失败'])('本地授权未刷新，原单复核拒绝%s时整单不回填', async reason => {
+    const view = mount('lines', 'annualPlan');
+    state.upload.mockResolvedValueOnce(result).mockRejectedValueOnce(new Error(reason));
+    await view.importSheet();
+    await state.confirm.mock.lastCall![0].onOk();
+    expect(state.upload).toHaveBeenCalledTimes(2);
+    expect(state.upload.mock.calls[0][0]).toBe(state.upload.mock.calls[1][0]);
+    const files = state.upload.mock.calls.map(call => (call[1] as FormData).get('file') as Blob);
+    expect(await files[0].text()).toBe(await files[1].text());
+    expect(state.upload.mock.calls[0][1]).not.toBe(state.upload.mock.calls[1][1]);
+    expect(view.draft.lines.every(row => !row.rowExtensions)).toBe(true);
+    expect(state.success).not.toHaveBeenCalled();
+    expect(state.warn).toHaveBeenCalled();
+  });
+
+  it.each(['切换登录', '角色范围变更', '新布局', '手工改值', '换成等值行', '关闭原页'])('确认复核返回前%s，保留现草稿', async action => {
+    const view = mount('lines', 'annualAllocation');
+    let respond!: (data: typeof result) => void;
+    state.upload.mockResolvedValueOnce(result).mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }));
+    await view.importSheet();
+    const confirming = state.confirm.mock.lastCall![0].onOk();
+    expect(state.upload).toHaveBeenCalledTimes(2);
+    if (action === '切换登录') state.current = false;
+    if (action === '角色范围变更') view.accessGeneration.value++;
+    if (action === '新布局') view.revision.value++;
+    if (action === '手工改值') view.draft.lines[0].rowExtensions = { ext_b: ['手工'] };
+    if (action === '换成等值行') view.draft.lines[0] = { id: '2' };
+    if (action === '关闭原页') { unmount(); unmount = () => {}; }
+    const before = JSON.stringify(view.draft);
+    respond(result);
+    await confirming;
+    expect(JSON.stringify(view.draft)).toBe(before);
+    expect(state.success).not.toHaveBeenCalled();
+    if (!state.current) expect(state.warn).not.toHaveBeenCalled();
+  });
+
+  it.each(['多一行', '少一行', '第二行变值', '少一列'])('前后两次工作簿%s时不得改动首行', async change => {
+    const view = mount('lines', 'annualPlan');
+    const first = { '2': { ext_a: ['甲'] }, '3': { ext_b: ['乙'] } };
+    const second: Record<string, Record<string, string[]>> = structuredClone(first);
+    if (change === '多一行') second['4'] = { ext_a: ['丙'] };
+    if (change === '少一行') delete second['3'];
+    if (change === '第二行变值') second['3'].ext_b = ['丙'];
+    if (change === '少一列') delete second['3'].ext_b;
+    state.upload.mockResolvedValueOnce({ data: first }).mockResolvedValueOnce({ data: second });
+    await view.importSheet();
+    await state.confirm.mock.lastCall![0].onOk();
+    expect(state.success).not.toHaveBeenCalled();
+    expect(view.draft.lines.every(row => !row.rowExtensions)).toBe(true);
+    expect(state.warn).toHaveBeenCalled();
+  });
+
+  it('导入后可手工改原列，重开和其他手工列不继承原导入版本，不混合新版', async () => {
+    const view = mount('lines', 'annualPlan');
+    const first = { '2': { ext_a: ['甲'] }, '3': { ext_b: [] } };
+    const second = { '3': { ext_b: [] }, '2': { ext_a: ['甲'] } };
+    state.upload.mockResolvedValueOnce({ data: first }).mockResolvedValueOnce({ data: second });
+    await view.importSheet();
+    await state.confirm.mock.lastCall![0].onOk();
+    expect(view.draft.lines[0].rowExtensions).toEqual({ ext_a: ['甲'] });
+    expect(view.draft.lines[1].rowExtensions).toEqual({ ext_b: [] });
+    view.draft.lines[0].rowExtensions!.ext_a = ['后续编辑'];
+    const { revisionFor } = view.tracker;
+    expect(revisionFor(view.draft, view.draft.lines)).toBe(1);
+    expect(revisionFor(view.draft, [{ id: '2', rowExtensions: { ext_b: ['手工'] } }])).toBeUndefined();
+    expect(revisionFor({}, view.draft.lines)).toBeUndefined();
+    view.revision.value = 2;
+    state.upload.mockResolvedValueOnce(result).mockResolvedValueOnce(result);
+    await view.importSheet();
+    await state.confirm.mock.lastCall![0].onOk();
+    expect(state.success).toHaveBeenCalledOnce();
+    expect(view.draft.lines[0].rowExtensions!.ext_a).toEqual(['后续编辑']);
+    expect(revisionFor(view.draft, view.draft.lines)).toBe(1);
   });
 
   it('PO 分码同步到整组，独立保存各行的值，重复确认不会二次填入', async () => {
@@ -235,8 +321,10 @@ describe('明细表格工作簿', () => {
     state.upload.mockResolvedValueOnce(result);
     await view.importSheet();
     const confirm = state.confirm.mock.lastCall![0].onOk;
-    confirm();
-    confirm();
+    state.upload.mockResolvedValueOnce(result);
+    await Promise.all([confirm(), confirm()]);
+    await confirm();
+    expect(state.upload).toHaveBeenCalledTimes(2);
     expect(state.success).toHaveBeenCalledOnce();
     expect(view.draft.lines[0].rowExtensions?.ext_a).toEqual(['蓝色']);
     expect(view.draft.lines[1].rowExtensions?.ext_a).toEqual(['蓝色']);
