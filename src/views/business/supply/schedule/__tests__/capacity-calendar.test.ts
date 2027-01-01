@@ -91,6 +91,21 @@ async function mount() {
   return { first, second, occupied, root, find, header, select, input };
 }
 
+it('产能日历区分真实零加班、只有合计和没有工时记录的日期', async () => {
+  const { first, second, occupied, root, find } = await mount();
+  api.capacities.mockResolvedValueOnce({ data: [
+    { bizDate: first, working: true, occupied: '0', laborHours: { total: '87.50', regular: '87.50', extra: '0.00' } },
+    { bizDate: second, working: true, occupied: '0', laborHours: { total: '22.25' } },
+    { bizDate: occupied, working: true, occupied: '1' },
+  ] });
+  await find('form').onFinish();
+  await settle();
+  const rows = all(root).filter((item) => item.type === 'row').map((item) => content(item));
+  expect(rows.some((text) => text.includes('87.5') && text.includes('已拆分'))).toBe(true);
+  expect(rows.some((text) => text.includes('22.25') && text.includes('仅合计'))).toBe(true);
+  expect(rows.some((text) => text.includes('无完整工时'))).toBe(true);
+});
+
 it('筛掉已选日期后批量填入只覆盖仍匹配的日期，手动修改的隐藏草稿单独提示并正常保存', async () => {
   const { first, second, occupied, root, find, header, select, input } = await mount();
   input(second + ' 产能', '42');

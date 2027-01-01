@@ -2,7 +2,7 @@ import Decimal from 'decimal.js';
 import type { Labor, GroupAction } from '/@/api/business/supply/schedule/schedule-model';
 import type { useUserStore } from '/@/store/modules/system/user';
 import type { SupplyRow } from '/@/api/business/supply/supply-api';
-import type { CapacityDay, CapacityChange, LockAction, DayPlan, ScheduleQuery } from '/@/api/business/supply/schedule/schedule-model';
+import type { CapacityDay, CapacityChange, LaborHours, LockAction, DayPlan, ScheduleQuery } from '/@/api/business/supply/schedule/schedule-model';
 import { configs, labels, states } from '/@/api/business/supply/supply-meta';
 import { displayDecimal } from '/@/lib/decimal';
 
@@ -88,12 +88,20 @@ export function scheduleAccess(user: Access) {
     can(adding ? 'capacityAdd' : 'capacityUpdate') &&
     (adding ? ['factoryId', 'lineId', 'bizDate', 'capacity'] : ['capacity']).every((key) => writable(key, adding));
   const workload = (adding: boolean) => capacityWrite(adding) && can('workload') && laborFields.every((key) => writable(key, adding));
+  // 原工时三列必须同时可见。查看已保存的人时不要求编辑产能或班组。
+  const hours = () => capacities() && laborFields.every(view);
+  const hourParts = () =>
+    hours() &&
+    user.hasPermission('personnel:capacity:query') &&
+    user.hasPermission('personnel:team:query') &&
+    see('personnelTeam', 'name', 'disabled', 'scheduled') &&
+    see('personnelCapacity', 'teamId', 'workDate', 'people', 'hours', 'extraPeople', 'extraHours', 'personHours');
   const group = (action: GroupAction, row?: SupplyRow) =>
     can(action) && can(action === 'releaseGroup' ? 'approve' : 'reverse') && sources(row) && ['status', 'quantity', 'bizDate'].every(view);
   const chart = () => ['number', 'status', 'scheduleLocked', 'factoryId', 'lineId', 'bizDate', 'productionId', 'quantity'].every(view);
   const move = (row: SupplyRow) =>
     capacities() && can('move') && can('transfer') && can('update') && chart() && sources(row) && eligible(row, 'shift');
-  return { can, view, writable, create, split, shift, lock, capacities, capacityWrite, workload, group, chart, move, macro };
+  return { can, view, writable, create, split, shift, lock, capacities, capacityWrite, workload, hours, hourParts, group, chart, move, macro };
 }
 
 export function eligible(row: SupplyRow | undefined, action: LockAction | 'shift') {
@@ -101,6 +109,36 @@ export function eligible(row: SupplyRow | undefined, action: LockAction | 'shift
 }
 const Units = Decimal.clone({ precision: 48 });
 export const laborFields = ['workers', 'shiftHours', 'minutesPerPiece'] as const;
+/** 日历和宏观计划共用同一组列。数值与件数独立排序，文字仅说明可见范围。 */
+export function hourColumns(show: boolean, split: boolean) {
+  if (!show) return [];
+  return [
+    { title: '合计人时', dataIndex: 'totalPersonHours', width: 116 },
+    ...(split
+      ? [
+          { title: '正班人时', dataIndex: 'regularPersonHours', width: 116 },
+          { title: '加班人时', dataIndex: 'extraPersonHours', width: 116 },
+        ]
+      : []),
+    { title: '工时说明', dataIndex: 'hourStatus', width: 146 },
+  ];
+}
+
+/** 两项同时存在且总数相符才可拆分。历史只有总量时不从人员档案补算。 */
+export function hourValue(hours: LaborHours | undefined, key: string, split: boolean) {
+  if (!['hourStatus', 'totalPersonHours', 'regularPersonHours', 'extraPersonHours'].includes(key)) return;
+  const visible = split && hours?.regular != null && hours.extra != null && hours.total != null &&
+    [hours.regular, hours.extra, hours.total].every((value) => /^\d+(?:\.\d+)?$/.test(String(value))) &&
+    new Units(hours.regular).plus(hours.extra).eq(hours.total);
+  if (key === 'hourStatus') {
+    if (hours?.total == null) return '无完整工时';
+    return visible ? '已拆分' : '仅合计';
+  }
+  if (key === 'totalPersonHours') return displayDecimal(hours?.total);
+  if (key === 'regularPersonHours') return visible ? displayDecimal(hours?.regular) : '—';
+  if (key === 'extraPersonHours') return visible ? displayDecimal(hours?.extra) : '—';
+}
+
 export function laborLimit(labor: Partial<Labor>) {
   const { workers, shiftHours, minutesPerPiece } = labor;
   if (workers == null || !Number.isInteger(workers) || workers < 0 || workers > 99999) return;

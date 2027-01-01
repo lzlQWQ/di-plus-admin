@@ -54,11 +54,12 @@
           <div class="table-operate-block">
             <a-button v-if="selected" @click="show()">返回汇总</a-button>
             <strong>{{ selected ? rangeTitle(selected) + ' · 可见排产明细' : '全线产能与负载' }}</strong>
-            <span>单位为件</span>
+            <span>{{ !selected && hours() ? '数量按件，工时按人时' : '单位为件' }}</span>
           </div>
         </div>
         <p class="hint" v-if="!selected">
           点期间查看排产明细。全线占用含其他部门，草稿与已下达只计有权查看的排产及生产订单。工作日缺产能时，期间产能、余量和负载率显示为「—」。
+          <span v-if="hours()">人时只合计工作日。缺少工时不作部分累计，任一天无可见拆分时只显示合计。</span>
         </p>
         <RecordTable
           @column-visibility="rowAnchors.changed"
@@ -133,10 +134,10 @@
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import { scheduleAccess } from '/@/views/business/supply/schedule/access';
+  import { hourColumns, hourValue, scheduleAccess } from '/@/views/business/supply/schedule/access';
 
   const user = useUserStore();
-  const { macro } = scheduleAccess(user);
+  const { macro, hours, hourParts } = scheduleAccess(user);
   const visible = ref(false);
   const loading = ref(false);
   const failed = ref(false);
@@ -159,7 +160,7 @@
   const page = reactive({ current: 1, pageSize: PAGE_SIZE });
   const total = ref(0);
   const quantity = (title: string, dataIndex: string) => ({ title, dataIndex, width: 116, headerCompare: compareNumber, align: 'right' });
-  const summaryColumns = [
+  const summaryColumns = computed(() => [
     { title: '期间', dataIndex: 'range', width: 224, configurable: false },
     quantity('全线占用', 'occupied'),
     quantity('工作日产能', 'capacity'),
@@ -169,7 +170,10 @@
     quantity('可见已下达', 'approvedQty'),
     quantity('工作日数', 'workingDays'),
     quantity('缺产能天数', 'missingDays'),
-  ];
+    ...hourColumns(hours(), hourParts()).map((column) =>
+      column.dataIndex === 'hourStatus' ? column : quantity(column.title, column.dataIndex)
+    ),
+  ]);
   const detailColumns = [
     { title: '排产单号', dataIndex: 'number', width: 198 },
     { title: '排产日期', dataIndex: 'bizDate', width: 130 },
@@ -181,6 +185,10 @@
   function cell(row: MacroPeriod | SchedulePlan, key: string) {
     if (key === 'range' && 'startDate' in row) return rangeTitle(row);
     if (key === 'status' && 'status' in row) return row.status === 'APPROVED' ? '已下达' : '草稿';
+    if ('startDate' in row && hours()) {
+      const value = hourValue(row.laborHours, key, hourParts());
+      if (value !== undefined) return value;
+    }
     const value = Reflect.get(row, key);
     return ['number', 'bizDate', 'productionIdLabel'].includes(key) ? value : displayDecimal(value);
   }
@@ -246,7 +254,7 @@
     }
   }
   watch([factoryId, lineId, dates, period], invalidate, { flush: 'sync' });
-  watch(() => [user.permissionVersion, user.fieldPermissionMap, macro()], close);
+  watch(() => [user.loginStamp, user.permissionVersion, user.fieldPermissionMap, macro(), hours(), hourParts()], close);
   watch(
     () => PAGE_SIZE_OPTIONS.join(','),
     () => {

@@ -195,6 +195,8 @@
     column('personHours', '现有人时', 106, true),
     ...(schedule
       ? [
+          column('regularPersonHours', '正班人时', 106, true),
+          column('extraPersonHours', '加班人时', 106, true),
           column('currentMinutes', '原单件分钟', 118, true),
           column('currentLimit', '原产能（件）', 126, true),
           column('nextLimit', '试算产能（件）', 138, true),

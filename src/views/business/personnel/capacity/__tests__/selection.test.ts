@@ -388,6 +388,23 @@ it('应用成功但回读失败时移除过期预览，重试预览不重复应�
   expect(api.applyStandards).toHaveBeenCalledOnce();
 });
 
+it('合计工时相同而班次拆分改变时可显式刷新，旧档或已相同的快照不改写', async () => {
+  const target = { bizDate: source.workDate, id: '80', version: 0, working: true, occupied: '0',
+    workers: 10, shiftHours: '8.75', minutesPerPiece: '12', capacity: '437' };
+  const prior = { total: '87.50', regular: '75', extra: '12.50' };
+  const same = { total: '87.50', regular: '80', extra: '7.50' };
+  const show = (laborHours: { total: string; regular?: string; extra?: string }) =>
+    api.previewTeam.mockResolvedValueOnce({ data: [{ source, target: { ...target, laborHours }, linked: true }] });
+  const { load, table } = await preview(true);
+  for (const [snapshot, blocked] of [[prior, false], [same, true], [{ total: '87.50' }, true]] as const) {
+    show(snapshot);
+    await load();
+    await settle();
+    expect(table()['data-source'][0].blocked).toBe(blocked);
+  }
+  expect(api.refreshTeam).not.toHaveBeenCalled();
+});
+
 it('只有日人力读取权也可按已授产线权限刷新，保留独立配置和已排产日期', async () => {
   denied.add('personnel:capacity:update');
   const available = { bizDate: source.workDate, id: '80', version: 0, working: true, occupied: '0', capacity: '460' };
@@ -405,6 +422,8 @@ it('只有日人力读取权也可按已授产线权限刷新，保留独立配�
   await settle();
   const rows = table()['data-source'];
   expect(rows[0].nextLimit).toBe('437');
+  expect(rows[0].regularPersonHours).toBe('80');
+  expect(rows[0].extraPersonHours).toBe('7.5');
   expect(rows[1].status).toBe('保留独立设置');
   expect(rows[2].status).toBe('已有排产');
   await choose(source.workDate, pinned.workDate, tomorrow.workDate);

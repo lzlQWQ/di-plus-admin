@@ -42,6 +42,8 @@ export interface PlanRow {
   hours: string;
   extraHours: string;
   personHours: string;
+  regularPersonHours?: string;
+  extraPersonHours?: string;
   nextHours?: string;
   nextTotal?: string;
   shiftHours?: string;
@@ -87,6 +89,12 @@ export function scheduleRow(day: ScheduleTeamDay, minutes: string | null | undef
   const row = daily(source);
   const shift = new Decimal(source.hours).plus(source.extraHours);
   const shiftHours = shift.toFixed();
+  // 同一人数口径乘原日人力分项，保留完整小数，不用件数或当前班组标准反推。
+  const regular = new Decimal(source.hours).times(row.workers);
+  const extra = new Decimal(source.extraHours).times(row.workers);
+  const saved = target?.laborHours;
+  const splitChanged = saved?.regular != null && saved.extra != null &&
+    (!regular.eq(saved.regular) || !extra.eq(saved.extra));
   const nextLimit = laborLimit({ workers: row.workers, shiftHours, minutesPerPiece: minutes ?? undefined });
   let reason = '';
   if (!target || target.bizDate !== source.workDate || target.occupied == null || (target.id != null && target.version == null)) {
@@ -102,13 +110,16 @@ export function scheduleRow(day: ScheduleTeamDay, minutes: string | null | undef
     target.shiftHours != null &&
     shift.eq(target.shiftHours) &&
     target.minutesPerPiece != null &&
-    new Decimal(target.minutesPerPiece).eq(minutes!)
+    new Decimal(target.minutesPerPiece).eq(minutes!) &&
+    !splitChanged
   )
     reason = '与产线一致';
   return {
     ...row,
     target,
     shiftHours: displayDecimal(shiftHours),
+    regularPersonHours: displayDecimal(regular.toFixed()),
+    extraPersonHours: displayDecimal(extra.toFixed()),
     calendar: target?.working ? '工作' : '休息',
     currentLimit: target?.capacity == null ? '未设置' : displayDecimal(target.capacity),
     currentMinutes: target?.minutesPerPiece == null ? undefined : displayDecimal(target.minutesPerPiece),

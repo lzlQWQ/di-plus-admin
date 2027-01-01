@@ -71,6 +71,7 @@
         <p v-if="byLabor" class="hint">已选 {{ selected.length }} 天，筛选会取消隐藏日期的勾选。人均小时最多 24，保留两位小数。单件分钟必须大于 0，最多四位小数。按整件向下取整。</p>
         <p v-else-if="hiddenChanges" class="hint" role="status">当前筛选隐藏了 {{ hiddenChanges }} 天已修改的产能。保存将包含这些修改，可先清除筛选核对。</p>
         <p class="hint">已有排产的日期不可修改。休息日不参与试排。{{ editable ? '修改后请保存，再切换产线或期间。' : '' }}</p>
+        <p v-if="hours()" class="hint">人时按已保存的排班计算。只有合计或无权查看拆分时显示“仅合计”，未记录工时不按零计算。</p>
         <RecordTable
           ref="table"
           :table-id="TABLE_ID_CONST.EMBEDDED.CAPACITY_CALENDAR"
@@ -104,6 +105,7 @@
               <template v-else>{{ displayDecimal(record.capacity) }}</template>
             </template>
             <template v-else-if="laborFields.includes(column.dataIndex)">{{ displayDecimal(record[column.dataIndex]) }}</template>
+            <template v-else-if="hours() && hourKeys.has(column.dataIndex)">{{ displayValue(record, column.dataIndex) }}</template>
             <template v-else-if="column.dataIndex === 'history'">
               <a-button v-if="record.id && canHistory" type="link" :aria-label="'查看 ' + record.bizDate + ' 调整记录'" :disabled="busy" @click="showHistory(record)">查看</a-button>
             </template>
@@ -148,14 +150,14 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
-  import { amountValid, capacityChanges, scheduleAccess, uncertain, laborFields, laborLimit, scheduleLabels } from '../access';
+  import { amountValid, capacityChanges, hourColumns, hourValue, scheduleAccess, uncertain, laborFields, laborLimit, scheduleLabels } from '../access';
 
   const emit = defineEmits<{ saved: [] }>();
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const problem = ref('');
   const laborBaseline = ref('');
   const user = useUserStore();
-  const { capacities, capacityWrite, workload, view } = scheduleAccess(user);
+  const { capacities, capacityWrite, workload, hours, hourParts, view } = scheduleAccess(user);
   const byLabor = ref(false);
   const labor = ref<Partial<Labor>>({});
   const limit = computed(() => laborLimit(labor.value));
@@ -218,6 +220,8 @@
   }
   const current = (row: CapacityDay) => (row.bizDate in edits.value ? edits.value[row.bizDate] : row.capacity);
   const workingDays = computed(() => days.value.filter((day) => day.working).length);
+  const shownHours = computed(() => hourColumns(hours(), hourParts()));
+  const hourKeys = computed(() => new Set(shownHours.value.map((item) => item.dataIndex)));
   const columns = computed(() =>
     [
       ['bizDate', '排产日期', 175],
@@ -226,6 +230,7 @@
       ['occupied', '已排', 118],
       ['available', '可排', 118],
       ...laborFields.filter(view).map((key) => [key, scheduleLabels[key], 120]),
+      ...shownHours.value.map(({ dataIndex, title, width }) => [dataIndex, title, width]),
       ...(canHistory.value ? [['history', '调整记录', 100]] : []),
     ].map(([dataIndex, title, width]) => ({
       dataIndex, title, width,
@@ -261,6 +266,7 @@
     if (key === 'bizDate') return row.bizDate + ' · ' + weekDay(row.bizDate);
     if (key === 'working') return row.working ? '工作' : '休息';
     if (key === 'capacity') return current(row);
+    if (hourKeys.value.has(key)) return hourValue(row.laborHours, key, hourParts());
     if (key === 'available' && row.bizDate in edits.value) return '待保存';
     return Reflect.get(row, key);
   }
@@ -400,7 +406,7 @@
     return !problem.value;
   }
   watch(
-    [() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, capacities],
+    [() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, capacities, hours, hourParts],
     () => {
       if (visible.value) close();
     }

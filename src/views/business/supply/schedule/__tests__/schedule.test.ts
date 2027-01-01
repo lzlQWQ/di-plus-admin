@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   amountValid,
   laborLimit,
+  hourColumns,
+  hourValue,
   capacityChanges,
   display,
   eligible,
@@ -46,6 +48,35 @@ describe('生产排产授权及分日计划', () => {
     ]) {
       expect(rights(denied).macro(), denied).toBe(false);
     }
+  });
+  it('查看已保存的人时无需维护权，任一分项撤权后只保留原产线合计', () => {
+    const read = rights('supply:schedule:capacityUpdate', 'supply:schedule:workload', 'personnel:capacity:update');
+    expect(read.hours()).toBe(true);
+    expect(read.hourParts()).toBe(true);
+    expect(hourColumns(read.hours(), read.hourParts()).map((c) => c.title)).toEqual(['合计人时', '正班人时', '加班人时', '工时说明']);
+    for (const key of ['personnel:team:query', 'personnel:capacity:query', 'personnelTeam.name', 'personnelTeam.scheduled',
+      'personnelTeam.disabled', 'personnelCapacity.teamId', 'personnelCapacity.workDate', 'personnelCapacity.hours',
+      'personnelCapacity.extraHours', 'personnelCapacity.people', 'personnelCapacity.extraPeople', 'personnelCapacity.personHours']) {
+      const restricted = rights(key);
+      expect(restricted.hours()).toBe(true);
+      expect(restricted.hourParts()).toBe(false);
+      expect(hourColumns(restricted.hours(), restricted.hourParts()).map((c) => c.title)).toEqual(['合计人时', '工时说明']);
+    }
+    for (const key of ['supplySchedule.workers', 'supplySchedule.shiftHours', 'supplySchedule.minutesPerPiece', 'supply:schedule:capacityQuery']) {
+      const hidden = rights(key);
+      expect(hourColumns(hidden.hours(), hidden.hourParts())).toEqual([]);
+    }
+  });
+  it('同一显示口径区分缺记录、只有合计、零加班和不可见分项', () => {
+    const value = { total: '87.50', regular: '80.00', extra: '7.50' };
+    expect(hourValue(value, 'regularPersonHours', true)).toBe('80');
+    expect(hourValue(value, 'extraPersonHours', true)).toBe('7.5');
+    expect(hourValue(value, 'totalPersonHours', false)).toBe('87.5');
+    expect(hourValue(value, 'extraPersonHours', false)).toBe('—');
+    expect(hourValue({ total: '87.50' }, 'hourStatus', true)).toBe('仅合计');
+    expect(hourValue({ ...value, extra: '2' }, 'regularPersonHours', true)).toBe('—');
+    expect(hourValue({ ...value, extra: '0', regular: '87.50' }, 'extraPersonHours', true)).toBe('0');
+    expect(hourValue(undefined, 'hourStatus', true)).toBe('无完整工时');
   });
   it('人数和工时按整件向下取整，零工时停工，拒绝无效分钟数', () => {
     const labor = { workers: 1, shiftHours: '1', minutesPerPiece: '20.0001' };

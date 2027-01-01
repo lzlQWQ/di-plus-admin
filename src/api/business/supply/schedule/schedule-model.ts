@@ -50,7 +50,16 @@ export interface SchedulePlan {
   quantity: string;
 }
 
+export interface LaborHours {
+  /** 原排班人数乘原日合计工时。 */
+  total: string;
+  /** 实际刷新时的班组分项，缺少快照或当前无权查看时两项一起省略。 */
+  regular?: string;
+  extra?: string;
+}
+
 export interface MacroPeriod {
+  laborHours?: LaborHours;
   startDate: string;
   endDate: string;
   workingDays: number;
@@ -65,6 +74,7 @@ export interface MacroPeriod {
 }
 
 export interface CapacityDay {
+  laborHours?: LaborHours;
   workers?: number;
   shiftHours?: string;
   minutesPerPiece?: string;
