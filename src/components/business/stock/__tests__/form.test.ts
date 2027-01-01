@@ -256,6 +256,81 @@ async function pick(root: ReturnType<typeof node>, items: object[], button?: str
   await settle();
 }
 describe('库存单据', () => {
+  const picturedSale = {
+    id: '221', version: 2, status: 'DRAFT', date: '2026-12-18', customerId: '3', warehouseId: '33',
+    receiptImage: '88', receiptPreview: '/demo-inert/proof1.png', receiptImages: ['88', '89'],
+    receiptPreviews: { '89': '/demo-inert/proof2.png', '88': '/demo-inert/proof1.png' },
+    lines: [{ id: '9', lotId: '45', quantity: '2' }],
+  };
+  it('销售出库多张凭图保存时只提交整组键与版本，回读后仍在原单，摘要没有主键和预览地址', async () => {
+    const { editor, root, panel } = mount('sale');
+    api.getRequest.mockResolvedValueOnce({ data: picturedSale });
+    await editor.open({ id: picturedSale.id });
+    await settle();
+    const control = () => all(root).find((el) => el.type === 'proof-upload')!.props;
+    expect(control()['max-upload-size']).toBe(10);
+    expect(control()['default-file-list'].map((file: { id: string }) => file.id)).toEqual(['88', '89']);
+    control().onPending(true);
+    control().onChange([{ id: '88' }, { id: '90', fileUrl: '/demo-inert/temporary.png' }]);
+    await settle();
+    expect(all(root).find((el) => el.type === 'a-button' && content(el).trim() === '保存草稿')!.props.disabled).toBe(true);
+    expect(api.putRequest).not.toHaveBeenCalled();
+    control().onPending(false);
+    await settle();
+    expect(panel().dirty).toBe(true);
+    expect(panel().draft.receiptImage).toBe('已更换');
+    expect(panel().draft.receiptPreviews).toBeUndefined();
+    expect(panel().draft.receiptImages).toBeUndefined();
+    api.putRequest.mockResolvedValueOnce({ data: picturedSale.id });
+    api.getRequest.mockResolvedValueOnce({ data: {
+      ...picturedSale, version: 3, receiptImages: ['88', '90'],
+      receiptPreviews: { '88': '/demo-inert/proof1.png', '90': '/demo-inert/proof3.png' },
+    } });
+    await click(root, '保存草稿');
+    expect(api.putRequest).toHaveBeenCalledOnce();
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/stock/sale',
+      { id: '221', version: 2, receiptImages: ['88', '90'] }, undefined);
+    expect(editor.visible).toBe(true);
+    expect(panel().draft.version).toBe(3);
+    expect(panel().dirty).toBe(false);
+    expect(control()['default-file-list'].map((file: { id: string }) => file.id)).toEqual(['88', '90']);
+  });
+  it('出库原图预览缺失时普通审核与强审均禁用，移除后若回读仍多图则锁住重提', async () => {
+    const { editor, root, panel } = mount('sale');
+    const row = { ...picturedSale, receiptPreviews: {}, reason: '特殊处理' };
+    api.getRequest.mockResolvedValueOnce({ data: row });
+    await editor.open({ id: row.id });
+    await settle();
+    const actions = all(root).filter((el) => el.type === 'a-button' && ['审核', '强制审核'].includes(content(el).trim()));
+    expect(actions).toHaveLength(2);
+    for (const action of actions) expect(action.props.disabled).toBe(true);
+    const control = all(root).find((el) => el.type === 'proof-upload')!.props;
+    control.onChange([{ id: '88' }]);
+    await settle();
+    api.putRequest.mockResolvedValueOnce({ data: row.id });
+    api.getRequest.mockResolvedValueOnce({ data: { ...row, version: 3 } });
+    await click(root, '保存草稿');
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/stock/sale', { id: row.id, version: row.version, receiptImages: ['88'] }, undefined);
+    expect(panel().title).toContain('核对保存结果');
+    expect(api.putRequest).toHaveBeenCalledOnce();
+  });
+  it('不可见的出库凭图不能借草稿或变更摘要展示，复制新增不沿用原单图片', async () => {
+    api.denied.add('stockSale.receiptImage');
+    const hidden = mount('sale');
+    api.getRequest.mockResolvedValueOnce({ data: picturedSale });
+    await hidden.editor.open({ id: picturedSale.id });
+    await settle();
+    expect(all(hidden.root).some((el) => el.type === 'proof-upload')).toBe(false);
+    expect(hidden.panel().draft.receiptPreview).toBeUndefined();
+    expect(hidden.panel().draft.receiptImages).toBeUndefined();
+    api.denied.clear();
+    const copied = mount('sale');
+    api.getRequest.mockResolvedValueOnce({ data: picturedSale });
+    await copied.editor.open({ id: picturedSale.id, copy: true });
+    await settle();
+    expect(all(copied.root).find((el) => el.type === 'proof-upload')!.props['default-file-list']).toEqual([]);
+    expect(copied.panel().draft.receiptImage).toBeUndefined();
+  });
   // 复用该文件的内存渲染器和假上传组件，示例路径不会访问真实图片。
   it.each([
     { denied: '', upload: true, image: true },
@@ -453,12 +528,13 @@ describe('库存单据', () => {
     expect(api.postRequest).not.toHaveBeenCalled();
     expect(api.resetChanges).not.toHaveBeenCalled();
   });
-  it('销售出库草稿可选传一张出库凭图，撤回上传权限后不再展示上传入口', async () => {
+  it('销售出库草稿允许不传或最多十张凭图，撤回上传权限后不再展示上传入口', async () => {
     const { editor, root } = mount('sale');
     await editor.open();
     await settle();
     const uploader = all(root).find((el) => el.type === 'proof-upload')!;
-    expect(uploader.props['max-upload-size']).toBe(1);
+    expect(uploader.props['max-upload-size']).toBe(10);
+    expect(uploader.props['default-file-list']).toEqual([]);
     expect(uploader.props['show-upload-btn']).toBe(true);
     expect(all(root).some((el) => el.type === 'a-form-item' && el.props.label === '出库凭图' && !el.props.required)).toBe(true);
     api.denied.add('support:file:upload');

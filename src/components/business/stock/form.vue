@@ -51,18 +51,20 @@
               :key="key"
               :label="names[key]"
               :name="key"
+              :class="{ 'sale-images': kind === 'sale' && key === 'receiptImage' }"
               :data-design-field="key"
               :required="editable && required(key)"
             >
               <FileUpload
                 v-if="key === 'receiptImage'"
-                :key="original?.id || 'new'"
+                :key="(original?.id || 'new') + '-' + (original?.version ?? 0)"
                 :default-file-list="proofFiles"
-                :disabled="busy || !write(key)"
-                :show-upload-btn="write(key) && user.hasPermission('support:file:upload')"
-                :max-upload-size="1"
+                :business-id="kind === 'sale' ? original?.id : undefined"
+                :disabled="busy || !write(key) || proofMismatch || (kind === 'sale' && proofUploading)"
+                :show-upload-btn="write(key) && !proofMismatch && user.hasPermission('support:file:upload')"
+                :max-upload-size="kind === 'sale' ? SALE_PROOF_LIMIT : 1"
                 accept=".jpg,.jpeg,.png,.webp"
-                button-text="上传凭图"
+                :button-text="kind === 'sale' && proofUploading ? '上传中' : '上传凭图'"
                 @change="setProof"
                 @pending="proofUploading = $event"
               />
@@ -88,6 +90,13 @@
                   @click="setHeader(key, recommendations[key].value, recommendations[key])"
                   >改用推荐仓 · {{ recommendations[key].label }}</a-button
                 >
+              </template>
+              <template v-if="kind === 'sale' && key === 'receiptImage'">
+                <span v-if="proofMismatch || proofIssue" class="blocked" role="alert">
+                  {{ proofIssue || '凭图顺序与首图不符，请关闭并重新读取原单' }}
+                </span>
+                <span v-else-if="proofUnavailable" class="blocked" role="alert">原单包含无法预览的凭图，请重新读取或在草稿中移除后保存</span>
+                <span v-else-if="write(key)" class="proof-note">按添加顺序保存，第一张为首图。最多 10 张，每张小于 10 MiB。</span>
               </template>
               <span v-if="editable && !write(key)" class="blocked">无修改权限</span>
             </a-form-item>
@@ -384,9 +393,9 @@
     <template #footer="{ close: leave }">
       <div class="stock-actions">
         <a-space wrap>
-          <a-button :disabled="busy" @click="leave">{{ editable && (!original || dirty) ? '取消' : '关闭' }}</a-button>
+          <a-button :disabled="busy || proofUploading" @click="leave">{{ editable && (!original || dirty) ? '取消' : '关闭' }}</a-button>
           <a-button v-if="saveIssue && retryRead && can('query')" :loading="busy" @click="retryRead">重试读取</a-button>
-          <a-button v-if="editable" type="primary" data-design-button="保存" :loading="busy" :disabled="!!original && !dirty" @click="save"
+          <a-button v-if="editable" type="primary" data-design-button="保存" :loading="busy" :disabled="proofUploading || !!proofIssue || (!!original && !dirty)" @click="save"
             >保存草稿</a-button
           >
           <a-button
@@ -402,7 +411,7 @@
             :danger="['delete', 'void', 'reverse', 'close'].includes(key)"
             :data-design-button="actions[key]"
             :data-design-key="actions[key]"
-            :disabled="busy || dirty"
+            :disabled="busy || dirty || !canReviewProofs(key)"
             @click="transition(key)"
             >{{ actions[key] }}</a-button
           >
@@ -517,6 +526,7 @@
   import MaterialQuantity from '/@/views/business/material/conversion/quantity.vue';
   import type { MeasureSource } from '/@/api/business/material/conversion/conversion-api';
   import FileUpload from '/@/components/support/file-upload/index.vue';
+  import { SALE_PROOF_LIMIT, proofChanges, proofDisplay, proofSummary, sameProofs, selectedProofs, storedProofs } from './sale-proofs';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
 
   import LotPicker from '/@/components/business/stock/components/lot-picker.vue';
@@ -608,8 +618,11 @@
   const can = (key: string) => user.permissionsReady && user.hasPermission(config.permission + key);
   const view = (key: string) => canView(kind, key);
   const proofUploading = ref(false);
+  const proofIssue = ref('');
+  const proofMismatch = computed(() => kind === 'sale' && view('receiptImage') && !storedProofs(original.value));
   const proofFiles = computed<UploadPreviewFile[]>(() => {
     const current = original.value;
+    if (kind === 'sale') return proofDisplay(current, view('receiptImage'), names.receiptImage);
     if (!current || !view('receiptImage') || typeof current.receiptImage !== 'string') return [];
     return [{
       id: current.receiptImage,
@@ -618,8 +631,27 @@
       fileUrl: typeof current.receiptPreview === 'string' ? current.receiptPreview : undefined,
     }];
   });
+  const proofUnavailable = computed(() => kind === 'sale' && proofFiles.value.some((file) => !file.fileUrl));
   function setProof(files: UploadPreviewFile[]) {
-    setHeader('receiptImage', files[0]?.id);
+    if (kind !== 'sale') return setHeader('receiptImage', files[0]?.id);
+    if (!visible.value || busy.value || proofMismatch.value || !write('receiptImage') || !isCurrentSession(session)) return;
+    const ids = selectedProofs(files);
+    if (!ids) {
+      proofIssue.value = '凭图上传未完成、重复或数量超限，请移除后重试';
+      return;
+    }
+    proofIssue.value = '';
+    const before = storedProofs(original.value);
+    if (before && sameProofs(before, ids) && original.value?.receiptImages === undefined) delete draft.value.receiptImages;
+    else draft.value.receiptImages = ids;
+    if (ids.length) draft.value.receiptImage = ids[0];
+    else delete draft.value.receiptImage;
+  }
+  function canReviewProofs(key: string) {
+    if (proofUploading.value || proofIssue.value) return false;
+    if (kind !== 'sale' || !['approve', 'forceapprove'].includes(key)) return true;
+    if (proofMismatch.value || proofUnavailable.value) return false;
+    return !original.value?.receiptImage || (shown('receiptImage') && view('receiptImage') && can('proofApprove'));
   }
   const status = computed(() => (view('status') ? original.value?.status : undefined));
   const title = computed(
@@ -633,7 +665,10 @@
   // 仅渲染当前页的控件，勾选、校验、提交始终以整单为准。
   const { detailTable, page, size, rowNumber, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
     useDetailPage(lines, checked, rowKey);
-  const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
+  const tracked = computed(() => ({
+    ...(kind === 'sale' ? proofSummary(draft.value, original.value, view('receiptImage')) : draft.value),
+    extensions: extra.design.values.value,
+  }));
   const pendingScan = computed(() => (kind === 'transfer' || kind === 'otherout') && !!scanner.value.trim() && canScanStock());
   const dirty = computed(() => visible.value && !saveIssue.value && (pendingScan.value || extra.dirty.value || initial.value !== draftValue(draft.value)));
 
@@ -1528,6 +1563,8 @@
     );
   }
   function reset() {
+    proofIssue.value = '';
+    proofUploading.value = false;
     retryRead.value = undefined;
     saveIssue.value = '';
     cartons.value = undefined;
@@ -1553,7 +1590,7 @@
     recommendationVersions.clear();
   }
   async function requestClose() {
-    if (busy.value || picking.value || confirm || quote.value || cartons.value) return false;
+    if (busy.value || proofUploading.value || picking.value || confirm || quote.value || cartons.value) return false;
     if (!visible.value) return true;
     return (await panel.value?.requestClose()) ?? false;
   }
@@ -1737,6 +1774,16 @@
       return;
     }
     const payload: DocumentRow = changes(draft.value, old, config.headers.filter(write));
+    if (kind === 'sale') {
+      // 始终按完整顺序提交增量。旧首图、预览地址与上传组件状态不作为附图写入。
+      delete payload.receiptImage;
+      const images = proofChanges(draft.value, old, write('receiptImage'));
+      if (!images) {
+        headerIssue('receiptImage', '请重新核对凭图顺序和上传结果');
+        return;
+      }
+      Object.assign(payload, images);
+    }
     if (old) {
       payload.id = old.id;
       payload.version = old.version;
@@ -1894,7 +1941,7 @@
     }
   }
   async function save() {
-    if (proofUploading.value || saveIssue.value || picking.value || quote.value || confirm || cartons.value) return false;
+    if (proofUploading.value || proofIssue.value || saveIssue.value || picking.value || quote.value || confirm || cartons.value) return false;
     if (!editable.value || !visible.value || busy.value || !isCurrentSession(session) || (!!original.value && !dirty.value)) return false;
     if (pendingScan.value) {
       message.warning('请先带入扫码明细或清空待处理的码');
@@ -1931,6 +1978,11 @@
           read: api.detail,
           restore,
           apply: async (record) => {
+            if (kind === 'sale' && Array.isArray(body.receiptImages)) {
+              // 回读既要匹配版本，也要核对整组主键。不能把旧接口丢失附图误报为成功。
+              const ids = storedProofs(record);
+              if (!view('receiptImage') || !ids || !sameProofs(ids, body.receiptImages)) return false;
+            }
             await extra.load(record.id, record.version, false, undefined, undefined, true);
             if (!current() || !can('query') || !extra.ready.value || extra.problem.value) return false;
             const retained = savedSelection(record.lines ?? []);
@@ -1981,13 +2033,13 @@
   }
   function transition(key: string) {
     const row = original.value;
-    if (saveIssue.value || !row || !allowed(kind, row, key) || dirty.value || busy.value) return;
+    if (saveIssue.value || !row || !allowed(kind, row, key) || !canReviewProofs(key) || dirty.value || busy.value) return;
     const token = epoch;
     ask(
       '确认' + actions[key] + '「' + title.value + '」？' +
         (key === 'close' ? '将释放未转销售的预占量。' : key === 'reopen' ? '将重新校验库存并预占未转数量。' : ''),
       async () => {
-        if (!allowed(kind, row, key) || dirty.value) return;
+        if (!allowed(kind, row, key) || !canReviewProofs(key) || dirty.value) return;
         busy.value = true;
         try {
           await api.transition(key, row);
@@ -2097,8 +2149,13 @@
       margin: 0;
       min-width: 0;
     }
-    .remark {
+    .remark,
+    .sale-images {
       grid-column: 1/-1;
+    }
+    .proof-note {
+      font-size: 12px;
+      color: var(--ant-color-text-secondary);
     }
   }
   .blocked {
