@@ -223,7 +223,7 @@ function config(kind: Kind) {
 }
 export const configs = Object.fromEntries(kinds.map((kind) => [kind, config(kind)])) as Record<Kind, ReturnType<typeof config>>;
 export type Line = { id?: Id; rowExtensions?: Values; [key: string]: unknown };
-export type DocumentRow = Line & { version?: number; number?: string; status?: string; manualEditLocked?: boolean; lines?: Line[]; extensions?: Values };
+export type DocumentRow = Line & { version?: number; number?: string; status?: string; manualEditLocked?: boolean; manualDeleteLocked?: boolean; lines?: Line[]; extensions?: Values };
 export type Option = { value: string; label: string; [key: string]: unknown };
 export const states: Record<string, string> = { DRAFT: '草稿', SUBMITTED: '已提交', APPROVED: '已审核', POSTED: '已过账', CLOSED: '已关闭', VOID: '已作废' };
 export const actions: Record<string, string> = {
@@ -562,6 +562,7 @@ export function allowed(kind: Kind, row: DocumentRow | undefined, op: string) {
     case 'void':
       return row.status === 'DRAFT' || row.status === 'APPROVED';
     case 'delete':
+      if (kind === 'transfer' && row.manualDeleteLocked) return false;
       if ((kind === 'count' || kind === 'otherout') && row.manualEditLocked) return false;
       return !row.receiptLinked && !(kind === 'adjust' && row.manualEditLocked) && (row.status === 'DRAFT' || row.status === 'VOID');
     case 'post':
@@ -571,6 +572,7 @@ export function allowed(kind: Kind, row: DocumentRow | undefined, op: string) {
     case 'reopen':
       return kind === 'allocate' && row.status === 'CLOSED';
     case 'reverse':
+      if (kind === 'transfer' && !['warehouseId', 'targetWarehouseId', 'lines', 'lotId', 'quantity'].every((key) => canView(kind, key))) return false;
       return configs[kind].posting && row.status === 'POSTED';
     default:
       return false;
@@ -642,6 +644,19 @@ export function reviewReceipt(kind: ReceiptKind, action: ReceiptAction, records:
   return approve
     ? response<Id[]>(postRequest('/admin/cooperation/processin/reviews/financeApprove', { records }))
     : response<Id[]>(postRequest('/admin/cooperation/processin/reviews/financeReverse', { records }));
+}
+
+export type ReverseImpact = {
+  id: Id;
+  version: number;
+  statusAfter: 'APPROVED' | 'VOID';
+  lineCount: number;
+  followUp: 'VOID_TO_RELEASE' | 'VOID_BEFORE_REALLOT' | 'VOID_BEFORE_REOPEN' | 'DEMAND_RESTORED';
+};
+
+/** 只读确认绑定原单版本，无权或原单变化时不继续提交。 */
+export function queryReverseImpact(id: Id, version: number) {
+  return response<ReverseImpact>(getRequest(`/admin/stock/transfer/${id}/reverse-impact`, { version }));
 }
 
 /** 合并办理只提交选中单据和原版本，仓库及批次由服务端从原单重读。 */

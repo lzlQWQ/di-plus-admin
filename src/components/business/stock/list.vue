@@ -227,6 +227,7 @@
   import AllocationRatios from '/@/components/business/stock/components/allocation-ratios.vue';
   import DispatchActions from '/@/components/business/stock/components/dispatch-actions.vue';
   import { saleResults, transitionTransfers } from '/@/api/business/stock/stock-api';
+  import { impactUnavailable, reverseImpact } from './reverse-impact';
   import { canCreateStock, canPrintRoll, transferTarget, transferIssue } from '/@/components/business/stock/document-permissions';
 
   const props = defineProps<{ kind: Kind }>();
@@ -437,19 +438,39 @@
       refresh,
     });
   }
+  let transferPrompt: ReturnType<typeof Modal.confirm> | undefined;
+  function dismissTransferPrompt() {
+    transferPrompt?.destroy();
+    transferPrompt = undefined;
+  }
   async function execute(op: string) {
     if (!canExecute(op)) return;
     const token = generation;
     const session = captureSession();
-    if (transferBatch(op)) {
+    const reverseTransfer = kind === 'transfer' && op === 'reverse';
+    if (transferBatch(op) || reverseTransfer) {
       const selected = list.targets.map((row) => ({ ...row }));
       const names = view('number') ? selected.slice(0, 5).map((row) => row.number).filter(Boolean).join('、') : '';
+      const current = () => generation === token && isCurrentSession(session) && !editing.value
+        && selected.length === list.targets.length && selected.every((row, i) => row.id === list.targets[i]?.id
+          && row.version === list.targets[i]?.version && allowed(kind, list.targets[i], op));
       busy.value = true;
       try {
+        let impact = '';
+        if (reverseTransfer) {
+          try {
+            impact = await reverseImpact(selected, current);
+          } catch {
+            if (generation === token && isCurrentSession(session)) message.error(impactUnavailable);
+            return;
+          }
+          if (!current()) return;
+        }
         const confirmed = await new Promise<boolean>((resolve) => {
-          Modal.confirm({
-            title: `确认一起${actions[op]} ${selected.length} 张调拨单？`,
-            content: `${names ? names + (selected.length > 5 ? '等。' : '。') : ''}任何一张办理失败，整批均不生效。各单保留独立单号和处理记录。`,
+          transferPrompt = Modal.confirm({
+            title: selected.length === 1 ? '确认冲销所选调拨单？' : `确认一起${actions[op]} ${selected.length} 张调拨单？`,
+            content: (names ? names + (selected.length > 5 ? '等。' : '。') : '') + impact
+              + (selected.length > 1 ? '任何一张办理失败，整批均不生效。各单保留独立单号和处理记录。' : ''),
             okText: actions[op],
             cancelText: '取消',
             okType: 'danger',
@@ -458,14 +479,15 @@
             afterClose: () => resolve(false),
           });
         });
+        transferPrompt = undefined;
         if (!confirmed || !isCurrentSession(session)) return;
-        if (generation !== token || editing.value || selected.length !== list.targets.length ||
-            selected.some((row, i) => row.id !== list.targets[i].id || row.version !== list.targets[i].version || !allowed(kind, list.targets[i], op))) {
+        if (!current() || (reverseTransfer && !impact)) {
           message.error('列表或权限已变化，请重新选择调拨单');
           return;
         }
         try {
-          await transitionTransfers(op, selected);
+          if (selected.length === 1) await api.transition(op, selected[0]);
+          else await transitionTransfers(op, selected);
           if (isCurrentSession(session)) message.success(`已${actions[op]} ${selected.length} 张调拨单`);
         } catch {
           // 网络异常时不能判断整批是否已提交，刷新核对，不改用单张请求重试。
@@ -652,6 +674,7 @@
   watch(
     [() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => permitted('query'), columnKey],
     () => {
+      dismissTransferPrompt();
       columns.value = [...baseColumns.value];
       applied.value = undefined;
       rows.value = [];
@@ -668,6 +691,7 @@
     }
   );
   onBeforeUnmount(() => {
+    dismissTransferPrompt();
     generation++;
   });
 </script>

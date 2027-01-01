@@ -34,9 +34,8 @@
           <span v-if="status && original?.manualEditLocked">
             {{ kind === 'count' ? '关联复检或理化的盘点单不能改写和删除，请先处理来源单据。' :
               kind === 'otherout' ? '通知转出的其他出库单不能改写或删除。已过账时请先冲销，再作废。' :
-              kind === 'adjust' ? '合并草稿不能改写。已过账的合并单须先冲销，再作废。' : original.warehouseId && original.warehouseId === original.targetWarehouseId
-              ? '同仓预留转拨保留原批次和库位。过账确认目标抵扣，冲销反拨至原需求并终止本单。'
-              : '智能调拨单不能改写或反审核，已过账时请先冲销再作废。' }}
+              kind === 'adjust' ? '合并草稿不能改写。已过账的合并单须先冲销，再作废。' :
+              kind === 'transfer' ? '关联调拨单不能改写或反审核。冲销前请核对后续步骤。' : '此单据须从原业务办理。' }}
           </span>
           <a-tag v-if="(kind === 'selfin') && view('financeApproved') && original?.financeApproved === 'true'" color="success">已财审</a-tag>
           <span v-if="collapsed" class="summary">{{ summary }}</span>
@@ -495,6 +494,7 @@
   import type { Module } from '/@/components/business/design/modules';
   import { mainViolation } from '/@/components/business/design/value-rule';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { impactUnavailable, reverseImpact } from './reverse-impact';
   import { displayDecimal } from '/@/lib/decimal';
   import { useUserStore } from '/@/store/modules/system/user';
   import { taskApi } from '/@/api/business/tasks/tasks-api';
@@ -1260,11 +1260,12 @@
     const bin = binFor(key);
     return !!bin && !write(bin) && lines.value.some((row) => !!row[bin] || !!row.id);
   }
-  function ask(title: string, action: () => void | Promise<void>, danger = false) {
+  function ask(title: string, action: () => void | Promise<void>, danger = false, content?: string) {
     if (confirm || busy.value) return;
     const token = epoch;
     confirm = Modal.confirm({
       title,
+      content,
       okText: '确认',
       cancelText: '取消',
       okType: danger ? 'danger' : 'primary',
@@ -2031,15 +2032,32 @@
       if (token === epoch) busy.value = false;
     }
   }
-  function transition(key: string) {
+  async function transition(key: string) {
     const row = original.value;
     if (saveIssue.value || !row || !allowed(kind, row, key) || !canReviewProofs(key) || dirty.value || busy.value) return;
     const token = epoch;
+    const { id, version } = row;
+    const current = () => token === epoch && isCurrentSession(session) && visible.value && !dirty.value && !saveIssue.value
+      && original.value?.id === id && original.value?.version === version && allowed(kind, original.value, key);
+    let impact: string | undefined;
+    if (kind === 'transfer' && key === 'reverse') {
+      if (confirm || !current()) return;
+      busy.value = true;
+      try {
+        impact = await reverseImpact([{ ...row }], current);
+      } catch {
+        if (token === epoch && isCurrentSession(session)) message.error(impactUnavailable);
+        return;
+      } finally {
+        if (token === epoch) busy.value = false;
+      }
+      if (!current()) return;
+    }
     ask(
       '确认' + actions[key] + '「' + title.value + '」？' +
         (key === 'close' ? '将释放未转销售的预占量。' : key === 'reopen' ? '将重新校验库存并预占未转数量。' : ''),
       async () => {
-        if (!allowed(kind, row, key) || !canReviewProofs(key) || dirty.value) return;
+        if (!current() || !canReviewProofs(key) || (kind === 'transfer' && key === 'reverse' && !impact)) return;
         busy.value = true;
         try {
           await api.transition(key, row);
@@ -2053,7 +2071,8 @@
           if (token === epoch) busy.value = false;
         }
       },
-      ['void', 'delete', 'reverse', 'close'].includes(key)
+      ['void', 'delete', 'reverse', 'close'].includes(key),
+      impact
     );
   }
   watch(
