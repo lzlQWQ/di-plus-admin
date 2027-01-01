@@ -11,11 +11,21 @@
         </a-space>
         <span class="hint">仅用于内部核算，不生成财务凭证。</span>
       </div>
-      <a-tabs v-if="rights.can('history')" :active-key="tab" @change="switchTab">
+      <a-tabs v-if="rights.can('history') || rights.allocations()" :active-key="tab" @change="switchTab">
         <a-tab-pane key="trial" tab="实时试算" />
-        <a-tab-pane key="history" tab="核算记录" />
+        <a-tab-pane v-if="rights.can('history')" key="history" tab="核算记录" />
+        <a-tab-pane v-if="rights.allocations() && (confirmed || tab === 'allocation')" key="allocation" tab="分摊归集" />
+        <a-tab-pane v-if="rights.allocations() && rights.can('history')" key="closures" tab="归集记录" />
       </a-tabs>
-      <a-spin :spinning="loading">
+      <ClosureRecords
+        v-if="closureTab && record && rights.allocations() && (tab !== 'closures' || rights.can('history'))"
+        :key="record.id + '/' + tab"
+        :id="record.id"
+        :history="tab === 'closures'"
+        @busy="busy = $event"
+      />
+      <a-empty v-else-if="closureTab" description="请核对归集资料的访问权限" />
+      <a-spin v-else :spinning="loading">
         <a-alert v-if="failed" :type="saveNotice ? 'warning' : 'error'" show-icon :message="saveNotice || '核算数据加载失败'">
           <template #action><a-button size="small" @click="load">重新加载</a-button></template>
         </a-alert>
@@ -114,7 +124,7 @@
     <template #footer="{ close }">
       <a-space wrap>
         <a-button :disabled="busy" @click="close">关闭</a-button>
-        <a-button :loading="loading" :disabled="busy" @click="load"><ReloadOutlined />{{ tab === 'trial' ? '重新试算' : '刷新记录' }}</a-button>
+        <a-button v-if="!closureTab" :loading="loading" :disabled="busy" @click="load"><ReloadOutlined />{{ tab === 'trial' ? '重新试算' : '刷新记录' }}</a-button>
         <a-button
           v-if="action"
           :type="action === 'confirm' ? 'primary' : 'default'"
@@ -132,6 +142,7 @@
 </template>
 
 <script setup lang="ts">
+  import ClosureRecords from '/@/views/business/cost/components/closure-records.vue';
   import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, ref, watch, onBeforeUnmount } from 'vue';
   import { useRouter } from 'vue-router';
@@ -183,13 +194,14 @@
     saveNotice = ref(''),
     failed = ref(false);
   const panel = ref<InstanceType<typeof RecordPanel>>();
-  const tab = ref<'trial' | 'history'>('trial');
+  const tab = ref<'trial' | 'history' | 'allocation' | 'closures'>('trial');
+  const closureTab = computed(() => tab.value === 'allocation' || tab.value === 'closures');
   const entries = ref<CostRow[]>([]);
   const index = ref(0),
     onlyIssues = ref(false);
   const current = computed(() => entries.value[index.value]);
   const identity = computed(() => failed.value ? undefined : tab.value === 'trial' && current.value ? current.value : props.record);
-  const confirmed = computed(() => tab.value === 'trial' ? identity.value?.confirmed : entries.value[0]?.confirmed);
+  const confirmed = computed(() => tab.value === 'history' ? entries.value[0]?.confirmed : identity.value?.confirmed);
   const title = computed(() => '制单成本核算' + (view('number') && identity.value?.number ? ' · ' + identity.value.number : ''));
   const time = (text?: string) => text?.replace('T', ' ') || '—';
   const metrics = computed(() => (['totalQuantity', ...Object.keys(amounts)] as ('totalQuantity' | keyof typeof amounts)[]).filter(view));
@@ -287,7 +299,7 @@
     onlyIssues.value = false;
     failed.value = false;
     loading.value = false;
-    if (!id || !valid()) return;
+    if (!id || closureTab.value || !valid()) return;
     loading.value = true;
     try {
       const result = history ? (await costApi.history(id)).data : [(await costApi.detail(id)).data];
@@ -306,7 +318,12 @@
   }
   function switchTab(next: string | number) {
     if (busy.value || next === tab.value || (next === 'history' && !rights.can('history'))) return;
-    tab.value = next === 'history' ? 'history' : 'trial';
+    if (next === 'allocation' || next === 'closures') {
+      if (!rights.allocations() || (next === 'allocation' ? !confirmed.value : !rights.can('history'))) return;
+      tab.value = next;
+    } else {
+      tab.value = next === 'history' ? 'history' : 'trial';
+    }
     void load();
   }
   watch(

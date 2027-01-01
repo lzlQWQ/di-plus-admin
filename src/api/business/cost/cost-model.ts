@@ -92,11 +92,16 @@ export function costAccess(user: Reader) {
     return !Object.hasOwn(amounts, key) || priced();
   };
   const line = (key: string) => view('lines') && see('mpsCostLine', key) && (key !== 'amount' || priced());
-  const authorized = (op: Operation) =>
-    can(op) &&
+  const complete = () =>
     ['confirmed', 'totalQuantity', 'changed', 'issues', ...Object.keys(amounts)].every(view) &&
     [...Object.keys(lineTitles), 'kindCode'].every(line);
-  return { allowed, can, view, line, authorized };
+  const authorized = (op: Operation) => can(op) && complete();
+  const allocations = () =>
+    allowed() && complete() && view('number') && user.hasPermission('mps:cost:allocation') && user.hasPermission('cost:share:query') &&
+    see('mpsCostClosure', 'state', 'allocated', 'totalAmount', 'unitCost', 'sources') &&
+    see('costShare', 'number', 'date', 'status', 'amount', 'expense', 'adjustment', 'projects', 'byQuantity') &&
+    see('costShareProject', 'mpsId', 'number', 'cost', 'quantity', 'allocated');
+  return { allowed, can, view, line, authorized, allocations };
 }
 export type CostAccess = ReturnType<typeof costAccess>;
 
@@ -164,4 +169,53 @@ export function sourceModule(line: CostLine, rights: CostAccess) {
   const code = line.kindCode;
   if (!line.sourceId || !line.sourceNo || !code || !Object.hasOwn(sources, code) || !rights.line('kindCode') || !rights.line('sourceNo')) return;
   return sources[code as keyof typeof sources];
+}
+
+export const closureTitles = {
+  PENDING: '待采集',
+  COLLECTED: '已采集',
+  CLOSED: '已结案',
+  REOPENED: '已解结',
+} as const;
+export const closureActions = { aggregate: '采集分摊费用', close: '核算结案', reopen: '核算解结' } as const;
+export type ClosureAction = keyof typeof closureActions;
+export type ClosureState = keyof typeof closureTitles;
+export type ClosureSource = { number: string; date: string; status: 'APPROVED' | 'POSTED'; allocated: string };
+export interface CostClosure {
+  id: Id;
+  number: string;
+  revision: number;
+  seq: number;
+  version?: number;
+  fingerprint?: string;
+  state: ClosureState;
+  current?: boolean;
+  totalQuantity: string;
+  baseAmount: string;
+  allocated: string;
+  totalAmount: string;
+  unitCost: string;
+  sources: ClosureSource[];
+  reason?: string;
+  operationTime?: string;
+}
+export type ClosureUpdate = Required<Pick<CostClosure, 'id' | 'version' | 'revision' | 'seq' | 'fingerprint'>>;
+export function closureAction(row?: CostClosure): ClosureAction | undefined {
+  if (!row || !row.fingerprint || row.version == null || row.seq < 0 || row.revision < 1 || !Object.hasOwn(closureTitles, row.state)) return;
+  if (row.state === 'CLOSED') return 'reopen';
+  if (row.current === false) return 'aggregate';
+  if (row.state === 'COLLECTED' && row.current === true) return 'close';
+}
+
+// 只回传定位和并发条件，不提交服务器返回的数量、成本、分摊明细或历史说明。
+export function closureUpdate(row: CostClosure, action: ClosureAction): ClosureUpdate | undefined {
+  const { id, version, revision, seq, fingerprint } = row;
+  if (!id || !fingerprint || version == null || action !== closureAction(row)) return;
+  return { id, version, revision, seq, fingerprint };
+}
+export function closureReadback(request: ClosureUpdate, action: ClosureAction, result?: CostClosure) {
+  const expected = { aggregate: 'COLLECTED', close: 'CLOSED', reopen: 'REOPENED' } as const;
+  return !!result && result.id === request.id && result.revision === request.revision && result.seq === request.seq + 1 &&
+    result.state === expected[action] && (action === 'reopen' || result.fingerprint === request.fingerprint) &&
+    (action !== 'aggregate' || result.current === true);
 }

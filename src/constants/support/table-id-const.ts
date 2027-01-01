@@ -786,6 +786,7 @@ export const TABLE_ID_CONST = {
     AUTOMATION: 31210, // 公司自动化配置
     COOPERATION_PROCESSING_PICK: 31290, // 加工审核领料批次
     MPS_COST_LINES: 31291, // 制单成本费用明细
+    MPS_COST_ALLOCATIONS: 32269, // 制单成本归集分摊依据
     SKU_CUSTOMER_PRICE_PICKER: 31292, // 客户授权价选择规格
     SKU_TIER_PRICE_PICKER: 31293, // 等级价选择规格
     APS_NODE: 30801, // 生产节点
