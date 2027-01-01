@@ -280,6 +280,11 @@
             @click="transition(key)"
             >{{ actions[key] }}</a-button
           >
+          <BuyReceiptTrace
+            v-if="visible && original && !busy && !dirty && !savedIssue && !proofUploading && currentTrace"
+            :kind="kind"
+            :row="original"
+          />
           <a-dropdown v-if="downstream.length" :trigger="['click']" :disabled="busy || dirty">
             <a-button>转单 <DownOutlined /></a-button>
             <template #overlay>
@@ -395,6 +400,8 @@
   import SourcePicker from '/@/components/business/cooperation/components/source-picker.vue';
   import PriceTemplate from '/@/components/business/cooperation/components/price-template.vue';
   import { decimalIssue, type PriceTarget, type PriceChange } from '/@/components/business/cooperation/components/price-template';
+  import { traceEntry } from '/@/api/business/cooperation/buy-receipt-trace-api';
+  import BuyReceiptTrace from '/@/components/business/cooperation/components/BuyReceiptTrace.vue';
   import ProcessingBomPicker from '/@/components/business/cooperation/components/ProcessingBomPicker.vue';
   import ProcessingApproval from '/@/components/business/cooperation/components/processing-approval.vue';
   import { ApprovalStopped, useProcessingApproval } from '/@/components/business/cooperation/components/processing-approval';
@@ -441,6 +448,7 @@
     collapsed = ref(false);
   const draft = ref<DocumentRow>({}),
     original = ref<DocumentRow>();
+  const currentTrace = computed(() => original.value && traceEntry(kind, original.value));
   const recordIds = ref<string[]>([]);
   const initial = ref('');
   const savedIssue = ref('');

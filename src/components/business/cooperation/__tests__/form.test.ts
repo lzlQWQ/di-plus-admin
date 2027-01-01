@@ -160,6 +160,8 @@ function mount(kind: Kind) {
   app.provide(ssrContextKey, { modules: new Set() });
   for (const tag of [
     'a-button',
+    'a-spin',
+    'a-modal',
     'a-upload',
     'PlusOutlined',
     'upload-outlined',
@@ -936,6 +938,7 @@ describe('外协单据明细', () => {
         { ...item, value: '8000', take: '2' },
       ]);
     await settle();
+    expect(content(root)).not.toContain('收退核对');
     expect(panel().draft.warehouseId).toBe('20');
     expect(panel().draft.lines[0].price).toBeUndefined();
     await click(root, '保存草稿');
@@ -972,6 +975,8 @@ describe('外协单据明细', () => {
     expect(posted.sourceId).toBe('300');
     expect(editor.visible).toBe(true);
     expect(panel().draft).toMatchObject(receipt);
+    expect(content(root)).toContain('收退核对');
+    expect(api.getRequest.mock.calls.some(([url]) => String(url).includes('/buy-receipt-trace'))).toBe(false);
     expect(panel().title).toContain('WR-01');
     expect(panel().dirty).toBe(false);
     expect(table()['row-selection'].selectedRowKeys).toEqual(['102']);
