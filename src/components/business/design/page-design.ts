@@ -35,6 +35,8 @@ const sectionTitles: Record<string, Record<string, string>> = {
   stockPacking: { boxes: '箱贴明细' },
   stockFrame: { lines: '辅料唯一码明细' },
   basicPallet: { lines: '托盘明细' },
+  annualPlan: { lines: '企划额度' },
+  annualAllocation: { lines: '设计师分配' },
   productLabel: { lines: '打印明细' },
   salesPackaging: { lines: '包装物' },
   stockTransport: { lines: '装运货品' },

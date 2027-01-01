@@ -657,6 +657,10 @@ export const TABLE_ID_CONST = {
     WORKPAY_SHEET: 31440, // 工票计件与工资月结
     WORKPAY_ITEMS: 31441, // 工票工资明细
     CUTTING: 31442, // 裁剪计划
+    ANNUAL_PLAN: 32220, // 年度企划
+    ANNUAL_PLAN_LINES: 32221, // 企划额度
+    ANNUAL_ALLOCATION: 32222, // 企划分配
+    ANNUAL_ALLOCATION_LINES: 32223, // 设计师分配
     CUTTING_LINES: 31443, // 工票明细
     CUTTING_SOURCE: 31444, // 裁剪来源选择
     BASIC_CONTRACT_PARTY: 31445, // 合同主体

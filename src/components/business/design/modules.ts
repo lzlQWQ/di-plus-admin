@@ -265,6 +265,8 @@ export const modules = {
   basicPayMethod: { title: '付款方式', path: '/business/basic/pay-method/list', permission: 'basic:payMethod', source: 'basicPayMethod', extensionOnly: true },
   basicPurpose: { title: '结算用途', path: '/business/basic/purpose/list', permission: 'basic:purpose', source: 'basicPurpose', extensionOnly: true },
   basicTrade: { title: '港口与进出口费用', path: '/business/basic/trade/list', permission: 'basic:trade', source: 'basicTrade', extensionOnly: true },
+  annualPlan: { title: '年度企划', path: '/business/annual/plan/list', permission: 'annual:plan', source: 'annualPlan', extensionOnly: true },
+  annualAllocation: { title: '企划分配', path: '/business/annual/allocation/list', permission: 'annual:allocation', source: 'annualAllocation', extensionOnly: true },
   bidProject: { title: '招投标项目', path: '/business/project/bid/list', permission: 'project:bid', source: 'bidProject', extensionOnly: true },
   cooperationOutsideNote: { title: '外协在外库存台账备注', path: '/business/cooperation/outside/list', permission: 'cooperation:outside', source: 'cooperationOutsideNote', extensionOnly: true },
   costShare: { title: '成本分摊', path: '/business/cost/share/list', permission: 'cost:share', source: 'costShare', extensionOnly: true },

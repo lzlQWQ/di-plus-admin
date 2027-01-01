@@ -49,6 +49,8 @@ import { basicCompanyApi } from '/@/api/business/basic/company/company-api';
 import { productBrandApi } from '/@/api/business/product/brand/brand-api';
 import { productColorApi } from '/@/api/business/product/color/color-api';
 import { productCraftApi } from '/@/api/business/product/craft/craft-api';
+import { annualApi } from '/@/api/business/annual/annual-api';
+import type { Source as AnnualSource } from '/@/api/business/annual/annual-model';
 import { productSizeGroupApi } from '/@/api/business/product/size-group/size-group-api';
 import { productSizePartApi } from '/@/api/business/product/size-part/size-part-api';
 import type { ProductSizePartOptionQueryDTO } from '/@/api/business/product/size-part/size-part-model';
@@ -79,6 +81,8 @@ export interface CommonSelectParams extends Pick<NoticeOptionQuery, 'id' | 'sour
   repairParent?: Id;
   inspectionSource?: string;
   tradeKind?: string;
+  annualSource?: AnnualSource;
+  annualParentId?: Id;
   financeKind?: Kind;
   salesField?: 'customerId' | 'skuId' | 'costMaterialId';
   financeField?: Reference;
@@ -227,6 +231,12 @@ export const COMMON_SELECT_LOADER_MAP = {
     if (params?.includeDisabled !== undefined) query.includeDisabled = params.includeDisabled;
     if (params?.excludeId !== undefined) query.excludeId = params.excludeId;
     return (await customerApi.queryOptions(Object.keys(query).length ? query : undefined)).data;
+  },
+  annualSource: async (params?: CommonSelectParams) => {
+    const source = params?.annualSource;
+    if (!source || (source === 'categoryId' && !params?.annualParentId)) return [];
+    const service = annualApi(source === 'planId' || source === 'designerId' ? 'allocation' : 'plan');
+    return (await service.options(source, params?.keyword, params?.annualParentId)).data;
   },
   productCategory: async () => (await productCategoryApi.queryOptions()).data,
   basicCovenant: async () => (await basicCovenantApi.queryOptions()).data,

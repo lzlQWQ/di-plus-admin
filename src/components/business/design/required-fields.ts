@@ -104,6 +104,10 @@ export function systemFields(resource: string) {
       return ['name', 'kind', 'effectiveDate'];
     case 'financeImportBill':
       return ['number', 'billDate', 'voyage', 'departurePortId', 'arrivalPortId', 'lines'];
+    case 'annualPlan':
+      return ['name', 'productYear', 'seasonId', 'lines'];
+    case 'annualAllocation':
+      return ['planId', 'lines'];
     case 'mpsSample':
       return ['number', 'kind', 'date', 'purpose', 'employeeId', 'warehouseId', 'lotId', 'quantity'];
     case 'mpsOrder':
@@ -226,6 +230,8 @@ export function systemFieldOptions(resource: string, anchors: { value: string; l
     ...(resource === 'supplySchedule' ? { bizDate: '排产日期', productionId: '生产明细', lineId: '生产线', capacity: '日产能', quantity: '排产数量' } : {}),
     ...(resource === 'costShare' ? { subject: '分摊项目', expense: '费用', projects: '制造项目' } : {}),
     ...(resource === 'cuttingPlan' ? { number: '裁剪计划号', mpsLineId: '制单配码行', cutDate: '计划裁剪日', quantity: '计划件数' } : {}),
+    ...(resource === 'annualPlan' ? { name: '企划名称', productYear: '年度', seasonId: '季节', lines: '企划额度' } : {}),
+    ...(resource === 'annualAllocation' ? { planId: '年度企划', lines: '设计师分配' } : {}),
     ...(['supplyHold', 'supplyTransit'].includes(resource) ? { bizDate: '抵扣日期', sourceId: '库存来源', demand: '需求明细', quantity: '抵扣数量' } : {}),
     orderType: '适用订单类型', workflowId: '生产流程',
   };

@@ -60,6 +60,8 @@ export const DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM: Record<string, EnumDefinition<n
   PERSONNEL_EMPLOYEE: { value: 1042, desc: '业务员工', documentHistory: true },
   ATTENDANCE_RECORD: { value: 1043, desc: '考勤与人事', documentHistory: true },
   PERFORMANCE_ACCOUNT: { value: 1044, desc: '绩效与额外奖励', documentHistory: true },
+  ANNUAL_PLAN: { value: 1098, desc: '年度企划', documentHistory: true },
+  ANNUAL_ALLOCATION: { value: 1099, desc: '企划分配', documentHistory: true },
   WORKPAY_SHEET: { value: 1045, desc: '工票计件与工资月结', documentHistory: true },
   QUALITY_PHYSICAL: { value: 1046, desc: '理化待转与物测单', documentHistory: true },
   QUALITY_WORKSHOP: { value: 1047, desc: '车间质检任务', documentHistory: true },

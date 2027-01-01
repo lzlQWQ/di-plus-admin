@@ -75,6 +75,8 @@ export function canReferenceSource(input: string | undefined, user: ReferenceAcc
       return can('stock:otherout:query') && can('stock:finished:query') && can('basic:warehouse:query') && can('mps:order:query');
     case 'productLabel':
       return canQueryItem(user) && can('product:barcode:query');
+    case 'annualAllocation':
+      return can('annual:plan:query') && view('annualPlan', 'number') && view('annualAllocation', 'planId');
     case 'productPattern':
       return canQueryItem(user) && view('productItem', 'code') && view(input, 'itemId');
     case 'productPriceRatio':

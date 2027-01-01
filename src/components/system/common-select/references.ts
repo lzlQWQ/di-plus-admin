@@ -100,6 +100,10 @@ const sources: Record<CommonSelectType, Source> = {
   stockWarningWarehouse: 'basicWarehouse',
   customer: 'customer',
   productCategory: 'productCategory',
+  annualSource: ({ annualSource }) => {
+    if (annualSource === 'middleId' || annualSource === 'categoryId') return 'productCategory';
+    if (annualSource === 'planId') return 'annualPlan';
+  },
   basicCovenant: 'basicCovenant',
   productStandard: 'productStandard',
   productStyle: 'productStyle',
