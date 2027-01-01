@@ -22,6 +22,8 @@ vi.mock('/@/api/business/quality/finished/finished-model', () => ({
   finishedAccess: () => ({ sampleVisible: () => false }), path: '/inspection',
 }));
 vi.mock('/@/components/business/sample/sample-stock.vue', () => ({ default: 'stock' }));
+// 本组只操作转生产窗口，外协加工的编辑器另有独立用例。
+vi.mock('/@/components/business/cooperation/form.vue', () => ({ default: 'cooperation-form' }));
 vi.mock('/@/components/business/sample/list.vue', () => ({
   default: defineComponent({
     props: { embedded: Boolean },
@@ -81,6 +83,7 @@ beforeEach(async () => {
   api.start.mockResolvedValue(undefined);
   root = node('root');
   app = renderer.createApp(Workspace, { kind: 'order' });
+  app.directive('privilege', {});
   for (const name of ['button', 'modal', 'space', 'alert', 'checkbox', 'auto-complete', 'input']) app.component('a-' + name, container(name));
   app.mount(root);
   await settle();

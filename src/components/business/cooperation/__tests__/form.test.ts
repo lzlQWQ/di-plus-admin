@@ -626,6 +626,88 @@ describe('外协单据明细', () => {
     expect(table()['row-selection'].selectedRowKeys).toEqual([]);
   });
 
+  const sample = {
+    id: '9007199254740998', version: 1, number: 'YP22', styleId: '9', styleName: '演示款',
+    factoryId: '16', factoryName: '示例工厂', dueDate: '2099-12-20',
+    lines: [{ id: '9007199254740999', version: 0, color: '灰', size: 'M', quantity: '2' }],
+  };
+  async function openSample() {
+    const context = mount('process');
+    api.getRequest.mockResolvedValueOnce({ data: sample });
+    await context.editor.open({ sample: { id: sample.id, version: sample.version } });
+    await settle();
+    const field = (key: string) => all(context.root).find(el => el.type === 'field' && el.props.field === key)!.props;
+    return { ...context, field };
+  }
+
+  it('样单转入固定工厂和产出，选工序并逐项回读后保留当前草稿', async () => {
+    const { field, root, panel } = await openSample();
+    expect(api.getRequest.mock.calls[0][0]).toBe('/admin/sample/order/' + sample.id + '/processing-source');
+    expect(field('factoryId').readonly).toBe(true);
+    expect(field('quantity').readonly).toBe(true);
+    expect(content(root)).not.toContain('加入批次并继续分配');
+    expect(content(root)).not.toContain('添加明细');
+    await click(root, '保存草稿');
+    expect(api.postRequest).not.toHaveBeenCalled();
+    field('processId').onChange('30', { value: '30', label: '印花' });
+    await settle();
+    const values = {
+      date: panel().draft.date, dueDate: sample.dueDate, factoryId: '16', processId: '30',
+      lines: [{ lineType: 'OUTPUT', styleId: '9', color: '灰', size: 'M', quantity: '2' }],
+    };
+    api.postRequest.mockResolvedValueOnce({ data: '600' });
+    api.getRequest.mockResolvedValueOnce({ data: {
+      ...values, id: '600', version: 0, status: 'DRAFT', sampleOrderId: sample.id, sampleOrderName: sample.number,
+      lines: [{ ...values.lines[0], id: '700', quantity: '2.00000000' }],
+    } });
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    expect(api.postRequest.mock.calls[0].slice(0, 2)).toEqual(['/admin/sample/order/processing-drafts', {
+      id: sample.id, version: 1, lines: [{ id: sample.lines[0].id, version: 0 }], draft: values,
+    }]);
+    expect(api.getRequest.mock.calls.at(-1)?.[0]).toBe('/admin/cooperation/process/600');
+    expect(api.success).toHaveBeenCalledWith('已保存草稿');
+    expect(panel().draft).toMatchObject({ id: '600', version: 0, sampleOrderId: sample.id });
+    expect(panel().dirty).toBe(false);
+    expect(field('processId').readonly).toBe(true);
+  });
+
+  it('样单配码被改动、权限撤回时不能切回普通开单', async () => {
+    const { editor, field, panel, root } = await openSample();
+    field('processId').onChange('30', { value: '30', label: '印花' });
+    panel().draft.lines[0].quantity = '3';
+    await click(root, '保存草稿');
+    expect(api.postRequest).not.toHaveBeenCalled();
+    api.denied.add('sample:order:transferProcess');
+    permissionRevision.value++;
+    await settle();
+    expect(editor.visible).toBe(false);
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+
+  it('加工草稿回读缺失来源时锁住原转单，不宣告成功或重新发送', async () => {
+    const { field, root } = await openSample();
+    field('processId').onChange('30', { value: '30', label: '印花' });
+    api.postRequest.mockResolvedValueOnce({ data: '600' });
+    api.getRequest.mockResolvedValueOnce({ data: { id: '600', version: 0, status: 'DRAFT' } });
+    await click(root, '保存草稿');
+    expect(api.success).not.toHaveBeenCalled();
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('勿重复提交'));
+    expect(content(root)).not.toContain('保存草稿');
+    expect(api.postRequest).toHaveBeenCalledOnce();
+  });
+
+  it('预览期间来源版本变化或目标新增权限撤销，均不能打开来源表单', async () => {
+    const { editor } = mount('process');
+    api.getRequest.mockResolvedValueOnce({ data: { ...sample, version: 2 } });
+    await editor.open({ sample: { id: sample.id, version: sample.version } });
+    expect(editor.visible).toBe(false);
+    api.denied.add('cooperationProcessCreate.size');
+    await editor.open({ sample: { id: sample.id, version: sample.version } });
+    expect(api.getRequest).toHaveBeenCalledOnce();
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+
   const batch = {
     id: '800', version: 8, factoryId: '16', factoryName: 'F16 · 甲厂',
     orders: ['80', '81'].map((id, index) => ({ id, version: 2 + index, number: 'MO' + id, factoryId: '16',

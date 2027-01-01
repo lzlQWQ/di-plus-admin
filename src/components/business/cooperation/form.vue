@@ -29,6 +29,15 @@
           </a-button>
         </template>
         <div :hidden="collapsed">
+          <a-alert
+            v-if="sampleLinked && view('sampleOrderId')"
+            type="info"
+            show-icon
+            :message="'来源样品订单 · ' + (sampleSource?.number || draft.sampleOrderName)"
+            :description="sampleSource
+              ? '请选择外发工序并核对工厂、交期和工价。保存后只生成加工草稿，不自动审核或发出通知。'
+              : '原样单的配码和件数已保留。要更换工厂或工序，请先处理下游单据，再作废后重新转单。'"
+          />
           <a-alert v-if="activeBatch" type="info" show-icon
             :message="'同厂分单 · 第 ' + (queued.length + 1) + ' / ' + activeBatch.origins.length + ' 张'"
             description="逐单核对工序、数量、交期和扩展资料。最后一张统一保存，当前尚未写入。" />
@@ -177,7 +186,7 @@
                 >复制明细</a-button
               >
               <a-button
-                v-if="write('lines')"
+                v-if="write('lines') && !(sampleLinked && tab === 'OUTPUT')"
                 danger
                 data-design-button="移除明细"
                 data-design-trigger="saved"
@@ -364,6 +373,11 @@
   import { useInlineFields } from '/@/components/business/design/inline';
   import type { Module } from '/@/components/business/design/modules';
   import { mainViolation } from '/@/components/business/design/value-rule';
+  import {
+    canTransferProcessing, matchesProcessingDraft, processingRequest, sampleDraft,
+    type ProcessingSource, type SampleRef,
+  } from '/@/api/business/sample/sample-processing';
+  import { sampleProcessingApi } from '/@/api/business/sample/sample-processing-api';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import { coversProduction, matchesSavedDraft, noticeInput, type FactoryBatch, type PreparedProduction, type ProductionOrigin } from './notice-allocation';
@@ -466,6 +480,9 @@
   }
   const can = (key: string) => user.permissionsReady && user.hasPermission(config.permission + key);
   const view = (key: string) => canView(kind, key);
+  const sampleSource = shallowRef<ProcessingSource>();
+  const sampleLinked = computed(() => kind === 'process' && !!(sampleSource.value || original.value?.sampleOrderId));
+  const canProcessSample = () => kind === 'process' && canTransferProcessing(user, view);
   const proofUploading = ref(false);
   const proofFiles = computed<UploadPreviewFile[]>(() => {
     const current = original.value;
@@ -502,18 +519,19 @@
       !readOnly.value &&
       can('query') &&
       (original.value ? status.value === 'DRAFT' && can('update') : can('add')) &&
-      (!(config.source || draft.value.productionId || original.value?.productionId) || can('transfer'))
+      (!(config.source || draft.value.productionId || original.value?.productionId || sampleLinked.value) || can('transfer'))
   );
   const fieldRight = (key: string) => view(key) && user.canEditField(config.resource + (original.value ? '' : 'Create'), key);
   const write = (key: string) => editable.value && fieldRight(key) && (!['productionId', 'mpsId', 'sourceBomId'].includes(key) ||
     (can('transfer') && (kind !== 'material' || (user.hasPermission('order:materialplan:transfer') && user.hasPermission('order:productionorder:transfer')))));
-  const required = (key: string) => config.required.includes(key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
+  const required = (key: string) => config.required.includes(key) || (sampleLinked.value && key === 'processId') || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
   const shown = (key: string) =>
     view(key) &&
     (extra.design.shown(key) || required(key)) &&
     (editable.value || !!extra.design.designing?.value || !!text(draft.value[labelKey(key)])?.trim());
   const noteKeys = ['contractId', 'extraFee', 'remark'];
-  const mainFields = computed(() => config.headers.filter((key) => !noteKeys.includes(key) && shown(key)));
+  const mainFields = computed(() => config.headers.filter((key) => !noteKeys.includes(key) && shown(key) &&
+    (!sampleLinked.value || !['productionId', 'mpsId'].includes(key))));
   const notesFields = computed(() => config.headers.filter((key) => noteKeys.includes(key) && shown(key)));
   const summary = computed(() =>
     mainFields.value
@@ -660,6 +678,7 @@
   const columns = computed(() => [...lineColumns.value, ...lineReferences.value, ...stockReferences.value, ...planReferences.value]);
   const mayAppend = computed(
     () =>
+      (!sampleLinked.value || tab.value === 'BOM') &&
       write('lines') &&
       write('lineType') &&
       write('quantity') &&
@@ -691,9 +710,11 @@
     key !== 'amount' &&
     !(config.outside && key === 'stockId') &&
     key !== reference &&
+    !(sampleLinked.value && tab.value !== 'BOM' && ['styleId', 'quantity', 'color', 'size'].includes(key)) &&
     !(sourced.value && ['styleId', 'materialId', 'po', 'color', 'size', 'spec'].includes(key));
   const hint = computed(() => {
     if (!editable.value) return '';
+    if (sampleLinked.value && tab.value === 'OUTPUT') return '样单配码和件数不可改动，可填写加工价并另录用料。';
     if (!mayAppend.value) return '缺少明细新增所需的字段权限';
     if (tab.value === 'BOM') return '填写本单耗用的面辅料总量，作为领料依据。用料不计入产出合计。';
     if (kind === 'material' && source.value) return '按同一生产订单的用料带入，审核时按公司设置校验累计量。移除全部产出可换单。';
@@ -806,6 +827,9 @@
     }
   });
   function headerLocked(key: string) {
+    if (sampleLinked.value && (['productionId', 'mpsId'].includes(key) ||
+        (key === 'factoryId' && !!(sampleSource.value?.factoryId || original.value)) ||
+        (key === 'processId' && !!original.value))) return true;
     if (activeBatch.value && ['productionId', 'factoryId', 'mpsId'].includes(key)) return true;
     if (kind === 'material' && key === 'productionId') return true;
     if (returning && key === 'sourceId' && !write('warehouseId')) return true;
@@ -938,6 +962,7 @@
     extra.design.queue('详情·复制明细');
   }
   function removable(rows: Line[]) {
+    if (sampleLinked.value && rows.some(row => row.lineType !== 'BOM')) return false;
     const prior = new Map((original.value?.lines ?? []).map((row) => [row.id, row]));
     return rows.every((row) => !row.id || config.columns.every((key) => prior.get(row.id)?.[key] == null || write(key)));
   }
@@ -962,6 +987,7 @@
     );
   }
   function reset() {
+    sampleSource.value = undefined;
     activeBatch.value = undefined;
     savedIssue.value = '';
     priceScope.value = undefined;
@@ -998,6 +1024,7 @@
     ids?: string[];
     production?: ProductionOrigin;
     productionBatch?: FactoryBatch;
+    sample?: SampleRef;
   };
   async function loadSource(origin: ProductionOrigin, token: number): Promise<PreparedProduction | undefined> {
     const current = () => token === epoch && isCurrentSession(session) && write('productionId') && can('transfer');
@@ -1079,6 +1106,9 @@
     if (busy.value || !can('query')) return;
     if (visible.value && !(await requestClose())) return;
     if (busy.value || visible.value || !can('query')) return;
+    if (input.sample && (!canProcessSample() || input.id || input.copy || input.sourceId || input.production ||
+        input.productionBatch || input.readOnly || !/^[1-9]\d{0,18}$/.test(input.sample.id) ||
+        !Number.isSafeInteger(input.sample.version) || input.sample.version < 0)) return;
     const creating = !input.id || input.copy;
     if (creating) {
       if (!can('add') || (config.source && !can('transfer'))) return;
@@ -1097,6 +1127,12 @@
       const record = input.id ? (await api.detail(input.id)).data : undefined;
       if (token !== epoch || !isCurrentSession(session) || !can('query')) return;
       if (input.id && (!record || record.id !== input.id)) return;
+      if (input.copy && record?.sampleOrderId) {
+        message.warning('样单转入的加工单不能复制来源，请在样品订单中重新核对');
+        return;
+      }
+      const preview = input.sample ? (await sampleProcessingApi.source(input.sample.id)).data : undefined;
+      if (token !== epoch || !isCurrentSession(session) || !can('query') || (input.sample && !canProcessSample())) return;
       await extra.load(creating ? undefined : record?.id, creating ? undefined : record?.version);
       if (token !== epoch || !isCurrentSession(session) || !can('query')) return;
       if (!extra.ready.value || extra.problem.value) {
@@ -1127,6 +1163,18 @@
         if (write('date')) draft.value.date = dayjs().format('YYYY-MM-DD');
         if (write('dueDate') && text(draft.value.dueDate) && text(draft.value.dueDate)! < dayjs().format('YYYY-MM-DD'))
           draft.value.dueDate = undefined;
+        if (input.sample) {
+          const seed = sampleDraft(preview, input.sample, dayjs().format('YYYY-MM-DD'));
+          if (!canProcessSample() || !seed || !preview) {
+            message.warning('样品订单版本、配码或权限已变化，请刷新后重新选择');
+            reset();
+            return;
+          }
+          // 锁定产出行，不阻止工价、用料和新单自己的动态字段填写。
+          sampleSource.value = preview;
+          draft.value = seed;
+          if (!seed.dueDate) message.info('原样单交期已过，请重新填写加工交期');
+        }
         draft.value.lines ??= [];
         if (input.sourceId && config.source) {
           // 从列表转单时只用旧单号缩小查询，按目标单据当前可选的来源主键重新核对。
@@ -1287,7 +1335,7 @@
     return extra.attach(payload);
   }
   const canAllocate = computed(() =>
-    kind === 'process' && !original.value && ['productionId', 'factoryId', 'processId', 'lines', 'quantity', 'productionLineId'].every(write)
+    kind === 'process' && !sampleLinked.value && !original.value && ['productionId', 'factoryId', 'processId', 'lines', 'quantity', 'productionLineId'].every(write)
   );
   function groupKey(body: DocumentRow) {
     return [body.productionId, body.mpsId, body.processId, body.factoryId].join('|');
@@ -1432,6 +1480,7 @@
   function lockSaved(issue: string) {
     // 写入已完成或结果待核对。不能沿用原草稿、旧版本或创建权限继续提交。
     activeBatch.value = undefined;
+    sampleSource.value = undefined;
     savedIssue.value = issue;
     readOnly.value = true;
     checked.value = [];
@@ -1519,6 +1568,12 @@
       }
       const body = buildPayload();
       if (!body || !editable.value || !isCurrentSession(session)) return;
+      const preview = sampleSource.value;
+      const request = preview && processingRequest(preview, body);
+      if (preview && (!request || !canProcessSample() || original.value || queued.value.length || activeBatch.value)) {
+        message.warning('请核对样单配码、工厂、外发工序、交期和授权后再保存');
+        return false;
+      }
       const drafts = [...queued.value.map(row => row.body), body];
       const count = drafts.length;
       const batch = activeBatch.value;
@@ -1531,7 +1586,17 @@
       let id: string | undefined;
       let verified: DocumentRow | undefined;
       try {
-        if (count > 1) {
+        if (preview && request) {
+          // 此路径严禁降级为普通加工单新增。提交成功后先读回当前草稿，再切换到普通编辑。
+          const result = await sampleProcessingApi.save(request, extra.design.actionConfig());
+          if (token !== epoch || !isCurrentSession(session)) return false;
+          id = result?.data;
+          if (typeof id === 'string' && /^[1-9]\d{0,18}$/.test(id) && canProcessSample()) {
+            const data = await api.detail(id).then(row => row.data).catch(() => undefined);
+            if (token !== epoch || !isCurrentSession(session)) return false;
+            if (canProcessSample() && matchesProcessingDraft(data, id, preview, request)) verified = data;
+          }
+        } else if (count > 1) {
           if (!validGroup(body)) return;
           const result = await api.allocate(drafts, extra.design.actionConfig(), batch?.payload);
           if (token !== epoch || !isCurrentSession(session)) return false;
@@ -1558,6 +1623,10 @@
       queued.value = [];
       activeBatch.value = undefined;
       emit('saved');
+      if (preview && (!id || !verified || !canProcessSample())) {
+        lockSaved('样单转外协回执或明细未完成核对，请在外协加工单列表确认，勿重复提交。');
+        return false;
+      }
       if (count > 1 && (!id || (batch && !verified))) {
         lockSaved('批量保存回执或逐单核对未完成，请在列表按生产单核对，勿重复提交。');
         return false;
@@ -1568,6 +1637,7 @@
         lockSaved(count > 1 ? '批量保存后未能读取完整详情，请在列表核对，勿重复提交。' : result + '，未能读取最新详情，请从列表重新打开。');
         return false;
       }
+      if (preview) sampleSource.value = undefined;
       busy.value = false;
       await nextTick();
       if (token !== epoch || !isCurrentSession(session)) return false;
@@ -1616,6 +1686,7 @@
       user.permissionsReady,
       user.loginStamp,
       factoryBatchRights(),
+      canProcessSample(),
       user.permissionVersion,
       user.fieldPermissionMap,
       can('query'),

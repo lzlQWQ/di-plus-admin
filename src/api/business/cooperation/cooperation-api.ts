@@ -276,6 +276,7 @@ export function canView(kind: Kind, key: string): boolean {
   if (!can(kind, 'query') || !field(meta.resource, key)) return false;
   if (key === 'customerId') return (kind === 'buyin' || kind === 'processin') && reference('stock:sale', 'stockSale', 'customerId') &&
     reference('customer:archive', 'customer', 'name');
+  if (key === 'sampleOrderId') return kind === 'process' && reference('sample:order', 'sampleOrder', 'number', 'status');
   if (key === 'financeApproved') return kind === 'buyin' || kind === 'processin';
   if (meta.bom && (key === 'lines' || meta.columns.includes(key)) && !field(meta.resource, 'lineType')) return false;
   if ((meta.columns.includes(key) || ['amount', 'available', 'stockId'].includes(key)) && !field(meta.resource, 'lines')) return false;
