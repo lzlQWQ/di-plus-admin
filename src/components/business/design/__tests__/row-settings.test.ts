@@ -3,15 +3,15 @@ import * as Vue from 'vue';
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { all, container, node, renderer, settle } from '/@/test-utils/renderer';
+import { all, click, container, node, renderer, settle } from '/@/test-utils/renderer';
 import { designKey, type provideDesign } from '../page-design';
 import { provideRowSheet, type DetailRow } from '../row-columns';
 import RowSettings from '../row-settings.vue';
 
-const state = vi.hoisted(() => ({ confirm: vi.fn(), warn: vi.fn(), upload: vi.fn(), success: vi.fn() }));
-vi.mock('/@/lib/axios', () => ({ postRequest: state.upload }));
+const state = vi.hoisted(() => ({ confirm: vi.fn(), warn: vi.fn(), download: vi.fn(), upload: vi.fn(), success: vi.fn() }));
+vi.mock('/@/lib/axios', () => ({ postRequest: state.upload, getDownload: state.download }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => 1, isCurrentSession: () => true }));
-vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => ({ hasPermission: () => true }) }));
+vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => ({ hasPermission: (key: string) => key !== revoked.value }) }));
 vi.mock('ant-design-vue', () => ({ Modal: { confirm: state.confirm }, message: { warning: state.warn, success: state.success } }));
 vi.mock('@ant-design/icons-vue', () => ({ TableOutlined: () => null }));
 vi.mock('../design-tools.vue', () => ({ default: { render: () => null } }));
@@ -31,12 +31,17 @@ if (!component.render && component.ssrRender) {
   component.render = new Function('Vue', template.code)(Vue);
 }
 
+const revoked = Vue.ref('');
 let unmount: () => void;
-afterEach(() => unmount?.());
+afterEach(() => {
+  unmount?.();
+  revoked.value = '';
+});
 function mount(group = 'lines', resource = 'productionOrder', duplicate = false) {
   const root = node('root');
   const layoutStale = Vue.ref(false);
   const draft = Vue.reactive({ id: '1', version: 3, lines: [{ id: '2' }, { id: '3' }] as DetailRow[] });
+  if (group !== 'lines' && group !== 'poRows') Reflect.set(draft, group, draft.lines);
   const fields = Vue.ref(['ext_a', 'ext_b'].map(code => ({
     field: { code, anchor: 'rows.' + group, active: true }, edit: true, create: false,
   })));
@@ -53,7 +58,10 @@ function mount(group = 'lines', resource = 'productionOrder', duplicate = false)
     },
   });
   app.provide(Vue.ssrContextKey, { modules: new Set() });
-  for (const name of ['a-button', 'a-dropdown', 'a-menu', 'a-menu-item']) app.component(name, container(name));
+  for (const name of ['a-button', 'a-menu', 'a-menu-item']) app.component(name, container(name));
+  app.component('a-dropdown', Vue.defineComponent({
+    setup: (_props, { slots }) => () => Vue.h('a-dropdown', [...(slots.default?.() ?? []), ...(slots.overlay?.() ?? [])]),
+  }));
   app.mount(root);
   unmount = () => app.unmount();
   function importSheet() {
@@ -62,11 +70,57 @@ function mount(group = 'lines', resource = 'productionOrder', duplicate = false)
     return input.props.onChange();
   }
   const hasExcel = () => all(root).some(item => item.type === 'input');
-  return { fields, draft, importSheet, layoutStale, hasExcel };
+  return { fields, draft, importSheet, layoutStale, hasExcel, root };
 }
 
 const result = { data: { '2': { ext_a: ['蓝色'] } } };
 describe('明细表格工作簿', () => {
+  const cases = [
+    ['workstationPlan', 'workstation/plan', 'workstation:plan', 'lines'],
+    ['annualPlan', 'annual/plan', 'annual:plan', 'lines'],
+    ['annualAllocation', 'annual/allocation', 'annual:allocation', 'lines'],
+    ['materialPricing', 'material/pricing', 'material:pricing', 'parts'],
+    ['materialProcess', 'material/process', 'material:process', 'steps'],
+    ['materialProcess', 'material/process', 'material:process', 'materials'],
+    ['materialProcess', 'material/process', 'material:process', 'crafts'],
+  ] as const;
+
+  it.each(cases)('%s 工作簿使用原页面和已保存的稳定行键，确认前撤销导入权时不得回填', async (resource, path, permission, group) => {
+    const view = mount(group, resource);
+    const base = '/admin/' + path + '/1/row-fields/';
+    await click(view.root, '导出已保存的动态列');
+    expect(state.download).toHaveBeenCalledWith(base + 'export', { section: group });
+    view.draft.lines[0].id = '9007199254740993';
+    state.upload.mockResolvedValueOnce({ data: { '9007199254740993': { ext_a: ['试填'] } } });
+    await view.importSheet();
+    expect(state.upload).toHaveBeenCalledWith(base + 'import?section=' + group, expect.any(FormData));
+    expect((state.upload.mock.lastCall?.[1] as FormData).get('file')).toBeInstanceOf(Blob);
+    expect(state.confirm).toHaveBeenCalledOnce();
+    revoked.value = permission + ':import';
+    await settle();
+    state.confirm.mock.lastCall![0].onOk();
+    expect(view.draft.lines[0].rowExtensions).toBeUndefined();
+    expect(state.success).not.toHaveBeenCalled();
+    await view.importSheet();
+    expect(state.upload).toHaveBeenCalledOnce();
+    expect(state.warn).toHaveBeenCalled();
+  });
+
+  it.each(cases)('%s 允许单独导入到草稿，禁止返回错误的行号', async (resource, _path, permission, group) => {
+    revoked.value = permission + ':export';
+    const view = mount(group, resource);
+    view.draft.lines[0].id = '9007199254740993';
+    state.upload.mockResolvedValueOnce({ data: { '9007199254740992': { ext_a: ['错行'] } } });
+    await view.importSheet();
+    expect(state.confirm).not.toHaveBeenCalled();
+    state.upload.mockResolvedValueOnce({ data: { '9007199254740993': { ext_a: ['试填'] } } });
+    await view.importSheet();
+    state.confirm.mock.lastCall![0].onOk();
+    expect(view.draft.lines[0].rowExtensions).toEqual({ ext_a: ['试填'] });
+    expect(view.draft.lines[1].rowExtensions).toBeUndefined();
+    expect(state.download).not.toHaveBeenCalled();
+  });
+
   it('凭证分录使用记账接口，页面财务路由不代替业务接口', async () => {
     const view = mount('lines', 'financeVoucher');
     state.upload.mockResolvedValueOnce(result);
