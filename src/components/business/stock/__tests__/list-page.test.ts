@@ -63,6 +63,10 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({ setup: () => () => null }),
 }));
 const approved = { id: '9007199254740993123', number: 'X-002', version: 0, status: 'APPROVED' };
+const impact = ({ id, version }: { id: string; version: number }) => ({
+  ok: true,
+  data: { id, version, lineCount: 1, followUp: 'VOID_TO_RELEASE', statusAfter: 'APPROVED' },
+});
 const data = (number: string) => ({ data: { list: [{ ...approved, number }], total: 100 } });
 let cleanup: (() => void) | undefined;
 async function mount(kind: Kind = 'transfer') {
@@ -133,11 +137,32 @@ describe('库存列表交互', () => {
     const { root, find } = await mount();
     find('table').rowSelection.onChange(rows.map((row) => row.id));
     await settle();
+    if (action === 'reverse') {
+      for (const row of rows) mocks.page.mockResolvedValueOnce(impact(row));
+    }
     await click(root, label);
+    if (action === 'reverse') {
+      expect(mocks.page.mock.calls.filter(([url]) => url.endsWith('/reverse-impact'))).toEqual(
+        rows.map(({ id, version }) => ['/admin/stock/transfer/' + id + '/reverse-impact', { version }]),
+      );
+    }
     expect(mocks.post).toHaveBeenCalledTimes(1);
     expect(mocks.post).toHaveBeenCalledWith('/admin/stock/transfer/batch-transitions/' + action, {
       documents: rows.map(({ id, version }) => ({ id, version })),
     });
+  });
+
+  it('后一张调拨单影响核对版本已变，整批均不发起冲销', async () => {
+    const first = { ...approved, status: 'POSTED' };
+    const second = { ...first, id: '9007199254740993124', version: 9 };
+    mocks.page.mockResolvedValueOnce({ data: { list: [first, second], total: 2 } });
+    const { root, find } = await mount();
+    find('table').rowSelection.onChange([first.id, second.id]);
+    await settle();
+    mocks.page.mockResolvedValueOnce(impact(first)).mockResolvedValueOnce(impact({ ...second, version: 10 }));
+    await click(root, '冲销');
+    expect(mocks.page).toHaveBeenCalledWith('/admin/stock/transfer/' + second.id + '/reverse-impact', { version: 9 });
+    expect(mocks.post).not.toHaveBeenCalled();
   });
 
   it('多张调拨提交结果未明时刷新状态，不逐单重放', async () => {
