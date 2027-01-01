@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { nextTick, reactive, ssrContextKey } from 'vue';
 import { node, renderer } from '/@/test-utils/renderer';
+import { applyPageSettings, PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
 import Form from '../form.vue';
 import type { Item, Saved, Sheet } from '/@/api/business/workpay/sheet/sheet-model';
 
 const api = vi.hoisted(() => ({
   save: vi.fn(), detail: vi.fn(), load: vi.fn(), success: vi.fn(), warning: vi.fn(), reload: vi.fn(),
   reset: vi.fn(), restore: vi.fn(), active: true, denied: new Set<string>(),
-  adjust: vi.fn(), tickets: vi.fn(), reference: vi.fn(), resources: new Set<string>(),
+  adjust: vi.fn(), tickets: vi.fn(), payable: vi.fn(), reference: vi.fn(), resources: new Set<string>(),
 }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
@@ -32,6 +33,7 @@ vi.mock('/@/components/business/design/inline', () => ({
   }),
 }));
 vi.mock('/@/api/business/workpay/sheet/sheet-api', () => ({ workpayApi: api }));
+vi.mock('/@/api/business/workpay/hours/hours-api', () => ({ workHoursApi: { payable: api.payable } }));
 vi.mock('/@/api/business/cutting/plan/plan-api', () => ({ cuttingApi: { tickets: api.tickets } }));
 vi.mock('/@/api/business/quality/workshop/workshop-api', () => ({ workshopApi: {} }));
 vi.mock('/@/api/business/dispatch/dispatch-api', () => ({ dispatchApi: {} }));
@@ -52,6 +54,7 @@ interface State {
   sourceFields: { companyDisplay: (row: Item) => string }[];
   sourceNote: (id: string) => string | undefined;
   lookup: (row: Item, keyword?: string) => Promise<void>;
+  moreTimed: (row: Item, event: Event) => void;
   choose: (row: Item, id: string, option: Choice) => void;
   chooseKind: (row: Item, kind: Item['kind']) => void;
   remove: (row: Item) => void;
@@ -199,6 +202,45 @@ function defer<T>() {
   const promise = new Promise<T>((accept) => { resolve = accept; });
   return { resolve, promise };
 }
+
+it('计时工单滚动续页沿用首次页长，换词重查按新配置，末页和撤权后不再请求', async () => {
+  const snapshot = { defaultSize: PAGE_SIZE, options: PAGE_SIZE_OPTIONS.map(Number) };
+  const options = [5, 10];
+  const rows = Array.from({ length: 6 }, (_, index) => ({
+    id: String(index + 31), number: 'DEMO-' + index, workDate: '2027-01-08',
+    hours: '2', price: '3', taskName: '点件', version: 0,
+  }));
+  const scroll = { target: { scrollTop: 92, clientHeight: 100, scrollHeight: 200 } } as unknown as Event;
+  try {
+    applyPageSettings({ defaultSize: 5, options });
+    const form = mount();
+    await form.showModal();
+    Object.assign(form.draft, { month: saved.month, employeeId: saved.employeeId });
+    await settle();
+    const row = form.draft.items![0];
+    form.chooseKind(row, 'TIMED');
+    api.payable.mockResolvedValueOnce({ data: { total: 6, list: rows.slice(0, 5) } })
+      .mockResolvedValueOnce({ data: { total: 6, list: rows.slice(5) } })
+      .mockResolvedValueOnce({ data: { total: 11, list: rows.slice(0, 1) } });
+    await form.lookup(row, '点件');
+    expect(form.choices).toHaveLength(5);
+    applyPageSettings({ defaultSize: 10, options });
+    form.moreTimed(row, scroll);
+    await settle();
+    expect(form.choices.map((c) => c.value)).toEqual(rows.map((r) => r.id));
+    form.moreTimed(row, scroll);
+    expect(api.payable).toHaveBeenCalledTimes(2);
+    await form.lookup(row, 'DEMO-0');
+    api.denied.add('workpay:hours:pay');
+    form.moreTimed(row, scroll);
+    await settle();
+    expect(api.payable.mock.calls.map(([q]) => [q.keyword, q.pageNum, q.pageSize]))
+      .toEqual([['点件', 1, 5], ['点件', 2, 5], ['DEMO-0', 1, 10]]);
+  } finally {
+    applyPageSettings(snapshot);
+    api.payable.mockReset();
+  }
+});
 
 it('同号工票按各自父计划读取候选和明细，提交只带工票主键', async () => {
   const { form, row } = await beginCut();
