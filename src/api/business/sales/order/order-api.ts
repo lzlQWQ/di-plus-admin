@@ -30,6 +30,8 @@ export const salesApi = {
   production: (id: Id) => response<ProductionLink[]>(getRequest(`${base}/${id}/production`)),
   delivery: (id: Id) => response<SalesDelivery[]>(getRequest(`${base}/${id}/delivery`)),
   produce: ({ id, version }: SalesOrder) => response<Id>(postRequest(`${base}/produce`, { id, version })),
+  produceStyles: ({ id, version }: SalesOrder, lineIds: Id[]) =>
+    response<Id>(postRequest(`${base}/style-productions`, { id, version, lineIds })),
   adjust: ({ id, version }: SalesOrder, lineId: Id, key: 'quantity' | 'price', value: string) =>
     response<Id>(putRequest(`${base}/adjust`, { id, version, lineId, [key]: value })),
   options: (field: Reference, keyword?: string, id?: Id) =>

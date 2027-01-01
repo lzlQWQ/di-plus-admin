@@ -3,6 +3,7 @@ import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { useUserStore } from '/@/store/modules/system/user';
 import { displayDecimal } from '/@/lib/decimal';
 import { skuAccess } from '/@/components/business/product/sku/access';
+import type { Id } from '/@/types/id';
 import type { Action, LineAction, SalesCost, SalesDelivery, SalesOrder, SalesLine } from '/@/api/business/sales/order/order-model';
 
 export const meta = {
@@ -86,6 +87,18 @@ export const costKeys = ['costMaterialId', 'costItem', 'costQuantity', 'costPric
 export const numeric = new Set(['quantity', 'price', 'amount', 'used', 'available', 'totalQuantity', 'totalAmount', 'costQuantity', 'costPrice', 'costAmount']);
 export const labelKey = (field: string) => (field === 'customerId' ? 'customerName' : field);
 export const mandatory = (field: string) => meta.required.some((k) => k === field);
+
+/** 整单用空数组表示。无效勾选不能退回整单，只把当前单真实行键交给服务端按款归组。 */
+export function productionSelection(order: SalesOrder | undefined, checked: readonly Id[], canChoose: boolean): Id[] | undefined {
+  if (!order?.id || order.version == null || !order.lines?.length || (order.status !== 'APPROVED' && order.status !== 'SUBMITTED')) return;
+  if (!checked.length) return order.status === 'APPROVED' ? [] : undefined;
+  const keys = new Set(checked);
+  if (!canChoose || keys.size !== checked.length || keys.size > 500) return;
+  const selected = order.lines.filter((line) => line.id && keys.has(line.id));
+  if (selected.length !== checked.length || selected.some((line) => line.styleApproved !== 'true' || line.lineClosed !== 'false')) return;
+  const ids = selected.map((line) => line.id!);
+  return new Set(ids).size === keys.size ? ids : undefined;
+}
 
 export function useSalesAccess() {
   const user = useUserStore();

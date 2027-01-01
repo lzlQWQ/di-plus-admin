@@ -14,7 +14,7 @@ import Delivery from '../delivery.vue';
 import ReferenceValues from '/@/components/business/design/reference-values.vue';
 import type { ReferenceColumn } from '/@/components/business/design/reference-fields';
 import type { SalesCost, SalesDelivery, SalesLine } from '/@/api/business/sales/order/order-model';
-import { amounts, costSummary, deliveryTotals, numberIssue, useSalesAccess, quotaIds } from '../access';
+import { amounts, costSummary, deliveryTotals, numberIssue, productionSelection, useSalesAccess, quotaIds } from '../access';
 import { salesApi } from '/@/api/business/sales/order/order-api';
 
 const api = vi.hoisted(() => ({
@@ -795,6 +795,74 @@ describe('销售订单', () => {
     panel().draft.lines[0].po = '另一批';
     quote.onApply('8');
     expect(panel().draft.lines[0].price).toBe(line.price);
+  });
+  it('按款转生产要求本单唯一有效明细，未审、关闭、隐藏、过期及未选行不能退回整单', () => {
+    const approved = { ...line, styleApproved: 'true', lineClosed: 'false' };
+    const target = { ...record, status: 'SUBMITTED', lines: [approved] };
+    expect(productionSelection(target, [line.id], true)).toEqual([line.id]);
+    expect(productionSelection(target, [], true)).toBeUndefined();
+    expect(productionSelection(target, [line.id], false)).toBeUndefined();
+    expect(productionSelection(target, [line.id, line.id], true)).toBeUndefined();
+    expect(productionSelection(target, ['99'], true)).toBeUndefined();
+    expect(productionSelection({ ...target, status: 'DRAFT' }, [line.id], true)).toBeUndefined();
+    for (const changed of [{ styleApproved: 'false' }, { lineClosed: 'true' }, { lineClosed: undefined }, { styleApproved: undefined }]) {
+      expect(productionSelection({ ...target, lines: [{ ...approved, ...changed }] }, [line.id], true)).toBeUndefined();
+    }
+    const complete = { ...target, status: 'APPROVED' };
+    expect(productionSelection(complete, [], false)).toEqual([]);
+    expect(productionSelection(complete, ['99'], true)).toBeUndefined();
+    expect(productionSelection(complete, [line.id], false)).toBeUndefined();
+  });
+  it('已提交单无审核或配货权仍可单独选已审核的款转生产，提交原行键后回读新版本', async () => {
+    api.denied.add('sales:order:approve');
+    api.denied.add('sales:order:unapprove');
+    api.denied.add('sales:order:transfer');
+    const approved = { ...line, styleApproved: 'true', lineClosed: 'false' };
+    const target = { ...record, status: 'SUBMITTED', lines: [approved, { ...approved, id: '89', skuId: '59', styleApproved: 'false' }] };
+    const { editor, root } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: target }).mockResolvedValueOnce({ data: { ...target, version: 1 } });
+    api.confirm.mockReturnValue({ destroy: vi.fn() });
+    await editor.showModal(id);
+    await settle();
+    const table = all(root).find((item) => item.type === 'table')!.props;
+    (table.rowSelection || table['row-selection']).onChange([line.id]);
+    await settle();
+    await click(root, '按款转生产');
+    expect(api.confirm.mock.calls[0][0].title).toContain('筛选外明细');
+    await api.confirm.mock.calls[0][0].onOk();
+    expect(api.postRequest).toHaveBeenCalledTimes(1);
+    expect(api.postRequest).toHaveBeenCalledWith(base + '/style-productions', { id, version: 0, lineIds: [line.id] });
+    expect(api.getRequest).toHaveBeenCalledTimes(2);
+  });
+  it('打开按款转生产确认后勾选发生变化，不回退到整单转产', async () => {
+    const target = { ...record, status: 'APPROVED', lines: [{ ...line, styleApproved: 'true', lineClosed: 'false' }] };
+    const { editor, root } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: target });
+    api.confirm.mockReturnValue({ destroy: vi.fn() });
+    await editor.showModal(id);
+    await settle();
+    const table = all(root).find((item) => item.type === 'table')!.props;
+    const selection = table.rowSelection || table['row-selection'];
+    selection.onChange([line.id]);
+    await settle();
+    await click(root, '按款转生产');
+    selection.onChange([]);
+    await settle();
+    await api.confirm.mock.calls[0][0].onOk();
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+  it('整单已审核且未勾选时仍走原转产接口，无款审查看权不暴露按款入口', async () => {
+    api.denied.add('salesOrder.styleApproved');
+    const target = { ...record, status: 'APPROVED', lines: [{ ...line, lineClosed: 'false' }] };
+    const { editor, root } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: target }).mockResolvedValueOnce({ data: { ...target, version: 1 } });
+    api.confirm.mockReturnValue({ destroy: vi.fn() });
+    await editor.showModal(id);
+    await settle();
+    await click(root, '手工转生产');
+    await api.confirm.mock.calls[0][0].onOk();
+    expect(api.postRequest).toHaveBeenCalledWith(base + '/produce', { id, version: 0 });
+    expect(api.getRequest).toHaveBeenCalledTimes(2);
   });
   it('已审单按款财审只带所选行主键，完成后重载原单', async () => {
     const target = { ...record, status: 'APPROVED', lines: [{ ...line, styleFinanceApproved: 'false' }] };

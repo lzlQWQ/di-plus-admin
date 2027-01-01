@@ -134,7 +134,10 @@
           <p v-if="editable" class="hint">
             {{ mayAppend ? '每行选择一个款色尺码，同一 PO 可分多行录入。保存后审核，审核通过才能配货。' : '缺少新增明细所需的字段权限' }}
           </p>
-          <p v-else-if="status === 'SUBMITTED' && reviews.length" class="hint">勾选任一明细即审核同款全部颜色、尺码及 PO。全部款通过后，按公司设置执行转产与配货。</p>
+          <p v-else-if="status === 'SUBMITTED' && (reviews.length || mayChooseProduction)" class="hint">
+            勾选任一明细代表同款全部颜色、尺码及 PO，包括筛选外的行。<template v-if="mayChooseProduction">已审核的款可先转生产。</template>
+            全部款通过后按公司设置转产与配货，已转产明细不会重复下达。
+          </p>
           <p v-else-if="transferable" class="hint">未勾选时带入筛选结果内的可配明细。配货草稿会占用余量，销售出库承接同一额度。</p>
           <RecordTable
             @column-visibility="lineAnchors.changed"
@@ -148,7 +151,7 @@
             @query-change="queryChanged"
             :pagination="false"
             :row-selection="
-              write('lines') || transferable || reviews.length ? { selectedRowKeys: checked, preserveSelectedRowKeys: true, onChange: select } : undefined
+              write('lines') || transferable || reviews.length || mayChooseProduction ? { selectedRowKeys: checked, preserveSelectedRowKeys: true, onChange: select } : undefined
             "
             :scroll="{ x: 'max-content', y: collapsed ? 'max(260px,calc(100dvh - 350px))' : 'max(240px,calc(100dvh - 500px))' }"
             size="small"
@@ -296,7 +299,13 @@
             >{{ actions[op] }}</a-button
           >
           <a-button v-if="canTrace" :disabled="locked || dirty" data-design-button="关联生产单" @click="traceProduction">关联生产单</a-button>
-          <a-button v-if="mayProduce" :disabled="locked || dirty" data-design-button="手工转生产" @click="produce">手工转生产</a-button>
+          <a-button
+            v-if="mayProduce"
+            :disabled="locked || dirty || !productionKeys"
+            :title="!productionKeys ? '请勾选已通过款审、未关闭的明细' : undefined"
+            data-design-button="手工转生产"
+            @click="produce"
+          >{{ checked.length || status === 'SUBMITTED' ? '按款转生产' : '手工转生产' }}</a-button>
           <a-button v-if="mayDeliver" :disabled="locked || dirty" data-design-button="销售交付跟踪" @click="traceDelivery">销售交付跟踪</a-button>
           <a-button v-if="transferable" type="primary" :disabled="locked || !matched.length" data-design-button="转配货" @click="transfer(original, checked)"
             >转配货{{ checked.length ? '（' + checked.length + ' 行）' : '' }}</a-button
@@ -416,6 +425,7 @@
   import {
     actions,
     lineActions,
+    productionSelection,
     costKeys,
     costSummary,
     reviewLabel,
@@ -486,7 +496,7 @@
     return trackKeys.get(row)!;
   }
   function select(keys: Id[]) {
-    if (!busy.value && (write('lines') || transferable.value || reviews.value.length)) checked.value = keys;
+    if (!busy.value && (write('lines') || transferable.value || reviews.value.length || mayChooseProduction.value)) checked.value = keys;
   }
   const selected = computed(() => lines.value.filter((row) => checked.value.includes(rowKey(row))));
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
@@ -1014,20 +1024,29 @@
     !!original.value && hasSources(original.value) && view('number') && user.hasPermission('order:productionorder:query')
       && ['orderNo', 'status'].every((key) => user.canViewField('productionOrder', key))
   );
-  const mayProduce = computed(() => canTrace.value && status.value === 'APPROVED' && can('produce') &&
-    ['date', 'dueDate', 'quantity', 'po', 'price', 'lineClosed'].every(view) && user.hasPermission('order:productionorder:add'));
+  const productionAccess = computed(() => canTrace.value && can('produce') && user.hasPermission('order:productionorder:add') &&
+    ['date', 'dueDate', 'quantity', 'po', 'price', 'lineClosed'].every(view));
+  const mayChooseProduction = computed(() => productionAccess.value && view('styleApproved') &&
+    (status.value === 'APPROVED' || status.value === 'SUBMITTED'));
+  const mayProduce = computed(() => mayChooseProduction.value || (productionAccess.value && status.value === 'APPROVED'));
+  const productionKeys = computed(() => productionSelection(original.value, checked.value, mayChooseProduction.value));
   const mayDeliver = computed(() => !!original.value && hasSources(original.value) && can('delivery') &&
     ['number', 'status', 'quantity'].every(view) && user.hasPermission('basic:warehouse:query') &&
     ['allocate', 'sale'].some((kind) => user.hasPermission('stock:' + kind + ':query')));
   function produce() {
     const row = original.value;
-    if (!row || !mayProduce.value || locked.value || dirty.value) return;
+    const ids = productionKeys.value;
+    if (!row || !ids || !mayProduce.value || locked.value || dirty.value) return;
     const token = epoch;
-    ask('按整单款号生成生产草稿？已有有效转产、通知占用或关闭明细时将停止。', async () => {
-      if (!mayProduce.value || dirty.value || locked.value) return;
+    const scope = ids.length ? '勾选了 ' + ids.length + ' 行，将下达所选款的全部颜色、尺码和 PO，包括筛选外明细。' : '将下达整单所有款号。';
+    ask('确认将「' + title.value + '」转为生产草稿？' + scope + '已有有效转产、通知占用或关闭明细时将停止。', async () => {
+      const now = productionKeys.value;
+      if (!mayProduce.value || dirty.value || locked.value || original.value !== row || !now ||
+        ids.length !== now.length || ids.some((id, index) => id !== now[index])) return;
       busy.value = true;
       try {
-        await api.produce(row);
+        if (ids.length) await api.produceStyles(row, ids);
+        else await api.produce(row);
         if (token !== epoch || !isCurrentSession(session)) return;
         message.success('已生成生产草稿');
         reset();
