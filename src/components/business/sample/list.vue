@@ -93,6 +93,13 @@
             </template>
           </a-dropdown>
           <slot v-if="kind === 'quote' && view('amount') && view('status')" name="quote" :selected="selected" :busy="busy" />
+          <QuoteProduction
+            v-if="kind === 'quote'"
+            :quote="selected"
+            :disabled="busy || loading || dirty || open || list.selected.length > 1"
+            :view="view"
+            @saved="load()"
+          />
           <QuotePricing
             v-if="kind === 'quote'"
             :quote="selected"
@@ -487,6 +494,7 @@
   import QuoteMaterials from './quote-materials.vue';
   import { previewAmount, quoteLineOrder, quoteLineWidths } from './quote-actions';
   import QuoteTransfer from './quote-transfer.vue';
+  import QuoteProduction from './quote-production.vue';
   import QuotePricing from './quote-pricing.vue';
   import SourcePicker from './source-picker.vue';
   import ScheduleTasks from './schedule-tasks.vue';

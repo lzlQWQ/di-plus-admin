@@ -2,6 +2,7 @@
   <div class="import-lines">
     <RecordTable
       ref="detailTable"
+      @column-visibility="emit('anchors', $event)"
       :table-id="tableId"
       :columns="columns"
       :data-source="rows"
@@ -70,7 +71,7 @@
     disabled: boolean;
     preview?: boolean;
   }>();
-  const emit = defineEmits<{ pick: [selected: number[]]; complete: [visible: boolean] }>();
+  const emit = defineEmits<{ pick: [selected: number[]]; complete: [visible: boolean]; anchors: [keys?: readonly string[]] }>();
   const source = computed(() => props.rows);
   const { detailTable, page, size, matched, hasPages, localPage, switchPage, queryChanged, syncRows } = useDetailPage(source);
   // 排期转单预览按权限省略主键；行号始终取原始顺序，与表头排序和页码无关。
