@@ -343,6 +343,7 @@
       <ReferenceValues source="productBarcode" label="销售规格" :id="correction.line.skuId" :enabled="visible && shown('skuId')" />
       <p v-if="correction.key === 'quantity'">已占用 {{ displayDecimal(correction.line.used) }}</p>
       <DecimalNumber v-model:value="correction.value" :controls="false" :disabled="busy" :aria-label="'新' + titles[correction.key]" />
+      <p v-if="correction.key === 'quantity'">联动生产时，如已有制单，仅支持一张未执行的普通制单草稿。每条配码均须按原量下达，并且你有权修改该制单的配码和件数。</p>
       <p>确认后按公司设置联动关联生产单。任一环节失败，本次调整将全部撤回。</p>
     </template>
   </a-modal>
