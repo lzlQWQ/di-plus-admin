@@ -1,10 +1,10 @@
 <!--  * 查看记录  *   * @author lzl  * @date 2026-08-19-->
 <template>
-  <div>
+  <div v-if="canQuery" class="view-records">
     <a-form @submit="onSearch()" v-privilege="'support:helpDoc:query'" class="query-form">
       <a-row class="query-form-row">
         <a-form-item label="关键字" class="query-form-item" style="width: 280px">
-          <a-input v-model:value="queryForm.keywords" placeholder="姓名/IP/设备" />
+          <a-input v-model:value="queryForm.keywords" :placeholder="canReadName ? '姓名/IP/设备' : 'IP/设备'" />
         </a-form-item>
         <a-form-item class="query-form-item">
           <a-space wrap>
@@ -18,11 +18,15 @@
         </a-form-item>
       </a-row>
     </a-form>
-    <a-row class="table-btn-block"
-      ><div class="table-operate-block">
+    <a-row class="table-btn-block">
+      <div class="table-operate-block">
         <a-button v-privilege="'support:helpDoc:query'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)">详情</a-button>
-      </div></a-row
-    >
+      </div>
+      <div class="table-setting-block">
+        <!-- 阅读明细不持久化个人列，管理详情复用外层全屏。 -->
+        <TableOperator :table-id="null" :refresh="queryViewRecord" :show-fullscreen="!embedded" />
+      </div>
+    </a-row>
     <RecordTable
       v-bind="list.table"
       :query="queryForm"
@@ -54,7 +58,7 @@
         v-model:pageSize="queryForm.pageSize"
         :total="total"
         @change="queryViewRecord"
-        :show-total="(total: number) => `共${total}条`"
+        :show-total="showTableTotal"
       />
     </div>
   </div>
@@ -63,13 +67,15 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { computed, reactive, ref } from 'vue';
+  import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { helpDocApi } from '/@/api/support/help-doc-api';
-  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import uaparser from 'ua-parser-js';
   import { errorReporter } from '/@/lib/error-reporter';
-  const props = defineProps({ helpDocId: { type: [Number, String] } });
+  const props = defineProps({ helpDocId: { type: [Number, String] }, embedded: Boolean });
   defineExpose({ onSearch });
   const allColumns = [
     { title: '用户名', dataIndex: 'userName' },
@@ -80,7 +86,15 @@
     { title: '最后一次查看时间', dataIndex: 'updateTime', width: 120 },
   ];
   const store = useUserStore();
-  const tableColumns = computed(() => allColumns.filter((col) => col.dataIndex !== 'userName' || store.canViewField('systemUser', 'realName')));
+  const session = captureSession();
+  const canQuery = computed(() => {
+    const id = props.helpDocId;
+    const valid = typeof id === 'number' ? Number.isSafeInteger(id) && id > 0
+      : !!id && /^[1-9]\d{0,18}$/.test(id) && (id.length < 19 || id <= '9223372036854775807');
+    return valid && isCurrentSession(session) && store.hasPermission('support:helpDoc:query');
+  });
+  const canReadName = computed(() => store.canViewField('systemUser', 'realName'));
+  const tableColumns = computed(() => allColumns.filter((col) => col.dataIndex !== 'userName' || canReadName.value));
   const tableData = ref<Record<string, any>[]>([]);
   const total = ref(0);
   const tableLoading = ref(false);
@@ -97,13 +111,13 @@
   }
   let requestSeq = 0;
   async function queryViewRecord() {
-    if (!useUserStore().hasPermission('support:helpDoc:query')) return;
+    if (!canQuery.value || queryForm.helpDocId !== props.helpDocId || !isCurrentSession(session)) return;
     const seq = ++requestSeq;
     try {
       tableLoading.value = true;
       const result = await helpDocApi.queryViewRecord(queryForm);
       if (seq !== requestSeq) return;
-      if (!useUserStore().hasPermission('support:helpDoc:query')) return;
+      if (!canQuery.value || !isCurrentSession(session)) return;
       for (const e of result.data.list) {
         e.firstDevice = buildDeviceInfo(e.firstUserAgent);
         e.lastDevice = buildDeviceInfo(e.lastUserAgent);
@@ -131,6 +145,19 @@
     queryViewRecord();
   }
   const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
+  // 管理详情按页签挂载。原文页保留正文就绪后由父级调用 onSearch 的时序。
+  onMounted(() => { if (props.embedded) onSearch(); });
+  onBeforeUnmount(() => { requestSeq++; });
+  watch([() => props.helpDocId, canQuery, canReadName, () => store.permissionVersion], () => {
+    requestSeq++;
+    tableLoading.value = false;
+    list.closePreview();
+    list.clear();
+    list.locate(undefined);
+    tableData.value = [];
+    total.value = 0;
+    resetQuery();
+  }, { flush: 'sync' });
 </script>
 <style lang="less" scoped>
   .ant-table.ant-table-small .ant-table-title,

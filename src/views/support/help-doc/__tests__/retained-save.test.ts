@@ -8,7 +8,7 @@ import HelpForm from '../management/components/help-doc-form-drawer.vue';
 import CatalogForm from '../management/components/help-doc-catalog-form-modal.vue';
 
 const mocks = vi.hoisted(() => ({
-  add: vi.fn(), update: vi.fn(), detail: vi.fn(), catalogs: vi.fn(), reset: vi.fn(), restore: vi.fn(),
+  add: vi.fn(), update: vi.fn(), detail: vi.fn(), catalogs: vi.fn(), reset: vi.fn(), restore: vi.fn(), recordMount: vi.fn(),
 }));
 const permissions = Vue.reactive(new Set<string>());
 vi.mock('/@/store/modules/system/user', () => ({
@@ -36,14 +36,41 @@ vi.mock('/@/components/system/menu-tree-select/index.vue', () => ({
   default: { render: () => null, methods: { getMenuListByIdList: () => [] } },
 }));
 vi.mock('/@/views/support/help-doc/management/components/help-doc-catalog-tree-select.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/archive-tab-bar.vue', async () => {
+  const { defineComponent, h } = await import('vue');
+  return {
+    default: defineComponent({
+      props: { tabs: { type: Array as Vue.PropType<string[]>, required: true }, modelValue: String },
+      emits: ['update:modelValue'],
+      setup(props, { emit }) {
+        return () => props.tabs.length > 1 ? h('tabs', { active: props.modelValue }, props.tabs.map((label) =>
+          h('button', { onClick: () => emit('update:modelValue', label) }, label))) : null;
+      },
+    }),
+  };
+});
+vi.mock('/@/views/support/help-doc/user-view/components/help-doc-view-record-list.vue', async () => {
+  const { defineComponent, h } = await import('vue');
+  return {
+    default: defineComponent({
+      props: { helpDocId: String, embedded: Boolean },
+      setup(props) {
+        mocks.recordMount(props.helpDocId);
+        return () => h('records', { helpDocId: props.helpDocId, embedded: props.embedded });
+      },
+    }),
+  };
+});
 vi.mock('/@/components/framework/record-panel/index.vue', async () => {
   const { defineComponent, h } = await import('vue');
   return {
     default: defineComponent({
       inheritAttrs: false,
-      setup(_, { slots, attrs, expose }) {
-        expose({ resetChanges: mocks.reset, captureScroll: () => mocks.restore });
-        return () => attrs.open ? h('panel', attrs, [slots.default?.(), slots.footer?.({ close: vi.fn() })]) : null;
+      emits: ['close'],
+      setup(_, { slots, attrs, expose, emit }) {
+        const requestClose = () => { emit('close'); return true; };
+        expose({ resetChanges: mocks.reset, captureScroll: () => mocks.restore, requestClose });
+        return () => attrs.open ? h('panel', attrs, [slots.sections?.(), slots.default?.(), slots.footer?.({ close: requestClose })]) : null;
       },
     }),
   };
@@ -66,7 +93,7 @@ beforeEach(() => {
 });
 afterEach(() => { unmount?.(); });
 
-async function mount({ component, path }: typeof cases[number]) {
+async function mount({ component, path }: typeof cases[number], row?: object) {
   const target = component as Record<string, any>;
   if (!target.render) {
     const filename = 'src/views/support/' + path;
@@ -93,11 +120,79 @@ async function mount({ component, path }: typeof cases[number]) {
   }));
   const vm = app.mount(root) as unknown as { show?: () => Promise<void>; showModal: (data?: object) => Promise<void> };
   if (vm.show) await vm.show();
-  else await vm.showModal(component === CatalogForm ? { parentId: '0' } : undefined);
+  else await vm.showModal(component === CatalogForm ? { parentId: '0' } : row);
   await settle();
   const get = (type: string) => all(root).find((t) => t.type === type)?.props;
-  return { root, reload, get, model: () => get('form')!.model };
+  return { root, reload, get, model: () => get('form')!.model, showModal: vm.showModal };
 }
+
+describe('帮助文档管理详情的阅读记录', () => {
+  it('新建未保存时没有阅读入口，保存回读后按服务端主键懒加载', async () => {
+    const { root, get, model } = await mount(cases[2]);
+    model().title = '演练文档';
+    expect(content(root)).not.toContain('阅读记录');
+    expect(get('records')).toBeUndefined();
+    mocks.detail.mockResolvedValueOnce({ data: { id, title: '演练文档' } });
+    await click(root, '保存');
+    expect(get('tabs')?.active).toBe('基本信息');
+    expect(mocks.recordMount).not.toHaveBeenCalled();
+    await click(root, '阅读记录');
+    expect(get('records')).toMatchObject({ helpDocId: id, embedded: true });
+    expect(mocks.recordMount.mock.calls).toEqual([[id]]);
+    expect(mocks.add).toHaveBeenCalledTimes(1);
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it('仅查询权也能查看已存文档，切换文档回到基本信息，撤权后移除阅读入口和明细', async () => {
+    permissions.delete('support:helpDoc:add');
+    permissions.delete('support:helpDoc:update');
+    const { root, get, showModal } = await mount(cases[2], { id, title: '第一份文档' });
+    expect(get('form')?.disabled).toBe(true);
+    expect(all(root).some((t) => t.type === 'button' && content(t).trim() === '保存')).toBe(false);
+    expect(mocks.recordMount).not.toHaveBeenCalled();
+    await click(root, '阅读记录');
+    expect(get('records')).toMatchObject({ helpDocId: id, embedded: true });
+    const nextId = '2137828258840838147';
+    await showModal({ id: nextId, title: '第二份文档' });
+    await settle();
+    expect(get('tabs')?.active).toBe('基本信息');
+    expect(get('records')).toBeUndefined();
+    expect(mocks.recordMount.mock.calls).toEqual([[id]]);
+    await click(root, '阅读记录');
+    expect(get('records')?.helpDocId).toBe(nextId);
+    expect(mocks.recordMount.mock.calls).toEqual([[id], [nextId]]);
+    permissions.delete('support:helpDoc:query');
+    await settle();
+    expect(content(root)).not.toContain('阅读记录');
+    expect(get('records')).toBeUndefined();
+    expect(mocks.detail).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it('编辑中切到阅读记录再返回，保留原表单和未保存的标题与正文', async () => {
+    const row = { id, title: '原标题', contentHtml: '<p>原文</p>' };
+    mocks.detail.mockResolvedValueOnce({ data: row });
+    const { root, get, model } = await mount(cases[2], row);
+    const form = all(root).find((t) => t.type === 'form')!;
+    const draft = { title: '新标题', contentHtml: '<p>修订稿</p>' };
+    Object.assign(model(), draft);
+    await click(root, '阅读记录');
+    expect(get('tabs')?.active).toBe('阅读记录');
+    expect(get('records')?.helpDocId).toBe(id);
+    expect(all(root).find((t) => t.type === 'form')).toBe(form);
+    expect(form.style?.display).toBe('none');
+    expect(all(root).some((t) => t.type === 'button' && content(t).trim() === '保存')).toBe(false);
+    await click(root, '基本信息');
+    expect(get('tabs')?.active).toBe('基本信息');
+    expect(all(root).find((t) => t.type === 'form')).toBe(form);
+    expect(form.style?.display).not.toBe('none');
+    expect(get('records')).toBeUndefined();
+    expect(model()).toMatchObject({ id, ...draft });
+    expect(mocks.detail.mock.calls).toEqual([[id]]);
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.add).not.toHaveBeenCalled();
+  });
+});
 
 describe('支持模块原位保存', () => {
   it.each(cases)('$name 新建后按服务端主键回读，下一次保存只更新原记录', async (example) => {

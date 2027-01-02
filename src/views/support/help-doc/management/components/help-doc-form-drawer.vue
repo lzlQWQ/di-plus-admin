@@ -13,14 +13,19 @@
     :open="visibleFlag"
     @close="onClose"
   >
+    <template #sections>
+      <ArchiveTabBar v-if="recordId" v-model="tab" :tabs="['基本信息', '阅读记录']" label="帮助文档分区" />
+    </template>
     <a-descriptions v-if="metadata" size="small" :column="2">
       <a-descriptions-item label="页面浏览量">{{ metadata.pageViewCount }}</a-descriptions-item>
       <a-descriptions-item label="用户浏览量">{{ metadata.userViewCount }}</a-descriptions-item>
       <a-descriptions-item label="创建时间">{{ metadata.createTime }}</a-descriptions-item>
     </a-descriptions>
     <a-alert v-if="notice" type="warning" show-icon :message="notice" />
+    <HelpDocViewRecordList v-if="recordId && tab === '阅读记录'" :key="recordId" :help-doc-id="recordId" embedded />
     <a-form
       v-if="!loading"
+      v-show="tab === '基本信息'"
       :disabled="!writable || submitting"
       ref="formRef"
       :model="formData"
@@ -67,7 +72,7 @@
     <template #footer="{ close: requestClose }">
       <a-space>
         <a-button @click="requestClose">{{ writable ? '取消' : '关闭' }}</a-button>
-        <a-button v-if="writable" :disabled="uploading || (!!formData.id && panel?.dirty === false)" type="primary" :loading="submitting" @click="submitOnce"
+        <a-button v-if="writable && tab === '基本信息'" :disabled="uploading || (!!formData.id && panel?.dirty === false)" type="primary" :loading="submitting" @click="submitOnce"
           >保存</a-button
         >
       </a-space>
@@ -79,6 +84,8 @@
   import { useRetainedSave } from '/@/views/support/retained-save';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
+  import HelpDocViewRecordList from '/@/views/support/help-doc/user-view/components/help-doc-view-record-list.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -96,6 +103,7 @@
   const emits = defineEmits(['reloadList']); // ------------------ 显示，关闭 ------------------
   // 显示
   const visibleFlag = ref(false);
+  const tab = ref('基本信息');
   const metadata = ref<Record<string, any>>();
   const fullDetail = ref(false);
   const loading = ref(false);
@@ -145,6 +153,7 @@
   }; // 查询详情
   function clearDetail() {
     detailSequence++;
+    tab.value = '基本信息';
     metadata.value = undefined;
     fullDetail.value = false;
     originalMenus.clear();
@@ -241,6 +250,9 @@
   defineProps<{ navigation?: RecordNavigation }>();
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const user = useUserStore();
+  // 只读统计绑定已载入的文档，不走会增加阅读量的原文接口。
+  const recordId = computed(() => visibleFlag.value && !loading.value && user.hasPermission('support:helpDoc:query')
+    && metadata.value?.id === formData.id ? formData.id : undefined);
   const { submitting, notice, saved, writable, submitOnce: submitReady } = useRetainedSave({
     visible: visibleFlag,
     panel: () => panel.value,
@@ -261,7 +273,9 @@
     refresh: (id) => emits('reloadList', id),
   });
   function submitOnce() {
-    return uploading.value ? false : submitReady();
+    if (uploading.value) return false;
+    tab.value = '基本信息';
+    return submitReady();
   }
   function requestClose() {
     return !visibleFlag.value || panel.value?.requestClose() || false;
