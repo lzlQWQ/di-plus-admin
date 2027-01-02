@@ -190,7 +190,9 @@
   const selectedLabels = shallowRef(new Map<Id, string>());
   const originalLabels = shallowRef(new Map<Id, string>());
   function displayLabel(value: Id, label?: string) {
-    return label && (label !== value || props.type === 'processOutsourceFactoryType') ? label : undefined;
+    // 企划年度由材料年度字典的四位年份取值，显示文本可以与年份相同。
+    const year = props.type === 'annualSource' && props.params.annualSource === 'productYear' && /^[1-9]\d{3}$/.test(value);
+    return label && (label !== value || year || props.type === 'processOutsourceFactoryType') ? label : undefined;
   }
   function rememberLabels() {
     if (!paged.value) return;

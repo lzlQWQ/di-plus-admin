@@ -8,6 +8,7 @@ import { all, container, content, node, renderer, settle } from '/@/test-utils/r
 
 vi.mock('../loaders', () => ({
   COMMON_SELECT_LOADER_MAP: {
+    annualSource: vi.fn().mockResolvedValue([]),
     schedule: vi.fn().mockResolvedValue([]),
     fabricQualityInspector: vi.fn().mockResolvedValue([]),
     notice: vi.fn().mockResolvedValue([]),
@@ -97,12 +98,13 @@ async function mount(
   type: keyof typeof COMMON_SELECT_LOADER_MAP = 'department',
   remoteSearch = false,
   historicalLabels?: Record<string, string>,
-  historicalLabel?: string
+  historicalLabel?: string,
+  params?: CommonSelectParams
 ) {
   const update = vi.fn();
   const change = vi.fn();
   const root = node('root');
-  const app = renderer.createApp(CommonSelect, { type, multiple, value, remoteSearch, historicalLabels, historicalLabel, 'onUpdate:value': update, onChange: change });
+  const app = renderer.createApp(CommonSelect, { type, multiple, value, remoteSearch, historicalLabels, historicalLabel, params, 'onUpdate:value': update, onChange: change });
   app.component('a-select', container('select'));
   app.component('a-popover', container('popover'));
   app.mount(root);
@@ -112,6 +114,22 @@ async function mount(
 }
 
 describe('通用下拉单选和多选', () => {
+  it('企划年度可显示和选择同值年份，其他来源和长编号仍隐藏且不可提交', async () => {
+    for (const [annualSource, value, visible] of [
+      ['productYear', '2027', true],
+      ['productYear', '90071992547409999', false],
+      ['seasonId', '2027', false],
+    ] as const) {
+      vi.mocked(COMMON_SELECT_LOADER_MAP.annualSource).mockResolvedValueOnce([{ value, label: value }]);
+      const view = await mount(false, '', 'annualSource', false, undefined, undefined, { annualSource });
+      const select = view.select().props;
+      expect(select.options).toEqual([{ value, label: visible ? value : '—' }]);
+      expect(select['filter-option'](value, select.options[0])).toBe(visible);
+      select.onChange(value);
+      if (visible) expect(view.update).toHaveBeenCalledWith(value);
+      else expect(view.update).not.toHaveBeenCalled();
+    }
+  });
   it('排产选项缺失时不显示生产行主键，翻页保留已选的授权名称', async () => {
     const id = '90071992547409999';
     const hidden = await mount(false, id, 'schedule', true);
